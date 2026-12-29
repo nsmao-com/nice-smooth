@@ -436,8 +436,16 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.plate(r, 12.0, self.c.well);
         let (back, ink) = if self.c.edge.is_some() { (self.c.accent, self.c.on_accent) } else { (self.c.raised, self.c.text) };
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
-        for ((label, on, act), cell) in items.iter().zip(cells) {
+        // Equal parts, unless one of the texts needs more. Then the others give of what they have to spare.
+        let mut left = r.inset(3.0, 3.0);
+        let need: Vec<f32> = items.iter().map(|i| self.p.measure(&i.0, 12.5, 600) + 10.0).collect();
+        let n = items.len() as f32;
+        let even = (left.w - 3.0 * (n - 1.0)) / n;
+        let spare = even - need.iter().sum::<f32>() / n;
+        let fair = spare < 0.0 || need.iter().all(|w| *w <= even);
+        for ((label, on, act), need) in items.iter().zip(need) {
+            let cell = left.cut_left(if fair { even } else { need + spare });
+            left.cut_left(3.0);
             if *on {
                 self.p.fill(cell, 9.5, back);
             }

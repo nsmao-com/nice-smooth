@@ -677,10 +677,10 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.text(what, a, 12.5, 400, c.dim);
         return;
     }
-    let focus = a.cut_right(118.0);
     let m = st.cfg.home.focus_minutes;
     let rounds = st.cfg.home.focus_rounds;
     let label = if rounds > 1 { format!("{m} × {rounds}") } else { format!("{} {m}", tr("Focus")) };
+    let focus = a.cut_right((ui.p.measure(&label, 13.0, 600) + 40.0).max(118.0));
     let button = ui.button(focus, Some(g::FOCUS), &label, Kind::Primary, Act::Focus);
     if rounds > 1 {
         button.label = format!("{} {label}", tr("Focus"));
