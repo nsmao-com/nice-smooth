@@ -361,6 +361,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.keep_clock",
             "bar.line",
             "bar.reserve_space",
+            "bar.flush",
             "bar.distance",
             "bar.strip_distance",
             "bar.middle_align",
@@ -760,6 +761,9 @@ fn bar(l: &mut List) {
     hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
     if cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+        if cfg.bar.reserve_space && cfg.bar.backing == Backing::Off {
+            l.toggle(tr("Flush with maximised windows"), tr("Remove the gap between floating islands and windows"), cfg.bar.flush, |c| c.bar.flush ^= true);
+        }
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {

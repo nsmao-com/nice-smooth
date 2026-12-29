@@ -3814,7 +3814,7 @@ impl App {
             self.take_over();
             self.look_around();
         } else {
-            if was.pill.equal != now.pill.equal {
+            if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush {
                 self.reserve();
             }
             if was.pill.changes != now.pill.changes {

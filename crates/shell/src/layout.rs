@@ -29,6 +29,24 @@ pub fn strip(st: &State) -> f32 {
     st.cfg.bar.clearance() + bar::pill_rest(st) + 4.0
 }
 
+fn flush(st: &State, monitor: isize) -> bool {
+    let bar = &st.cfg.bar;
+    bar.flush && bar.reserve_space && bar.backing == Backing::Off && st.hide_on(monitor) == smooth_core::config::Hide::Never
+}
+
+/// Round the same edge as the island, not its distance from the screen bottom.
+/// These differ by one pixel at half-pixel boundaries on scaled displays.
+pub fn reserved(st: &State, ctx: Ctx, scale: f32) -> i32 {
+    if !flush(st, ctx.monitor) {
+        return (strip(st) * scale).round() as i32;
+    }
+    let inner = st.cfg.bar.distance + bar::pill_rest(st);
+    match st.cfg.bar.edge {
+        Edge::Top => (inner * scale).round() as i32,
+        Edge::Bottom => (ctx.h * scale).round() as i32 - ((ctx.h - inner) * scale).round() as i32,
+    }
+}
+
 /// Are there apps the bar of a screen has no room for?
 pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     islands(st, sh, &mut ctx, None);
@@ -96,16 +114,17 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let gap = if whole { bar.strip_gap() } else { margin };
     let pill = bar::pill_rest(st);
+    let flush = flush(st, ctx.monitor);
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { pill } else { bar::H };
-        let inset = gap + (pill - rest) / 2.0;
+        let inset = if flush { gap + pill - rest } else { gap + (pill - rest) / 2.0 };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st, ctx.monitor),
             _ => bar::H,
         };
         // Panels grow away from the edge.
-        (p.kind, rect(p.x, if bottom { ctx.h - inset - h } else { inset }, p.w, h))
+        (p.kind, rect(p.x, if bottom { ctx.h - (inset + h) } else { inset }, p.w, h))
     };
     placed.into_iter().map(place).collect()
 }
@@ -273,6 +292,36 @@ mod tests {
         assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
         assert!(shown(&st, None));
+    }
+    #[test]
+    fn flush_islands_meet_the_work_area_at_both_edges() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.backing = Backing::Off;
+        st.cfg.bar.hide = smooth_core::config::Hide::Never;
+        st.cfg.bar.flush = true;
+        st.cfg.bar.distance = 8.;
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for equal in [true, false] {
+                st.cfg.pill.equal = equal;
+                for scale in [1., 1.25, 1.5, 1.75] {
+                    let keep = reserved(&st, ctx, scale);
+                    let positions = islands(&st, &sh, &mut ctx, None);
+                    assert!(positions.len() > 1);
+                    for (_, pos) in positions {
+                        let r = crate::surface::px(pos, scale);
+                        let end = if edge == Edge::Top { r.bottom() } else { ctx.h * scale - r.y };
+                        assert_eq!(end, keep as f32);
+                    }
+                }
+            }
+        }
+        st.cfg.bar.backing = Backing::Filled;
+        assert_eq!(reserved(&st, ctx, 1.), strip(&st) as i32);
+        st.cfg.bar.backing = Backing::Off;
+        st.cfg.bar.flush = false;
+        assert_eq!(reserved(&st, ctx, 1.), strip(&st) as i32);
     }
     #[test]
     fn a_card_in_a_corner_is_clear_of_the_bar() {

@@ -537,6 +537,8 @@ pub struct Bar {
     pub line: bool,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Align floating islands to the inner edge of the reserved work area.
+    pub flush: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     /// Vertical gap with the background visible. Until adjusted, follow the normal gap.
@@ -1345,6 +1347,7 @@ impl Default for Bar {
             keep_clock: false,
             line: false,
             reserve_space: true,
+            flush: false,
             distance: 8.0,
             strip_distance: None,
             backing: Backing::Off,
