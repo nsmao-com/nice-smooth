@@ -288,16 +288,25 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 /// Bytes in a second, told in bits if that is what is wanted.
 pub fn speed(bar: &Bar, v: f64) -> String {
+    // Small transfers in opposite directions should not both round to an idle connection.
+    let small = |n: f64| if n < 1.0 { "<1".into() } else { format!("{n:.0}") };
     if !bar.bits {
+        if v > 0.0 && v < 1024.0 {
+            return format!("{} {}{}", small(v), tr("B"), tr("/s"));
+        }
+        if (1024.0..102400.0).contains(&v) {
+            return format!("{} {}{}", tenths(v / 1024.0), tr("KB"), tr("/s"));
+        }
         return format!("{}{}", bytes(v as u64), tr("/s"));
     }
     // Not in steps of 1024: that is how connections are sold and Windows tells their speed.
     let (v, unit) = match v * 8.0 {
         v if v >= 1e9 => (v / 1e9, tr("Gbps")),
         v if v >= 1e6 => (v / 1e6, tr("Mbps")),
+        v if v > 0.0 && v < 1e3 => return format!("{} {}", small(v), tr("bps")),
         v => (v / 1e3, tr("Kbps")),
     };
-    let v = if v >= 100.0 || unit == tr("Kbps") { format!("{v:.0}") } else { tenths(v) };
+    let v = if v >= 100.0 { format!("{v:.0}") } else { tenths(v) };
     format!("{v} {unit}")
 }
 /// One that is as wide as they usually get, so that the island does not change its size all the time.
@@ -1689,9 +1698,30 @@ mod tests {
             let bar = Bar { bits, ..Default::default() };
             [0.0, 9e4, 1.4e6, 125e6 / 8.0, 312.5e6].map(|v| super::speed(&bar, v))
         };
-        assert_eq!(says(false), ["0 KB/s", "88 KB/s", "1.3 MB/s", "14.9 MB/s", "298 MB/s"]);
+        assert_eq!(says(false), ["0 KB/s", "87.9 KB/s", "1.3 MB/s", "14.9 MB/s", "298 MB/s"]);
         assert_eq!(says(true), ["0 Kbps", "720 Kbps", "11.2 Mbps", "125 Mbps", "2.5 Gbps"]);
         assert_eq!([false, true].map(|bits| super::wide_speed(&Bar { bits, ..Default::default() })), ["88.8 MB/s", "88.8 Mbps"]);
+    }
+
+    #[test]
+    fn a_small_upload_changes_the_network_meter_independently() {
+        use super::*;
+        use smooth_core::flow::{Count, Flow};
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.bits = false;
+        let mut flow = Flow::default();
+        flow.speed(Some(Count { adapter: 1, down: 1800, up: 800 }), 1.0);
+        (st.stats.down, st.stats.up) = flow.speed(Some(Count { adapter: 1, down: 2600, up: 1000 }), 2.0);
+        let before = meters(&st);
+        assert_eq!(detail(&st, Island::Network, 0), "Download 400 B/s, Upload 100 B/s");
+        (st.stats.down, st.stats.up) = flow.speed(Some(Count { adapter: 1, down: 3400, up: 1090 }), 2.0);
+        assert_ne!(before, meters(&st));
+        assert_eq!(detail(&st, Island::Network, 0), "Download 400 B/s, Upload 45 B/s");
+        assert_eq!(speed(&st.cfg.bar, 0.25), "<1 B/s");
+        assert_eq!(speed(&st.cfg.bar, 1024.), "1 KB/s");
+        st.cfg.bar.bits = true;
+        assert_eq!(detail(&st, Island::Network, 0), "Download 3.2 Kbps, Upload 360 bps");
+        assert_eq!(speed(&st.cfg.bar, 125.), "1 Kbps");
     }
 
     #[test]
