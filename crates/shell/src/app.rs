@@ -158,6 +158,7 @@ pub enum Tick {
     Clean,
     Save,
     StopRing,
+    ReadLight,
     Restyle,
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
@@ -197,6 +198,7 @@ const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
 const RECENT_TIMERS: &str = "recent-timers.json";
+const USAGE: &str = "data-usage.json";
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -208,6 +210,7 @@ pub struct Unsaved {
     pub screen: bool,
     pub habits: bool,
     pub recent_timers: bool,
+    pub usage: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -464,6 +467,9 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        if st.cfg.bar.data_usage {
+            st.usage = store::load(&file(USAGE));
+        }
         if st.cfg.home.timer_history {
             st.recent_timers = timer_history(store::load::<Vec<i64>>(&file(RECENT_TIMERS)));
         }
@@ -818,6 +824,7 @@ impl App {
         } else {
             self.cancel(Tick::Stats);
             if std::mem::take(&mut self.looks) > 0 {
+                self.st.usage.observe(self.st.today(), None);
                 let _ = self.to.stats.send(None);
             }
         }
@@ -998,7 +1005,7 @@ impl App {
                     adapter: self.st.cfg.bar.adapter.clone(),
                     graphics_card: self.st.cfg.bar.graphics_card.clone(),
                     gpu: card || gpu,
-                    celsius: card || gpu && self.st.cfg.bar.gpu == GpuShows::Temperature,
+                    celsius: card || gpu && matches!(self.st.cfg.bar.gpu, GpuShows::Temperature | GpuShows::All),
                     top: match widget {
                         Some(Island::Memory) => Some(stats::By::Memory),
                         Some(Island::Cpu) => Some(stats::By::Cpu),
@@ -1198,6 +1205,13 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::StopRing => audio::silence_ring(),
+            Tick::ReadLight => {
+                if matches!(self.grab, crate::input::Grab::Slide(Slide::Brightness(_) | Slide::Display(_), ..)) {
+                    self.after(Tick::ReadLight, 400);
+                } else {
+                    let _ = self.to.light.send(power::Cmd::Refresh);
+                }
+            }
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
@@ -1323,7 +1337,10 @@ impl App {
             }
             Ev::Saver(bit, on) => {
                 let was = self.st.saving();
+                self.st.saver_sources |= bit;
                 self.st.saver = self.st.saver & !bit | if on { bit } else { 0 };
+                self.power();
+                self.dirty |= topic::POWER | topic::VIEW;
                 if self.st.saving() != was {
                     self.look();
                     self.restyle();
@@ -1334,11 +1351,21 @@ impl App {
                 let _ = self.to.power.send(power::Pick::Refresh);
             }
             Ev::Brightness(v) => {
+                if v > 100 {
+                    return;
+                }
                 let was = self.st.bright.replace(v);
                 smooth_platform::indicator::told(v, was.is_some_and(|b| b != v));
-                // The slider in the panel follows.
-                if (matches!(self.panel(), Some(What::Quick(_))) || self.shows(|i| i == Island::Brightness)) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
-                    let _ = self.to.light.send(power::Cmd::Refresh);
+                let dragging = match &self.grab {
+                    crate::input::Grab::Slide(s, ..) => Some(s),
+                    _ => None,
+                };
+                if self.st.panel_brightness(v, dragging) {
+                    self.dirty |= topic::SOUND;
+                }
+                // Verify once after the last key, not once per key across every DDC bus.
+                if matches!(self.panel(), Some(What::Quick(_))) || self.shows(|i| i == Island::Brightness) {
+                    self.later(Tick::ReadLight, 400);
                 }
                 if was.is_none() {
                     self.dirty |= topic::VIEW;
@@ -1679,9 +1706,12 @@ impl App {
                 }
             }
             Msg::Screens(v) => {
-                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
-                    st.screens = v;
+                if !self.waiting(Tick::ReadLight) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_) | Slide::Display(_), ..)) {
+                    self.st.screens = v;
                     self.dirty |= topic::SOUND;
+                    if self.panel() == Some(&What::Quick(Quick::Displays)) && self.st.screens.is_empty() {
+                        self.open(What::Quick(Quick::Main), None, None);
+                    }
                 }
             }
             Msg::Schemes((mode, plans)) => {
@@ -1746,6 +1776,7 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 let was = views::bar::meters(st);
+                let changed = st.cfg.bar.data_usage && st.cfg.bar.zone(Island::Network).is_some() && self.looks > 0 && st.usage.observe(st.today(), s.counters);
                 st.cpu.push_back(s.cpu);
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 if st.stats.gpus.first().map(|g| &g.name) != s.gpus.first().map(|g| &g.name) {
@@ -1776,6 +1807,10 @@ impl App {
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
                 };
+                if changed && !self.unsaved.usage {
+                    self.unsaved.usage = true;
+                    self.after(Tick::Save, 60_000);
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Downloaded(d) => self.downloaded(d),
@@ -2738,7 +2773,12 @@ impl App {
 
     fn power(&mut self) -> bool {
         let before = self.st.battery;
-        let b = power::battery();
+        let mut b = power::battery();
+        if self.st.saver_sources != 0 {
+            if let Some(battery) = &mut b {
+                battery.saver = self.st.saver_status().unwrap_or(battery.saver);
+            }
+        }
         if b != before {
             self.st.battery = b;
             self.dirty |= topic::POWER;
@@ -3717,7 +3757,12 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
-        if was.bar.adapter != now.bar.adapter {
+        if was.bar.data_usage && !now.bar.data_usage {
+            self.st.usage = Default::default();
+            self.unsaved.usage = true;
+        }
+        if was.bar.adapter != now.bar.adapter || was.bar.data_usage != now.bar.data_usage || was.bar.zone(Island::Network).is_some() != now.bar.zone(Island::Network).is_some() {
+            self.st.usage.observe(self.st.today(), None);
             self.st.traffic.clear();
             self.later(Tick::Stats, 0);
         }
@@ -3781,6 +3826,9 @@ impl App {
         if u.recent_timers {
             ok &= to.save(file(RECENT_TIMERS), &st.recent_timers).is_ok();
         }
+        if u.usage {
+            ok &= to.save(file(USAGE), &st.usage).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3798,6 +3846,7 @@ impl App {
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
             Some(RECENT_TIMERS) => u.recent_timers = true,
+            Some(USAGE) => u.usage = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

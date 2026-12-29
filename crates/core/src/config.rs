@@ -111,7 +111,7 @@ choice!(
 );
 choice!(
     /// What the island of the graphics card tells.
-    GpuShows { Load, Memory, Temperature }
+    GpuShows { Load, Memory, Temperature, All }
 );
 choice!(
     /// How much the meters say: all, a ring with one number, or only the number.
@@ -566,6 +566,7 @@ pub struct Bar {
     pub drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
     pub adapter: String,
+    pub data_usage: bool,
     /// Prefer this graphics card when connected. Empty chooses by activity.
     pub graphics_card: String,
     /// Speeds as those who sell connections tell them, in bits.
@@ -1273,6 +1274,7 @@ impl Default for Bar {
             disk: DiskShows::Free,
             drive: String::new(),
             adapter: String::new(),
+            data_usage: false,
             graphics_card: String::new(),
             bits: false,
             desktops: Desks::Dots,

@@ -57,7 +57,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
+            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0 + if st.cfg.bar.data_usage { 108.0 } else { 0.0 }),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -156,11 +156,28 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
             }
             ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+            for (r, (l, v, col)) in a.cut_top(66.).columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
                 ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
                 ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
                 ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+            }
+            if st.cfg.bar.data_usage {
+                a.cut_top(10.);
+                let mut card = a.cut_top(98.);
+                ui.card(card);
+                card.cut_top(7.);
+                let rows = [tr("Today"), tr("This week"), tr("This month")];
+                for (label, (down, up)) in rows.into_iter().zip(st.usage_totals()) {
+                    let mut row = card.cut_top(28.).inset(12., 0.);
+                    let up_r = row.cut_right(88.);
+                    row.cut_right(8.);
+                    let down_r = row.cut_right(88.);
+                    row.cut_right(6.);
+                    ui.text(label, row, 12.5, 600, c.dim);
+                    ui.right(&format!("↓ {}", bytes(down)), down_r, 12.5, 600, c.accent);
+                    ui.right(&format!("↑ {}", bytes(up)), up_r, 12.5, 600, c.good);
+                }
             }
         }
         Island::Disk => {

@@ -381,6 +381,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.disk",
             "bar.drive",
             "bar.adapter",
+            "bar.data_usage",
             "bar.graphics_card",
             "bar.bits",
             "bar.gpu",
@@ -856,6 +857,7 @@ fn islands(l: &mut List) {
             l.select(tr("Network adapter"), "", name, w, Menu::Adapter);
             let bytes = format!("{}{}", tr("MB"), tr("/s"));
             l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
+            l.toggle(tr("Track data usage"), tr("Daily totals on this PC while monitoring"), cfg.bar.data_usage, |c| c.bar.data_usage ^= true);
         }
         if i == Island::Gpu && now.is_some() {
             if st.stats.gpus.len() > 1 || !cfg.bar.graphics_card.is_empty() {
@@ -870,7 +872,7 @@ fn islands(l: &mut List) {
             l.pick(
                 tr("On the graphics card island"),
                 sub,
-                picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
+                picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature, tr("All") => GpuShows::All),
             );
         }
         if i == Island::Desktops && now.is_some() {

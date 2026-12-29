@@ -946,13 +946,14 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;
             }
-            Slide::Brightness(m) => {
+            Slide::Brightness(_) | Slide::Display(_) => {
                 let all = self.st.cfg.quick.all_screens;
-                for x in self.st.screens.iter_mut().filter(|x| all || x.monitor == *m) {
+                for x in self.st.screens.iter_mut().filter(|x| s.changes_display(x.monitor, all)) {
                     x.level = v;
                     let _ = self.to.light.send(smooth_platform::power::Cmd::Set(x.monitor, v));
                 }
                 self.dirty |= topic::SOUND;
+                self.later(Tick::ReadLight, 400);
             }
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
@@ -1271,7 +1272,7 @@ impl App {
     fn stands(&self, s: &Slide) -> Option<f32> {
         match s {
             Slide::Volume => Some(self.st.sound.volume),
-            Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
+            Slide::Brightness(m) | Slide::Display(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
             Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map(|x| x.volume),
             _ => None,
         }

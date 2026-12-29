@@ -120,7 +120,7 @@ pub fn meters(st: &State) -> [(u32, String); 5] {
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
-        Meters::Full if gpu(st).1 == GpuShows::Load => CPU | GPU,
+        Meters::Full if matches!(gpu(st).1, GpuShows::Load | GpuShows::All) => CPU | GPU,
         Meters::Full => CPU,
         _ => 0,
     }
@@ -161,6 +161,16 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             (Some(g), GpuShows::Load) => percent(g.load),
             (Some(g), GpuShows::Memory) => format!("{}, {}", percent(part(g.used, g.total)), bytes(g.used)),
             (Some(g), GpuShows::Temperature) => g.celsius.map(|v| temperature(st, v)).unwrap_or_default(),
+            (Some(g), GpuShows::All) => {
+                let mut fields = vec![percent(g.load)];
+                if g.total > 0 {
+                    fields.push(bytes(g.used));
+                }
+                if let Some(t) = g.celsius {
+                    fields.push(temperature(st, t));
+                }
+                fields.join(" · ")
+            }
         },
         Island::Disk => disk(st).map_or(String::new(), |d| {
             let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
@@ -562,7 +572,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let (glyph, value) = match m {
                 Island::Cpu => (g::CPU, percent(st.stats.cpu)),
                 Island::Memory => (g::MEMORY, percent(part(st.stats.mem_used, st.stats.mem_total))),
-                Island::Gpu => (CARD, detail(st, m, ctx.monitor).split(',').next().unwrap_or("").to_string()),
+                Island::Gpu => (CARD, detail(st, m, ctx.monitor).split(", ").next().unwrap_or("").to_string()),
                 Island::Disk => (g::DISK, disk(st).map_or_else(|| "–".into(), |d| if st.cfg.bar.disk == DiskShows::Free { bytes(d.free) } else { percent(d.busy) })),
                 Island::Network => (g::WIFI[4], format!("↓{} ↑{}", speed(&st.cfg.bar, st.stats.down), speed(&st.cfg.bar, st.stats.up))),
                 _ => continue,
@@ -781,6 +791,25 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
         Island::Gpu => match gpu(st) {
             (Some(g), GpuShows::Memory) => filled(f, form, CARD, g.used, g.total),
+            (Some(g), GpuShows::All) => {
+                if form == Meters::Full {
+                    busy(f, form, CARD, Some(g.load), &st.gpu);
+                } else {
+                    if form != Meters::Number {
+                        f.add(17., |ui, r| sign(ui, CARD, r, 15., c.dim));
+                        f.gap(6.);
+                    }
+                    f.sized(&percent(g.load), &percent(1.), 13., 600, c.text);
+                }
+                if g.total > 0 {
+                    f.gap(6.);
+                    f.sized(&bytes(g.used), &bytes(12 << 30), 13., 600, c.text);
+                }
+                if let Some(t) = g.celsius {
+                    f.gap(6.);
+                    f.sized(&temperature(st, t), &temperature(st, 88.), 13., 600, c.text);
+                }
+            }
             (Some(Gpu { celsius: Some(t), .. }), GpuShows::Temperature) => {
                 if form != Meters::Number {
                     f.gap(12.0 - before);
@@ -1693,6 +1722,17 @@ mod tests {
         st.cfg.ai.detail = Detail::Balance;
         st.cfg.ai.accounts.insert("file#Second".into(), Seat::Hidden);
         assert_eq!(on_bar(&st).map(|(p, w)| (p.balance.as_str(), w.is_none())).collect::<Vec<_>>(), [("¥5.50", true)]);
+    }
+    #[test]
+    fn all_gpu_metrics_omit_unknown_values_and_follow_temperature_units() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.gpu = GpuShows::All;
+        st.stats.gpus = vec![Gpu { load: 0.43, ..Default::default() }];
+        assert_eq!(detail(&st, Island::Gpu, 1), percent(0.43));
+        st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
+        st.stats.gpus[0] = Gpu { load: 0.43, used: 2 << 30, total: 8 << 30, celsius: Some(50.0), ..Default::default() };
+        assert_eq!(detail(&st, Island::Gpu, 1), format!("{} · {} · 122 °F", percent(0.43), bytes(2 << 30)));
     }
     #[test]
     fn less_to_say_takes_less_room() {

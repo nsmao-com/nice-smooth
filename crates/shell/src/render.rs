@@ -364,6 +364,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "displays" | "quick-displays" => {
+            st.screens.extend([(2, 0.35), (3, 0.8)].map(|(monitor, level)| os::power::Screen { monitor, level, panel: false }));
+            st.cfg.quick.percent = true;
+            What::Quick(if name == "displays" { Quick::Displays } else { Quick::Main })
+        }
+        "gpu-all" => {
+            st.cfg.bar.gpu = smooth_core::config::GpuShows::All;
+            What::Island(Island::Gpu)
+        }
+        "data-usage" => {
+            st.cfg.bar.data_usage = true;
+            for n in [0, 1] {
+                st.usage.observe(st.today(), Some(smooth_core::flow::Count { adapter: 1, down: n * 3_580_000_000, up: n * 490_000_000 }));
+            }
+            What::Widget(Island::Network)
+        }
+        "power-saving" => {
+            st.saver_sources = 2;
+            st.saver = 2;
+            st.battery.as_mut()?.saver = true;
+            What::Quick(Quick::Power)
+        }
         "quick-all" => {
             st.cfg.quick.tiles = smooth_core::config::Tile::ALL.to_vec();
             st.cfg.quick.percent = true;
@@ -1041,7 +1063,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
-    st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
+    st.screens = vec![os::power::Screen { monitor: 1, level: 0.7, panel: true }];
     st.displays = [(1, "DELL U2723QE"), (2, "LG ULTRAGEAR (1)"), (3, "LG ULTRAGEAR (2)")].map(|(monitor, name)| Display { monitor, key: name.into(), name: name.into() }).to_vec();
     st.bars = vec![1, 2, 3];
     st.mode = Some(os::power::Mode::Balanced);
@@ -1059,6 +1081,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
         down: 1.4e6,
         up: 9.2e4,
+        counters: None,
         adapter: String::new(),
         gpus: vec![gpu("Example Graphics 9000 XT", 0.34, 6 * GB + GB / 5, 24 * GB, Some(52.0)), gpu("Example UHD Graphics", 0.03, GB / 2, 16 * GB, None)],
     };

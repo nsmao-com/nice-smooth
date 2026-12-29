@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.11
+
+### Nice Smooth
+
+- Reuse the last six countdown lengths from the clock beside the timer. Clear them there or switch off history in Home settings (#140).
+- Turn on **Pause timers on exit** to resume manually after closing Smooth or restarting Windows. Stopwatches retain elapsed time even after a reboot (#140).
+- Choose a WAV file and preview it for up to three seconds under **Ring when the time is up**. If the file goes missing, the Windows alarm plays instead (#140).
+- Restart a timer or reset a stopwatch without changing whether it is paused. Paused focus sessions no longer say that alerts are quiet.
+- Typing a duration now gives you one play button. It waits until you finish composing text, and the stopwatch no longer overlaps the input.
+- Use the arrow next to brightness in Quick settings to adjust each supported display by name. Individual sliders stay independent even when the main slider controls all screens (#1514).
+- Brightness keys update the built-in panel immediately without waiting for external displays or interrupting a drag (#1293).
+- See the Windows energy saver state separately from power mode. Open its Windows settings from Power. In Quick settings, click the battery for Power or right-click it for Windows power settings (#1421, #212, #1029).
+- Choose **All** for the graphics card island to see load, video memory and temperature together. Unavailable readings are omitted (#1514, #921).
+- Turn on **Track data usage** for the network island to see downloads and uploads today, this week and this month. Totals cover the selected connection while monitoring, stay on this PC and clear when tracking is switched off (#364).
+
 ## 0.6.10
 
 ### Nice Smooth

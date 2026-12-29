@@ -63,6 +63,7 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
     Main,
+    Displays,
     Tray,
     Wifi,
     Bluetooth,
@@ -192,6 +193,8 @@ pub enum Field {
 pub enum Slide {
     Volume,
     Brightness(isize),
+    /// A named display always stays independent of the master slider.
+    Display(isize),
     App(String),
     Seek,
     Tint,
@@ -205,6 +208,16 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+}
+
+impl Slide {
+    pub fn changes_display(&self, monitor: isize, linked: bool) -> bool {
+        match self {
+            Self::Brightness(m) => linked || *m == monitor,
+            Self::Display(m) => *m == monitor,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -704,6 +717,7 @@ pub struct State {
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
+    pub saver_sources: u8,
     pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -722,6 +736,7 @@ pub struct State {
     /// The load of the graphics card that is shown.
     pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    pub usage: smooth_core::flow::Usage,
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
@@ -954,6 +969,7 @@ impl State {
             net: Default::default(),
             battery: None,
             saver: 0,
+            saver_sources: 0,
             can_hibernate: false,
             screens: vec![],
             mode: None,
@@ -967,6 +983,7 @@ impl State {
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),
+            usage: Default::default(),
             adapters: vec![],
             top: vec![],
             notes: vec![],
@@ -1052,6 +1069,27 @@ impl State {
             autostart: false,
             installed: false,
             settings_at: (0.0, 0.0),
+        }
+    }
+    pub fn usage_totals(&self) -> [(u64, u64); 3] {
+        self.usage.totals(self.today(), self.cfg.general.week_starts_monday)
+    }
+    /// Windows reports the built-in panel, never external DDC/CI displays.
+    pub fn panel_brightness(&mut self, value: u8, dragging: Option<&Slide>) -> bool {
+        let Some(panel) = self.screens.iter_mut().find(|s| s.panel) else { return false };
+        if dragging.is_some_and(|s| s.changes_display(panel.monitor, self.cfg.quick.all_screens)) {
+            return false;
+        }
+        panel.level = value.min(100) as f32 / 100.0;
+        true
+    }
+    /// The newer Energy Saver notification also works on battery-free desktops.
+    /// Efficiency mode and Smooth's own reduced motion setting are independent.
+    pub fn saver_status(&self) -> Option<bool> {
+        if self.saver_sources & 2 != 0 {
+            Some(self.saver & 2 != 0)
+        } else {
+            self.battery.map(|b| if self.saver_sources & 1 != 0 { self.saver & 1 != 0 } else { b.saver })
         }
     }
     /// Whether things move, or are where they belong at once.

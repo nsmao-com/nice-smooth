@@ -47,6 +47,7 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    pub counters: Option<Count>,
     /// The name of the network adapter that was asked for, if it is there.
     pub adapter: String,
     /// The one that stands for all comes first.
@@ -146,7 +147,7 @@ impl Sampler {
         }
         let gpus = if ask.gpu { self.cards.get_or_insert_default().sample(ask.celsius, &ask.graphics_card) } else { vec![] };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus }
+        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, counters: traffic, adapter, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {

@@ -89,6 +89,13 @@ pub fn tray_panel(ui: &mut Ui) {
     let mut a = ui.p.area().inset(7.0, 7.0);
     tray_rows(ui, &mut a, &icons, across(icons.len()));
 }
+fn display_name(st: &State, monitor: isize) -> String {
+    st.displays.iter().find(|d| d.monitor == monitor).map(|d| d.name.clone()).unwrap_or_else(|| {
+        let n = st.screens.iter().position(|s| s.monitor == monitor).unwrap_or(0) + 1;
+        tr("Screen {}").replace("{}", &n.to_string())
+    })
+}
+
 pub(crate) fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);
     st.screens.iter().find(|s| s.monitor == ctx.monitor).or_else(all)
@@ -99,9 +106,9 @@ fn brightness_never_controls_a_different_screen() {
     let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
-    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
+    st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5, panel: false });
     assert!(brightness(&st, ctx).is_none());
-    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3 });
+    st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.3, panel: true });
     assert_eq!(brightness(&st, ctx).unwrap().level, 0.3);
     // Unless it is there for all of them.
     st.screens.pop();
@@ -183,7 +190,7 @@ fn page(t: Tile) -> Act {
 }
 /// Whether this computer has any use for it.
 pub fn useful(st: &State, t: Tile) -> bool {
-    t != Tile::BatterySaver || st.battery.is_some()
+    t != Tile::BatterySaver || st.saver_status().is_some()
 }
 /// Those of one kind that are shown, in their order.
 fn tiles(st: &State, wide: bool) -> Vec<Tile> {
@@ -219,16 +226,18 @@ fn foot_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
-            let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
+            let sliders = if st.screens.is_empty() { 1.0 } else { 2.0 };
             PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 }
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Displays => (PAD * 2.0 + 48.0 + 44.0 + st.screens.len() as f32 * 74.0).min(520.0),
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
-            PAD * 2.0 + 48.0 + above + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
+            let saver = if st.saver_status().is_some() { 48.0 } else { 0.0 };
+            PAD * 2.0 + 48.0 + above + saver + 28.0 + (st.plans.len() as f32 * 42.0).min(260.0) + 44.0
         }
     };
     (W, h.min(ctx.h - 24.0))
@@ -269,6 +278,17 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
+        Quick::Displays => {
+            let mut a = a;
+            head(ui, &mut a, tr("Display brightness"), None);
+            let label = tr("One brightness slider for all screens");
+            let mut r = a.cut_top(44.);
+            ui.toggle(r, 12., 12., ui.st.cfg.quick.all_screens, label, Act::Set(Rc::new(|c| c.quick.all_screens ^= true)));
+            r.cut_left(12.);
+            r.cut_right(58.);
+            ui.text(label, r, 13., 500, ui.c.text);
+            ui.out.body = Some((a, ui.st.screens.len() as f32 * 74.));
+        }
     }
 }
 
@@ -378,8 +398,9 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
         }
         Tile::Power => {
             let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
-            let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-            wide(ui, r, t, if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, open(Quick::Power), Some(open(Quick::Power)));
+            let saver = st.saver_status() == Some(true);
+            let sub = if saver { tr("Battery saver") } else { plan };
+            wide(ui, r, t, if saver { g::LEAF } else { g::SPEED }, tr("Power"), sub, saver, open(Quick::Power), Some(open(Quick::Power)));
         }
         Tile::Vpn => {
             let on = n.vpns.iter().find(|v| v.connected);
@@ -413,7 +434,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Airplane => (st.net.airplane, st.net.airplane.map_or(page(t), |on| Act::Airplane(!on))),
         Tile::Hotspot => (st.net.hotspot, st.net.hotspot.map_or(page(t), |on| Act::Hotspot(!on))),
         // Windows lets nobody else switch it.
-        Tile::BatterySaver => (st.battery.map(|b| b.saver), page(t)),
+        Tile::BatterySaver => (st.saver_status(), page(t)),
         Tile::Microphones => {
             let quiet = st.sound.quiet == Some(true);
             (glyph, name) = if quiet { (g::MIC_OFF, tr("Muted")) } else { (g::MIC, tr("Microphone")) };
@@ -462,10 +483,19 @@ fn main(ui: &mut Ui, mut a: Rect) {
         }
         area.cut_top(8.0);
     }
-    if let Some(s) = brightness(st, ui.ctx) {
-        let r = a.cut_top(38.0);
-        ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
-        level(ui, r, s.level, &percent(s.level));
+    if !st.screens.is_empty() {
+        let mut r = a.cut_top(38.);
+        let displays = Act::Open(What::Quick(Quick::Displays));
+        if let Some(s) = brightness(st, ui.ctx) {
+            if st.screens.len() > 1 || s.monitor != ui.ctx.monitor {
+                ui.icon_button(r.cut_right(38.), g::RIGHT, tr("Display brightness"), displays);
+                r.cut_right(6.);
+            }
+            ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+            level(ui, r, s.level, &percent(s.level));
+        } else {
+            ui.button(r, Some(g::SUN), tr("Display brightness"), Kind::Normal, displays);
+        }
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
@@ -518,11 +548,15 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
     if let Some(b) = &st.battery {
+        let mut hit = foot;
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         let text = smooth_core::i18n::percent(b.percent) + &left;
         let w = ui.p.measure(&text, 12.5, 400) + 2.0;
+        let spot = ui.spot(hit.cut_left(30. + w), tr("Power settings"), 12., Act::Open(What::Quick(Quick::Power)));
+        spot.alt = page(Tile::Power);
+        spot.tip = Some(tr("Power settings").into());
         ui.text(&text, foot.cut_left(w), 12.5, 400, c.dim);
         foot.cut_left(14.0);
     }
@@ -634,6 +668,14 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
 fn power(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     head(ui, &mut a, tr("Power"), None);
+    if let Some(on) = st.saver_status() {
+        let mut r = a.cut_top(38.);
+        let state = if on { tr("On") } else { tr("Off") };
+        ui.button(r, Some(g::LEAF), &format!("{}: {}", tr("Battery saver"), state), Kind::Normal, page(Tile::BatterySaver)).tip = Some(tr("Windows settings").into());
+        r.cut_right(12.);
+        ui.right("↗", r, 12.5, 600, c.dim);
+        a.cut_top(10.);
+    }
     if let Some(b) = &st.battery {
         let mut r = a.cut_top(64.0);
         a.cut_top(12.0);
@@ -677,6 +719,16 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     match q {
+        Quick::Displays => {
+            for s in &st.screens {
+                let name = display_name(st, s.monitor);
+                ui.text(&name, a.cut_top(28.), 12.5, 600, c.dim);
+                let r = a.cut_top(38.);
+                ui.slider(r, s.level, Some(g::SUN), &name, Slide::Display(s.monitor));
+                level(ui, r, s.level, &percent(s.level));
+                a.cut_top(8.);
+            }
+        }
         Quick::Tray => {
             for i in every_tray(st) {
                 let r = a.cut_top(46.0).inset(0.0, 2.0);
@@ -903,6 +955,59 @@ mod tests {
         assert!(device(&st, &phones).is_none() && device(&st, &mouse).is_some());
         st.net.asked = asked(true);
         assert!(matches!(device(&st, &phones), Some(Act::Device(_, true))));
+    }
+    #[test]
+    fn display_sliders_target_their_own_screen_even_when_linked() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_platform::power::Screen;
+        let mut st = state();
+        let easel = Easel::new();
+        let ctx = screen(600.);
+        st.screens = vec![Screen { monitor: 1, level: 0.7, panel: false }, Screen { monitor: 2, level: 0.3, panel: true }];
+        let main = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        assert!(main.spots.iter().any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Displays)))));
+        assert!(!main.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::Brightness(_)))));
+        let panel = easel.draw(&st, ctx, size(&st, ctx, Quick::Displays), |ui| draw(ui, Quick::Displays));
+        let Act::Set(link) = &panel.spots.iter().find(|s| matches!(s.act, Act::Set(_))).unwrap().act else { panic!() };
+        link(&mut st.cfg);
+        assert!(st.cfg.quick.all_screens && Slide::Brightness(1).changes_display(2, true));
+        let (area, height) = panel.body.unwrap();
+        let list = easel.draw(&st, ctx, (area.w, height), |ui| body(ui, Quick::Displays));
+        assert_eq!(list.spots.len(), 2);
+        for (spot, screen) in list.spots.iter().zip(&st.screens) {
+            let Act::Slide(s) = &spot.act else { panic!() };
+            assert_eq!(spot.value, screen.level);
+            assert!(s.changes_display(screen.monitor, true));
+            assert!(!s.changes_display(3 - screen.monitor, true));
+        }
+        assert!(!st.panel_brightness(85, Some(&Slide::Brightness(1))));
+        assert!(st.panel_brightness(85, Some(&Slide::Display(1))));
+        assert_eq!((st.screens[0].level, st.screens[1].level), (0.7, 0.85));
+        assert!(!st.panel_brightness(20, Some(&Slide::Display(2))));
+        st.screens.pop();
+        assert!(!st.panel_brightness(20, None));
+    }
+    #[test]
+    fn windows_saver_is_not_efficiency_mode_and_can_exist_without_a_battery() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let easel = Easel::new();
+        let ctx = screen(720.);
+        st.mode = Some(Mode::Efficiency);
+        assert_eq!(st.saver_status(), None);
+        assert!(!useful(&st, Tile::BatterySaver));
+        st.saver_sources = 2;
+        assert_eq!(st.saver_status(), Some(false));
+        st.saver = 2;
+        assert_eq!(st.saver_status(), Some(true));
+        let power = easel.draw(&st, ctx, size(&st, ctx, Quick::Power), |ui| draw(ui, Quick::Power));
+        assert!(power.spots.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:batterysaver")));
+        st.battery = Some(smooth_platform::power::Battery { percent: 18, charging: false, plugged: false, saver: true, minutes: Some(55) });
+        let main = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        assert!(main
+            .spots
+            .iter()
+            .any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Power))) && matches!(&s.alt, Act::Url(url) if url == "ms-settings:powersleep") && s.r.y > 0.5 * size(&st, ctx, Quick::Main).1));
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
