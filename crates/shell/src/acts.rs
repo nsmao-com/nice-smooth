@@ -76,6 +76,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::EndProcess(_)
             | Act::EndProgram(_)
             | Act::Set(_)
+            | Act::Timer(_)
+            | Act::ClearTimers
             | Act::Only(_)
             | Act::RestartExplorer
             | Act::Keyboard(_)
@@ -332,7 +334,19 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
-            Act::Timer(s) => self.timer(Timer::new(s, false)),
+            Act::Timer(s) => self.countdown(s),
+            Act::ClearTimers => {
+                self.st.recent_timers.clear();
+                self.unsaved.recent_timers = true;
+                self.after(Tick::Save, 500);
+                self.dirty |= topic::TIMER;
+            }
+            Act::RestartTimer => {
+                if let Some(t) = &mut self.st.timer {
+                    t.restart();
+                    self.timer_changed();
+                }
+            }
             Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
             Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::TimerPause => {
@@ -721,6 +735,17 @@ impl App {
                     self.say(tr("That did not work"), &e.message());
                 }
             }
+            Act::ChooseTimerSound => {
+                self.close(false);
+                jobs::choose_timer_sound(&self.link);
+            }
+            Act::PreviewTimerSound => {
+                if audio::ring(&self.st.cfg.home.timer_sound) {
+                    self.later(Tick::StopRing, 3000);
+                } else {
+                    self.say(tr("Timer sound"), tr("That did not work"));
+                }
+            }
             Act::ChooseTool(t) => {
                 self.close(false);
                 jobs::choose_tool(&self.link, t);
@@ -908,7 +933,18 @@ impl App {
             }
         });
     }
+    fn countdown(&mut self, secs: i64) {
+        if self.st.cfg.home.timer_history && self.st.recent_timers.first() != Some(&secs) {
+            self.st.recent_timers = timer_history(std::iter::once(secs).chain(self.st.recent_timers.iter().copied()));
+            self.unsaved.recent_timers = true;
+            self.after(Tick::Save, 500);
+        }
+        self.timer(Timer::new(secs, false));
+    }
     fn timer(&mut self, t: Timer) {
+        if self.st.field == Some(Field::Timer) {
+            self.set_field(None);
+        }
         self.st.timer = Some(t);
         self.timer_changed();
         if self.panel() == Some(&What::Start) {
@@ -930,7 +966,8 @@ impl App {
             self.st.reading_id = None;
         }
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
-            audio::ring(false);
+            self.cancel(Tick::StopRing);
+            audio::silence_ring();
         }
         self.dirty |= topic::NOTES;
     }
@@ -1026,10 +1063,9 @@ impl App {
                 clear(self);
             }
             Field::Timer => {
-                if let Some(s) = quickadd::duration(&text) {
+                if let Some(s) = quickadd::duration(&text).filter(|_| !self.composing()) {
                     clear(self);
-                    self.set_field(None);
-                    self.timer(Timer::new(s, false));
+                    self.countdown(s);
                 }
             }
             Field::WifiPassword => {

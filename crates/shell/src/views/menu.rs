@@ -253,6 +253,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Fonts => font_items(st),
+        Menu::Timers => {
+            st.recent_timers.iter().map(|&secs| i(g::TIMER, &smooth_core::i18n::exact(secs), Act::Timer(secs))).chain([None, bad(g::DELETE, tr("Clear timer history"), Act::ClearTimers)]).collect()
+        }
         Menu::HotCorner(screen, n) => {
             let now = st.cfg.bar.corner_setting(screen.as_deref(), *n);
             screen
@@ -568,6 +571,17 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timer_history_keeps_seconds_and_offers_clear_last() {
+        let mut st = crate::ui::tests::state();
+        st.recent_timers = vec![93, 3601];
+        let rows = items(&st, crate::ui::tests::screen(1080.), &Menu::Timers);
+        assert_eq!(rows[0].as_ref().unwrap().label, smooth_core::i18n::exact(93));
+        assert!(matches!(rows[0].as_ref().unwrap().act, Act::Timer(93)));
+        assert!(matches!(rows[1].as_ref().unwrap().act, Act::Timer(3601)));
+        assert!(rows[2].is_none());
+        assert!(matches!(rows[3].as_ref().unwrap().act, Act::ClearTimers));
+    }
     #[test]
     fn hot_corner_menu_distinguishes_off_from_following_the_default() {
         let st = crate::ui::tests::state();

@@ -1323,7 +1323,7 @@ impl App {
             _ => None,
         }
     }
-    fn composing(&self) -> bool {
+    pub(crate) fn composing(&self) -> bool {
         self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
     }
     fn cancel_ime(&mut self) {

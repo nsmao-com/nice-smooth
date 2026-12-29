@@ -66,6 +66,13 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if has("ring") {
+            st.cfg.home.ring = true;
+        }
+        if let Some(duration) = val("duration") {
+            st.field = Some(Field::Timer);
+            st.drafts.insert(Field::Timer, TextBox::new(duration));
+        }
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
             st.field = Some(Field::Font);
@@ -191,6 +198,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             quiet(st);
             st.cfg.pill.at_rest = AtRest::Nothing;
             return Some(vec![]);
+        }
+        "home-timers" | "menu-timers" => {
+            st.recent_timers = vec![93, 300, 5400];
+            if name == "home-timers" {
+                What::Home
+            } else {
+                What::Menu(Menu::Timers)
+            }
+        }
+        "home-focus" => {
+            st.timer = Some(Timer { paused: Some(Duration::from_secs(546)), ..Timer::new(1500, true) });
+            What::Home
         }
         "home" | "player" => {
             st.apps.iter_mut().find(|a| a.id == "MSEdge")?.target = r"C:\Apps\msedge.exe".into();
@@ -551,7 +570,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         };
                     }
                     "stopwatch" => st.timer = Some(Timer::up(Duration::from_secs(754))),
-                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "timer" => st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(1112), ..Timer::new(1500, true) }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;
@@ -636,7 +655,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs_f32(v), ..Timer::new(600, false) }),
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);

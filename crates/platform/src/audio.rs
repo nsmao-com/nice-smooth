@@ -266,16 +266,27 @@ impl Ears {
 fn chime() {
     let _ = unsafe { PlaySoundW(w!("SystemDefault"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM) };
 }
-/// Ring like the alarm clock of Windows, for a few seconds or until told to stop.
-pub fn ring(on: bool) {
-    let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));
-    let _ = unsafe {
-        if on {
-            PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC)
-        } else {
-            PlaySoundW(None, None, SND_PURGE)
-        }
-    };
+// Settings can be imported; don't resolve relative names, aliases, device or UNC paths.
+fn wav_path(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\' | b'/', ..])
+        && !path[2..].contains([':', '\0'])
+        && std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+}
+
+pub fn timer_file(path: &str) -> bool {
+    wav_path(path) && std::path::Path::new(path).is_file()
+}
+
+pub fn ring(path: &str) -> bool {
+    if path.is_empty() {
+        let file = HSTRING::from(crate::util::system("..\\Media\\Alarm01.wav"));
+        return unsafe { PlaySoundW(&file, None, SND_FILENAME | SND_ASYNC).as_bool() };
+    }
+    timer_file(path) && unsafe { PlaySoundW(&HSTRING::from(path), None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT).as_bool() }
+}
+
+pub fn silence_ring() {
+    let _ = unsafe { PlaySoundW(None, None, Default::default()) };
 }
 
 /// Runs until the sender is dropped.
@@ -646,6 +657,13 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timer_sounds_must_be_absolute_wave_files() {
+        assert!(wav_path(r"D:\Music\闹钟.WAV"));
+        for path in ["", "alarm.wav", "D:bell.wav", r"\\host\share\bell.wav", r"\\?\C:\a.wav", r"C:\a.mp3", "C:/a\0.wav", "C:/a:stream.wav"] {
+            assert!(!wav_path(path), "{path}");
+        }
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

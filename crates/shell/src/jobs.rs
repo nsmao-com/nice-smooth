@@ -127,6 +127,7 @@ pub enum Msg {
     /// What is in the recycle bin now.
     Recycled(String),
     ChosenTool(Tool, String),
+    ChosenTimerSound(String),
     /// The settings are in the file the user chose, or what went wrong.
     Kept(Result<(), String>),
     /// Settings from such a file; `None` if there are none in it.
@@ -741,6 +742,15 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::picture() {
             link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
+        }
+    });
+}
+
+pub fn choose_timer_sound(link: &Link) {
+    let link = link.clone();
+    thread("timer sound", move || {
+        if let Some(path) = crate::pick::timer_sound() {
+            link.send(Msg::ChosenTimerSound(path));
         }
     });
 }

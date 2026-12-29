@@ -157,6 +157,7 @@ pub enum Tick {
     /// What an update has left behind can go.
     Clean,
     Save,
+    StopRing,
     Restyle,
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
@@ -195,6 +196,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const RECENT_TIMERS: &str = "recent-timers.json";
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -205,6 +207,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub recent_timers: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -461,6 +464,9 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        if st.cfg.home.timer_history {
+            st.recent_timers = timer_history(store::load::<Vec<i64>>(&file(RECENT_TIMERS)));
+        }
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -1191,6 +1197,7 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
+            Tick::StopRing => audio::silence_ring(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
             // Everything is built anew for another size, which would pull a slider from under the pointer.
@@ -1355,6 +1362,7 @@ impl App {
                 }
             }
             Ev::Ending => {
+                self.save_timer_on_exit();
                 self.screen_time();
                 self.save_now();
             }
@@ -2019,6 +2027,13 @@ impl App {
                 }
             }),
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
+            Msg::ChosenTimerSound(path) => {
+                if audio::timer_file(&path) {
+                    self.set(move |c| c.home.timer_sound = path);
+                } else {
+                    self.say(tr("Timer sound"), tr("That did not work"));
+                }
+            }
             Msg::Kept(Ok(())) => self.say(tr("The settings are saved"), ""),
             Msg::Kept(Err(e)) => self.say(tr("That did not work"), &e),
             Msg::Loaded(None) => self.say(tr("That did not work"), tr("This file does not hold settings of Smooth")),
@@ -3406,7 +3421,7 @@ impl App {
             let t: KeptTimer = store::load(&kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
-                let mut timer = Timer { total: t.total, ends: Instant::now(), paused: Some(left), focus: t.focus };
+                let mut timer = Timer { total: t.total, paused: Some(left), focus: t.focus, ..Timer::up(Duration::ZERO) };
                 if !t.paused {
                     timer.go_on();
                 }
@@ -3487,10 +3502,18 @@ impl App {
         self.dirty |= topic::TIMER;
         let kept = file("timer.json");
         if let Some(t) = &self.st.timer {
-            let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
-            let _ = store::save(&kept, &t);
+            let _ = store::save(&kept, &t.snapshot(util::now(), false));
         } else {
             let _ = std::fs::remove_file(kept);
+        }
+    }
+
+    // A Windows shutdown request can be cancelled. Leave the live timer alone.
+    fn save_timer_on_exit(&self) {
+        if self.st.cfg.home.pause_on_exit {
+            if let Some(timer) = &self.st.timer {
+                let _ = store::save(&file("timer.json"), &timer.snapshot(util::now(), true));
+            }
         }
     }
 
@@ -3518,7 +3541,11 @@ impl App {
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
         if self.st.cfg.home.ring {
-            audio::ring(true);
+            let path = &self.st.cfg.home.timer_sound;
+            if !audio::ring(path) && !path.is_empty() {
+                audio::ring("");
+            }
+            self.later(Tick::StopRing, 20_000);
         } else {
             let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
         }
@@ -3553,6 +3580,11 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.home.timer_history && !now.home.timer_history {
+            self.st.recent_timers.clear();
+            self.unsaved.recent_timers = true;
+            self.dirty |= topic::TIMER;
+        }
         if was.look.accent != now.look.accent {
             self.st.sync_accent();
         }
@@ -3746,6 +3778,9 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.recent_timers {
+            ok &= to.save(file(RECENT_TIMERS), &st.recent_timers).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3762,6 +3797,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(RECENT_TIMERS) => u.recent_timers = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);
@@ -3776,6 +3812,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.save_timer_on_exit();
         self.end_peek();
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.

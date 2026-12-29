@@ -448,6 +448,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.timers",
             "home.remind_minutes",
             "home.ring",
+            "home.timer_sound",
+            "home.pause_on_exit",
+            "home.timer_history",
         ],
         Page::Quick => &["quick.tiles", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
         Page::Search => &[
@@ -1118,7 +1121,18 @@ fn home(l: &mut List) {
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
     l.section(tr("Timer and focus"));
+    l.toggle(tr("Pause timers on exit"), tr("Resume manually when Smooth reopens"), cfg.home.pause_on_exit, |c| c.home.pause_on_exit ^= true);
+    l.toggle(tr("Remember recent timers"), tr("Keeps the last six durations on this PC"), cfg.home.timer_history, |c| c.home.timer_history ^= true);
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
+    if cfg.home.ring {
+        if cfg.home.timer_sound.is_empty() {
+            l.button(tr("Timer sound"), "WAV", tr("Choose"), Act::ChooseTimerSound);
+        } else {
+            let name = std::path::Path::new(&cfg.home.timer_sound).file_name().and_then(|n| n.to_str()).unwrap_or("WAV");
+            l.button(tr("Timer sound"), name, tr("Reset"), Act::Set(Rc::new(|c| c.home.timer_sound.clear())));
+        }
+        l.button(tr("Preview sound"), "", tr("Play"), Act::PreviewTimerSound);
+    }
     l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));
     l.pick(tr("Focus"), tr("Minutes"), picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
     l.pick(tr("Break after focus"), tr("Starts by itself"), picks!(cfg.home.break_minutes, home.break_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15));

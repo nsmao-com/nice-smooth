@@ -1059,6 +1059,10 @@ pub struct Home {
     pub remind_minutes: i64,
     /// Ring when a timer ends, instead of a short sound.
     pub ring: bool,
+    pub pause_on_exit: bool,
+    pub timer_history: bool,
+    /// Empty selects the Windows alarm sound.
+    pub timer_sound: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1354,6 +1358,9 @@ impl Default for Home {
             timers: [5, 15],
             remind_minutes: 0,
             ring: false,
+            pause_on_exit: false,
+            timer_history: true,
+            timer_sound: String::new(),
         }
     }
 }
@@ -1620,6 +1627,11 @@ mod tests {
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
         assert_eq!((c.home.break_minutes, c.home.timers, c.home.focus_minutes), (60, [1, 45], 25));
+        assert!(!c.home.pause_on_exit && c.home.timer_history && c.home.timer_sound.is_empty());
+        let c = Config::parse("[home]\nring = true\ntimer_sound = 'D:\\alarm.wav'\npause_on_exit = true\ntimer_history = false");
+        assert!(c.home.ring && c.home.pause_on_exit && !c.home.timer_history);
+        assert_eq!(c.home.timer_sound, r"D:\alarm.wav");
+        assert_eq!(Config::parse(&c.text().unwrap()).home, c.home);
     }
     #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {

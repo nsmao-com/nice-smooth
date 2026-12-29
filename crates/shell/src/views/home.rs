@@ -425,7 +425,10 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
+        let restart_label = if t.counts_up() { tr("Reset stopwatch") } else { tr("Restart timer") };
+        ui.icon_button(a.cut_right(34.0), g::RESTART, restart_label, Act::RestartTimer);
         let what = match t {
+            t if t.focus && t.paused.is_some() => tr("Focus paused"),
             t if t.focus => tr("Focus: alerts are quiet"),
             t if t.counts_up() => tr("Stopwatch"),
             _ => tr("Timer"),
@@ -438,25 +441,31 @@ fn timer(ui: &mut Ui, r: Rect) {
     ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
     a.cut_right(8.0);
     // A time that was typed can be started without Enter too, and has more room.
+    let history_w = if st.recent_timers.is_empty() { 0.0 } else { 28.0 };
     if st.drafts.get(&Field::Timer).is_some_and(|t| !t.composing() && smooth_core::quickadd::duration(&t.text).is_some()) {
         ui.icon_button(a.cut_right(34.0), g::PLAY, tr("Set a timer"), Act::Submit(Field::Timer));
     } else {
-        for n in st.cfg.home.timers.into_iter().rev() {
+        let presets = st.cfg.home.timers.map(|n| {
             let label = format!("{n} {}", tr("min"));
             let w = (ui.p.measure(&label, 13.0, 600) + 24.0).max(55.0);
-            ui.button(a.cut_right(w), None, &label, Kind::Normal, Act::Timer(n * 60)).label = format!("{} {label}", tr("Timer"));
+            (n, label, w)
+        });
+        let compact = presets[0].2 + presets[1].2 + 12.0 + history_w + 100.0 > a.w;
+        for (n, label, w) in presets.into_iter().rev() {
+            let accessible = format!("{} {label}", tr("Timer"));
+            let (shown, width) = if compact { (format!("{n}:00"), 65.0) } else { (label, w) };
+            ui.button(a.cut_right(width), None, &shown, Kind::Normal, Act::Timer(n * 60)).label = accessible;
             a.cut_right(6.0);
         }
     }
-    let parsed = smooth_core::quickadd::duration(st.draft(Field::Timer));
-    if let Some(secs) = parsed {
-        ui.icon_button(a.cut_right(30.0), g::PLAY, tr("Set a timer"), Act::Timer(secs));
-        a.cut_right(4.0);
+    if !st.recent_timers.is_empty() && a.w >= 128.0 {
+        ui.icon_button(a.cut_right(28.0), g::CLOCK, tr("Recent timers"), Act::Open(What::Menu(Menu::Timers)));
     }
+    ui.icon_button(a.cut_left(28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch);
     ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.icon_button(a.cut_left(24.0).center(28.0, 28.0), g::TIMER, tr("Stopwatch"), Act::Stopwatch).tip = Some(tr("Stopwatch").into());
-    a.cut_left(4.0);
-    ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
+    let hint = tr("Timer: 1h 30…");
+    let shown = if ui.p.measure(hint, 13.0, 400) + 10.0 > a.w { "05:00" } else { hint };
+    ui.edit(a, Field::Timer, shown, 13.0);
 }
 
 fn rows(st: &State, t: Tab) -> usize {
@@ -757,6 +766,32 @@ mod tests {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
     }
 
+    #[test]
+    fn typed_timer_has_one_submit_and_no_composition_shortcut() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(1080.), state());
+        st.recent_timers = vec![93];
+        let paint = |st: &State| easel.draw(st, ctx, size(st, ctx), draw).spots;
+        let idle = paint(&st);
+        let field = idle.iter().find(|s| matches!(s.act, Act::Field(Field::Timer))).unwrap().r;
+        let stopwatch = idle.iter().find(|s| matches!(s.act, Act::Stopwatch)).unwrap().r;
+        let recent = idle.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Timers)))).unwrap().r;
+        assert!(stopwatch.right() <= field.x && field.right() <= recent.x);
+        assert_eq!(idle.iter().filter(|s| matches!(s.act, Act::Timer(_))).count(), 2);
+        st.cfg.home.timers = [120, 180];
+        let wide = paint(&st);
+        assert_eq!(wide.iter().filter(|s| matches!(s.act, Act::Timer(7200 | 10800))).count(), 2);
+        assert!(wide.iter().any(|s| matches!(s.act, Act::Field(Field::Timer)) && s.r.w >= 70.0));
+        st.field = Some(Field::Timer);
+        st.drafts.insert(Field::Timer, smooth_core::edit::TextBox::new("1:33"));
+        let typed = paint(&st);
+        assert_eq!(typed.iter().filter(|s| matches!(s.act, Act::Submit(Field::Timer))).count(), 1);
+        assert!(!typed.iter().any(|s| matches!(s.act, Act::Timer(_))));
+        st.drafts.get_mut(&Field::Timer).unwrap().set_preedit("m", 1);
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Submit(Field::Timer) | Act::Timer(93))));
+        st.timer = Some(Timer::new(90, false));
+        assert!(paint(&st).iter().any(|s| matches!(s.act, Act::RestartTimer)));
+    }
     #[test]
     fn dedicated_lists_work_with_the_home_tabs_turned_off() {
         use smooth_core::config::{Island, Zone};

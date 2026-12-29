@@ -73,6 +73,7 @@ pub enum Quick {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
+    Timers,
     App(String),
     /// An app with an icon for each window, and this one.
     One(String, isize),
@@ -296,6 +297,10 @@ pub enum Act {
     Focus,
     TimerPause,
     TimerStop,
+    RestartTimer,
+    ClearTimers,
+    ChooseTimerSound,
+    PreviewTimerSound,
     Stopwatch,
     /// Go on for five more minutes with what is over.
     Snooze,
@@ -428,30 +433,55 @@ pub struct Hit {
     pub score: i32,
 }
 
+/// Most recent first, whether read from disk or updated after a new countdown.
+pub fn timer_history(durations: impl IntoIterator<Item = i64>) -> Vec<i64> {
+    let mut recent = Vec::new();
+    for secs in durations {
+        if (1..=86_400).contains(&secs) && !recent.contains(&secs) {
+            recent.push(secs);
+            if recent.len() == 6 {
+                break;
+            }
+        }
+    }
+    recent
+}
+
 #[derive(Clone, Debug)]
 pub struct Timer {
     /// In seconds; 0 for a stopwatch.
     pub total: i64,
     /// When it ends, or for a stopwatch when it began.
     pub ends: Instant,
+    /// Time already clocked before this stopwatch run, possibly before Windows restarted.
+    pub elapsed: Duration,
     pub paused: Option<Duration>,
     pub focus: bool,
 }
 impl Timer {
     pub fn new(secs: i64, focus: bool) -> Timer {
-        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus }
+        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, elapsed: Duration::ZERO, focus }
     }
     /// A stopwatch that has been going for so long.
     pub fn up(gone: Duration) -> Timer {
-        let now = Instant::now();
-        Timer { total: 0, ends: now.checked_sub(gone).unwrap_or(now), paused: None, focus: false }
+        Timer { total: 0, ends: Instant::now(), elapsed: gone, paused: None, focus: false }
+    }
+    pub fn restart(&mut self) {
+        let paused = self.paused.is_some();
+        *self = if self.counts_up() { Self::up(Duration::ZERO) } else { Self::new(self.total, self.focus) };
+        if paused {
+            self.paused = Some(Duration::from_secs(self.total as u64));
+        }
+    }
+    pub fn snapshot(&self, at: i64, pause: bool) -> smooth_core::store::KeptTimer {
+        smooth_core::store::KeptTimer { total: self.total, left: self.left().as_millis() as i64, at, paused: pause || self.paused.is_some(), focus: self.focus }
     }
     pub fn counts_up(&self) -> bool {
         self.total == 0
     }
     /// What is left, or what has passed on a stopwatch.
     pub fn left(&self) -> Duration {
-        self.paused.unwrap_or_else(|| if self.counts_up() { self.ends.elapsed() } else { self.ends.saturating_duration_since(Instant::now()) })
+        self.paused.unwrap_or_else(|| if self.counts_up() { self.elapsed + self.ends.elapsed() } else { self.ends.saturating_duration_since(Instant::now()) })
     }
     pub fn over(&self) -> bool {
         !self.counts_up() && self.paused.is_none() && self.left().is_zero()
@@ -467,7 +497,11 @@ impl Timer {
     }
     pub fn go_on(&mut self) {
         if let Some(t) = self.paused.take() {
-            self.ends = if self.counts_up() { Timer::up(t).ends } else { Instant::now() + t };
+            if self.counts_up() {
+                *self = Timer::up(t);
+            } else {
+                self.ends = Instant::now() + t;
+            }
         }
     }
 }
@@ -756,6 +790,7 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    pub recent_timers: Vec<i64>,
 
     // The interface itself.
     pub tab: Tab,
@@ -984,6 +1019,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            recent_timers: Vec::new(),
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -1803,6 +1839,43 @@ pub mod tests {
         assert_eq!([st.pill(1), st.pill(2)], [Pill::Volume, Pill::Volume]);
     }
     #[test]
+    fn recent_countdowns_keep_six_distinct_valid_durations() {
+        let history = timer_history([0, 72, 86401, -1, 86400, 72, 3, 4, 5, 6, 7]);
+        assert_eq!(history, [72, 86400, 3, 4, 5, 6]);
+        assert_eq!(timer_history(std::iter::once(5).chain(history)), [5, 72, 86400, 3, 4, 6]);
+    }
+    #[test]
+    fn a_shutdown_snapshot_does_not_pause_the_live_clock() {
+        let mut t = Timer::new(120, true);
+        let frozen = t.snapshot(100, true);
+        assert!(frozen.focus && t.paused.is_none());
+        assert_eq!(frozen.now(10000), Some(frozen.left));
+        assert_eq!(t.snapshot(100, false).now(10000), None);
+        t.paused = Some(Duration::from_millis(2751));
+        assert_eq!(t.snapshot(100, false).now(10000), Some(2751));
+        t.restart();
+        assert!(t.focus);
+        assert_eq!(t.paused, Some(Duration::from_secs(120)));
+        t.go_on();
+        t.restart();
+        assert!(t.paused.is_none() && t.left() > Duration::from_secs(115));
+    }
+    #[test]
+    fn stopwatch_time_survives_reboot_and_reset_preserves_pause() {
+        let prior = Duration::from_secs(365 * 86400);
+        let mut t = Timer::up(prior);
+        t.paused = Some(prior);
+        t.go_on();
+        assert!(t.left() >= prior);
+        t.paused = Some(prior);
+        t.restart();
+        assert_eq!(t.paused, Some(Duration::ZERO));
+        assert_eq!(t.snapshot(100, false).now(300), Some(0));
+        t.go_on();
+        t.restart();
+        assert!(t.counts_up() && t.paused.is_none() && t.left() < Duration::from_secs(1));
+    }
+    #[test]
     fn a_stopwatch_counts_up_and_never_ends() {
         let mut t = Timer::up(Duration::from_secs(75));
         assert_eq!((t.shown().0.as_str(), t.over()), ("1:15", false));
@@ -1867,7 +1940,7 @@ pub mod tests {
         st.cfg.pill.quiet = vec!["a".into()];
         assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
         st.cfg.pill.quiet.clear();
-        st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
+        st.timer = Some(Timer { ends: Instant::now(), ..Timer::new(60, false) });
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);
