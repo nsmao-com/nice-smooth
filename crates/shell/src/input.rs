@@ -647,7 +647,7 @@ impl App {
         let screen = &self.screens[self.index(input)?];
         match (slot, &screen.spot(slot, place)?.0.act) {
             (Slot::Bar(_), Act::ShowDesktop) if !self.is_hot_corner(screen) => Some((0, screen.show)),
-            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Topmost(h, _, _)) if self.may_peek_window(*h) && !wins::elsewhere(*h) => Some((*h, screen.show)),
+            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Minimize(h, _) | Act::Topmost(h, _, _)) if self.may_peek_window(*h) && !wins::elsewhere(*h) => Some((*h, screen.show)),
             _ => None,
         }
     }
@@ -2707,6 +2707,7 @@ fn switch_row(cards: impl Iterator<Item = (isize, Rect)> + Clone, current: isize
 pub(crate) enum PreviewControl {
     Window(isize),
     Close(isize),
+    Minimize(isize, u32),
     Pin(isize, u32, bool),
     Page(usize),
     Media(smooth_platform::media::Cmd),
@@ -2730,6 +2731,7 @@ fn preview_control(act: &Act) -> Option<PreviewControl> {
     match act {
         Act::Window(h) => Some(PreviewControl::Window(*h)),
         Act::CloseWindow(h) => Some(PreviewControl::Close(*h)),
+        Act::Minimize(h, pid) => Some(PreviewControl::Minimize(*h, *pid)),
         Act::Topmost(h, pid, on) => Some(PreviewControl::Pin(*h, *pid, *on)),
         Act::PreviewPage(i) => Some(PreviewControl::Page(*i)),
         Act::Media(cmd) => Some(PreviewControl::Media(*cmd)),
@@ -2842,7 +2844,7 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
 /// The window a button is about.
 fn window_of(act: &Act) -> Option<isize> {
     match act {
-        Act::Window(h) | Act::CloseWindow(h) | Act::Topmost(h, _, _) => Some(*h),
+        Act::Window(h) | Act::CloseWindow(h) | Act::Minimize(h, _) | Act::Topmost(h, _, _) => Some(*h),
         _ => None,
     }
 }
@@ -2913,7 +2915,7 @@ mod tests {
         st.wins = vec![wins::Win { hwnd: 7, pid: 42, title: String::new(), aumid: String::new(), exe: String::new(), topmost: false, minimized: false, monitor: 1 }];
         let held = press_target(&st, &Act::Window(7), "Video 0:01");
         assert!(held == press_target(&st, &Act::Window(7), "Video 0:02"));
-        for action in [Act::Window(8), Act::CloseWindow(7), Act::Topmost(7, 42, true)] {
+        for action in [Act::Window(8), Act::CloseWindow(7), Act::Minimize(7, 42), Act::Topmost(7, 42, true)] {
             assert!(held != press_target(&st, &action, "Video 0:01"));
         }
         st.wins[0].pid = 43;
@@ -2935,6 +2937,9 @@ mod tests {
         assert_ne!(preview_control(&reordered[1]), Some(close));
         assert_eq!(preview_place(reordered.iter(), close), Some(Place::Chrome(3)));
         assert_eq!(preview_place(reordered[..3].iter(), close), None);
+        let minimize = preview_control(&Act::Minimize(7, 42)).unwrap();
+        assert_eq!(preview_place(reordered.iter(), minimize), None);
+        assert_ne!(preview_control(&Act::Minimize(7, 43)), Some(minimize));
         assert_ne!(preview_control(&Act::Topmost(7, 42, true)), preview_control(&Act::Topmost(7, 45, true)));
         assert_ne!(preview_control(&Act::Window(7)), preview_control(&Act::Window(8)));
     }

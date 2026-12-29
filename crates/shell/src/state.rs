@@ -328,6 +328,7 @@ pub enum Act {
     TouchKeyboard,
     EmptyRecycleBin,
     CloseWindow(isize),
+    Minimize(isize, u32),
     Topmost(isize, u32, bool),
     PreviewPage(usize),
     Media(os::media::Cmd),

@@ -838,9 +838,10 @@ fn app_windows(ui: &mut Ui, id: &str) {
         if on {
             ui.chosen(r, 15.0, 0.18);
         }
-        // The title loses 14 pixels to the inset and 26 + 28 to Close and Pin.
+        // Match the header inset and the buttons actually drawn by preview().
+        let title_width = r.w - 68.0 - if w.minimized { 0.0 } else { 28.0 };
         let label = st.window_label(ui.ctx.monitor, w);
-        let tip = (!label.is_empty() && ui.p.measure(&label, 12.0, 400) > r.w - 68.0).then(|| label.to_string());
+        let tip = (!label.is_empty() && ui.p.measure(&label, 12.0, 400) > title_width).then(|| label.to_string());
         let spot = ui.spot(r, &label, 15.0, Act::Window(w.hwnd));
         spot.role = Role::Radio(on);
         spot.tip = tip;
@@ -874,6 +875,11 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
         }
         let (icon, tip) = if w.topmost { (g::UNPIN, tr("Stop keeping on top")) } else { (g::PIN, tr("Always on top")) };
         ui.icon_button(p, icon, tip, Act::Topmost(w.hwnd, w.pid, !w.topmost));
+        if !w.minimized {
+            let min_rect = h.cut_right(28.0).center(24.0, 24.0);
+            let min_label = format!("{} {label}", tr("Minimize"));
+            ui.icon_button(min_rect, '\u{E921}', &min_label, Act::Minimize(w.hwnd, w.pid)).tip = Some(tr("Minimize").into());
+        }
     }
     ui.text(label, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
@@ -1097,6 +1103,7 @@ mod tests {
             st.wins.push(Win { hwnd: h, ..st.wins[0].clone() });
         }
         st.wins[1].title = "Northern Lights – The Quiet Hours — Live session recording".into();
+        st.wins[2].minimized = true;
         for (target, expected) in [(None, vec![1, 2, 3, 4]), (Some(2), vec![2]), (Some(3), vec![3])] {
             st.preview_one = target;
             let (w, h) = size(&st, ctx, &panel);
@@ -1109,6 +1116,7 @@ mod tests {
                 assert_eq!(card.tip.as_ref(), (hwnd == 2).then_some(&st.wins[1].title));
                 assert!(out.spots.iter().any(|s| matches!(s.act,Act::CloseWindow(x) if x==hwnd)));
                 assert!(out.spots.iter().any(|s| matches!(s.act,Act::Topmost(x,1,true) if x==hwnd)));
+                assert_eq!(out.spots.iter().any(|s| matches!(s.act,Act::Minimize(x,1) if x==hwnd)), hwnd != 3);
             }
         }
     }
@@ -1136,6 +1144,8 @@ mod tests {
             for (hwnd, r) in out.thumbs {
                 assert!(r.h > 40. && r.bottom() <= bounds.1 - PAGER - TRANSPORT);
                 let pin = out.spots.iter().find(|s| matches!(s.act,Act::Topmost(h,1,on) if h==hwnd && on==(h!=21))).unwrap();
+                let minimize = out.spots.iter().find(|s| matches!(s.act,Act::Minimize(h,1) if h==hwnd)).unwrap();
+                assert!(minimize.r.right() < pin.r.x && minimize.r.bottom() <= r.y);
                 let close = out.spots.iter().find(|s| matches!(s.act,Act::CloseWindow(h) if h==hwnd)).unwrap();
                 assert!(pin.r.right() < close.r.x && pin.r.bottom() <= r.y);
                 seen.push(hwnd);

@@ -529,6 +529,7 @@ Click the edge to show the bar = Mostrar la barra al hacer clic en el borde
 Keep the clock visible = Mantener visible el reloj
 Except over full-screen apps = Salvo en aplicaciones a pantalla completa
 Always on top = Siempre encima
+Minimize = Minimizar
 Stop keeping on top = Dejar de mantener encima
 Previous page = Página anterior
 Next page = Página siguiente

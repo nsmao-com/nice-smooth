@@ -523,6 +523,7 @@ Click the edge to show the bar = Показывать панель по щелч
 Keep the clock visible = Оставлять часы на экране
 Except over full-screen apps = Кроме полноэкранных приложений
 Always on top = Поверх всех окон
+Minimize = Свернуть
 Stop keeping on top = Не держать поверх окон
 Previous page = Предыдущая страница
 Next page = Следующая страница

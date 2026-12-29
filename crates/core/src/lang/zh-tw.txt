@@ -525,6 +525,7 @@ Click the edge to show the bar = 按一下螢幕邊緣才顯示工作列
 Keep the clock visible = 隱藏工作列時保留時鐘
 Except over full-screen apps = 全螢幕應用程式除外
 Always on top = 視窗置頂
+Minimize = 最小化
 Stop keeping on top = 取消視窗置頂
 Previous page = 上一頁
 Next page = 下一頁

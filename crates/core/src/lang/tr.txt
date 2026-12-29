@@ -527,6 +527,7 @@ Click the edge to show the bar = Çubuğu göstermek için kenara tıkla
 Keep the clock visible = Saati görünür tut
 Except over full-screen apps = Tam ekran uygulamalar hariç
 Always on top = Her zaman üstte
+Minimize = Simge durumuna küçült
 Stop keeping on top = Üstte tutmayı bırak
 Previous page = Önceki sayfa
 Next page = Sonraki sayfa

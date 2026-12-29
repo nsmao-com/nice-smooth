@@ -521,6 +521,7 @@ Click the edge to show the bar = Kliknij krawędź, aby pokazać pasek
 Keep the clock visible = Zostaw zegar na ekranie
 Except over full-screen apps = Z wyjątkiem aplikacji pełnoekranowych
 Always on top = Zawsze na wierzchu
+Minimize = Minimalizuj
 Stop keeping on top = Wyłącz wyświetlanie na wierzchu
 Previous page = Poprzednia strona
 Next page = Następna strona

@@ -524,6 +524,7 @@ Click the edge to show the bar = 화면 가장자리를 클릭해야 표시
 Keep the clock visible = 작업 표시줄을 숨겨도 시계 표시
 Except over full-screen apps = 전체 화면 앱 제외
 Always on top = 항상 위에 표시
+Minimize = 최소화
 Stop keeping on top = 항상 위에 표시 해제
 Previous page = 이전 페이지
 Next page = 다음 페이지

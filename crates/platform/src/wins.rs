@@ -297,11 +297,20 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
-/// A preview can outlive its window. Check the owner again (including Store app frames)
-/// before requesting a z-order change. The next enumeration reads the actual result.
+/// A preview can outlive its window. Recheck the owner, including Store app frames.
+fn preview_matches(h: isize, owner: u32) -> bool {
+    owner != 0 && exists(h) && !elsewhere(h) && owner_of(hwnd(h)).pid == owner
+}
+/// Use the window's own command, so apps that minimize to their tray can do so.
+pub fn minimize_preview(h: isize, owner: u32) -> bool {
+    if !preview_matches(h, owner) || minimized(h) {
+        return false;
+    }
+    unsafe { PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0)) }.is_ok()
+}
 pub fn set_topmost(h: isize, owner: u32, above: bool) -> bool {
     let w = hwnd(h);
-    if owner == 0 || !exists(h) || elsewhere(h) || owner_of(w).pid != owner {
+    if !preview_matches(h, owner) {
         return false;
     }
     let after = if above { HWND_TOPMOST } else { HWND_NOTOPMOST };

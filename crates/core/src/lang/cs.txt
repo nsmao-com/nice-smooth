@@ -522,6 +522,7 @@ Click the edge to show the bar = Zobrazit lištu kliknutím na okraj
 Keep the clock visible = Nechat hodiny viditelné
 Except over full-screen apps = Kromě aplikací na celou obrazovku
 Always on top = Vždy nahoře
+Minimize = Minimalizovat
 Stop keeping on top = Zrušit zobrazení vždy nahoře
 Previous page = Předchozí stránka
 Next page = Další stránka

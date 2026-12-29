@@ -521,6 +521,7 @@ Click the edge to show the bar = Mostra la barra con un clic sul bordo
 Keep the clock visible = Mantieni visibile l’orologio
 Except over full-screen apps = Tranne nelle app a schermo intero
 Always on top = Sempre in primo piano
+Minimize = Riduci a icona
 Stop keeping on top = Non tenere in primo piano
 Previous page = Pagina precedente
 Next page = Pagina successiva

@@ -422,6 +422,16 @@ impl App {
                 });
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::Minimize(h, pid) => {
+                self.end_peek();
+                self.hide_tip();
+                if !self.run.hands_off && self.st.wins.iter().any(|w| w.hwnd == h && w.pid == pid && !w.minimized) {
+                    if !wins::minimize_preview(h, pid) {
+                        self.say(tr("Minimize"), tr("Windows did not allow it"));
+                    }
+                    self.after(Tick::Windows, 150);
+                }
+            }
             Act::Topmost(h, pid, above) => {
                 self.end_peek();
                 self.hide_tip();

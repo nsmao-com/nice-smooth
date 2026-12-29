@@ -523,6 +523,7 @@ Click the edge to show the bar = Cliquer sur le bord pour afficher la barre
 Keep the clock visible = Garder l’horloge visible
 Except over full-screen apps = Sauf dans les applications en plein écran
 Always on top = Toujours au premier plan
+Minimize = Réduire
 Stop keeping on top = Ne plus garder au premier plan
 Previous page = Page précédente
 Next page = Page suivante
