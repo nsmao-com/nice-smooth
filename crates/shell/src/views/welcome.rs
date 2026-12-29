@@ -49,7 +49,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             a.cut_top(14.0);
             ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
             let e = st.cfg.bar.edge;
-            let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
+            let set = |e: Edge| Act::Set(Rc::new(move |c| (c.bar.edge, c.bar.split) = (e, false)));
             ui.segments(a.cut_top(42.0), &[(tr("Bottom").into(), e == Edge::Bottom, set(Edge::Bottom)), (tr("Top").into(), e == Edge::Top, set(Edge::Top))]);
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));

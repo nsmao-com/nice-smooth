@@ -507,6 +507,8 @@ pub struct SavedLayout {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    /// Separate the apps from status islands without overwriting the single-bar settings.
+    pub split: bool,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
     pub left: Vec<Island>,
@@ -739,7 +741,33 @@ impl Bar {
         }
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
+        if self.split {
+            return Hide::Never;
+        }
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    pub fn edge_for(&self, island: Island) -> Edge {
+        if !self.split {
+            return self.edge;
+        }
+        match island {
+            Island::Apps | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
+            _ => Edge::Top,
+        }
+    }
+    fn edges(&self) -> impl Iterator<Item = Edge> {
+        std::iter::once(self.edge_for(Island::Apps)).chain(self.split.then_some(Edge::Top))
+    }
+    /// Keep reservations stable even when islands temporarily disappear.
+    pub fn edges_on<'a>(&'a self, screen: &'a str) -> impl Iterator<Item = Edge> + 'a {
+        self.edges().filter(move |&edge| !self.split || self.islands().any(|i| self.edge_for(i) == edge && self.is_on(i, screen)))
+    }
+    pub fn effective_backing(&self) -> Backing {
+        if self.split {
+            Backing::Always
+        } else {
+            self.backing
+        }
     }
     /// Whether an island that is on the bar is on that of this screen too.
     pub fn is_on(&self, i: Island, screen: &str) -> bool {
@@ -1033,7 +1061,7 @@ impl Bar {
     }
     /// Keep the Windows work area stable when maximising a window changes the background.
     pub fn clearance(&self) -> f32 {
-        match self.backing {
+        match self.effective_backing() {
             Backing::Off => self.distance,
             Backing::Always => self.strip_gap(),
             Backing::Filled => self.distance.max(self.strip_gap()),
@@ -1370,6 +1398,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            split: false,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],

@@ -28,18 +28,26 @@ fn grid(ctx: Ctx, n: usize) -> (usize, f32) {
 
 /// A crowded preview should never shrink until its title buttons cover another window.
 /// Keep the same number of rows on the last page so the navigation stays under the pointer.
-fn page_grid(ctx: Ctx, n: usize, keys: f32, requested: usize) -> (usize, usize, usize) {
+fn page_grid(st: &State, ctx: Ctx, n: usize, keys: f32) -> (usize, usize, usize) {
     let (cols, _) = grid(ctx, n);
-    let available = ctx.h - 90.0 - 20.0 - keys;
+    let available = preview_room(st, ctx) - 20.0 - keys;
     let rows = n.div_ceil(cols).max(1);
     let per_page = if available >= rows as f32 * 112.0 { rows } else { (((available - PAGER) / 112.0).floor() as usize).max(1) };
     let pages = rows.div_ceil(per_page);
-    (requested.min(pages - 1), pages, per_page * cols)
+    (st.preview_page.min(pages - 1), pages, per_page * cols)
+}
+
+fn preview_room(st: &State, ctx: Ctx) -> f32 {
+    if st.cfg.bar.split {
+        crate::layout::popover_room(st, ctx).max(1.0)
+    } else {
+        ctx.h - 90.0
+    }
 }
 
 pub fn preview_range(st: &State, ctx: Ctx, id: &str) -> (usize, usize, usize) {
     let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-    page_grid(ctx, st.previews_on(id, ctx.monitor).len(), keys, st.preview_page)
+    page_grid(st, ctx, st.previews_on(id, ctx.monitor).len(), keys)
 }
 
 const METER_H: f32 = 182.;
@@ -66,9 +74,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let n = st.previews_on(id, ctx.monitor).len().max(1);
             let (cols, width) = grid(ctx, n);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            let (_, pages, count) = page_grid(ctx, n, keys, st.preview_page);
+            let (_, pages, count) = page_grid(st, ctx, n, keys);
             let pager = if pages > 1 { PAGER } else { 0.0 };
-            (cols as f32 * width + 20.0, ((count / cols) as f32 * 176.0 + 20.0 + keys + pager).min(max))
+            (cols as f32 * width + 20.0, ((count / cols) as f32 * 176.0 + 20.0 + keys + pager).min(preview_room(st, ctx)))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -820,7 +828,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
     let (cols, width) = grid(ui.ctx, list.len());
-    let (page, pages, count) = page_grid(ui.ctx, list.len(), if player.is_some() { TRANSPORT } else { 0.0 }, st.preview_page);
+    let (page, pages, count) = page_grid(st, ui.ctx, list.len(), if player.is_some() { TRANSPORT } else { 0.0 });
     preview_pages(ui, &mut area, page, pages);
     let rows = count / cols;
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
@@ -1136,6 +1144,23 @@ mod tests {
         assert_eq!(seen, (1..=21).collect::<Vec<_>>());
         st.wins.pop();
         assert_eq!(preview_range(&st, ctx, "Player"), (4, 5, 4));
+        st.cfg.bar.split = true;
+        st.cfg.bar.strip_distance = Some(24.);
+        let (_, pages, _) = preview_range(&st, ctx, "Player");
+        let bounds = size(&st, ctx, &what);
+        let from = rect(205., ctx.h - 64., 200., 40.);
+        let preview = crate::layout::above(&st, ctx, from, bounds, 10.);
+        assert!(preview.y >= crate::layout::strip(&st) && preview.bottom() < from.y);
+        let mut seen = Vec::new();
+        for page in 0..pages {
+            st.preview_page = page;
+            let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what));
+            for (hwnd, r) in out.thumbs {
+                assert!(r.h > 40. && r.bottom() <= bounds.1 - PAGER - TRANSPORT);
+                seen.push(hwnd);
+            }
+        }
+        assert_eq!(seen, (1..=20).collect::<Vec<_>>());
     }
     #[test]
     fn hidden_and_stale_plans_are_not_recommended() {

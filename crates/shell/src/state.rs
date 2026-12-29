@@ -1552,6 +1552,11 @@ impl State {
         let mut seen = false;
         self.visible_islands(monitor).filter(move |i| !self.cfg.bar.combined() || !i.meter() || !std::mem::replace(&mut seen, true))
     }
+    /// Do not reserve an empty apps strip on a secondary screen. Use configuration,
+    /// not dynamic visibility, so closing the last app cannot resize the workspace.
+    pub fn edges_on(&self, monitor: isize) -> impl Iterator<Item = smooth_core::config::Edge> + '_ {
+        self.cfg.bar.edges_on(self.key(monitor))
+    }
     pub fn glass_palette(&self, w: &What) -> Palette {
         let mut p = self.pal;
         if let What::Island(i) = w {

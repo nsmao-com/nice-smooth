@@ -2655,7 +2655,7 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
         // leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && c.bar.edge == Edge::Top;
-        wins::FOLLOW.store(c.bar.follows_active() || c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -2860,7 +2860,7 @@ impl App {
         }
         for s in &mut self.screens {
             // What is full screen has no bar next to it.
-            let filled = self.st.cfg.bar.backing == Backing::Filled && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
+            let filled = self.st.cfg.bar.effective_backing() == Backing::Filled && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
             if std::mem::replace(&mut s.filled, filled) != filled {
                 self.dirty |= topic::VIEW;
             }
@@ -2997,7 +2997,7 @@ impl App {
             self.fullscreen_edge = FullscreenEdge::default();
             return;
         };
-        let screen = self.screens.iter().find(|s| self.covered.contains(&s.m.id) && on_fullscreen_edge(&s.m, self.st.cfg.bar.edge, pos));
+        let screen = self.screens.iter().find(|s| self.covered.contains(&s.m.id) && self.st.edges_on(s.m.id).any(|edge| on_fullscreen_edge(&s.m, edge, pos)));
         let blocked = screen.is_some_and(|s| s.side == Side::Here || self.gesture_blocked() || win::cursor_confined());
         if let Some(id) = self.fullscreen_edge.visit(screen.map(|s| s.m.id), blocked, Instant::now()) {
             // Refresh game detection before raising anything. A game may have
@@ -3010,7 +3010,7 @@ impl App {
             if in_sight(&self.st.wins, &wins::behind_desktop()).find(|w| w.monitor == id).is_some_and(|w| self.known_game(w.hwnd)) {
                 return;
             }
-            if self.screen(id).is_some_and(|s| util::try_cursor().is_some_and(|p| on_fullscreen_edge(&s.m, self.st.cfg.bar.edge, p))) {
+            if self.screen(id).is_some_and(|s| util::try_cursor().is_some_and(|p| self.st.edges_on(id).any(|edge| on_fullscreen_edge(&s.m, edge, p)))) {
                 self.revealed = Some(id);
                 self.aside();
                 self.after(Tick::Look, 400);
@@ -3093,7 +3093,10 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        if util::monitor_at(x, y) != s.m.id {
+            return None;
+        }
+        self.st.edges_on(s.m.id).map(|edge| if edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y }).min()
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -4083,7 +4086,8 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
-        if was.general.size != now.general.size || scales(&was) != scales(&now) || was.bar.edge != now.bar.edge || self.st.bar_screens(&was) != self.st.bar_screens(&now) {
+        let edges_changed = was.bar.split != now.bar.split || was.bar.edge != now.bar.edge || now.bar.split && self.st.displays.iter().any(|d| was.bar.edges_on(&d.key).ne(now.bar.edges_on(&d.key)));
+        if was.general.size != now.general.size || scales(&was) != scales(&now) || edges_changed || self.st.bar_screens(&was) != self.st.bar_screens(&now) {
             let open = self.shown.panel.clone().filter(|p| !matches!(p.what, What::Settings(_)));
             self.start_over();
             // Settings already resumed at the old scroll offset.

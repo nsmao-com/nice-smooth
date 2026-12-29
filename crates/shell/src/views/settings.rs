@@ -362,6 +362,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Bar => &[
             "bar.edge",
+            "bar.split",
             "bar.all_screens",
             "bar.follow_active",
             "bar.screens",
@@ -738,13 +739,15 @@ fn bar(l: &mut List) {
     let cfg = &st.cfg;
     if let Some(key) = only(l) {
         if has_bar(l, &key) {
-            let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
-            // What is like on the other screens goes on following them.
-            hiding(l, now, |h| {
-                let key = key.clone();
-                Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
-            });
-            hiding_note(l, now);
+            if !cfg.bar.split {
+                let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
+                // What is like on the other screens goes on following them.
+                hiding(l, now, |h| {
+                    let key = key.clone();
+                    Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
+                });
+                hiding_note(l, now);
+            }
             let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
             l.pick(
                 tr("Size"),
@@ -767,8 +770,11 @@ fn bar(l: &mut List) {
         return;
     }
     l.section(tr("Position"));
-    l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
-    l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
+    l.toggle(tr("Two fixed bars"), tr("Apps below, information above"), cfg.bar.split, |c| c.bar.split ^= true);
+    if !cfg.bar.split {
+        l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+        l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
+    }
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {
         l.pick(
@@ -779,16 +785,18 @@ fn bar(l: &mut List) {
     } else {
         l.toggle(tr("Follow the active window"), tr("Show one bar on the screen you are using"), cfg.bar.follow_active, |c| c.bar.follow_active ^= true);
     }
-    hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
-    if cfg.bar.hide == Hide::Never {
+    if !cfg.bar.split {
+        hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
+        hiding_note(l, cfg.bar.hide);
+    }
+    if cfg.bar.split || cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
-        if cfg.bar.reserve_space && cfg.bar.backing == Backing::Off {
+        if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
             l.toggle(tr("Flush with maximised windows"), tr("Remove the gap between floating islands and windows"), cfg.bar.flush, |c| c.bar.flush ^= true);
         }
     }
-    hiding_note(l, cfg.bar.hide);
     l.toggle(tr("Reveal the bar in full screen"), tr("Pause at the screen edge · Except in games"), cfg.bar.fullscreen_edge, |c| c.bar.fullscreen_edge ^= true);
-    if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+    if !cfg.bar.split && (cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never)) {
         l.toggle(tr("Click the edge to show the bar"), "", cfg.bar.click_edge, |c| c.bar.click_edge ^= true);
         if cfg.status.shows(Symbol::Clock) {
             l.toggle(tr("Keep the clock visible"), tr("Except over full-screen apps"), cfg.bar.keep_clock, |c| c.bar.keep_clock ^= true);
@@ -805,12 +813,14 @@ fn bar(l: &mut List) {
     if cfg.bar.middle_align == Zone::Middle {
         l.toggle(tr("Keep the pill centred"), tr("Centre the group instead when space is tight"), cfg.bar.center_pill, |c| c.bar.center_pill ^= true);
     }
-    l.pick(
-        tr("Background behind the bar"),
-        tr("One strip of glass from side to side"),
-        picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
-    );
-    if cfg.bar.backing != Backing::Off {
+    if !cfg.bar.split {
+        l.pick(
+            tr("Background behind the bar"),
+            tr("One strip of glass from side to side"),
+            picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
+        );
+    }
+    if cfg.bar.effective_backing() != Backing::Off {
         let gap = cfg.bar.strip_gap();
         l.amount(tr("Edge distance with background"), &format!("{} px", gap as u32), gap / Bar::DISTANCE_MAX, Slide::StripGap);
     }
@@ -1260,8 +1270,9 @@ pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, 
     let places = [(tr("At the pill"), StartAt::Pill), (tr("Expand the apps bar"), StartAt::Apps), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
     // Floating panels override both in-place choices without overwriting the preference.
     let floating = cfg.bar.floating_panels;
-    let now = if floating && cfg.search.start_at != StartAt::Middle { StartAt::Button } else { cfg.search.start_at };
-    places.into_iter().skip(if floating { 2 } else { 0 }).map(move |(name, to)| (name, to, to == now))
+    let skip = if floating { 2 } else { usize::from(cfg.bar.split) };
+    let now = if places[..skip].iter().any(|(_, at)| *at == cfg.search.start_at) { StartAt::Button } else { cfg.search.start_at };
+    places.into_iter().skip(skip).map(move |(name, to)| (name, to, to == now))
 }
 
 fn search(l: &mut List) {

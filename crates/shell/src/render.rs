@@ -920,7 +920,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
     let (w, h) = match list.first() {
-        None => (screen.0, 130.0),
+        None => (screen.0, if st.cfg.bar.split { 260.0 } else { 130.0 }),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -935,17 +935,21 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
-                let bottom = st.cfg.bar.edge == smooth_core::config::Edge::Bottom;
-                let whole = st.cfg.bar.backing == Backing::Always;
+                let whole = st.cfg.bar.effective_backing() == Backing::Always;
                 if whole {
-                    let r = rect(-4.0, if bottom { h - layout::strip(st) } else { -4.0 }, w + 8.0, layout::strip(st) + 4.0);
-                    p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                    p.stroke(r, 0.0, 1.0, st.pal.rim.0);
+                    let strip = layout::strip(st);
+                    for edge in st.edges_on(ctx.monitor) {
+                        let bottom = edge == smooth_core::config::Edge::Bottom;
+                        let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
+                        p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+                        p.stroke(r, 0.0, 1.0, st.pal.rim.0);
+                    }
                 }
                 for (i, r) in all {
                     if i == Island::ShowDesktop && st.cfg.bar.desktop_on_hover {
                         continue;
                     }
+                    let bottom = st.cfg.bar.edge_for(i) == smooth_core::config::Edge::Bottom;
                     let r = r.offset(0.0, if bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
                     if !whole {

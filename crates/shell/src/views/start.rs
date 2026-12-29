@@ -137,7 +137,13 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
     let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
     // In the middle of the screen it leaves the bar alone.
-    let room = ctx.h - if st.cfg.search.start_at == StartAt::Middle { (2.0 * crate::layout::strip(st)).max(120.0) } else { 24.0 };
+    let room = if st.cfg.bar.split {
+        crate::layout::popover_room(st, ctx)
+    } else if st.cfg.search.start_at == StartAt::Middle {
+        ctx.h - (2.0 * crate::layout::strip(st)).max(120.0)
+    } else {
+        ctx.h - 24.0
+    };
     (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st, ctx.monitor) + 10.0 + 40.0 + PAD).min(room))
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.

@@ -511,7 +511,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if others {
         f.add(28.0, |ui, r| {
             let q = r.center(28.0, 32.0);
-            ui.p.icon(if st.cfg.bar.edge == Edge::Bottom { g::UP } else { g::DOWN }, q, 11.0, ui.c.dim);
+            ui.p.icon(if st.cfg.bar.edge_for(Island::Tray) == Edge::Bottom { g::UP } else { g::DOWN }, q, 11.0, ui.c.dim);
             ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
         });
     }
@@ -1296,7 +1296,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 (_, Some(Badge::Number(n))) => n.clone(),
                 _ => String::new(),
             };
-            let (icon, dot) = places(r, icon, st.cfg.bar.edge);
+            let (icon, dot) = places(r, icon, st.cfg.bar.edge_for(Island::Apps));
             let draw = match st.app_icon(&t.id) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
