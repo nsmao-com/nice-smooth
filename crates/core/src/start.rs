@@ -12,6 +12,21 @@ pub struct StartPins(pub Vec<Pin>);
 pub enum Pin {
     App(String),
     Folder(Folder),
+    /// A heading in the existing ordered list, never an app or a folder.
+    Section {
+        section: u32,
+        name: String,
+    },
+}
+
+/// A contiguous run of top-level tiles. Zero is the original ungrouped grid.
+/// The start index counts tiles only, matching the coordinates used by Drag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub id: u32,
+    pub name: String,
+    pub start: usize,
+    pub len: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +48,8 @@ pub enum Tile {
 pub enum Zone {
     Between(usize),
     Over(usize),
+    /// A group and a boundary within it, including an empty group's header.
+    Place(u32, usize),
 }
 
 impl Zone {
@@ -54,6 +71,7 @@ pub enum Target {
     Wait(usize),
     Group(usize),
     Out,
+    Place(u32, usize),
 }
 
 pub struct Drag {
@@ -62,13 +80,15 @@ pub struct Drag {
     pub from: usize,
     pub gap: usize,
     pub target: Target,
+    sections: Vec<Section>,
 }
 
 impl Drag {
     pub fn new(pins: &StartPins, folder: Option<u32>, pin: &Tile) -> Option<Self> {
         let tiles = pins.tiles(folder)?;
         let from = tiles.iter().position(|t| t == pin)?;
-        Some(Self { folder, tiles, from, gap: from, target: Target::Cancel })
+        let sections = if folder.is_none() { pins.sections() } else { vec![] };
+        Some(Self { folder, tiles, from, gap: from, target: Target::Cancel, sections })
     }
 
     /// The held tile leaves a hole. All intervening tiles move one place towards its old position.
@@ -83,8 +103,28 @@ impl Drag {
     /// The edges of each cell and the space between cells are insertion points.
     /// Keep a potential group under the pointer until it is armed or the pointer leaves.
     pub fn aim(&mut self, zone: Option<Zone>, outside_folder: bool) {
+        // In a sectioned grid insertion is shown by a caret. Shifting cells
+        // through an intervening heading would suggest changing other groups.
+        if self.sections.len() > 1 {
+            self.gap = self.from;
+            self.target = match zone {
+                Some(Zone::Place(id, at)) => Target::Place(id, at),
+                Some(Zone::Over(i)) if i < self.tiles.len() && i != self.from => {
+                    if matches!(self.tiles[self.from], Tile::Folder(_)) {
+                        let Some(s) = self.sections.iter().find(|s| (s.start..s.start + s.len).contains(&i)) else { return };
+                        Target::Place(s.id, i - s.start)
+                    } else if matches!(self.tiles[i], Tile::Folder(_)) || self.target == Target::Group(i) {
+                        Target::Group(i)
+                    } else {
+                        Target::Wait(i)
+                    }
+                }
+                _ => Target::Cancel,
+            };
+            return;
+        }
         let slot = match zone {
-            None => {
+            None | Some(Zone::Place(..)) => {
                 self.target = if self.folder.is_some() && outside_folder { Target::Out } else { Target::Cancel };
                 self.gap = self.from;
                 return;
@@ -119,11 +159,12 @@ impl Drag {
 
     pub fn finish(self, pins: &mut StartPins, name: &str) -> bool {
         // The app index may have refreshed while the button was down.
-        if pins.tiles(self.folder).as_ref() != Some(&self.tiles) {
+        if pins.tiles(self.folder).as_ref() != Some(&self.tiles) || (self.folder.is_none() && pins.sections() != self.sections) {
             return false;
         }
         match self.target {
             Target::Cancel => false,
+            Target::Place(id, at) => pins.place(&self.tiles[self.from], id, at),
             Target::Out => match (self.folder, &self.tiles[self.from]) {
                 (Some(id), Tile::App(app)) => pins.move_out(id, app),
                 _ => false,
@@ -146,6 +187,83 @@ impl Pin {
 }
 
 impl StartPins {
+    pub fn sections(&self) -> Vec<Section> {
+        let mut groups = vec![];
+        let mut current = Section { id: 0, name: String::new(), start: 0, len: 0 };
+        for p in &self.0 {
+            if let Pin::Section { section, name } = p {
+                let start = current.start + current.len;
+                groups.push(current);
+                current = Section { id: *section, name: name.clone(), start, len: 0 };
+            } else {
+                current.len += 1;
+            }
+        }
+        groups.push(current);
+        groups
+    }
+
+    pub fn name_section(&mut self, id: u32, text: &str) -> Option<u32> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if id == 0 {
+            let taken: HashSet<_> = self.sections().iter().map(|s| s.id).collect();
+            let section = (1..).find(|n| !taken.contains(n))?;
+            self.0.push(Pin::Section { section, name: text.into() });
+            return Some(section);
+        }
+        for p in &mut self.0 {
+            if let Pin::Section { section, name } = p {
+                if *section == id {
+                    *name = text.into();
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn move_section(&mut self, id: u32, by: isize) {
+        let groups = self.sections();
+        let Some(i) = groups.iter().position(|s| s.id == id && id != 0) else { return };
+        let j = i.saturating_add_signed(by);
+        if j == 0 || j >= groups.len() || j == i {
+            return;
+        }
+        let heading = |n: usize| groups[n].start + n - 1;
+        let start = heading(i);
+        let end = start + 1 + groups[i].len;
+        if j < i {
+            self.0[heading(j)..end].rotate_right(end - start);
+        } else {
+            self.0[start..heading(j) + 1 + groups[j].len].rotate_left(end - start);
+        }
+    }
+
+    pub fn remove_section(&mut self, id: u32) {
+        if id == 0 {
+            return;
+        }
+        let groups = self.sections();
+        let Some((i, s)) = groups.iter().enumerate().find(|(_, s)| s.id == id) else { return };
+        // Move the contents back to the end of the ungrouped area.
+        let heading = s.start + i - 1;
+        self.0.remove(heading);
+        self.0[groups[0].len..heading + s.len].rotate_right(s.len);
+    }
+
+    pub fn place(&mut self, tile: &Tile, id: u32, offset: usize) -> bool {
+        let Some(from) = self.0.iter().position(|p| p.matches(tile)) else { return false };
+        let groups = self.sections();
+        let Some((i, s)) = groups.iter().enumerate().find(|(_, s)| s.id == id) else { return false };
+        let edge = s.start + i + offset.min(s.len);
+        let to = edge - usize::from(from < edge);
+        crate::layout::move_item(&mut self.0, from, to);
+        from != to
+    }
+
     pub fn from_bar(ids: &[String]) -> Self {
         Self(ids.iter().cloned().map(Pin::App).collect())
     }
@@ -163,6 +281,7 @@ impl StartPins {
 
     pub fn contains(&self, id: &str) -> bool {
         self.0.iter().any(|p| match p {
+            Pin::Section { .. } => false,
             Pin::App(a) => a == id,
             Pin::Folder(f) => f.apps.iter().any(|a| a == id),
         })
@@ -171,10 +290,12 @@ impl StartPins {
     pub fn set_pin(&mut self, id: &str, on: bool) {
         if on {
             if !self.contains(id) {
-                self.0.push(Pin::App(id.into()));
+                let end = self.0.iter().position(|p| matches!(p, Pin::Section { .. })).unwrap_or(self.0.len());
+                self.0.insert(end, Pin::App(id.into()));
             }
         } else {
             self.0.retain_mut(|p| match p {
+                Pin::Section { .. } => true,
                 Pin::App(a) => a != id,
                 Pin::Folder(f) => {
                     f.apps.retain(|a| a != id);
@@ -185,15 +306,37 @@ impl StartPins {
         }
     }
 
+    /// Ctrl+Up/Down moves by a visual row, including across short and empty
+    /// sections. A heading is not another column of apps.
+    pub fn shift_row(&mut self, tile: &Tile, cols: usize, down: bool) -> bool {
+        let Some(from) = self.0.iter().position(|p| p.matches(tile)) else { return false };
+        let groups = self.sections();
+        let Some((i, s)) = groups.iter().enumerate().find(|(i, s)| (s.start + i..s.start + i + s.len).contains(&from)) else { return false };
+        let at = from - s.start - i;
+        if down && (at / cols + 1) * cols >= s.len && i + 1 < groups.len() {
+            return self.place(tile, groups[i + 1].id, at % cols);
+        }
+        if !down && at < cols && i > 0 {
+            let above = &groups[i - 1];
+            return self.place(tile, above.id, above.len.saturating_sub(1) / cols * cols + at);
+        }
+        let dest = if down { (at + cols).min(s.len - 1) } else { at.saturating_sub(cols) };
+        crate::layout::move_item(&mut self.0, from, s.start + i + dest);
+        at != dest
+    }
+
     /// Move a tile by some places, up to the end of the grid.
     pub fn shift(&mut self, folder: Option<u32>, tile: &Tile, by: isize) -> bool {
-        let Some((n, from)) = self.tiles(folder).and_then(|t| Some((t.len(), t.iter().position(|t| t == tile)?))) else { return false };
-        let to = from.saturating_add_signed(by).min(n - 1);
-        match folder.map(|id| self.folder_mut(id)) {
-            None => crate::layout::move_item(&mut self.0, from, to),
-            Some(Some(f)) => crate::layout::move_item(&mut f.apps, from, to),
-            Some(None) => return false,
+        if folder.is_none() {
+            let Some(from) = self.0.iter().position(|p| p.matches(tile)) else { return false };
+            let to = from.saturating_add_signed(by).min(self.0.len() - 1);
+            crate::layout::move_item(&mut self.0, from, to);
+            return from != to;
         }
+        let (Some(f), Tile::App(id)) = (folder.and_then(|id| self.folder_mut(id)), tile) else { return false };
+        let Some(from) = f.apps.iter().position(|a| a == id) else { return false };
+        let to = from.saturating_add_signed(by).min(f.apps.len() - 1);
+        crate::layout::move_item(&mut f.apps, from, to);
         from != to
     }
     /// The app next to this one in the grid, for a folder of the two.
@@ -201,13 +344,13 @@ impl StartPins {
         let at = self.0.iter().position(|p| p.matches(&Tile::App(id.into())))?;
         [Some(at + 1), at.checked_sub(1)].into_iter().flatten().find_map(|i| match self.0.get(i)? {
             Pin::App(a) => Some(a.as_str()),
-            Pin::Folder(_) => None,
+            Pin::Folder(_) | Pin::Section { .. } => None,
         })
     }
     pub fn folders(&self) -> impl Iterator<Item = &Folder> {
         self.0.iter().filter_map(|p| match p {
             Pin::Folder(f) => Some(f),
-            Pin::App(_) => None,
+            Pin::App(_) | Pin::Section { .. } => None,
         })
     }
 
@@ -229,9 +372,10 @@ impl StartPins {
         } else {
             self.0
                 .iter()
-                .map(|p| match p {
-                    Pin::App(a) => Tile::App(a.clone()),
-                    Pin::Folder(f) => Tile::Folder(f.id),
+                .filter_map(|p| match p {
+                    Pin::App(a) => Some(Tile::App(a.clone())),
+                    Pin::Folder(f) => Some(Tile::Folder(f.id)),
+                    Pin::Section { .. } => None,
                 })
                 .collect()
         })
@@ -257,6 +401,7 @@ impl StartPins {
             return false;
         }
         match &mut self.0[j] {
+            Pin::Section { .. } => return false,
             Pin::Folder(f) => f.apps.push(app.clone()),
             Pin::App(other) => {
                 let apps = vec![other.clone(), app.clone()];
@@ -294,6 +439,7 @@ impl StartPins {
     pub fn mend(&mut self, mut resolve: impl FnMut(&str) -> String) {
         for p in &mut self.0 {
             match p {
+                Pin::Section { .. } => {}
                 Pin::App(a) => *a = resolve(a),
                 Pin::Folder(f) => {
                     for a in &mut f.apps {
@@ -309,7 +455,17 @@ impl StartPins {
     pub fn repair(&mut self) {
         let mut apps = HashSet::new();
         let mut folders = HashSet::new();
+        let mut sections = HashSet::from([0]);
         self.0.retain_mut(|p| match p {
+            Pin::Section { section, name } => {
+                if name.trim().is_empty() {
+                    return false;
+                }
+                if !sections.insert(*section) {
+                    *section = (1..).find(|id| sections.insert(*id)).unwrap();
+                }
+                true
+            }
             Pin::App(a) => apps.insert(a.clone()),
             Pin::Folder(f) => {
                 if !folders.insert(f.id) {
@@ -510,6 +666,74 @@ mod tests {
         assert!(p.0.is_empty());
     }
 
+    #[test]
+    fn sections_persist_and_removal_keeps_folder_contents_and_neighbours() {
+        let mut p = pins();
+        assert_eq!(p.name_section(0, " "), None);
+        let work = p.name_section(0, "Work").unwrap();
+        let play = p.name_section(0, "Play").unwrap();
+        p.name_section(work, "  开发工具  ");
+        assert!(p.group(&app("a"), &app("b"), "Tools"));
+        assert!(p.place(&Tile::Folder(1), work, 0));
+        assert!(p.place(&app("c"), play, 0));
+        p.set_pin("d", true);
+        p.move_section(play, -1);
+        let sections = p.sections();
+        assert_eq!(sections.iter().map(|s| (&*s.name, s.start, s.len)).collect::<Vec<_>>(), [("", 0, 1), ("Play", 1, 1), ("开发工具", 2, 1)]);
+        let mut cfg = Config::default();
+        cfg.bar.start_pins = Some(p.clone());
+        let mut restored = Config::parse(&cfg.text().unwrap()).bar.start_pins.unwrap();
+        assert_eq!(restored, p);
+        restored.remove_section(work);
+        assert_eq!(restored.tiles(None).unwrap(), [app("d"), Tile::Folder(1), app("c")]);
+        assert_eq!(restored.sections()[1].id, play);
+        assert_eq!(restored.sections()[0].len, 2);
+        assert_eq!(restored.folder(1).unwrap().apps, ["b", "a"]);
+        restored.set_pin("b", false);
+        restored.mend(|s| s.to_uppercase());
+        assert_eq!(restored.tiles(None).unwrap(), ["D", "A", "C"].map(app));
+        restored.remove_section(play);
+        assert_eq!(restored, StartPins::from_bar(&["D".into(), "A".into(), "C".into()]));
+    }
+
+    #[test]
+    fn section_insertions_keep_other_rows_still_and_abort_if_headings_change() {
+        let mut p = pins();
+        let first = p.name_section(0, "1").unwrap();
+        let second = p.name_section(0, "2").unwrap();
+        let drag = |p: &StartPins, id: &str, section, at| {
+            let mut d = Drag::new(p, None, &app(id)).unwrap();
+            d.aim(Some(Zone::Place(section, at)), false);
+            assert!((0..3).all(|i| d.position(i) == i));
+            d
+        };
+        for (id, group, at) in [("a", first, 0), ("b", first, 0), ("a", first, 0), ("c", second, 0)] {
+            assert!(drag(&p, id, group, at).finish(&mut p, "Folder"));
+        }
+        assert_eq!(p.tiles(None).unwrap(), ["a", "b", "c"].map(app));
+        let stale = drag(&p, "a", second, 0);
+        p.shift(None, &app("b"), 1);
+        assert!(!stale.finish(&mut p, "Folder"));
+        assert_eq!(p.sections()[2].len, 2);
+        p.move_section(first, 1);
+        assert_eq!(p.tiles(None).unwrap(), ["b", "c", "a"].map(app));
+        assert!(drag(&p, "c", 0, 0).finish(&mut p, "Folder"));
+        assert_eq!(p.sections()[0].len, 1);
+    }
+    #[test]
+    fn vertical_moves_enter_the_next_group_without_skipping_short_rows() {
+        let mut p = pins();
+        let one = p.name_section(0, "One").unwrap();
+        p.name_section(0, "Two").unwrap();
+        assert!(p.shift_row(&app("c"), 6, true));
+        assert_eq!(p.sections()[1].len, 1);
+        assert!(p.shift_row(&app("c"), 6, true));
+        assert_eq!(p.sections()[2].len, 1);
+        assert!(p.shift_row(&app("c"), 6, false));
+        assert_eq!(p.sections()[1].id, one);
+        assert_eq!(p.sections()[1].len, 1);
+        assert!(!p.shift_row(&app("a"), 6, false));
+    }
     #[test]
     fn old_lists_and_folders_round_trip_in_toml() {
         let mut cfg = Config::parse(

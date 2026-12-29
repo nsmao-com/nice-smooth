@@ -233,6 +233,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Full cells, including the spaces between shortcuts and the end of the last row.
     pub pin_cells: Vec<Rect>,
+    /// Group bounds include the title and unused cells, both drop targets.
+    pub pin_sections: Vec<(Rect, smooth_core::start::Section)>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     /// The same for the list of the day.

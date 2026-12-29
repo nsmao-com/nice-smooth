@@ -82,6 +82,7 @@ pub enum Menu {
     One(String, isize),
     StartApp(String),
     StartFolder(u32),
+    StartSections(Tile),
     /// The letters all apps begin with.
     Letters,
     /// Asks first: many uninstallers do not.
@@ -171,6 +172,7 @@ pub enum Field {
     PresetVolume,
     Search,
     FolderName,
+    SectionName,
     Todo,
     Agenda,
     Timer,
@@ -284,6 +286,11 @@ pub enum Act {
     Unpin(String),
     StartPin(String, bool),
     StartTile(Tile),
+    EditSection(u32),
+    CancelSection,
+    ShiftSection(u32, isize),
+    RemoveSection(u32),
+    PlaceSection(Tile, u32),
     EditFolder(u32),
     Ungroup(u32),
     /// Put an app into a folder, or into a new one together with another.
@@ -916,6 +923,10 @@ pub struct State {
     pub results: Vec<Hit>,
     pub windows_settings: Vec<os::settings::Setting>,
     pub start_folder: Option<u32>,
+    /// Zero creates a new section; other values rename an existing heading.
+    pub edit_section: Option<u32>,
+    /// After creating or moving a group, show its heading once the grid has reflowed.
+    pub reveal_section: Option<u32>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -1163,6 +1174,8 @@ impl State {
             results: vec![],
             windows_settings: vec![],
             start_folder: None,
+            edit_section: None,
+            reveal_section: None,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],

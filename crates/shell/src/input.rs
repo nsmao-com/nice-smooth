@@ -1548,6 +1548,10 @@ impl App {
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
+        if f == Some(Field::Search) && self.st.edit_section.take().is_some() {
+            self.st.drafts.remove(&Field::SectionName);
+            self.dirty |= topic::SEARCH;
+        }
         if self.st.field == f {
             return;
         }
@@ -1737,6 +1741,7 @@ impl App {
                 return;
             }
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if self.st.edit_section.is_some() => return self.act(Act::CancelSection, self.keyboard()),
             VK_ESCAPE if self.st.preset_draft.is_some() || self.st.remove_preset.is_some() => return self.act(Act::CancelPreset, self.keyboard()),
             VK_RETURN if fonts && self.focus.is_none() => {
                 if let Some(act) = crate::views::menu::first_font(&self.st) {
@@ -1850,7 +1855,11 @@ impl App {
             _ => row,
         };
         self.arrange(|p| {
-            p.shift(folder, &tile, by);
+            if folder.is_none() && matches!(k, VK_UP | VK_DOWN) {
+                p.shift_row(&tile, row as usize, k == VK_DOWN);
+            } else {
+                p.shift(folder, &tile, by);
+            }
         });
         // The pins come first in the list, so the focus goes with it.
         let at = self.st.start_pins().tiles(folder).and_then(|t| t.iter().position(|t| *t == tile));
@@ -2794,6 +2803,7 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
 /// action as well as its owner: a close button must never inherit a card press.
 #[derive(PartialEq)]
 pub(crate) enum PressTarget {
+    Section(u32, isize),
     Preview(PreviewControl, Option<u32>),
     App(String, Option<isize>),
     Tray(smooth_platform::tray::IconId),
@@ -2801,6 +2811,11 @@ pub(crate) enum PressTarget {
 }
 
 fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
+    match act {
+        Act::RemoveSection(id) => return PressTarget::Section(*id, 0),
+        Act::ShiftSection(id, by) => return PressTarget::Section(*id, *by),
+        _ => {}
+    }
     if let Some(control) = preview_control(act) {
         let pid = window_of(act).and_then(|h| st.wins.iter().find(|w| w.hwnd == h).map(|w| w.pid));
         return PressTarget::Preview(control, pid);

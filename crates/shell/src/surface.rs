@@ -572,6 +572,11 @@ impl Page {
             }
         };
         b.paint(cx, w, true)?;
+        if let Some(id) = cx.st.reveal_section.filter(|_| matches!(w, What::Start)) {
+            if let Some(heading) = b.out.spots.iter().find(|s| matches!(s.act, Act::EditSection(n) if n == id)).map(|s| s.r) {
+                b.show(cx, w, heading)?;
+            }
+        }
         b.middle(cx, w)?;
         Ok(Some(b))
     }
@@ -984,8 +989,7 @@ impl Page {
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
         let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
         let (x, y) = (x - b.area.x, y - b.area.y + b.scroll);
-        let (i, r) = b.out.pin_cells.iter().enumerate().find(|(_, r)| r.contains(x, y))?;
-        Some(Zone::at(i, (x - r.x) / r.w, (y - r.y) / r.h))
+        views::start::pin_zone(&b.out, x, y)
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {

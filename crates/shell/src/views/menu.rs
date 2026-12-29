@@ -105,8 +105,27 @@ pub fn first_font(st: &State) -> Option<Act> {
     font_items(st).into_iter().flatten().next().map(|i| i.act)
 }
 
+fn i(glyph: char, label: &str, act: Act) -> Option<Item> {
+    Some(Item { glyph, label: label.into(), act, bad: false })
+}
+
+fn group_action(tile: Tile) -> Option<Item> {
+    i(g::APPS, tr("Move to group"), Act::Open(What::Menu(Menu::StartSections(tile))))
+}
+
+fn section_choices(tile: &Tile, groups: &[smooth_core::start::Section]) -> Vec<Option<Item>> {
+    let mut items = Vec::with_capacity(groups.len() + usize::from(groups.len() > 1));
+    for (idx, group) in groups.iter().enumerate() {
+        if idx == 1 && groups[0].id == 0 {
+            items.push(None);
+        }
+        let label = if group.id == 0 { tr("Pinned") } else { &group.name };
+        items.push(i(g::APPS, label, Act::PlaceSection(tile.clone(), group.id)));
+    }
+    items
+}
+
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
     match m {
@@ -171,6 +190,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             let start = st.start_pins();
+            let tile = Tile::App(id.clone());
+            if start.sections().len() > 1 && start.tiles(None).is_some_and(|tiles| tiles.contains(&tile)) {
+                v.push(group_action(tile));
+            }
             if let Some(f) = st.start_folder().filter(|f| f.apps.contains(id)) {
                 v.push(i(g::BACK, tr("Move out of folder"), Act::MoveOut(f.id, id.clone())));
             } else if let Some(next) = start.neighbour(id) {
@@ -191,8 +214,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Letters => vec![],
+        Menu::StartSections(tile) => section_choices(tile, &st.start_pins().sections()),
         Menu::StartFolder(id) => {
-            vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]
+            let mut v = vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id))];
+            if st.start_pins().sections().len() > 1 {
+                v.push(group_action(Tile::Folder(*id)));
+            }
+            v.push(i(g::APPS, tr("Ungroup"), Act::Ungroup(*id)));
+            v
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -543,7 +572,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);
-    if *m == Menu::StyleIsland {
+    if matches!(m, Menu::StyleIsland | Menu::StartSections(_)) {
         return (300., (14. + height(&v, ROW)).min(ctx.h - 90.));
     }
     if scrolls(m) {
@@ -566,7 +595,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
-    if *m == Menu::StyleIsland {
+    if matches!(m, Menu::StyleIsland | Menu::StartSections(_)) {
         ui.out.body = Some((a, height(&items, ROW)));
         return;
     }
@@ -734,6 +763,36 @@ mod tests {
         assert!(matches!(rows[1].as_ref().unwrap().act, Act::Timer(3601)));
         assert!(rows[2].is_none());
         assert!(matches!(rows[3].as_ref().unwrap().act, Act::ClearTimers));
+    }
+    #[test]
+    fn start_section_menu_reaches_every_group_and_the_ungrouped_area() {
+        let mut st = crate::ui::tests::state();
+        let mut p = smooth_core::start::StartPins::from_bar(&["a".into(), "b".into(), "c".into()]);
+        p.group(&Tile::App("b".into()), &Tile::App("c".into()), "Office");
+        for n in 1..=20 {
+            p.name_section(0, &format!("Group {n}"));
+        }
+        st.cfg.bar.start_pins = Some(p);
+        let ctx = crate::ui::tests::screen(600.);
+        for m in [Menu::StartApp("a".into()), Menu::StartFolder(1)] {
+            let to = items(&st, ctx, &m)
+                .into_iter()
+                .flatten()
+                .find_map(|i| match i.act {
+                    Act::Open(What::Menu(menu @ Menu::StartSections(_))) => Some(menu),
+                    _ => None,
+                })
+                .unwrap();
+            let ids: Vec<_> = items(&st, ctx, &to)
+                .into_iter()
+                .flatten()
+                .filter_map(|i| match i.act {
+                    Act::PlaceSection(_, id) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(ids, (0..=20).collect::<Vec<_>>());
+        }
     }
     #[test]
     fn hot_corner_menu_distinguishes_off_from_following_the_default() {

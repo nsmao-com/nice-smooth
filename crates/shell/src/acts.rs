@@ -262,6 +262,31 @@ impl App {
             }
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
+            Act::EditSection(id) => {
+                let Some(section) = self.st.start_pins().sections().into_iter().find(|g| g.id == id) else { return };
+                self.show_focus(None);
+                let mut name = TextBox::new(&section.name);
+                name.select_all();
+                self.st.edit_section = Some(id);
+                self.st.drafts.insert(Field::SectionName, name);
+                self.set_field(Some(Field::SectionName));
+                self.dirty |= topic::SEARCH;
+            }
+            Act::CancelSection => self.end_section_edit(),
+            Act::ShiftSection(id, by) => {
+                self.show_focus(None);
+                self.arrange(|pins| pins.move_section(id, by));
+                self.st.reveal_section = Some(id);
+            }
+            Act::RemoveSection(id) => {
+                self.show_focus(None);
+                self.arrange(|pins| pins.remove_section(id));
+            }
+            Act::PlaceSection(tile, id) => {
+                self.arrange(|pins| {
+                    pins.place(&tile, id, usize::MAX);
+                });
+            }
             Act::EditFolder(id) => {
                 self.show_folder(Some(id));
                 let Some(f) = self.st.start_folder() else { return };
@@ -1164,6 +1189,14 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    fn end_section_edit(&mut self) {
+        self.show_focus(None);
+        self.st.edit_section = None;
+        self.st.drafts.remove(&Field::SectionName);
+        self.set_field(Some(Field::Search));
+        self.dirty |= topic::SEARCH;
+    }
+
     /// Change what is pinned in Start. From the first change on it has pins of its own.
     pub fn arrange(&mut self, f: impl FnOnce(&mut StartPins)) {
         let mut pins = self.st.start_pins();
@@ -1192,6 +1225,17 @@ impl App {
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Font => {}
             Field::FolderName => self.set_field(None),
+            Field::SectionName => {
+                if text.is_empty() || self.composing() {
+                    return;
+                }
+                if let Some(id) = self.st.edit_section {
+                    let mut saved = None;
+                    self.arrange(|pins| saved = pins.name_section(id, &text));
+                    self.st.reveal_section = saved;
+                    self.end_section_edit();
+                }
+            }
             Field::PresetName | Field::PresetVolume => {
                 if self.composing() || self.st.preset_draft.is_none() {
                     return;

@@ -270,6 +270,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-groups" | "start-group-name" => {
+            use smooth_core::start::Tile;
+            let mut pins = st.start_pins();
+            let app = |i: usize| Tile::App(st.apps[i].id.clone());
+            for a in &st.apps {
+                pins.set_pin(&a.id, true);
+            }
+            let work = pins.name_section(0, tr("Apps"))?;
+            let more = pins.name_section(0, tr("More apps"))?;
+            pins.group(&app(1), &app(2), tr("Folder"));
+            pins.place(&Tile::Folder(1), work, 0);
+            pins.place(&app(4), work, 1);
+            pins.place(&app(5), work, 2);
+            pins.place(&app(6), more, 0);
+            pins.place(&app(7), more, 1);
+            st.cfg.bar.start_pins = Some(pins);
+            if name == "start-group-name" {
+                st.edit_section = Some(work);
+                st.field = Some(Field::SectionName);
+                st.drafts.insert(Field::SectionName, TextBox::new(tr("Apps")));
+            }
+            What::Start
+        }
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
             What::Start

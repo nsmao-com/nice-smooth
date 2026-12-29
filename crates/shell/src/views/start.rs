@@ -5,7 +5,7 @@ use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
-use smooth_core::start::Tile;
+use smooth_core::start::{Section, Target, Tile, Zone};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
@@ -13,7 +13,7 @@ const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
 pub const ICON_SIZE: f32 = 40.0;
 pub const FOLDER_RADIUS: f32 = 11.5;
-const HEADER: f32 = 30.0;
+const HEADER: f32 = 38.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
@@ -87,8 +87,22 @@ fn pins_height(st: &State, most: usize) -> f32 {
     if !st.cfg.search.pinned {
         return 0.0;
     }
-    let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
-    HEADER + count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE
+    let sections = st.start_pins().sections();
+    let height: f32 = sections.iter().map(|s| section_height(s, cols(st, false), sections.len() > 1)).sum();
+    height.min(HEADER + most as f32 * TILE)
+}
+fn section_height(s: &Section, cols: usize, grouped: bool) -> f32 {
+    let rows = s.len.div_ceil(cols);
+    HEADER
+        + if rows == 0 && grouped {
+            if s.id == 0 {
+                0.
+            } else {
+                HEADER
+            }
+        } else {
+            rows.max(1) as f32 * TILE
+        }
 }
 fn files_height(st: &State, monitor: isize) -> f32 {
     match recent(st, monitor).len() {
@@ -309,19 +323,169 @@ pub fn paint_tile(ui: &Ui, r: Rect, tile: &Tile, group: Option<&str>) {
     }
 }
 
+fn section_head(ui: &mut Ui, mut r: Rect, id: u32, name: &str, up: bool, down: bool, editing: bool) {
+    let c = ui.c;
+    r = r.inset(4., 3.);
+
+    if editing {
+        let save = tr("Save");
+        let cancel = tr("Cancel");
+        let save_r = r.cut_right(30.).center(30., 30.);
+        r.cut_right(4.);
+        let cancel_r = r.cut_right(30.).center(30., 30.);
+        r.cut_right(8.);
+
+        ui.field(r, Field::SectionName, tr("Group name"), None, 13.);
+        ui.icon_button(cancel_r, g::CLOSE, cancel, Act::CancelSection).tip = Some(cancel.into());
+        ui.icon_button(save_r, g::CHECK, save, Act::Submit(Field::SectionName)).tip = Some(save.into());
+        return;
+    }
+
+    if id == 0 {
+        let title = tr("Pinned");
+        let label = tr("New group");
+        let title_need = (ui.p.measure(title, 13., 600) + 24.).min(r.w * 0.55);
+        let max_btn_w = (r.w - title_need - 8.).max(36.).min(r.w);
+        let btn_w = (ui.p.measure(label, 13., 600) + 46.).min(max_btn_w).max(0.);
+        let btn_r = r.cut_right(btn_w).inset(0., 1.);
+        r.cut_right(8.);
+
+        ui.text(title, r.inset(8., 0.), 13., 600, c.dim);
+        ui.button(btn_r, Some(g::ADD), label, Kind::Quiet, Act::EditSection(0));
+        return;
+    }
+
+    let del_r = r.cut_right(28.).center(28., 28.);
+    let down_r = if down {
+        r.cut_right(2.);
+        Some(r.cut_right(28.).center(28., 28.))
+    } else {
+        None
+    };
+    let up_r = if up {
+        r.cut_right(2.);
+        Some(r.cut_right(28.).center(28., 28.))
+    } else {
+        None
+    };
+    r.cut_right(8.);
+
+    let spot_w = (ui.p.measure(name, 13., 600) + 40.).min(r.w).max(0.);
+    let spot_r = r.cut_left(spot_w);
+    ui.spot(spot_r, name, 10., Act::EditSection(id)).tip = Some(name.into());
+
+    let mut inner = spot_r.inset(8., 0.);
+    if inner.w >= 18. {
+        let icon_r = inner.cut_right(14.).center(12., 12.);
+        inner.cut_right(6.);
+        ui.p.icon(g::EDIT, icon_r, 12., c.dim);
+    }
+    ui.text(name, inner, 13., 600, c.dim);
+
+    if let Some(up_r) = up_r {
+        let tip = tr("Move up");
+        ui.icon_button(up_r, g::UP, tip, Act::ShiftSection(id, -1)).tip = Some(tip.into());
+    }
+    if let Some(down_r) = down_r {
+        let tip = tr("Move down");
+        ui.icon_button(down_r, g::DOWN, tip, Act::ShiftSection(id, 1)).tip = Some(tip.into());
+    }
+    let del_tip = tr("Remove group and keep apps");
+    ui.icon_button(del_r, g::DELETE, del_tip, Act::RemoveSection(id)).tip = Some(del_tip.into());
+}
+
+fn insertion_mark(ui: &mut Ui, area: Rect, before: Option<Rect>, after: Option<Rect>) {
+    let Some((edge_x, cell)) = after.map(|r| (r.x, r)).or_else(|| before.map(|r| (r.right(), r))) else {
+        ui.chosen(area.inset(3., 2.), 10., 0.14);
+        return;
+    };
+
+    let w = 3.;
+    let h = (cell.h * 0.5).clamp(20., 48.).min((area.h - 4.).max(4.));
+    let min_x = area.x + 2.;
+    let max_x = (area.right() - w - 2.).max(min_x);
+    let x = (edge_x - w * 0.5).clamp(min_x, max_x);
+    let min_y = area.y + 2.;
+    let max_y = (area.y + area.h - h - 2.).max(min_y);
+    let y = (cell.cy() - h * 0.5).clamp(min_y, max_y);
+
+    ui.p.fill(rect(x, y, w, h), 1.5, ui.c.accent);
+}
+
+fn empty_section(ui: &mut Ui, r: Rect) {
+    ui.text(tr("Drop apps here"), r.inset(10., 0.), 12., 400, ui.c.faint);
+}
+
+/// Each heading owns its padding, so adjacent empty groups are distinct
+/// destinations even when both have the same first tile index.
+pub fn pin_zone(out: &Out, x: f32, y: f32) -> Option<Zone> {
+    let cell = out.pin_cells.iter().enumerate().find(|(_, r)| r.contains(x, y)).map(|(i, r)| Zone::at(i, (x - r.x) / r.w, (y - r.y) / r.h));
+    if out.pin_sections.is_empty() {
+        return cell;
+    }
+    let (_, s) = out.pin_sections.iter().find(|(r, _)| r.contains(x, y))?;
+    Some(match cell {
+        Some(Zone::Between(edge)) => Zone::Place(s.id, edge.saturating_sub(s.start).min(s.len)),
+        Some(over) => over,
+        None => Zone::Place(s.id, s.len),
+    })
+}
+
 fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
     let st = ui.st;
     let cols = cols(st, folder.is_some());
     let drag = st.pin_drag.as_ref().filter(|d| d.folder == folder);
-    let tiles = st.start_pins().tiles(folder).unwrap_or_default();
-    if tiles.is_empty() && folder.is_none() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, ui.c.faint);
+    let pins = st.start_pins();
+    let tiles = pins.tiles(folder).unwrap_or_default();
+    if folder.is_some() {
+        tile_rows(ui, a, &tiles, cols, drag.is_some(), false);
+    } else {
+        let groups = pins.sections();
+        let grouped = groups.len() > 1;
+        // Keep the tile spots first, in flat order, as expected by Ctrl+arrow.
+        let mut heads = vec![];
+        for (index, s) in groups.iter().enumerate() {
+            let mut area = a.cut_top(section_height(s, cols, grouped));
+            if grouped {
+                ui.out.pin_sections.push((area, s.clone()));
+            }
+            let head = area.cut_top(HEADER);
+            heads.push((index, head, s));
+            if s.len == 0 && !grouped {
+                ui.text(tr("Right-click an app to pin it here"), area.inset(6.0, 0.0), 13.0, 400, ui.c.faint);
+            } else if s.len == 0 && s.id != 0 {
+                empty_section(ui, area);
+            } else {
+                tile_rows(ui, &mut area, &tiles[s.start..s.start + s.len], cols, drag.is_some(), grouped);
+            }
+        }
+        for (i, head, s) in heads {
+            section_head(ui, head, s.id, &s.name, i > 1, i + 1 < groups.len(), st.edit_section == Some(s.id));
+        }
     }
+    if let Some(d) = drag {
+        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == Target::Insert) {
+            ui.chosen(r.inset(5.0, 4.0), 16.0, 0.13);
+        }
+        if let Target::Place(id, at) = d.target {
+            if let Some((area, s)) = ui.out.pin_sections.iter().find(|(_, s)| s.id == id) {
+                let cells = &ui.out.pin_cells[s.start..s.start + s.len];
+                insertion_mark(ui, *area, at.checked_sub(1).and_then(|i| cells.get(i)).copied(), cells.get(at).copied());
+            }
+        }
+    }
+}
+
+fn tile_rows(ui: &mut Ui, a: &mut Rect, tiles: &[Tile], cols: usize, dragging: bool, grouped: bool) {
+    let st = ui.st;
     for row in tiles.chunks(cols) {
         for (i, r) in a.cut_top(TILE).columns(cols, 0.0).into_iter().enumerate() {
+            if grouped && i >= row.len() {
+                break;
+            }
             ui.out.pin_cells.push(r);
             let Some(tile) = row.get(i) else { continue };
-            if drag.is_some() {
+            if dragging {
                 continue;
             }
             let q = r.inset(4.0, 3.0);
@@ -341,11 +505,6 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
             paint_tile(ui, r, tile, None);
         }
     }
-    if let Some(d) = drag {
-        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == smooth_core::start::Target::Insert) {
-            ui.chosen(r.inset(5.0, 4.0), 16.0, 0.13);
-        }
-    }
 }
 
 pub fn body(ui: &mut Ui) {
@@ -355,7 +514,6 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if st.cfg.search.pinned {
-        ui.text(tr("Pinned"), a.cut_top(HEADER).inset(6.0, 0.0), 13.0, 600, c.dim);
         grid(ui, &mut a, None);
     }
     let files = recent(st, ui.ctx.monitor);
@@ -529,6 +687,60 @@ mod tests {
 
     fn state(cfg: Config) -> State {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+
+    #[test]
+    fn named_sections_keep_real_tile_indices_and_make_empty_rows_drop_targets() {
+        use crate::ui::tests::{screen, Easel};
+        use smooth_core::start::{Drag, StartPins};
+        let mut st = state(Config::default());
+        let easel = Easel::new();
+        let mut pins = StartPins::from_bar(&["a".into(), "b".into(), "c".into(), "d".into()]);
+        let app = |id: &str| Tile::App(id.into());
+        let long = "开发 · Tools für die tägliche Arbeit ".repeat(6);
+        let one = pins.name_section(0, &long).unwrap();
+        let two = pins.name_section(0, "Work").unwrap();
+        pins.group(&app("b"), &app("c"), "Tools");
+        pins.place(&Tile::Folder(1), one, 0);
+        pins.place(&app("d"), one, 1);
+        st.cfg.bar.start_pins = Some(pins.clone());
+        st.apps.push(smooth_platform::apps::App { id: "a".into(), name: "Alpha".into(), ..Default::default() });
+        let ctx = screen(600.);
+        let paint = |st: &State| easel.draw(st, ctx, (size(st, ctx).0 - 2. * PAD, list_height(st, 1)), body);
+        for size in [StartSize::Small, StartSize::Normal, StartSize::Large] {
+            st.cfg.search.start_size = size;
+            let out = paint(&st);
+            assert_eq!(out.pin_cells.len(), 3);
+            assert_eq!(out.pin_sections.len(), 3);
+            for (spot, tile) in out.spots.iter().zip(pins.tiles(None).unwrap()) {
+                assert!(matches!(&spot.act,Act::StartTile(t) if *t==tile));
+            }
+            let title = out.spots.iter().find(|s| matches!(s.act,Act::EditSection(id) if id==one)).unwrap();
+            assert_eq!(title.tip.as_deref(), Some(long.trim()));
+            let down = out.spots.iter().find(|s| matches!(s.act,Act::ShiftSection(id,1) if id==one)).unwrap();
+            assert!(title.r.right() <= down.r.x);
+            let f = out.pin_cells[1];
+            assert_eq!(pin_zone(&out, f.cx(), f.cy()), Some(Zone::Over(1)));
+            assert_eq!(pin_zone(&out, f.x + 2., f.cy()), Some(Zone::Place(one, 0)));
+            let empty = out.pin_sections[2].0;
+            let zone = pin_zone(&out, empty.cx(), empty.bottom() - 5.);
+            assert_eq!(zone, Some(Zone::Place(two, 0)));
+            assert_eq!(letters(&st, 1)[0].1, empty.bottom() + HEADING);
+            let mut d = Drag::new(&pins, None, &app("a")).unwrap();
+            d.aim(zone, false);
+            st.pin_drag = Some(d);
+            assert_eq!(paint(&st).pin_cells, out.pin_cells);
+            let mut moved = pins.clone();
+            assert!(st.pin_drag.take().unwrap().finish(&mut moved, "Folder"));
+            assert_eq!(moved.sections()[2].len, 1);
+            st.edit_section = Some(one);
+            assert!(paint(&st).spots.iter().any(|s| matches!(s.act, Act::Submit(Field::SectionName))));
+            st.edit_section = None;
+        }
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("Alpha"));
+        st.results = crate::search::results(&st, "Alpha");
+        assert!(st.results.iter().any(|hit| hit.title == "Alpha"));
+        assert!(paint(&st).pin_sections.is_empty());
     }
 
     #[test]

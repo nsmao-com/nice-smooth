@@ -827,6 +827,7 @@ impl App {
         }
         if !failed {
             self.st.settings_scroll = None;
+            self.st.reveal_section = None;
             // Others may have been painted while the one that failed was not asked.
             if whole {
                 self.unpainted = 0;
@@ -3319,6 +3320,8 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.st.edit_section = None;
+        self.st.drafts.remove(&Field::SectionName);
         self.st.cancel_preset();
         self.st.forget_device = None;
         self.watch(Some(w));
@@ -3430,6 +3433,8 @@ impl App {
         self.st.start_folder = None;
         self.forget_password();
         self.st.forget_device = None;
+        self.st.edit_section = None;
+        self.st.drafts.remove(&Field::SectionName);
         self.st.cancel_preset();
         if self.shown.parked.is_none() {
             self.st.only = None;
