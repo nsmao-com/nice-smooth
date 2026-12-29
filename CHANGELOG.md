@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.16
+
+### Nice Smooth
+
+- If another app slides under a stationary pointer, its window previews now follow it. Dragging a preview also checks that the window under your finger has not changed.
+- Resizing a window while its preview is open updates the picture to fit, without blinking the other pictures.
+- Start finds common Windows settings such as Clipboard and Game Mode. For more, turn on Index Windows settings in Settings → Start and search. The local list loads in the background when Start opens (upstream #1805).
+- In the Win+X menu, pause over Shut down or sign out to open the power submenu alongside it (upstream #1824).
+- Restart respects the Windows sign-in preference for reopening restartable apps (upstream #1857).
+- A tray icon changing its tooltip no longer cancels a click. Double clicks follow the icon, not its position in the list (upstream #1849).
+- In the standalone music player, use the Home button to get to notifications, Stash and the rest of Home without stopping playback (upstream #1840).
+- In Settings → Home panel, turn off Greeting to keep just the date and time in the header (upstream #1853).
+- For separate meters, choose Icons in Settings → Islands → Meters. Point at an icon for the reading or click for details (upstream #1853).
+- Balance-only AI limits have equal padding on both sides, including at high display scales (upstream #1778).
+
 ## 0.6.15
 
 ### Nice Smooth
