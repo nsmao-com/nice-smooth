@@ -294,12 +294,20 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let habits = st.habits.lifts(q);
     let usage = familiar(st);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
+    let mut matched = vec![];
     for a in &st.apps {
         let alias = st.cfg.search.aliases.get(&a.id).and_then(|name| score(name));
-        if let Some(s) = score(&a.name).max(alias).max(search::program_score(q, &a.target)) {
+        let own = score(&a.name).max(alias).max(search::program_score(q, &a.target));
+        let english = (!a.english.is_empty()).then(|| score(&a.english)).flatten().map(|s| s - 1);
+        if let Some(s) = own.max(english) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, a, s + known + habit(&a.id) + usage.get(a.id.as_str()).copied().unwrap_or(0)));
+            let mut h = app_hit(st, a, s + known + habit(&a.id) + usage.get(a.id.as_str()).copied().unwrap_or(0));
+            if english > own {
+                h.sub.clone_from(&a.english);
+            }
+            matched.push(a);
+            v.push(h);
         }
     }
     let commands: [(&'static str, char, Act); 18] = [
@@ -344,7 +352,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let short = scoped.and_then(|rest| search::score_exact(rest, tr(name)).max(search::score_exact(rest, name)).max(aliases(rest, words.len() - 1))).map(|s| s - 10);
         let Some(s) = score(tr(name)).max(score(name)).max(aliases(q, words.len())).max(file).max(short) else { continue };
         // Windows has some of its tools among its apps.
-        if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
+        let same_tool = |a: &&App| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url)) || a.english.eq_ignore_ascii_case(name) || a.name.eq_ignore_ascii_case(name);
+        if tool && matched.iter().any(same_tool) {
             continue;
         }
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
@@ -595,6 +604,19 @@ mod tests {
             assert_eq!(results(&st, q)[0].title, name, "{q}");
         }
         assert!(!results(&st, "update").iter().any(|h| h.title == "Chat"));
+    }
+    #[test]
+    fn english_search_explains_localized_hits_without_swallowing_tools() {
+        let mut st = state();
+        st.apps[3].name = "计算器".into();
+        st.apps[3].english = "Calculator".into();
+        st.apps.push(App { id: "control".into(), name: "控制面板".into(), english: "Control Panel".into(), ..Default::default() });
+        for (query, title, sub) in [("calculator", "计算器", "Calculator"), ("计算", "计算器", ""), ("control panel", "控制面板", "Control Panel")] {
+            let hits = results(&st, query);
+            assert_eq!((hits[0].title.as_str(), hits[0].sub.as_str()), (title, sub));
+        }
+        assert_eq!(results(&st, "control panel").iter().filter(|h| h.kind == "App").count(), 1);
+        assert!(results(&st, "control.exe").iter().any(|h| h.title == "Control Panel"));
     }
     #[test]
     fn tools_of_windows_are_found_once() {

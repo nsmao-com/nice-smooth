@@ -197,6 +197,67 @@ pub fn program_score(query: &str, target: &str) -> Option<i32> {
     (query.len() > 1 && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))).then_some(290)
 }
 
+/// What comes with Windows and does not tell its English name where Windows speaks another language: packages, one of the apps
+/// in a package, and shortcuts that are called something else on the disk.
+const ENGLISH: [(&str, &str); 43] = [
+    ("Administrative Tools", "Windows Tools"),
+    ("dfrgui", "Defragment and Optimize Drives"),
+    ("LiveCaptions", "Live captions"),
+    ("Magnify", "Magnifier"),
+    ("Memory Diagnostics Tool", "Windows Memory Diagnostic"),
+    ("Microsoft.BingNews", "News"),
+    ("Microsoft.BingWeather", "Weather"),
+    ("Microsoft.CompanyPortal", "Company Portal"),
+    ("Microsoft.GetHelp", "Get Help"),
+    ("Microsoft.Getstarted", "Tips"),
+    ("Microsoft.Microsoft3DViewer", "3D Viewer"),
+    ("Microsoft.MicrosoftSolitaireCollection", "Solitaire Collection"),
+    ("Microsoft.MicrosoftStickyNotes", "Sticky Notes"),
+    ("Microsoft.MixedReality.Portal", "Mixed Reality Portal"),
+    ("Microsoft.OneDrive.Photos", "Photos"),
+    ("Microsoft.Paint", "Paint"),
+    ("Microsoft.People", "People"),
+    ("Microsoft.RemoteDesktop", "Remote Desktop"),
+    ("Microsoft.ScreenSketch", "Snipping Tool"),
+    ("Microsoft.Windows.Explorer", "File Explorer"),
+    ("Microsoft.Windows.Photos", "Photos"),
+    ("Microsoft.WindowsAlarms", "Clock"),
+    ("Microsoft.WindowsCalculator", "Calculator"),
+    ("Microsoft.WindowsCamera", "Camera"),
+    ("microsoft.windowscommunicationsapps!microsoft.windowslive.calendar", "Calendar"),
+    ("microsoft.windowscommunicationsapps!microsoft.windowslive.mail", "Mail"),
+    ("Microsoft.WindowsFeedbackHub", "Feedback Hub"),
+    ("Microsoft.WindowsMaps", "Maps"),
+    ("Microsoft.WindowsNotepad", "Notepad"),
+    ("Microsoft.WindowsSoundRecorder", "Sound Recorder"),
+    ("Microsoft.WindowsTerminal", "Terminal"),
+    ("Microsoft.YourPhone", "Phone Link"),
+    ("Microsoft.ZuneMusic", "Media Player"),
+    ("Microsoft.ZuneVideo", "Movies & TV"),
+    ("MicrosoftCorporationII.MicrosoftFamily", "Family"),
+    ("MicrosoftCorporationII.QuickAssist", "Quick Assist"),
+    ("MicrosoftWindows.Client.CBS!WebExperienceHost", "Get Started"),
+    ("MicrosoftWindows.Client.CBS!WindowsBackup", "Windows Backup"),
+    ("MicrosoftWindows.Client.CoreAI!ClickToDoApp", "Click to Do"),
+    ("RecoveryDrive", "Recovery Drive"),
+    ("services", "Services"),
+    ("VoiceAccess", "Voice access"),
+    ("windows.immersivecontrolpanel", "Settings"),
+];
+/// The English name of an app by its id, or of a shortcut by its file, if it is one of those.
+pub fn english(id: &str) -> Option<&'static str> {
+    let (family, app) = id.split_once('!').unwrap_or((id, ""));
+    // Behind the name of a package is who made it.
+    let package = if app.is_empty() { family } else { family.split('_').next().unwrap_or(family) };
+    ENGLISH
+        .iter()
+        .find(|(name, _)| match name.split_once('!') {
+            Some((p, a)) => p.eq_ignore_ascii_case(package) && a.eq_ignore_ascii_case(app),
+            None => name.eq_ignore_ascii_case(package),
+        })
+        .map(|e| e.1)
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(char::is_whitespace)?;

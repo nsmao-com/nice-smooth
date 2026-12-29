@@ -25,6 +25,8 @@ pub struct App {
     /// The name Windows knows it by, valid under `shell:AppsFolder`; a `steam:` link for games.
     pub id: String,
     pub name: String,
+    /// Second search name for localized Windows apps, resolved off the UI thread.
+    pub english: String,
     /// The program behind the shortcut, if there is one.
     pub target: String,
     /// That program starts other apps too, and only the arguments of the shortcut say which.
@@ -121,19 +123,21 @@ struct StartLink {
     path: PathBuf,
 }
 
-fn start_links() -> Vec<StartLink> {
+fn start_links(localized_only: bool) -> Vec<StartLink> {
     // As Windows shows it, which can be in another language than on the disk.
     let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<StartLink>) {
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<StartLink>, localized_only: bool) {
+        // Let the shell resolve localized names; never evaluate desktop.ini resources ourselves.
+        let read_links = !localized_only || at.join("desktop.ini").is_file();
         for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let p = f.path();
             if f.file_type().is_ok_and(|t| t.is_dir()) {
                 if depth < 5 && !skip.contains(&p) {
                     // Windows shows one level: what is in a folder of a folder is in the first one.
-                    let name = folder.map(str::to_string).or_else(|| shown(&p));
-                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+                    let name = if localized_only { None } else { folder.map(str::to_string).or_else(|| shown(&p)) };
+                    walk(&p, name.as_deref(), depth + 1, shown, skip, out, localized_only);
                 }
-            } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+            } else if read_links && p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
                 out.extend(shown(&p).map(|name| StartLink { name, folder: folder.map(str::to_string), path: p }));
             }
         }
@@ -142,16 +146,45 @@ fn start_links() -> Vec<StartLink> {
     let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
     let mut out = vec![];
     for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
-        walk(&root, None, 0, &shown, &skip, &mut out);
+        walk(&root, None, 0, &shown, &skip, &mut out, localized_only);
     }
     out
 }
 
-/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+/// One pass for both search and optional folder grouping.
+pub fn start_names(apps: &mut [App], folders: bool) {
+    let links = start_links(!folders);
+    name_apps(apps, &links);
+    if folders {
+        let homes = smooth_core::applist::homes(links.into_iter().map(|l| (l.name, l.folder)).collect());
+        for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
+            a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+        }
+    }
+}
+
 pub fn sort_into_folders(apps: &mut [App]) {
-    let homes = smooth_core::applist::homes(start_links().into_iter().map(|l| (l.name, l.folder)).collect());
-    for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
-        a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+    start_names(apps, true);
+}
+
+fn name_apps(apps: &mut [App], links: &[StartLink]) {
+    use smooth_core::search::english;
+    let mut files = std::collections::HashMap::new();
+    for link in links {
+        let Some(file) = link.path.file_stem().and_then(|s| s.to_str()) else { continue };
+        files
+            .entry(link.name.to_lowercase())
+            .and_modify(|old| {
+                if *old != Some(file) {
+                    *old = None;
+                }
+            })
+            .or_insert(Some(file));
+    }
+    for a in apps {
+        let file = (!a.id.contains('!')).then(|| files.get(&a.name.to_lowercase()).copied().flatten()).flatten();
+        let name = english(&a.id).or_else(|| file.and_then(english)).or(file);
+        a.english = name.filter(|n| !n.eq_ignore_ascii_case(&a.name)).unwrap_or_default().into();
     }
 }
 
@@ -182,7 +215,7 @@ impl App {
         if target.is_empty() || !target.eq_ignore_ascii_case(&self.target) {
             return None;
         }
-        matching_link(&self.name, &target, &args, start_links(), behind)
+        matching_link(&self.name, &target, &args, start_links(false), behind)
     }
 }
 
@@ -915,6 +948,15 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn localized_names_are_unique_and_package_specific() {
+        let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..Default::default() };
+        let link = |name: &str, file: &str| StartLink { name: name.into(), folder: None, path: PathBuf::from(file) };
+        let mut apps =
+            [app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "计算器"), app("cmd", "命令提示符"), app("other", "工具"), app("MicrosoftWindows.Client.CBS_cw5n1h2txyewy!Other", "命令提示符")];
+        name_apps(&mut apps, &[link("命令提示符", "Command Prompt.lnk"), link("工具", "Tools.lnk"), link("工具", "Another.lnk")]);
+        assert_eq!(apps.map(|a| a.english), ["Calculator", "Command Prompt", "", ""]);
+    }
     #[test]
     fn shortcut_properties_require_one_matching_target_and_argument_list() {
         let link = |file: &str| StartLink { path: PathBuf::from(r"C:\Programs").join(file), folder: None, name: "Game".into() };
