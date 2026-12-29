@@ -504,6 +504,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-engine" => What::Menu(Menu::Engine),
+        "menu-start-at" => What::Menu(Menu::StartAt),
         "menu-style" => What::Menu(Menu::StyleIsland),
         "search-settings" => {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);

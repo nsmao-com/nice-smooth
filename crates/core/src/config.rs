@@ -169,8 +169,8 @@ choice!(
     AppsAs { Grid, List }
 );
 choice!(
-    /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
-    StartAt { Pill, Middle, Button }
+    /// Pill and Apps expand in place. Middle and Button leave the bar available.
+    StartAt { Pill, Middle, Button, Apps }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.

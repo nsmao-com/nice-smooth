@@ -56,14 +56,15 @@ pub struct Cargo {
 }
 
 /// Which island a panel grows out of, if it does.
-pub fn grows_from(st: &State, w: &What) -> Option<Island> {
+pub fn grows_from(st: &State, w: &What, monitor: isize) -> Option<Island> {
     if !st.cfg.bar.floating_panels {
         let separate = match w {
+            What::Start if st.cfg.search.start_at == StartAt::Apps => Some(Island::Apps),
             What::Calendar => Some(Island::Clock),
             What::Clips => Some(Island::Clipboard),
             _ => None,
         };
-        if let Some(i) = separate.filter(|&i| st.cfg.bar.zone(i).is_some()) {
+        if let Some(i) = separate.filter(|&i| st.islands_on(monitor).any(|shown| shown == i)) {
             return Some(i);
         }
     }
@@ -71,7 +72,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floating_panels || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some() && (st.cfg.bar.floating_panels || *w == What::Start && matches!(st.cfg.search.start_at, StartAt::Middle | StartAt::Button))
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -586,7 +587,7 @@ impl Overlay {
         let (panel, menu) = (mine(&shown.panel), mine(&shown.menu));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
-        let owner = |w: &What| grows_from(st, w).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combine && o.meter() && i.meter()));
+        let owner = |w: &What| grows_from(st, w, self.m.id).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combine && o.meter() && i.meter()));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let whole = self.whole(st);
         let mut places = layout::islands_on(st, &sh, &mut self.ctx, grown, whole);
@@ -662,7 +663,7 @@ impl Overlay {
                                 self.bars.Children()?.InsertAtTop(&c.visual)?;
                             }
                         }
-                        if *i == Island::Apps {
+                        if what == What::Island(Island::Apps) {
                             s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                         }
                         painted
@@ -1674,16 +1675,16 @@ mod tests {
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             for what in [What::Start, What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
-                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
+                assert_eq!(grows_from(&st, &what, 0), (!floating).then_some(Island::Pill));
             }
             for what in [What::Quick(Quick::Main), What::Weather] {
-                assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Status));
+                assert_eq!(grows_from(&st, &what, 0), (!floating).then_some(Island::Status));
             }
             for i in [Island::Memory, Island::Cpu, Island::Gpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper] {
-                assert_eq!(grows_from(&st, &What::Widget(i)), (!floating).then_some(i), "{i:?}");
+                assert_eq!(grows_from(&st, &What::Widget(i), 0), (!floating).then_some(i), "{i:?}");
             }
-            assert_eq!(grows_from(&st, &What::Widget(Island::Apps)), None);
-            assert_eq!(grows_from(&st, &What::Windows("app".into())), None);
+            assert_eq!(grows_from(&st, &What::Widget(Island::Apps), 0), None);
+            assert_eq!(grows_from(&st, &What::Windows("app".into()), 0), None);
         }
     }
     #[test]
@@ -1692,9 +1693,15 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true] {
             st.cfg.bar.floating_panels = floating;
-            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button] {
+            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button, StartAt::Apps] {
                 st.cfg.search.start_at = at;
-                assert_eq!(floats(&st, &What::Start), floating || at != StartAt::Pill);
+                let owner = match (floating, at) {
+                    (false, StartAt::Apps) => Some(Island::Apps),
+                    (false, StartAt::Pill) => Some(Island::Pill),
+                    _ => None,
+                };
+                assert_eq!(grows_from(&st, &What::Start, 0), owner);
+                assert_eq!(floats(&st, &What::Start), owner.is_none());
                 assert_eq!(floats(&st, &What::Home), floating, "the others do not care");
             }
         }

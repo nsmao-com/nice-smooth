@@ -254,6 +254,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Fonts => font_items(st),
+        Menu::StartAt => super::settings::start_places(&st.cfg)
+            .map(|(label, to, selected)| {
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.start_at = to));
+                i(if selected { g::CHECK } else { NONE }, label, act)
+            })
+            .collect(),
         Menu::Timers => {
             st.recent_timers.iter().map(|&secs| i(g::TIMER, &smooth_core::i18n::exact(secs), Act::Timer(secs))).chain([None, bad(g::DELETE, tr("Clear timer history"), Act::ClearTimers)]).collect()
         }
@@ -573,6 +579,26 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_place_menu_respects_the_floating_override_without_losing_the_choice() {
+        use smooth_core::config::StartAt;
+        let mut st = crate::ui::tests::state();
+        let choices = |st: &State| items(st, crate::ui::tests::screen(768.), &Menu::StartAt).into_iter().flatten().collect::<Vec<_>>();
+        let entries = choices(&st);
+        assert_eq!(entries.len(), 4);
+        let Act::Set(select) = &entries.iter().find(|i| i.label == tr("Expand the apps bar")).unwrap().act else { panic!() };
+        select(&mut st.cfg);
+        st.cfg.repair();
+        assert_eq!(st.cfg.search.start_at, StartAt::Apps);
+        for floating in [false, true, false] {
+            st.cfg.bar.floating_panels = floating;
+            let menu = choices(&st);
+            assert_eq!(menu.len(), if floating { 2 } else { 4 });
+            let selected: Vec<_> = menu.iter().filter(|x| x.glyph == g::CHECK).map(|x| x.label.as_str()).collect();
+            assert_eq!(selected, [if floating { tr("At its button") } else { tr("Expand the apps bar") }]);
+        }
+    }
+
     #[test]
     fn keyboard_checks_the_service_not_just_the_layout() {
         use smooth_core::keyboard::{Layout, Profile};

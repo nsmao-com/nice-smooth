@@ -364,6 +364,36 @@ mod tests {
         }
     }
     #[test]
+    fn clock_and_start_expand_in_place_without_bringing_back_an_idle_pill() {
+        use crate::overlay::grows_from;
+        use crate::state::Display;
+        use smooth_core::config::{AtRest, StartAt};
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366., 768.);
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        st.cfg.search.start_at = StartAt::Apps;
+        st.cfg.status.calendar = true;
+        st.cfg.bar.all_screens = true;
+        st.cfg.bar.put(Island::Clock, Some(Zone::Right));
+        st.displays = [(1, "one"), (2, "two")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("two", |s| s.without.push(Island::Clock));
+        for (monitor, clock) in [(1, Island::Clock), (2, Island::Status)] {
+            ctx.monitor = monitor;
+            for edge in [Edge::Top, Edge::Bottom] {
+                st.cfg.bar.edge = edge;
+                for (what, island) in [(What::Calendar, clock), (What::Start, Island::Apps)] {
+                    assert_eq!(grows_from(&st, &what, monitor), Some(island));
+                    let size = crate::views::size(&st, &sh, ctx, &what);
+                    let row = islands(&st, &sh, &mut ctx, Some((island, size)));
+                    assert!(!row.iter().any(|x| x.0 == Island::Pill));
+                    let r = row.iter().find(|x| x.0 == island).unwrap().1;
+                    assert_eq!((r.w, r.h), size);
+                    assert!(r.x >= 0. && r.y >= 0. && r.right() <= ctx.w && r.bottom() <= ctx.h);
+                }
+            }
+        }
+    }
+    #[test]
     fn start_and_search_share_an_anchor() {
         let (ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.magnify = false;
