@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.3
+
+### Nice Smooth
+
+- Settings → Apps and windows: show previews on hover always, only for multiple windows, or never. Choose a delay from 0 to 1,000 ms. Dragging a file still brings up the windows you can drop it into.
+- Prefer a quieter bar? Turn hover off and enable “Click to preview multiple windows”. Click the icon again to dismiss the picker. Single-window clicks and Win+number keep working as before.
+- Turn on “Scroll over an app to switch windows” to cycle through that app's windows in opening order, reversed if you chose newest first. A single window is never minimised by scrolling.
+- In Alt+Tab, use the wheel over the cards to move the selection. Under Settings → Shortcuts you can also enable close buttons on the cards. The arrow keys now skip the filter field.
+
 ## 0.6.2
 
 ### Nice Smooth

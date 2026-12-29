@@ -18,8 +18,20 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(HoverPreviews { Always, Multiple, Off });
+
+impl HoverPreviews {
+    pub fn shows(self, count: usize) -> bool {
+        match self {
+            Self::Always => count > 0,
+            Self::Multiple => count > 1,
+            Self::Off => false,
+        }
+    }
+}
+
 choice!(
-    /// Previews only. The app button itself always uses the frontmost window first.
+    /// How the cards in an app's window picker are arranged.
     PreviewOrder { Front, Oldest, Newest }
 );
 choice!(
@@ -344,6 +356,7 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    pub switch_close: bool,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
@@ -404,6 +417,11 @@ pub struct Bar {
     /// Percentage of the theme's normal island shadow.
     pub shadow: u8,
     pub preview_order: PreviewOrder,
+    pub hover_previews: HoverPreviews,
+    /// Milliseconds before opening previews by pointing, not by clicking or dragging a file.
+    pub preview_delay: u16,
+    pub click_previews: bool,
+    pub wheel_windows: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -605,6 +623,7 @@ impl Bar {
             self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
         }
         self.shadow = self.shadow.min(100);
+        self.preview_delay = self.preview_delay.min(Self::PREVIEW_DELAY_MAX);
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
@@ -612,6 +631,7 @@ impl Bar {
 
 impl Bar {
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const PREVIEW_DELAY_MAX: u16 = 1000;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -853,6 +873,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            switch_close: false,
             media_keys: true,
             clips_key: true,
             search_key: true,
@@ -900,6 +921,10 @@ impl Default for Bar {
             backing: Backing::Off,
             shadow: 100,
             preview_order: PreviewOrder::Front,
+            hover_previews: HoverPreviews::Always,
+            preview_delay: 250,
+            click_previews: false,
+            wheel_windows: false,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -1328,6 +1353,20 @@ mod tests {
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
         assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+    }
+    #[test]
+    fn preview_controls_are_independent_and_keep_old_defaults() {
+        let c = Config::parse("[bar]\npreview_order = 'oldest'");
+        assert_eq!((c.bar.hover_previews, c.bar.preview_delay), (HoverPreviews::Always, 250));
+        assert!(!c.bar.click_previews && !c.bar.wheel_windows && !c.general.switch_close);
+        let c = Config::parse("[general]\nswitch_close = true\n[bar]\nhover_previews = 'multiple'\npreview_delay = 2000\nclick_previews = true\nwheel_windows = true");
+        assert_eq!(c.bar.preview_delay, 1000);
+        assert!(c.bar.click_previews && c.bar.wheel_windows && c.general.switch_close);
+        assert_eq!([0, 1, 2].map(|n| c.bar.hover_previews.shows(n)), [false, false, true]);
+        assert_eq!([0, 1, 2].map(|n| HoverPreviews::Always.shows(n)), [false, true, true]);
+        assert!(!HoverPreviews::Off.shows(4));
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        assert_eq!(c.with("bar.preview_delay = 0").unwrap().bar.preview_delay, 0);
     }
     #[test]
     fn desktop_follows_apps_until_placed_by_hand() {

@@ -73,6 +73,11 @@ pub fn draw(ui: &mut Ui) {
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
+        if st.cfg.general.switch_close && t.w >= if i < 9 { 80.0 } else { 60.0 } {
+            let x = t.cut_right(22.0);
+            t.cut_right(4.0);
+            ui.icon_button(x.center(22.0, 22.0), g::CLOSE, &format!("{} {}", tr("Close"), win.title), Act::CloseWindow(*hwnd));
+        }
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
@@ -111,6 +116,12 @@ mod tests {
                 let mut ui = Ui::new(p, st, ctx);
                 draw(&mut ui);
                 shown = ui.out.thumbs.iter().map(|t| t.0).collect();
+                let close: Vec<_> = ui.out.spots.iter().filter_map(|s| if let Act::CloseWindow(h) = s.act { Some(h) } else { None }).collect();
+                if st.cfg.general.switch_close {
+                    assert_eq!(close, shown);
+                } else {
+                    assert!(close.is_empty());
+                }
             })
         })
         .unwrap();
@@ -123,6 +134,12 @@ mod tests {
     #[test]
     fn minimized_windows_have_a_picture_too() {
         assert_eq!(drawn(&mut state(), &[(1, "", false), (2, "", true)]), [1, 2]);
+    }
+    #[test]
+    fn close_buttons_target_their_own_window_even_when_titles_match() {
+        let mut st = state();
+        st.cfg.general.switch_close = true;
+        assert_eq!(drawn(&mut st, &[(4, "a", false), (7, "a", true)]), [4, 7]);
     }
     #[test]
     fn a_chosen_icon_is_shown_here_too() {

@@ -234,16 +234,15 @@ impl App {
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
-                if matches!(self.panel(), Some(What::Windows(_))) {
-                    // It may ask whether to save first, so its picture stays until it is really gone.
-                    self.after(Tick::Windows, 200);
-                    return;
+                // Skip it immediately in this Alt+Tab session only. The app may still ask to save.
+                if !self.switch_all.is_empty() {
+                    let selected = self.st.switch.get(self.st.selected).copied();
+                    self.st.switch.retain(|x| *x != h);
+                    self.switch_all.retain(|x| *x != h);
+                    let next = selected.and_then(|w| self.st.switch.iter().position(|x| *x == w));
+                    self.st.selected = next.unwrap_or_else(|| self.st.selected.min(self.st.switch.len().saturating_sub(1)));
+                    self.dirty |= topic::VIEW;
                 }
-                self.st.wins.retain(|x| x.hwnd != h);
-                self.st.switch.retain(|x| *x != h);
-                self.switch_all.retain(|x| *x != h);
-                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
-                self.dirty |= topic::ALL;
                 self.after(Tick::Windows, 200);
             }
 

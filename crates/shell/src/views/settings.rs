@@ -622,6 +622,17 @@ fn apps(l: &mut List) {
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
+    l.section(tr("Window previews"));
+    l.pick(
+        tr("Show on hover"),
+        "",
+        picks!(cfg.bar.hover_previews, bar.hover_previews; tr("Off") => HoverPreviews::Off, tr("Multiple only") => HoverPreviews::Multiple, tr("Always") => HoverPreviews::Always),
+    );
+    if cfg.bar.hover_previews != HoverPreviews::Off {
+        l.amount(tr("Preview delay"), &format!("{} ms", cfg.bar.preview_delay), cfg.bar.preview_delay as f32 / Bar::PREVIEW_DELAY_MAX as f32, Slide::PreviewDelay);
+    }
+    l.toggle(tr("Click to preview multiple windows"), "", cfg.bar.click_previews, |c| c.bar.click_previews ^= true);
+    l.toggle(tr("Scroll over an app to switch windows"), "", cfg.bar.wheel_windows, |c| c.bar.wheel_windows ^= true);
     l.toggle(tr("Peek at windows"), tr("Shows a window whole while pointing at its preview"), cfg.bar.peek, |c| c.bar.peek ^= true);
     l.pick(
         tr("Window preview order"),
@@ -805,6 +816,9 @@ fn keys(l: &mut List) {
     l.section(tr("Taken over from Windows"));
     l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
+    if cfg.general.alt_tab {
+        l.toggle(tr("Close buttons in Alt+Tab"), "", cfg.general.switch_close, |c| c.general.switch_close ^= true);
+    }
     l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
         c.general.clips_key ^= true

@@ -169,6 +169,7 @@ pub enum Slide {
     Seek,
     Tint,
     BarShadow,
+    PreviewDelay,
     IconSize,
     Distance,
     Size,
@@ -999,8 +1000,10 @@ impl State {
     }
     /// Only the preview cards change order, not the window chosen by a click or by Alt+Tab.
     pub fn previews_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
+        self.ordered_windows(id, monitor, self.cfg.bar.preview_order)
+    }
+    fn ordered_windows(&self, id: &str, monitor: isize, order: PreviewOrder) -> Vec<&os::wins::Win> {
         let mut windows = self.windows_on(id, monitor);
-        let order = self.cfg.bar.preview_order;
         if order != PreviewOrder::Front {
             windows.sort_by_key(|w| self.opening_order.iter().position(|key| *key == (w.hwnd, w.pid)));
             if order == PreviewOrder::Newest {
@@ -1008,6 +1011,21 @@ impl State {
             }
         }
         windows
+    }
+    /// Activating a window changes stacking order, so use a stable order even under "Front first".
+    pub fn wheel_target(&self, id: &str, monitor: isize, steps: i32) -> Option<isize> {
+        let order = match self.cfg.bar.preview_order {
+            PreviewOrder::Front => PreviewOrder::Oldest,
+            order => order,
+        };
+        let windows = self.ordered_windows(id, monitor, order);
+        if windows.len() < 2 || steps == 0 {
+            return None;
+        }
+        let at = windows.iter().position(|w| w.hwnd == self.active);
+        let start = at.map_or(if steps > 0 { 0 } else { -1 }, |i| i as i32);
+        let next = (start - steps).rem_euclid(windows.len() as i32) as usize;
+        (at != Some(next)).then_some(windows[next].hwnd)
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
@@ -1240,6 +1258,30 @@ pub mod tests {
         update(&mut st, &[(1, 4), (3, 1)]);
         assert_eq!(previews(&st), [1, 3]);
         assert_eq!(st.opening_order.len(), 2);
+    }
+    #[test]
+    fn wheel_wraps_in_a_stable_order_and_respects_the_screen() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        for hwnd in [3, 2, 1] {
+            st.wins.push(os::wins::Win { hwnd, title: String::new(), aumid: "a".into(), exe: String::new(), pid: 1, minimized: hwnd == 3, monitor: if hwnd == 2 { 2 } else { 1 } });
+            st.owner.insert(hwnd, "a".into());
+        }
+        st.opening_order = vec![(1, 1), (2, 1), (3, 1)];
+        assert_eq!(st.wheel_target("a", 1, -1), Some(1));
+        assert_eq!(st.wheel_target("a", 1, 1), Some(3));
+        st.active = 1;
+        assert_eq!(st.wheel_target("a", 1, 1), Some(3));
+        assert_eq!(st.wheel_target("a", 1, -1), Some(2));
+        st.wins.swap(0, 1);
+        st.active = 2;
+        assert_eq!(st.wheel_target("a", 1, -1), Some(3));
+        assert_eq!(st.wheel_target("a", 1, -3), None);
+        st.cfg.bar.preview_order = PreviewOrder::Newest;
+        assert_eq!(st.wheel_target("a", 1, -1), Some(1));
+        (st.main, st.bars, st.cfg.bar.apps_on) = (1, vec![1, 2], AppsOn::Own);
+        assert_eq!(st.wheel_target("a", 2, 1), None);
+        assert_eq!(st.wheel_target("a", 1, -1), Some(3));
+        assert_eq!(st.wheel_target("b", 1, 1), None);
     }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
