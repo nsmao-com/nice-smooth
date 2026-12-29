@@ -234,7 +234,7 @@ impl App {
     }
     /// The keyboard in the list; `false` when the key means nothing there.
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
-        if self.st.qr.is_some() || self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
+        if self.st.qr.is_some() || self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() || self.st.private_previews(self.st.monitor) {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
@@ -314,7 +314,7 @@ impl App {
         }
     }
     pub fn read_qr(&mut self, source: u64) {
-        if self.st.qr.is_some() || !matches!(self.panel(), Some(What::Clips | What::Shot | What::Home)) {
+        if self.st.qr.is_some() || !matches!(self.panel(), Some(What::Clips | What::Shot | What::Home)) || self.st.private_previews(self.st.monitor) {
             return;
         }
         let Some(StashKind::Image(path)) = self.st.stash.get(source).map(|item| &item.kind) else { return };
@@ -343,7 +343,7 @@ impl App {
     pub fn qr_back(&mut self) {
         if self.st.qr.take().is_some() {
             self.show_focus(None);
-            if self.panel() == Some(&What::Clips) {
+            if self.panel() == Some(&What::Clips) && !self.st.private_previews(self.st.monitor) {
                 self.set_field(Some(Field::Clips));
                 self.reveal = true;
             }
@@ -583,7 +583,9 @@ impl App {
     fn hang(&mut self) {
         let Some(t) = &self.taking else { return };
         for s in &mut self.screens {
-            let _ = s.hold(self.motion, &t.look, t.size, t.at, t.lean);
+            if !self.st.private_previews(s.m.id) {
+                let _ = s.hold(self.motion, &t.look, t.size, t.at, t.lean);
+            }
         }
     }
     /// It was let go of, over a program that took it or not.

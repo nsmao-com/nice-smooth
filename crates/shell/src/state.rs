@@ -1785,7 +1785,7 @@ impl State {
     }
     /// Is this a screen that tells about what is new?
     pub fn tells(&self, monitor: isize) -> bool {
-        self.told_on.is_none_or(|m| m == monitor)
+        self.told_on.is_none_or(|m| m == monitor) && !self.private_previews(monitor)
     }
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
@@ -1819,7 +1819,7 @@ impl State {
         let now = Instant::now();
         let music = self.music().filter(|t| !self.cfg.pill.brief || (t.playing && self.song_until.is_some_and(|end| end > now)));
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
-        let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        let shot = self.shot.map(|s| s.until).filter(|t| *t > now && !self.private_previews(monitor));
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -2368,6 +2368,16 @@ pub mod tests {
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));
         st.told_on = Some(2);
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopRight)]);
+        st.displays.push(Display { monitor: 2, key: "tv".into(), name: "tv".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        st.told_on = None;
+        assert_eq!([st.card(1), st.card(2)], [Some(Corner::TopRight), None]);
+        st.cfg.alerts.card = Corner::Off;
+        assert!(st.pill(1) == Pill::Toast && st.pill(2) == Pill::Idle);
+        st.shot = Some(Shot { id: 2, until: Instant::now() + Duration::from_secs(120), away: false });
+        assert!(st.pill(1) == Pill::Shot && st.pill(2) == Pill::Idle);
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
+        assert!(st.pill(2) == Pill::Shot);
     }
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());

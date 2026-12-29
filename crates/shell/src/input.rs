@@ -1527,7 +1527,7 @@ impl App {
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
-            What::Clips if self.st.qr.is_none() => Some(Field::Clips),
+            What::Clips if self.st.qr.is_none() && !self.st.private_previews(self.st.monitor) => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1764,9 +1764,9 @@ impl App {
                 }
                 return self.show_folder(None);
             }
-            VK_ESCAPE if self.st.qr.is_some() => return self.qr_back(),
-            VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
-            VK_ESCAPE if matches!(self.panel(), Some(What::Home | What::Widget(Island::Notifications))) && self.st.reading().is_some() => {
+            VK_ESCAPE if self.st.qr.is_some() && !self.st.private_previews(self.st.monitor) => return self.qr_back(),
+            VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) && !self.st.private_previews(self.st.monitor) => return self.peek(),
+            VK_ESCAPE if matches!(self.panel(), Some(What::Home | What::Widget(Island::Notifications))) && self.st.reading().is_some() && !self.st.private_previews(self.st.monitor) => {
                 self.st.reading_id = None;
                 self.dirty |= topic::NOTES;
                 return;

@@ -229,8 +229,17 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     Key { shell, content }
 }
 
+fn protected_size(ctx: Ctx) -> (f32, f32) {
+    let w = (ctx.w - 32.0).clamp(240.0, 380.0).min(ctx.w);
+    let h = (ctx.h - 32.0).clamp(118.0, 140.0).min(ctx.h);
+    (w, h)
+}
+
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
+    if hidden_panel(st, ctx.monitor, w) {
+        return protected_size(ctx);
+    }
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
@@ -281,7 +290,25 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
     round * percent.unwrap_or(st.cfg.look.corners) / 100.0
 }
 
+fn protected(ui: &mut Ui, area: smooth_core::Rect) {
+    use crate::ui::g;
+    use smooth_core::i18n::tr;
+    let title = tr("Previews hidden on this screen");
+    if area.h < 104.0 || area.w < 180.0 {
+        ui.center(title, area, 13.0, 600, ui.c.dim);
+    } else {
+        ui.empty(area, g::SHIELD, title, tr("Manage preview privacy in Quick settings"));
+    }
+}
+
+fn hidden_panel(st: &State, monitor: isize, w: &What) -> bool {
+    matches!(w, What::Clips | What::Shot | What::Code | What::Note | What::Menu(Menu::Stash(_))) && st.private_previews(monitor)
+}
+
 pub fn draw(ui: &mut Ui, w: &What) {
+    if hidden_panel(ui.st, ui.ctx.monitor, w) {
+        return protected(ui, ui.p.area());
+    }
     if let Some(scan) = ui.st.qr.as_ref().filter(|_| matches!(w, What::Clips | What::Shot)) {
         return clips::qr_result(ui, scan);
     }
@@ -318,6 +345,9 @@ pub use bar::singing;
 pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
+    if hidden_panel(ui.st, ui.ctx.monitor, w) {
+        return;
+    }
     if let Some(scan) = ui.st.qr.as_ref().filter(|_| matches!(w, What::Clips | What::Shot)) {
         if let Some(text) = scan.text() {
             clips::qr_body(ui, text);
@@ -400,6 +430,39 @@ mod tests {
         assert!(found(&st));
         st.monitor = 2;
         assert!(!found(&st));
+    }
+
+    #[test]
+    fn clipboard_privacy_covers_history_details_and_scans_before_drawing() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::{qr::Scan, stash::StashKind};
+        let (mut st, easel) = (state(), Easel::new());
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        st.monitor = 1;
+        st.stash.push(StashKind::Image("private.png".into()), 0, None);
+        let id = st.stash.items[0].id;
+        st.clips = vec![id];
+        let paint = |st: &State, monitor, what: What| {
+            let ctx = Ctx { monitor, ..screen(680.) };
+            easel.draw(st, ctx, clips::size(ctx), |ui| draw(ui, &what))
+        };
+        assert!(paint(&st, 1, What::Clips).body.is_some());
+        for peek in [false, true] {
+            st.peek = peek;
+            let hidden = paint(&st, 2, What::Clips);
+            assert!(hidden.body.is_none() && hidden.spots.is_empty());
+        }
+        st.qr = Some(QrScan { source: id, turn: 1, result: Some(Scan::Text("Confidential".into())), copied: None });
+        for what in [What::Clips, What::Shot, What::Menu(Menu::Stash(id))] {
+            let hidden = paint(&st, 2, what);
+            assert!(hidden.body.is_none() && hidden.spots.is_empty());
+        }
+        st.displays[0].mirrors.push("tv".into());
+        assert!(paint(&st, 1, What::Clips).spots.is_empty());
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
+        assert!(paint(&st, 1, What::Clips).spots.iter().any(|s| matches!(s.act, Act::QrCopy)));
+        assert!(st.stash.get(id).is_some());
     }
 
     #[test]

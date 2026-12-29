@@ -642,6 +642,11 @@ impl Overlay {
         let protecting = private && !self.private_previews;
         self.private_previews = private;
         if protecting {
+            self.end_flight();
+            self.let_go(motion, false);
+            for (v, _) in self.fading_drags.drain(..) {
+                let _ = self.panels.Children().and_then(|c| c.Remove(&v));
+            }
             self.thumbs.clear();
             self.thumbs_at = None;
             self.thumbs_for.clear();

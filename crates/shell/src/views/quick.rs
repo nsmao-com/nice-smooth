@@ -661,7 +661,7 @@ fn privacy(st: &State, monitor: isize) -> Option<(bool, Act)> {
 
 fn privacy_row(ui: &mut Ui, r: Rect, on: bool, act: Act) {
     let label = tr("Hide previews on this screen");
-    let sub = tr("Smooth only: windows and recent files");
+    let sub = tr("Smooth: windows, recents, clipboard and notifications");
     ui.plate(r, 12.0, ui.c.card);
     ui.p.icon(g::SHIELD, rect(r.x + 14.0, r.cy() - 8.0, 16.0, 16.0), 16.0, if on { ui.c.accent } else { ui.c.dim });
     let (x, w) = (r.x + 42.0, r.w - 106.0);
@@ -760,7 +760,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
             let label = tr("Hide previews on this screen");
             let s = ui.icon_button(r, g::SHIELD, label, act);
             s.role = Role::Toggle(on);
-            s.tip = Some(format!("{label} · {}", tr("Smooth only: windows and recent files")));
+            s.tip = Some(format!("{label} · {}", tr("Smooth: windows, recents, clipboard and notifications")));
         }
     }
     if let Some(b) = &st.battery {

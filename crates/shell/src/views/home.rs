@@ -202,6 +202,9 @@ pub(super) fn list_height(st: &State, t: Tab) -> f32 {
 
 pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
     let st = ui.st;
+    if matches!(on, Tab::Stash | Tab::Notes) && st.private_previews(ui.ctx.monitor) {
+        return super::protected(ui, list);
+    }
     if on == Tab::Todo {
         ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
         list.cut_bottom(6.0);
@@ -541,6 +544,9 @@ pub fn body(ui: &mut Ui) {
 
 pub(super) fn list_body(ui: &mut Ui, t: Tab) {
     let (st, c) = (ui.st, ui.c);
+    if matches!(t, Tab::Stash | Tab::Notes) && st.private_previews(ui.ctx.monitor) {
+        return;
+    }
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
@@ -853,6 +859,23 @@ mod tests {
         st.tab = Tab::Notes;
         st.reading_id = Some(1);
         assert_eq!(st.reading().unwrap().id, 1);
+    }
+    #[test]
+    fn protected_home_hides_both_lists_and_an_already_open_message() {
+        let (ctx, mut st, easel) = (screen(680.), state(), Easel::new());
+        st.displays.push(Display { monitor: ctx.monitor, key: "tv".into(), name: "tv".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        st.notes = notes(2);
+        st.stash.push(StashKind::Text("sensitive".into()), 0, None);
+        for (tab, id) in [(Tab::Stash, None), (Tab::Notes, None), (Tab::Notes, Some(1))] {
+            st.reading_id = id;
+            let out = easel.draw(&st, ctx, (420., 200.), |ui| list(ui, ui.p.area(), tab));
+            assert!(out.body.is_none() && out.spots.is_empty());
+            let scroll = easel.draw(&st, ctx, (420., 200.), |ui| list_body(ui, tab));
+            assert!(scroll.spots.is_empty());
+        }
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
+        assert!(easel.draw(&st, ctx, (420., 200.), |ui| list(ui, ui.p.area(), Tab::Notes)).body.is_some());
     }
     #[test]
     fn reading_a_notification_keeps_the_list_and_scrolls_the_whole_message() {

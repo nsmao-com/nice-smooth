@@ -2364,7 +2364,9 @@ impl App {
         let all = util::monitors();
         let displays = Display::list(&all, &util::monitor_names());
         if self.st.displays != displays {
+            let private = self.st.private_previews(self.st.monitor);
             self.st.displays = displays;
+            self.sync_preview_privacy(private);
             self.dirty = topic::ALL;
         }
         match self.run.screens {
@@ -2978,7 +2980,7 @@ impl App {
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
+        let shot = st.shot.is_some_and(|s| s.until > now && !st.private_previews(monitor)) || st.hint.as_ref().is_some_and(|h| h.until > now);
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
@@ -3329,7 +3331,7 @@ impl App {
         self.st.forget_device = None;
         self.watch(Some(w));
         self.st.mixer = false;
-        if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
+        if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) && !self.st.private_previews(self.st.monitor) {
             jobs::reads(&self.link);
         }
         match w {
@@ -3349,7 +3351,7 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
-            What::Clips => self.open_clips(),
+            What::Clips if !self.st.private_previews(self.st.monitor) => self.open_clips(),
             What::Home | What::Calendar => {
                 // Without the music card there would be no button to leave them.
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
@@ -3690,7 +3692,9 @@ impl App {
         };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         self.st.told_on = self.teller();
-        crate::uia::announce(self, &format!("{title} {body}"));
+        if !self.st.private_previews(self.st.monitor) {
+            crate::uia::announce(self, &format!("{title} {body}"));
+        }
         self.dirty |= topic::NOTES;
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
@@ -4037,6 +4041,26 @@ impl App {
 
     // Settings and files.
 
+    /// Mirroring can change privacy even when the logical monitor has not moved.
+    fn sync_preview_privacy(&mut self, was_private: bool) {
+        if self.shown.tip.as_ref().is_some_and(|p| self.st.private_previews(p.monitor)) {
+            self.hide_tip();
+        }
+        let private = self.st.private_previews(self.st.monitor);
+        if private == was_private {
+            return;
+        }
+        if self.panel() == Some(&What::Clips) {
+            if private {
+                self.set_field(None);
+                self.show_focus(None);
+            } else if self.st.qr.is_none() {
+                self.open_clips();
+            }
+        }
+        self.refresh_search();
+    }
+
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
         let was = self.st.cfg.clone();
@@ -4050,12 +4074,7 @@ impl App {
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
         if was.bar.screens != now.bar.screens {
-            if self.shown.tip.as_ref().is_some_and(|p| self.st.private_previews(p.monitor)) {
-                self.hide_tip();
-            }
-            if private != self.st.private_previews(self.st.monitor) {
-                self.refresh_search();
-            }
+            self.sync_preview_privacy(private);
         }
         // Also update the work area after resetting the page or reloading a hand-edited gap.
         if was.bar.backing == now.bar.backing && was.bar.clearance() != now.bar.clearance() {
