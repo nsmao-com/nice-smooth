@@ -28,6 +28,8 @@ pub struct Icon {
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
     pub blank: bool,
+    /// A real HICON was supplied, but its first picture could not be copied.
+    missing_picture: bool,
     callback: u32,
     version: u32,
 }
@@ -237,6 +239,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                         o.image = Some(p.into());
                     }
                 }
+                o.missing_picture = r.hicon != 0 && o.image.is_none();
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
@@ -309,22 +312,21 @@ impl Restart {
     }
 }
 
-/// While Explorer's window is in front, icons go there and never reach us. Afterwards the programs without an
-/// icon here are asked again. Those that have one are left alone: they would take it away and add it again.
-fn without_icon(windows: impl IntoIterator<Item = isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
-    let known: Vec<u32> = icons.iter().map(|i| pid(i.hwnd)).chain([std::process::id()]).collect();
-    windows.into_iter().filter(|w| !known.contains(&pid(*w))).collect()
-}
-
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
 /// since is asked like any other.
 #[derive(Default)]
-struct Asked(HashMap<isize, u8>);
+struct Asked(HashMap<isize, (u32, u8)>);
 const TRIES: u8 = 5;
 impl Asked {
-    /// May this one be asked once more?
-    fn again(&mut self, w: isize) -> bool {
-        let n = self.0.entry(w).or_default();
+    /// A new process can inherit an old handle between two passes, but not its retry count.
+    fn again(&mut self, w: isize, pid: u32) -> bool {
+        if w == 0 || pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let (owner, n) = self.0.entry(w).or_default();
+        if *owner != pid {
+            (*owner, *n) = (pid, 0);
+        }
         let more = *n < TRIES;
         *n += more as u8;
         more
@@ -333,7 +335,23 @@ impl Asked {
     fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
         let there: HashSet<isize> = windows.iter().copied().collect();
         self.0.retain(|w, _| there.contains(w));
-        without_icon(windows, icons, pid).into_iter().filter(|w| self.again(*w)).collect()
+        // Don't make healthy programs delete and re-add their icons. When only the image
+        // failed, ask just the registered window, not every window in its process.
+        let known: HashSet<_> = icons.iter().map(|i| pid(i.hwnd)).collect();
+        let retry: HashSet<_> = icons.iter().filter(|i| i.missing_picture && !i.hidden && !i.of_windows()).map(|i| i.hwnd).collect();
+        windows
+            .into_iter()
+            .filter(|w| {
+                let owner = pid(*w);
+                (!known.contains(&owner) || retry.contains(w)) && self.again(*w, owner)
+            })
+            .collect()
+    }
+
+    /// Explorer accepted the original ADD. SETVERSION can be the only follow-up
+    /// a silent startup sends to our window; it has no picture to adopt.
+    fn missed_add(&mut self, r: &Request, accepted: bool, pid: impl Fn(isize) -> u32) -> bool {
+        accepted && matches!(r.what, MODIFY | SETVERSION) && self.again(r.hwnd, pid(r.hwnd))
     }
 }
 
@@ -673,16 +691,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         }
                         // Explorer knows this icon, so it is a real one that we missed. Its program hears that there is none, and
                         // may add it in the proper way, with all we cannot learn from a change.
-                        None if r.what == MODIFY && through.0 != 0 => {
-                            ok = LRESULT(0);
-                            if adopt(&mut host.icons, &r, image) {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                        None => {
+                            if r.what == MODIFY && through.0 != 0 {
+                                ok = LRESULT(0);
+                                if adopt(&mut host.icons, &r, image) {
+                                    events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                                }
                             }
-                            if host.asked.again(r.hwnd) {
+                            if host.asked.missed_add(&r, through.0 != 0, window_pid) {
                                 ask.push(r.hwnd);
                             }
                         }
-                        None => {}
                     }
                     if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
                         let icon = host.icons.iter().find(|i| i.matches(r.named(), r.hwnd, r.uid)).cloned();
@@ -1084,8 +1103,49 @@ mod tests {
             _ => std::process::id(),
         };
         let icon = Icon { hwnd: 2, ..Default::default() };
-        assert_eq!(without_icon(1..=5, &[icon], owner), [3, 4]);
-        assert_eq!(without_icon(1..=5, &[], owner), [1, 2, 3, 4]);
+        let mut asked = Asked::default();
+        assert_eq!(asked.missing((1..=5).collect(), &[icon], owner), [3, 4]);
+        assert_eq!(asked.missing((1..=5).collect(), &[], owner), [1, 2, 3, 4]);
+    }
+    #[test]
+    fn retry_failed_picture_only_until_it_arrives() {
+        let mut asked = Asked::default();
+        let mut list = vec![];
+        let mut req = parse(&wire(ADD, 7, NIF_ICON.0, "")).unwrap();
+        req.hwnd = 2;
+        req.hicon = 123;
+        let retry = |asked: &mut Asked, icons: &[Icon]| asked.missing(vec![1, 2], icons, |_| 1_000_001);
+        apply(&mut list, &req, |_| None, drop);
+        assert_eq!(retry(&mut asked, &list), [2]);
+        list[0].hidden = true;
+        assert!(retry(&mut asked, &list).is_empty());
+        list[0].hidden = false;
+        apply(&mut list, &req, |_| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }), drop);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].available() && retry(&mut asked, &list).is_empty());
+        req.what = MODIFY;
+        req.hicon = 0;
+        apply(&mut list, &req, |_| None, drop);
+        assert!(list[0].blank && retry(&mut asked, &list).is_empty());
+    }
+    #[test]
+    fn version_after_a_missed_add_targets_only_a_live_owner() {
+        let mut asked = Asked::default();
+        let mut req = parse(&wire(SETVERSION, 7, 0, "")).unwrap();
+        let owner = |_| 1_000_001;
+        assert!(!asked.missed_add(&req, false, owner));
+        assert!(!asked.missed_add(&req, true, |_| 0));
+        assert!(!asked.missed_add(&req, true, |_| std::process::id()));
+        for _ in 0..TRIES {
+            assert!(asked.missed_add(&req, true, owner));
+        }
+        assert!(!asked.missed_add(&req, true, owner));
+        assert_eq!(asked.missing(vec![req.hwnd], &[], |_| 1_000_002), [req.hwnd]);
+        req.what = DELETE;
+        assert!(!asked.missed_add(&req, true, owner));
+        req.what = MODIFY;
+        req.hwnd = 0;
+        assert!(!asked.missed_add(&req, true, owner));
     }
     #[test]
     fn nobody_is_asked_for_an_icon_forever() {
