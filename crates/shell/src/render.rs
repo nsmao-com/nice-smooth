@@ -476,8 +476,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.dialing = (name == "vpn-asked").then(|| ("Home".into(), true));
             What::Quick(Quick::Vpn)
         }
-        "vpn-none" => {
+        "vpn-none" | "vpn-unavailable" => {
             st.net.vpns.clear();
+            st.net.vpn_unavailable = name == "vpn-unavailable";
             What::Quick(Quick::Vpn)
         }
         "sound" => What::Quick(Quick::Sound),

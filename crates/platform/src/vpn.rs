@@ -1,6 +1,8 @@
 //! The VPN connections that are set up in Windows: which there are, and connecting them.
-use windows::core::{Interface, Result};
+use crate::util::text;
+use windows::core::{Interface, Result, GUID, HSTRING};
 use windows::Networking::Vpn::*;
+use windows::Win32::NetworkManagement::Rras::*;
 
 pub const PAGE: &str = "ms-settings:network-vpn";
 
@@ -16,20 +18,215 @@ fn profiles() -> Result<(VpnManagementAgent, Vec<IVpnProfile>)> {
     Ok((a, all))
 }
 pub fn list() -> Vec<Vpn> {
+    try_list().unwrap_or_default()
+}
+/// None when a failed read leaves us unable to tell whether any profiles exist.
+pub(crate) fn try_list() -> Option<Vec<Vpn>> {
     let one = |p: &IVpnProfile| {
         // Those of apps from the Store have a type of their own.
         let state = p.cast::<VpnNativeProfile>().and_then(|p| p.ConnectionStatus()).or_else(|_| p.cast::<VpnPlugInProfile>()?.ConnectionStatus());
         Some(Vpn { name: p.ProfileName().ok()?.to_string(), connected: state == Ok(VpnManagementConnectionStatus::Connected) })
     };
-    profiles().map_or(vec![], |(_, all)| all.iter().filter_map(one).collect())
+    let mut out = vec![];
+    let winrt = profiles();
+    let available = winrt.is_ok();
+    if let Ok((_, all)) = winrt {
+        for item in all.iter().filter_map(one) {
+            merge(&mut out, item);
+        }
+    }
+    // WinRT may omit personal L2TP and SSTP profiles, especially when running elevated.
+    let Some(entries) = phone_book() else { return (!out.is_empty()).then_some(out) };
+    if !entries.is_empty() {
+        let active = connections().unwrap_or_default();
+        for entry in entries {
+            let connected = active.iter().any(|c| entry.matches(c));
+            merge(&mut out, Vpn { name: entry.name, connected });
+        }
+    }
+    (available || !out.is_empty()).then_some(out)
+}
+
+fn merge(out: &mut Vec<Vpn>, item: Vpn) {
+    if let Some(v) = out.iter_mut().find(|v| v.name.eq_ignore_ascii_case(&item.name)) {
+        v.connected |= item.connected;
+    } else {
+        out.push(item);
+    }
 }
 /// Whether that worked. It can take long, and somebody may have to approve it on a phone.
 pub fn switch(name: &str, on: bool) -> bool {
-    let done = || {
-        let (a, all) = profiles().ok()?;
-        let p = all.into_iter().find(|p| p.ProfileName().is_ok_and(|n| n == name))?;
-        let a = if on { a.ConnectProfileAsync(&p) } else { a.DisconnectProfileAsync(&p) };
-        a.ok()?.join().ok()
+    if let Ok((a, all)) = profiles() {
+        let mut choices = all.into_iter().filter(|p| p.ProfileName().is_ok_and(|n| n.to_string().eq_ignore_ascii_case(name)));
+        if let Some(p) = choices.next() {
+            if choices.next().is_some() {
+                return false;
+            }
+            let job = if on { a.ConnectProfileAsync(&p) } else { a.DisconnectProfileAsync(&p) };
+            return job.and_then(|j| j.join()) == Ok(VpnManagementErrorStatus::Ok);
+        }
+    }
+    // Resolve again at click time. Leave ambiguous profiles to Windows settings.
+    let Some(entries) = phone_book() else { return false };
+    let mut choices = entries.into_iter().filter(|e| e.name.eq_ignore_ascii_case(name));
+    let (Some(entry), None) = (choices.next(), choices.next()) else { return false };
+    let Some(all) = connections() else { return false };
+    let mut active = all.iter().filter(|c| entry.matches(c));
+    match (on, active.next(), active.next()) {
+        (true, None, _) => {
+            // Windows handles the prompt; a cancellation is not a reason to open Settings.
+            let mut dlg = RASDIALDLG { dwSize: size_of::<RASDIALDLG>() as u32, ..Default::default() };
+            let ok = unsafe { RasDialDlgW(&HSTRING::from(&entry.path), &HSTRING::from(&entry.name), None, &mut dlg) };
+            ok.as_bool() || dlg.dwError == 0
+        }
+        (false, Some(c), None) => disconnect(c.hrasconn),
+        (false, Some(_), Some(_)) => false,
+        _ => true,
+    }
+}
+
+// The handle may stay valid briefly. Wait on the dial worker, not the UI or the network sampler.
+fn disconnect(handle: HRASCONN) -> bool {
+    if unsafe { RasHangUpW(handle) } != 0 {
+        return false;
+    }
+    let mut state = RASCONNSTATUSW { dwSize: size_of::<RASCONNSTATUSW>() as u32, ..Default::default() };
+    for _ in 0..30 {
+        if unsafe { RasGetConnectStatusW(handle, &mut state) } != 0 || state.rasconnstate == RASCS_Disconnected {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    true
+}
+
+struct Entry {
+    name: String,
+    path: String,
+    id: GUID,
+}
+impl Entry {
+    fn matches(&self, c: &RASCONNW) -> bool {
+        if c.dwFlags & RASCF_OwnerKnown != 0 && c.dwFlags & RASCF_OwnerMatch == 0 {
+            return false;
+        }
+        if self.id != GUID::zeroed() && c.guidEntry != GUID::zeroed() {
+            return self.id == c.guidEntry;
+        }
+        !self.path.is_empty() && self.path.eq_ignore_ascii_case(&text(&c.szPhonebook)) && self.name.eq_ignore_ascii_case(&text(&c.szEntryName))
+    }
+}
+
+// These RAS calls take a byte count and require dwSize on the first record on every attempt.
+fn records<T: Copy>(first: T, mut read: impl FnMut(*mut T, &mut u32, &mut u32) -> u32) -> Option<Vec<T>> {
+    let mut buf = vec![first];
+    for _ in 0..3 {
+        let mut bytes = u32::try_from(size_of_val(buf.as_slice())).ok()?;
+        let mut count = 0;
+        buf[0] = first;
+        match read(buf.as_mut_ptr(), &mut bytes, &mut count) {
+            0 if count as usize <= buf.len() => {
+                buf.truncate(count as usize);
+                return Some(buf);
+            }
+            ERROR_BUFFER_TOO_SMALL if bytes as usize > size_of_val(buf.as_slice()) => buf.resize((bytes as usize).div_ceil(size_of::<T>()), first),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn connections() -> Option<Vec<RASCONNW>> {
+    let first = RASCONNW { dwSize: size_of::<RASCONNW>() as u32, ..Default::default() };
+    records(first, |buf, bytes, n| unsafe { RasEnumConnectionsW(Some(buf), bytes, n) })
+}
+
+fn entries() -> Option<Vec<RASENTRYNAMEW>> {
+    let first = RASENTRYNAMEW { dwSize: size_of::<RASENTRYNAMEW>() as u32, ..Default::default() };
+    records(first, |buf, bytes, n| unsafe { RasEnumEntriesW(None, None, Some(buf), bytes, n) })
+}
+
+fn phone_book() -> Option<Vec<Entry>> {
+    let one = |item: RASENTRYNAMEW| {
+        let name = text(&item.szEntryName);
+        let path = text(&item.szPhonebookPath);
+        if name.is_empty() || path.is_empty() {
+            return None;
+        }
+        let first = RASENTRYW { dwSize: size_of::<RASENTRYW>() as u32, ..Default::default() };
+        // The record may have an additional list of alternate numbers after it.
+        let info = records(first, |buf, bytes, n| {
+            *n = 1;
+            unsafe { RasGetEntryPropertiesW(&HSTRING::from(&path), &HSTRING::from(&name), Some(buf), bytes, None, None) }
+        })?;
+        let info = info.first()?;
+        Some((info.dwType == RASET_Vpn).then_some(Entry { name, path, id: info.guidId }))
     };
-    done() == Some(VpnManagementErrorStatus::Ok)
+    let mut out = vec![];
+    let mut readable = true;
+    for item in entries()? {
+        match one(item) {
+            Some(Some(entry)) => out.push(entry),
+            Some(None) => {}
+            None => readable = false,
+        }
+    }
+    (readable || !out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_growing_phone_book_retries_in_bytes_and_returns_only_used_records() {
+        let mut requests = vec![];
+        let result = records(4u32, |_, bytes, count| {
+            requests.push(*bytes);
+            if *bytes < 12 {
+                *bytes = 12;
+                return ERROR_BUFFER_TOO_SMALL;
+            }
+            *count = 2;
+            0
+        });
+        assert_eq!(requests, [4, 12]);
+        assert_eq!(result, Some(vec![4, 4]));
+        assert!(records(4u32, |_, _, _| 5).is_none());
+        assert_eq!(records(4u32, |_, _, _| 0), Some(vec![]));
+    }
+
+    #[test]
+    fn personal_profiles_supplement_store_profiles_and_do_not_repeat_connections() {
+        let item = |name: &str, connected| Vpn { name: name.into(), connected };
+        let mut out = vec![item("Work", false), item("Store", true)];
+        merge(&mut out, item("WORK", true));
+        merge(&mut out, item("Home", false));
+        merge(&mut out, item("Work", false));
+        assert_eq!(out, [item("Work", true), item("Store", true), item("Home", false)]);
+    }
+
+    #[test]
+    fn equal_names_do_not_identify_another_users_connection() {
+        let e = Entry { name: "VPN".into(), path: "personal.pbk".into(), id: GUID::from_u128(1) };
+        let mut c = RASCONNW::default();
+        c.szEntryName[..3].copy_from_slice(&[86, 80, 78]);
+        assert!(!e.matches(&c));
+        c.szPhonebook[..12].copy_from_slice(&e.path.encode_utf16().collect::<Vec<_>>());
+        assert!(e.matches(&c));
+        c.guidEntry = GUID::from_u128(2);
+        assert!(!e.matches(&c));
+        c.guidEntry = e.id;
+        c.dwFlags = RASCF_OwnerKnown;
+        assert!(!e.matches(&c));
+        c.dwFlags |= RASCF_OwnerMatch;
+        assert!(e.matches(&c));
+    }
+
+    #[test]
+    #[ignore = "reads local Windows RAS lists without dialing"]
+    fn windows_can_enumerate_phone_books_and_connections() {
+        assert!(entries().is_some());
+        assert!(connections().is_some());
+    }
 }

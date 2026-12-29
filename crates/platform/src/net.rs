@@ -56,6 +56,7 @@ pub struct Net {
     pub hotspot: Option<bool>,
     /// Also only those that are watched.
     pub vpns: Vec<Vpn>,
+    pub vpn_unavailable: bool,
     /// The one that is being connected, or let go.
     pub dialing: Option<(String, bool)>,
     pub networks: Vec<Wifi>,
@@ -693,7 +694,9 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 net.hotspot = hotspot::get();
             }
             if watch.vpn {
-                net.vpns = vpn::list();
+                let vpns = vpn::try_list();
+                net.vpn_unavailable = vpns.is_none();
+                net.vpns = vpns.unwrap_or_default();
             }
             if net.wifi != Some(true) {
                 pending = None;

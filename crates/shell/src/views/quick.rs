@@ -265,7 +265,9 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.button(a.cut_bottom(36.0), Some(g::SETTINGS), tr("Windows settings"), Kind::Normal, page(Tile::Vpn));
             a.cut_bottom(10.0);
             let n = ui.st.net.vpns.len();
-            if n == 0 {
+            if ui.st.net.vpn_unavailable {
+                ui.empty(a, g::VPN, tr("Not available"), "");
+            } else if n == 0 {
                 ui.empty(a, g::VPN, tr("No VPN is set up"), "");
             } else {
                 ui.out.body = Some((a, n as f32 * 48.0));
@@ -406,6 +408,7 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
             let on = n.vpns.iter().find(|v| v.connected);
             let sub = match &n.dialing {
                 Some((_, connect)) => under_way(*connect),
+                None if n.vpn_unavailable => tr("Not available"),
                 None => on.map_or(tr("Not connected"), |v| &v.name),
             };
             wide(ui, r, t, g::VPN, "VPN", sub, on.is_some(), dial(st), Some(open(Quick::Vpn)));
