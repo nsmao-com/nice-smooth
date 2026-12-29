@@ -5,6 +5,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 use smooth_platform::apps::App;
+use std::collections::HashMap;
 
 /// Pages of Windows settings and tools people look for: the name, what they might type instead, separated by commas, and
 /// what to open. Without a colon in it that is a file in the folder of the system.
@@ -211,6 +212,54 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
+/// Use the past fortnight already recorded by Smooth. A search choice is worth
+/// at least 60 points, so familiarity alone never gets that much weight.
+fn familiar(st: &State) -> HashMap<&str, i32> {
+    let today = st.today();
+    let mut seconds = HashMap::<&str, i64>::new();
+    for day in st.screen.days.range(today.add(-13).key()..=today.key()).map(|(_, day)| day) {
+        for (id, &secs) in day {
+            if secs > 0 {
+                let sum = seconds.entry(id).or_default();
+                *sum = sum.saturating_add(secs);
+            }
+        }
+    }
+    // A game launched indirectly may be known by its executable instead of
+    // its Start id. Only attribute it once, and never guess among namesakes.
+    if seconds.keys().any(|s| s.contains(":\\")) {
+        let mut names = HashMap::new();
+        let mut paths = HashMap::new();
+        for a in &st.apps {
+            names.entry(search::plain(&a.name)).and_modify(|id| *id = None).or_insert(Some(a.id.as_str()));
+            if !a.target.is_empty() {
+                paths.entry(a.target.to_lowercase()).and_modify(|id| *id = None).or_insert((!a.shared).then_some(a.id.as_str()));
+            }
+            // An app already keyed by this path needs no second assignment.
+            if a.id.contains(":\\") && seconds.contains_key(a.id.as_str()) {
+                paths.insert(a.id.to_lowercase(), None);
+            }
+        }
+        let recorded: Vec<_> = seconds.iter().filter(|(path, _)| path.contains(":\\")).map(|(&k, &v)| (k, v)).collect();
+        for (path, secs) in recorded {
+            let lower = path.to_lowercase();
+            let Some(stem) = lower.strip_suffix(".exe") else { continue };
+            let id = paths.get(&lower).copied().unwrap_or_else(|| {
+                stem.rsplit('\\')
+                    .take(4)
+                    .filter(|s| s.len() >= 3 && !matches!(*s, "bin" | "apps" | "games" | "windows" | "system32" | "program files" | "launcher"))
+                    .find_map(|s| names.get(&search::plain(s)).copied())
+                    .flatten()
+            });
+            if let Some(id) = id {
+                let sum = seconds.entry(id).or_default();
+                *sum = sum.saturating_add(secs);
+            }
+        }
+    }
+    seconds.into_iter().map(|(id, secs)| (id, ((secs as f64 / 60.).ln_1p() * 7.).round().min(55.) as i32)).collect()
+}
+
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let q = query.trim();
@@ -243,13 +292,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let mistaken = |name: &str| other.as_deref().filter(|o| o.is_ascii() || !name.is_ascii()).and_then(|o| search::score_exact(o, name)).map(|s| s - 90);
     let score = |name: &str| search::score(q, name).max(mistaken(name));
     let habits = st.habits.lifts(q);
+    let usage = familiar(st);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
     for a in &st.apps {
         let alias = st.cfg.search.aliases.get(&a.id).and_then(|name| score(name));
         if let Some(s) = score(&a.name).max(alias).max(search::program_score(q, &a.target)) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, a, s + known + habit(&a.id)));
+            v.push(app_hit(st, a, s + known + habit(&a.id) + usage.get(a.id.as_str()).copied().unwrap_or(0)));
         }
     }
     let commands: [(&'static str, char, Act); 18] = [
@@ -461,6 +511,39 @@ mod tests {
         assert_eq!(h.title, app.name);
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::Reveal(path) if path == &app.target)));
         assert!(h.more.iter().any(|m| matches!(&m.2, Act::Open(What::Menu(Menu::Uninstall(id))) if id == &app.id)));
+    }
+    #[test]
+    fn recent_use_breaks_ties_but_not_an_exact_match_or_explicit_choice() {
+        let mut st = state();
+        let today = st.today();
+        let first = |st: &State, q| results(st, q)[0].title.clone();
+        st.screen.add(today.add(-14), "notepad", 86_400);
+        st.screen.add(today.add(1), "notepad", 86_400);
+        assert_eq!(first(&st, "not"), "Notion");
+        st.screen.add(today.add(-13), "notepad", 3600);
+        assert_eq!(familiar(&st)["notepad"], 29);
+        assert_eq!(first(&st, "not"), "Notepad");
+        st.screen.add(today, "notepad", 86_400 * 5);
+        assert_eq!(familiar(&st)["notepad"], 55);
+        assert_eq!(first(&st, "notion"), "Notion");
+        st.habits.learn("not", "notion", 1);
+        assert_eq!(first(&st, "not"), "Notion");
+    }
+    #[test]
+    fn launcher_usage_resolves_a_unique_name_or_target_only() {
+        let mut st = state();
+        let path = r"D:\Games\Notepad\bin\client.exe";
+        st.screen.add(st.today(), path, 60);
+        assert_eq!(familiar(&st)["notepad"], 5);
+        st.apps.push(App { id: "another".into(), name: "Notepad".into(), ..Default::default() });
+        assert!(!familiar(&st).contains_key("notepad"));
+        st.apps[1].target = path.to_lowercase();
+        assert_eq!(familiar(&st)["notion"], 5);
+        assert!(!familiar(&st).contains_key("notepad"));
+        st.apps[1].shared = true;
+        assert!(!familiar(&st).contains_key("notion"));
+        st.apps[0].id = path.into();
+        assert_eq!(familiar(&st)[path], 5);
     }
     #[test]
     fn what_was_chosen_before_comes_first() {
