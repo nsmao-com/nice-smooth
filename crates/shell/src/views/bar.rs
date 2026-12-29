@@ -1192,6 +1192,50 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
 }
 
+/// Show one mark per window up to three. The tooltip gives the exact count
+/// even if the app has its own badge or is showing download progress.
+fn running_marks(ui: &mut Ui, key: &str, icon: Rect, dot: f32, count: usize, active: bool, col: Color) {
+    if count == 0 {
+        return;
+    }
+    let lines = ui.st.cfg.bar.marks == Marks::Lines;
+    let n = count.min(3);
+    let gap = 2.0;
+    let (total, w) = if n == 1 {
+        let w = if lines {
+            icon.w * if active { 1.0 } else { 0.6 }
+        } else if active {
+            16.0
+        } else {
+            4.0
+        };
+        (w, w)
+    } else {
+        let nf = n as f32;
+        let gaps = (nf - 1.0) * gap;
+        let total = if lines {
+            (icon.w * if active { 1.0 } else { 0.75 }).max(nf * 3.4 + gaps)
+        } else if active {
+            if n == 2 {
+                16.0
+            } else {
+                19.0
+            }
+        } else {
+            nf * 3.6 + gaps
+        }
+        .min(icon.w);
+        (total, ((total - gaps) / nf).max(1.0))
+    };
+
+    let x0 = icon.cx() - total * 0.5;
+    for index in 0..n {
+        let x = x0 + index as f32 * (w + gap);
+        let sprite_key = if index == 0 { format!("dot:{key}") } else { format!("mark{index}:{key}") };
+        ui.out.sprites.push(Sprite { key: sprite_key, r: rect(x, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
+    }
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -1240,7 +1284,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.alt = menu;
             let progress = st.progress(t);
             let far = progress.map(|p| smooth_core::i18n::percent(p.percent));
-            s.tip = st.cfg.bar.labels.then(|| far.as_ref().map_or(name.clone(), |p| format!("{name} · {p}")));
+            s.tip = st.cfg.bar.labels.then(|| {
+                let label = if t.windows.len() > 1 { &s.label } else { &name };
+                far.as_ref().map_or_else(|| label.clone(), |p| format!("{label} · {p}"))
+            });
             s.drag = Some(key.clone());
             s.pic = s.drag.clone();
             let badge = st.badge(t);
@@ -1269,13 +1316,6 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 line(format!("dot:{key}"), (icon.w * p.percent as f32 / 100.0).max(4.0), col);
                 line(format!("line:{key}"), icon.w, c.faint.alpha(c.faint.a * 0.6));
             } else if !t.windows.is_empty() && (alert || st.cfg.bar.marks != Marks::None) {
-                let lines = st.cfg.bar.marks == Marks::Lines;
-                let w = match t.windows.len() {
-                    _ if lines => icon.w * if on || alert { 1.0 } else { 0.6 },
-                    _ if on || alert => 16.0,
-                    1 => 4.0,
-                    _ => 9.0,
-                };
                 let col = if alert {
                     c.warn
                 } else if on {
@@ -1283,7 +1323,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
+                running_marks(ui, &key, icon, dot, t.windows.len(), on || alert, col);
             }
         });
     }
@@ -2125,6 +2165,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn grouped_windows_have_separate_marks_without_using_the_badge_or_progress_track() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let easel = Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.labels = true;
+        st.cfg.bar.badges = true;
+        st.cfg.bar.window_counts = false;
+        st.numbers.insert("notes".into(), "8".into());
+        st.tasks.push(smooth_core::tasks::Task { id: "notes".into(), windows: vec![], pinned: true });
+        for hwnd in 1..=6 {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Note".into(), aumid: "notes".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+        }
+        let paint = |st: &State| easel.draw(st, Ctx { apps: 6, monitor: 1, ..screen(1080.) }, (480., H), |ui| draw(ui, Island::Apps));
+        for (marks, edge, icon, active) in [(Marks::Dots, Edge::Bottom, 16., 0), (Marks::Lines, Edge::Top, 32., 1), (Marks::Lines, Edge::Bottom, 16., 0), (Marks::Dots, Edge::Top, 24., 1)] {
+            st.cfg.bar.marks = marks;
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.icon_size = icon;
+            st.active = active;
+            for n in [1, 2, 3, 6] {
+                st.tasks[0].windows = (1..=n).collect();
+                let out = paint(&st);
+                let app = out.sprites.iter().find(|s| s.key == "notes").unwrap();
+                assert!(matches!(&app.badge,Some(Badge::Number(s)) if s=="8"));
+                let dots: Vec<_> = out.sprites.iter().filter(|s| s.key.ends_with(":notes") && matches!(s.draw, Drawn::Dot(_))).collect();
+                assert_eq!(dots.len(), (n as usize).min(3));
+                assert_eq!(dots[0].key, "dot:notes");
+                assert!(dots.windows(2).all(|p| p[0].r.right() < p[1].r.x && p[0].key != p[1].key));
+                assert!((dots[0].r.x + dots.last().unwrap().r.right() - 2. * app.r.cx()).abs() < 0.01);
+                assert!(dots.iter().all(|s| s.r.w >= 3.4 && s.r.y >= 0. && s.r.bottom() <= H));
+                if n > 1 {
+                    let s = out.spots.iter().find(|s| matches!(&s.act,Act::App(id) if id=="notes")).unwrap();
+                    assert!(s.tip.as_ref().unwrap().contains(&plural(n as u64, "window", "windows")));
+                }
+            }
+        }
+        st.cfg.bar.marks = Marks::None;
+        assert!(!paint(&st).sprites.iter().any(|s| matches!(s.draw, Drawn::Dot(_))));
+        st.progress.insert(1, smooth_platform::tray::Progress { pace: Pace::Going, percent: 50 });
+        let out = paint(&st);
+        assert!(out.sprites.iter().any(|s| s.key == "line:notes"));
+        assert!(!out.sprites.iter().any(|s| s.key == "mark1:notes"));
+    }
     #[test]
     fn closing_a_window_moves_the_remaining_titles_with_their_icons() {
         use super::*;
