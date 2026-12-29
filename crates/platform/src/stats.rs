@@ -181,24 +181,45 @@ impl Sampler {
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
             self.clear_top();
         }
+        let entries = self.processes();
         let (_, total) = cpu_times();
-        let dt = total.saturating_sub(self.process_total).max(1);
-        let mut seen = HashMap::with_capacity(self.per_process.len());
-        let mut samples = vec![];
-        // The first one is nobody: what the processor does while it does nothing.
-        for e in self.processes().into_iter().filter(|e| e.id.pid != 0) {
-            let old = self.per_process.remove(&e.id);
-            let cpu = old.as_ref().map_or(0.0, |o| e.used.saturating_sub(o.0) as f32 / dt as f32);
-            // The path stays the same. Those of Windows itself keep it to themselves.
-            let exe = old.map(|o| o.1).or_else(|| process_path(e.id.pid)).filter(|p| !p.is_empty()).unwrap_or(e.name);
-            seen.insert(e.id, (e.used, exe.clone()));
-            samples.push(Sample { id: e.id, parent: e.parent, exe, cpu, memory: e.memory });
-        }
-        self.per_process = seen;
-        self.process_total = total;
+        let samples = self.process_samples(entries, total);
         self.top_at = Some(now);
         let gpu = |all: &[Instance]| self.cards.as_ref().map_or(0.0, |c| c.program(&all.iter().map(|i| i.pid).collect::<Vec<_>>()));
         smooth_core::stats::top(&samples, windows, n, by, gpu)
+    }
+
+    fn process_samples(&mut self, entries: Vec<Entry>, total: u64) -> Vec<Sample> {
+        let elapsed = total.saturating_sub(self.process_total);
+        let mut accounted = 0u64;
+        let mut seen = HashMap::with_capacity(self.per_process.len());
+        let mut samples = vec![];
+        for e in entries {
+            let old = self.per_process.remove(&e.id);
+            let ticks = old.as_ref().map_or(0, |o| e.used.saturating_sub(o.0));
+            accounted = accounted.saturating_add(ticks);
+            // Idle contributes to the time available, but is not an app.
+            if e.id.pid == 0 {
+                seen.insert(e.id, (e.used, String::new()));
+                continue;
+            }
+            // The path stays the same. Those of Windows itself keep it to themselves.
+            let exe = old.map(|o| o.1).or_else(|| process_path(e.id.pid)).filter(|p| !p.is_empty()).unwrap_or(e.name);
+            seen.insert(e.id, (e.used, exe.clone()));
+            samples.push(Sample { id: e.id, parent: e.parent, exe, cpu: ticks as f32, memory: e.memory });
+        }
+        // The system clock and process snapshot are separate reads. In a short
+        // interval the clock may not have advanced as far as the processes.
+        // Keep the system total when it includes work by processes that exited.
+        let interval = elapsed.max(accounted);
+        if interval > 0 {
+            for sample in &mut samples {
+                sample.cpu /= interval as f32;
+            }
+        }
+        self.per_process = seen;
+        self.process_total = total;
+        samples
     }
     /// All of them at once, also those that cannot be opened: a third of them on a normal computer.
     fn processes(&mut self) -> Vec<Entry> {
@@ -365,6 +386,24 @@ mod tests {
         for gone in ["no adapter", "00000000-0000-0000-0000-000000000001"] {
             assert_eq!(traffic(gone), (None, String::new()), "never another one instead");
         }
+    }
+    #[test]
+    fn process_times_can_advance_before_the_system_clock() {
+        let mut s = Sampler::default();
+        let entry = |pid, used| Entry { id: Instance { pid, started: 1 }, parent: 0, name: String::new(), memory: 0, used };
+        s.process_total = 1000;
+        for pid in 0..3 {
+            s.per_process.insert(entry(pid, 0).id, (100, "app".into()));
+        }
+        let read = |s: &mut Sampler, total, idle, a, b| {
+            let samples = s.process_samples(vec![entry(0, idle), entry(1, a), entry(2, b)], total);
+            assert_eq!(samples.len(), 2);
+            [samples[0].cpu, samples[1].cpu]
+        };
+        assert_eq!(read(&mut s, 1000, 100, 100, 100), [0., 0.]);
+        assert_eq!(read(&mut s, 1000, 125, 125, 150), [0.25, 0.5]);
+        assert_eq!(read(&mut s, 1020, 150, 175, 175), [0.5, 0.25]);
+        assert_eq!(read(&mut s, 1220, 175, 225, 200), [0.25, 0.125]);
     }
     #[test]
     fn this_process_is_found_with_what_it_uses() {
