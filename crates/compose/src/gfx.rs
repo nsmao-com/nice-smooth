@@ -25,6 +25,16 @@ pub struct Gfx {
     pub shared: Rc<Shared>,
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
+    desk: RefCell<Option<Desk>>,
+}
+
+/// Where letters are drawn on a ground without gaps, as ClearType needs it, and then read.
+pub(crate) struct Desk {
+    pub dc: ID2D1DeviceContext,
+    pub target: ID2D1Bitmap1,
+    pub read: ID2D1Bitmap1,
+    size: (u32, u32),
+    generation: u64,
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -53,7 +63,16 @@ impl Gfx {
             let d3d = d3d_device()?;
             let device = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let surfaces = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Rc::new(Gfx { compositor, shared: Rc::new(Shared::new(&factory)?), factory, device: RefCell::new(device), d3d: RefCell::new(d3d), surfaces, generation: Cell::new(1) }))
+            Ok(Rc::new(Gfx {
+                compositor,
+                shared: Rc::new(Shared::new(&factory)?),
+                factory,
+                device: RefCell::new(device),
+                d3d: RefCell::new(d3d),
+                surfaces,
+                generation: Cell::new(1),
+                desk: RefCell::new(None),
+            }))
         }
     }
     /// Only what is needed to measure text.
@@ -62,6 +81,32 @@ impl Gfx {
     }
     pub fn generation(&self) -> u64 {
         self.generation.get()
+    }
+    /// At least `w`×`h` pixels, kept for the next text.
+    pub(crate) fn desk<T>(&self, w: u32, h: u32, on: impl FnOnce(&Desk) -> Result<T>) -> Result<T> {
+        // Keep both the scratch pair and the per-label readback bounded. Large layouts use greys.
+        if w == 0 || h == 0 || w > 4096 || h > 512 {
+            return Err(Error::empty());
+        }
+        let mut slot = self.desk.borrow_mut();
+        let now = self.generation.get();
+        let had = slot.as_ref().filter(|d| d.generation == now).map_or((0, 0), |d| d.size);
+        if had.0 < w || had.1 < h {
+            let size = (had.0.max(w).next_multiple_of(64), had.1.max(h).next_multiple_of(64));
+            unsafe {
+                let dc = self.device.borrow().CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+                let make = |options| {
+                    let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE };
+                    let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, bitmapOptions: options, ..Default::default() };
+                    dc.CreateBitmap(D2D_SIZE_U { width: size.0, height: size.1 }, None, 0, &props)
+                };
+                let (target, read) = (make(D2D1_BITMAP_OPTIONS_TARGET)?, make(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW)?);
+                dc.SetTarget(&target);
+                dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+                *slot = Some(Desk { dc, target, read, size, generation: now });
+            }
+        }
+        on(slot.as_ref().unwrap())
     }
     /// Call when the display changes or painting fails. Returns true when everything must be repainted.
     pub fn recover(&self) -> bool {
@@ -85,6 +130,7 @@ impl Gfx {
     }
     /// Give back memory kept for speed; called when nothing is open.
     pub fn trim(&self) {
+        self.desk.take();
         unsafe {
             self.device.borrow().ClearResources(0);
             if let Ok(d) = self.d3d.borrow().cast::<IDXGIDevice3>() {

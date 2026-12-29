@@ -306,6 +306,9 @@ fn hidden_panel(st: &State, monitor: isize, w: &What) -> bool {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    if matches!(w, What::Island(_)) && ui.st.use_cleartype() {
+        ui.p.ground(Some(ui.st.glass_palette(w).ground()));
+    }
     if hidden_panel(ui.st, ui.ctx.monitor, w) {
         return protected(ui, ui.p.area());
     }

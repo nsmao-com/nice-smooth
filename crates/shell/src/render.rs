@@ -45,6 +45,7 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.cleartype = val("cleartype").map_or_else(os::util::cleartype, |v| v == "on");
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
         }
@@ -848,6 +849,9 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, what: &What) {
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
     let pal = st.glass_palette(what);
+    if st.solid_glass() {
+        p.fill(r, radius, pal.solid);
+    }
     p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
     p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
 }

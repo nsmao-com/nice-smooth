@@ -764,6 +764,7 @@ pub struct State {
     pub look: os::util::SystemLook,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
+    pub cleartype: bool,
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
@@ -1060,6 +1061,7 @@ impl State {
             cfg,
             look,
             contrast: None,
+            cleartype: false,
             accent,
             now,
             user: String::new(),
@@ -1572,6 +1574,12 @@ impl State {
     /// not dynamic visibility, so closing the last app cannot resize the workspace.
     pub fn edges_on(&self, monitor: isize) -> impl Iterator<Item = smooth_core::config::Edge> + '_ {
         self.cfg.bar.edges_on(self.key(monitor))
+    }
+    pub fn solid_glass(&self) -> bool {
+        !self.look.transparency || self.contrast.is_some() || self.cfg.look.glass == smooth_core::config::Glass::Solid
+    }
+    pub fn use_cleartype(&self) -> bool {
+        self.cleartype && self.solid_glass()
     }
     pub fn glass_palette(&self, w: &What) -> Palette {
         let mut p = self.pal;
