@@ -785,7 +785,7 @@ impl Page {
                     d.go(r, q, follow, cx.motion.content_in())?;
                 }
                 _ => {
-                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
+                    let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w || live.sprite.r.h != s.r.h;
                     if live.pic.is_none() {
                         let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
                         holder.Children()?.InsertAtTop(&l.visual)?;
@@ -804,16 +804,21 @@ impl Page {
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if fresh {
+                    if fresh || changed {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw.turns() { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let edge = self.ground(cx, r.h);
+                        let ground = if s.draw.turns() { r.h / 2.0 } else { edge };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
-                    }
-                    if fresh && s.magnify {
-                        holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
-                        if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows())?;
+                        if s.magnify {
+                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: edge, Z: 0.0 })?;
                         }
+                    }
+                    if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows())?;
+                    }
+                    if live.sprite.draw.turns() != s.draw.turns() || fresh && self.turned && s.draw.turns() {
+                        let angle = if s.draw.turns() && self.turned { 90.0 } else { 0.0 };
+                        go(&l.visual, h!("RotationAngleInDegrees"), None, angle, None, Duration::ZERO)?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, follow.filter(|_| !fresh))?;
@@ -1352,6 +1357,43 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resizing_the_start_icon_keeps_rotation_about_its_current_centre() -> Result<()> {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::config::{Island, StartAt};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.search.start_at = StartAt::Middle;
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = screen(768.);
+        let what = What::Island(Island::Apps);
+        for scale in [1., 1.25, 1.5] {
+            let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, scale, (0., 0.), false)?;
+            let mut current = None;
+            for size in [32., 16., 25.] {
+                st.cfg.bar.icon_size = size;
+                let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale, lens: &lens };
+                let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+                let r = rect(0., 0., w, h);
+                let s = match current.as_mut() {
+                    None => current.insert(Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &what, r, (0.5, 0.5))?),
+                    Some(s) => {
+                        s.update(&cx, &what, r, views::topic::ALL, None)?;
+                        s
+                    }
+                };
+                s.page.turn(&cx, true)?;
+                let item = &s.page.sprites[views::bar::START];
+                let (holder, layer) = item.pic.as_ref().unwrap();
+                let actual = px(item.sprite.r, scale);
+                let pivot = layer.visual.CenterPoint()?;
+                assert_eq!((pivot.X, pivot.Y), (actual.w / 2., actual.h / 2.));
+                assert_eq!(holder.CenterPoint()?.X, actual.w / 2.);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn settings_rebuild_restores_logical_scroll_before_paint_and_clamps_it() {
         use crate::ui::tests::{screen, state, Easel};
