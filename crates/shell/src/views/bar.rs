@@ -1043,7 +1043,13 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(rect(all.x - 0.5, all.cy() - 9.0, 1.0, 18.0), 0.5, c.track);
             }
             if title > 0.0 {
-                ui.text(&name, rect(r.right() - 2.0, r.y, title - 6.0, r.h), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+                ui.out.sprites.push(Sprite {
+                    key: format!("title:{key}"),
+                    r: rect(r.right() - 2.0, r.y, title - 6.0, r.h),
+                    draw: Drawn::Title(name.clone(), on, if on { c.text } else { c.dim }),
+                    badge: None,
+                    magnify: false,
+                });
             }
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
@@ -1766,6 +1772,41 @@ mod tests {
                 None => assert_eq!(tip, "Recycle Bin"),
             }
         }
+    }
+
+    #[test]
+    fn closing_a_window_moves_the_remaining_titles_with_their_icons() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let easel = Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.several = Several::Apart;
+        st.cfg.bar.titles = true;
+        st.tasks.push(smooth_core::tasks::Task { id: "notes".into(), windows: vec![1, 2, 3], pinned: true });
+        for hwnd in 1..=3 {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Same title".into(), aumid: "notes".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+        }
+        st.active = 2;
+        let paint = |st: &State, w| easel.draw(st, Ctx { apps: 3, monitor: 1, w, ..screen(1080.) }, (720., H), |ui| draw(ui, Island::Apps));
+        let pair = |out: &Out, id| {
+            let key = format!("notes#{id}");
+            let icon = out.sprites.iter().find(|s| s.key == key).unwrap();
+            let title = out.sprites.iter().find(|s| s.key == format!("title:{key}")).unwrap();
+            assert!(matches!(&title.draw, Drawn::Title(name, on, _) if name == "Same title" && *on == (id == 2)));
+            assert!(!title.magnify && title.badge.is_none() && title.r.x > icon.r.right());
+            (icon.r.x, title.r.x)
+        };
+        let before = paint(&st, 1920.);
+        st.tasks[0].windows.remove(0);
+        st.wins.remove(0);
+        let after = paint(&st, 1920.);
+        for id in [2, 3] {
+            let (x, t) = pair(&before, id);
+            let (nx, nt) = pair(&after, id);
+            assert!(x > nx && x - nx == t - nt);
+        }
+        assert!(!after.sprites.iter().any(|s| s.key == "title:notes#1"));
+        assert!(!paint(&st, 360.).sprites.iter().any(|s| matches!(s.draw, Drawn::Title(..))));
     }
 
     #[test]

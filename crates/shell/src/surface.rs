@@ -754,6 +754,10 @@ impl Page {
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
+        // All titles share a width. When they grow or appear there isn't room at the old positions.
+        let width = |s: &Sprite| matches!(s.draw, Drawn::Title(..)).then_some(s.r.w);
+        let reflow = old.values().find_map(|l| width(&l.sprite)) != list.iter().find_map(width);
+        let follow = cx.motion.follow().filter(|_| !reflow);
         for s in &list {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
@@ -771,7 +775,7 @@ impl Page {
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
-                    d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
+                    d.go(r, q, follow, cx.motion.content_in())?;
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
@@ -805,11 +809,13 @@ impl Page {
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
+                        glide(holder, r.x, r.y, follow.filter(|_| !fresh))?;
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        if !matches!(s.draw, Drawn::Title(..)) {
+                            scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        }
                     }
                 }
             }
@@ -820,9 +826,17 @@ impl Page {
         let out = cx.motion.popover();
         for (_, l) in old {
             let v: Visual = match (&l.pic, &l.dot) {
+                (Some((holder, _)), _) if reflow || matches!(l.sprite.draw, Drawn::Title(..)) => {
+                    kids.Remove(holder)?;
+                    continue;
+                }
                 (Some((holder, l)), _) => {
                     zoom(&l.visual, None, 0.4, out)?;
                     holder.cast()?
+                }
+                (_, Some(d)) if reflow => {
+                    kids.Remove(&d.visual)?;
+                    continue;
                 }
                 (_, Some(d)) => d.visual.cast()?,
                 _ => continue,
