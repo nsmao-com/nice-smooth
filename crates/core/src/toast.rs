@@ -152,12 +152,13 @@ pub fn session(aumid: &str, group: &str) -> Option<String> {
     let fine = (1..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
     fine.then(|| format!("claude://code/continue?session={id}"))
 }
-/// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
+/// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path. A notification has no reason
+/// either to look through folders of another computer, or to start a troubleshooter that runs what it is told.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
     // One letter is a drive.
     let named = scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
+    named && !["file", "shell", "search", "search-ms", "ms-msdt"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
 /// Those of one sender together, as places in the list, which has the newest first. Whoever sent something last comes first.
@@ -377,6 +378,9 @@ mod tests {
             r#"<toast activationType="protocol" launch="\\server\a.exe"/>"#,
             r#"<toast activationType="protocol" launch="File:///C:/Windows/notepad.exe"/>"#,
             r#"<toast activationType="protocol" launch="shell:AppsFolder\x"/>"#,
+            r#"<toast activationType="protocol" launch="search-ms:query=a&amp;crumb=location:\\server\b"/>"#,
+            r#"<toast activationType="protocol" launch="Search:query=a"/>"#,
+            r#"<toast activationType="protocol" launch="ms-msdt:/id PCWDiagnostic"/>"#,
             r#"<toast activationType="protocol" launch=" ms-settings:printers"/>"#,
             r#"<toast activationType="protocol" launch="1a:b"/>"#,
         ] {
