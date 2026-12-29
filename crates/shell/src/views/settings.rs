@@ -1345,7 +1345,7 @@ fn search(l: &mut List) {
         }
         for id in &cfg.search.hidden {
             let k = id.clone();
-            l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
+            l.button(&st.start_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
         }
     }
     l.section(tr("Good to know"));
@@ -1813,6 +1813,7 @@ mod tests {
             "pill.quiet",
             "search.own",
             "search.hidden",
+            "search.aliases",
             "alerts.muted",
             "weather.town",
             "feeds.github",

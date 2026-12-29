@@ -195,6 +195,7 @@ End task = Ukončit úlohu
 End {}? = Ukončit {}?
 What is not saved in it is lost = Co v ní není uloženo, bude ztraceno
 Unpin from Start = Odepnout ze Startu
+Original name = Původní název
 Hide from Start = Skrýt ze Startu
 What is on the bar = Co je na liště
 Configure {} = Nastavit: {}

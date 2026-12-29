@@ -199,6 +199,7 @@ End task = Finalizar tarefa
 End {}? = Finalizar {}?
 What is not saved in it is lost = O que não foi salvo será perdido
 Unpin from Start = Desafixar do Iniciar
+Original name = Nome original
 Hide from Start = Ocultar do Iniciar
 What is on the bar = O que fica na barra
 Configure {} = Configurar: {}

@@ -204,9 +204,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             } else if let Some(next) = start.neighbour(id) {
                 // What dragging does, for the keyboard.
                 v.extend(start.folders().take(4).map(|f| i(g::FOLDER, &tr("Move to {}").replacen("{}", &f.name, 1), Act::Group(id.clone(), Tile::Folder(f.id)))));
-                v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.app_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
+                v.push(i(g::ADD, &tr("New folder with {}").replacen("{}", &st.start_name(next), 1), Act::Group(id.clone(), Tile::App(next.into()))));
             }
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(None);
+            v.push(i(g::EDIT, tr("Rename"), Act::RenameApp(id.clone())));
+            if st.cfg.search.aliases.contains_key(id) {
+                v.push(i(g::RESTART, tr("Original name"), Act::ResetName(id.clone())));
+            }
             if st.cfg.search.all_apps && !start.contains(id) {
                 let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if hidden { c.search.hidden.retain(|x| *x != k) } else { c.search.hidden.push(k.clone()) }));

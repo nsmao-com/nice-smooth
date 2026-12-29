@@ -1528,6 +1528,7 @@ impl App {
         }
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
+            What::Start if self.st.edit_app.is_some() => Some(Field::AppName),
             What::Start => Some(Field::Search),
             What::Clips if self.st.qr.is_none() && !self.st.private_previews(self.st.monitor) => Some(Field::Clips),
             What::Settings(_) => Some(Field::Find),
@@ -1550,6 +1551,10 @@ impl App {
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
+        if matches!(f, Some(Field::Search | Field::SectionName | Field::FolderName)) && self.st.edit_app.take().is_some() {
+            self.st.drafts.remove(&Field::AppName);
+            self.dirty |= topic::SEARCH;
+        }
         if f == Some(Field::Search) && self.st.edit_section.take().is_some() {
             self.st.drafts.remove(&Field::SectionName);
             self.dirty |= topic::SEARCH;
@@ -1712,7 +1717,7 @@ impl App {
         }
         let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Start) && self.st.edit_app.is_none() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
@@ -1743,6 +1748,7 @@ impl App {
                 return;
             }
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if self.st.edit_app.is_some() => return self.act(Act::CancelAppName, self.keyboard()),
             VK_ESCAPE if self.st.edit_section.is_some() => return self.act(Act::CancelSection, self.keyboard()),
             VK_ESCAPE if self.st.preset_draft.is_some() || self.st.remove_preset.is_some() => return self.act(Act::CancelPreset, self.keyboard()),
             VK_RETURN if fonts && self.focus.is_none() => {

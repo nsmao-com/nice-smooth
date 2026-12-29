@@ -198,6 +198,7 @@ End task = タスクの終了
 End {}? = {} を終了しますか？
 What is not saved in it is lost = 保存していない内容は失われます
 Unpin from Start = スタートからピン留めを外す
+Original name = 元の名前
 Hide from Start = スタートに表示しない
 What is on the bar = バーに表示するもの
 Configure {} = 「{}」の設定

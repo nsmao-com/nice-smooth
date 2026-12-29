@@ -95,6 +95,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Unpin(_)
             | Act::StartPin(..)
             | Act::ResetIcon(_)
+            | Act::ResetName(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
             | Act::EndTask(_)
@@ -268,6 +269,21 @@ impl App {
             }
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
+            Act::RenameApp(id) => {
+                self.show_folder(None);
+                let mut name = TextBox::new(&self.st.start_name(&id));
+                name.select_all();
+                self.st.edit_app = Some(id);
+                self.st.drafts.insert(Field::AppName, name);
+                self.set_field(Some(Field::AppName));
+            }
+            Act::CancelAppName => {
+                self.show_focus(None);
+                self.set_field(Some(Field::Search));
+            }
+            Act::ResetName(id) => self.set(|c| {
+                c.search.aliases.remove(&id);
+            }),
             Act::EditSection(id) => {
                 let Some(section) = self.st.start_pins().sections().into_iter().find(|g| g.id == id) else { return };
                 self.show_focus(None);
@@ -1231,6 +1247,17 @@ impl App {
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Font => {}
             Field::FolderName => self.set_field(None),
+            Field::AppName => {
+                if self.composing() {
+                    return;
+                }
+                if let Some(id) = self.st.edit_app.clone() {
+                    let original = self.st.app_name(&id);
+                    self.set(|c| c.search.rename(&id, &original, &text));
+                    self.show_focus(None);
+                    self.set_field(Some(Field::Search));
+                }
+            }
             Field::SectionName => {
                 if text.is_empty() || self.composing() {
                     return;

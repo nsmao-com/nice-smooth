@@ -3359,6 +3359,8 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.st.edit_app = None;
+        self.st.drafts.remove(&Field::AppName);
         self.st.edit_section = None;
         self.st.drafts.remove(&Field::SectionName);
         self.st.cancel_preset();
@@ -3474,6 +3476,8 @@ impl App {
         self.set_field(None);
         self.st.start_folder = None;
         self.forget_password();
+        self.st.edit_app = None;
+        self.st.drafts.remove(&Field::AppName);
         self.st.forget_device = None;
         self.st.edit_section = None;
         self.st.drafts.remove(&Field::SectionName);
@@ -4281,6 +4285,9 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
+        }
+        if was.search.aliases != now.search.aliases {
+            self.refresh_search();
         }
         if was.bar.data_usage && !now.bar.data_usage {
             self.st.usage = Default::default();

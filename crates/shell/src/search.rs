@@ -148,7 +148,9 @@ fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, scor
 fn app_hit(st: &State, app: &App, score: i32) -> Hit {
     let id = app.id.as_str();
     let game = id.starts_with("steam:");
-    let mut h = hit(&app.name, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
+    let title = st.cfg.search.name_for(id, &app.name);
+    let sub = if title == app.name { "" } else { &app.name };
+    let mut h = hit(title, sub, IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
     h.more = app_actions(st, id, Some(app)).concat();
     h
 }
@@ -243,7 +245,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     let habits = st.habits.lifts(q);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
     for a in &st.apps {
-        if let Some(s) = score(&a.name).max(search::program_score(q, &a.target)) {
+        let alias = st.cfg.search.aliases.get(&a.id).and_then(|name| score(name));
+        if let Some(s) = score(&a.name).max(alias).max(search::program_score(q, &a.target)) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             v.push(app_hit(st, a, s + known + habit(&a.id)));

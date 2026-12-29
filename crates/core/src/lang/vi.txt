@@ -200,6 +200,7 @@ End task = Kết thúc nhiệm vụ
 End {}? = Kết thúc {}?
 What is not saved in it is lost = Những gì chưa lưu sẽ bị mất
 Unpin from Start = Bỏ ghim khỏi Start
+Original name = Tên ban đầu
 Hide from Start = Ẩn khỏi Start
 What is on the bar = Có gì trên thanh
 Configure {} = Thiết lập {}

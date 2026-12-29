@@ -197,6 +197,7 @@ End task = 작업 끝내기
 End {}? = {} 항목을 끝낼까요?
 What is not saved in it is lost = 저장하지 않은 내용은 사라집니다
 Unpin from Start = 시작 화면에서 고정 해제
+Original name = 원래 이름
 Hide from Start = 시작에서 숨기기
 What is on the bar = 바에 표시할 항목
 Configure {} = {} 설정

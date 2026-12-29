@@ -173,6 +173,7 @@ pub enum Field {
     PresetVolume,
     Search,
     FolderName,
+    AppName,
     SectionName,
     Todo,
     Agenda,
@@ -288,6 +289,9 @@ pub enum Act {
     Unpin(String),
     StartPin(String, bool),
     StartTile(Tile),
+    RenameApp(String),
+    CancelAppName,
+    ResetName(String),
     EditSection(u32),
     CancelSection,
     ShiftSection(u32, isize),
@@ -925,6 +929,7 @@ pub struct State {
     pub results: Vec<Hit>,
     pub windows_settings: Vec<os::settings::Setting>,
     pub start_folder: Option<u32>,
+    pub edit_app: Option<String>,
     /// Zero creates a new section; other values rename an existing heading.
     pub edit_section: Option<u32>,
     /// After creating or moving a group, show its heading once the grid has reflowed.
@@ -1178,6 +1183,7 @@ impl State {
             results: vec![],
             windows_settings: vec![],
             start_folder: None,
+            edit_app: None,
             edit_section: None,
             reveal_section: None,
             open_folders: Default::default(),
@@ -1424,6 +1430,9 @@ impl State {
     pub fn app_of(&self, exe: String) -> String {
         let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         smooth_core::tasks::match_app("", &exe, &apps).map_or(exe, |i| self.apps[i].id.clone())
+    }
+    pub fn start_name(&self, id: &str) -> String {
+        self.cfg.search.aliases.get(id).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| self.app_name(id))
     }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(a) = self.app(id) {

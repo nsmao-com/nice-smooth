@@ -194,6 +194,7 @@ End task = Termina attività
 End {}? = Terminare {}?
 What is not saved in it is lost = Ciò che non è salvato andrà perso
 Unpin from Start = Rimuovi da Start
+Original name = Nome originale
 Hide from Start = Nascondi da Start
 What is on the bar = Contenuto della barra
 Configure {} = Configura: {}

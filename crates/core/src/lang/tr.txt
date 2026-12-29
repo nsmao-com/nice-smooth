@@ -200,6 +200,7 @@ End task = Görevi sonlandır
 End {}? = {} sonlandırılsın mı?
 What is not saved in it is lost = Kaydedilmeyenler kaybolur
 Unpin from Start = Başlat’tan kaldır
+Original name = Özgün ad
 Hide from Start = Başlat’ta gizle
 What is on the bar = Çubuktakiler
 Configure {} = {} ayarları

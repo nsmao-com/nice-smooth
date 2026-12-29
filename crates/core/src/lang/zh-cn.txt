@@ -198,6 +198,7 @@ End task = 结束任务
 End {}? = 要结束 {} 吗？
 What is not saved in it is lost = 未保存的内容将会丢失
 Unpin from Start = 从开始菜单取消固定
+Original name = 原始名称
 Hide from Start = 从“开始”中隐藏
 What is on the bar = 任务栏内容
 Configure {} = 设置「{}」

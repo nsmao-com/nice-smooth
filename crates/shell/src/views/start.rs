@@ -47,9 +47,18 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
+/// Windows gives us apps in their usual order. Only a renamed grid needs
+/// reordering; the list sorts its own folder contents and headings.
+fn grid_apps(st: &State) -> Vec<&smooth_platform::apps::App> {
+    let mut apps = listed(st);
+    if !st.cfg.search.aliases.is_empty() {
+        apps.sort_by_cached_key(|a| smooth_core::search::plain(st.cfg.search.name_for(&a.id, &a.name)));
+    }
+    apps
+}
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
-    let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
+    let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (st.cfg.search.name_for(&a.id, &a.name), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
     applist::rows(&apps, &st.open_folders)
 }
 fn row_height(r: &Row) -> f32 {
@@ -63,7 +72,7 @@ fn row_height(r: &Row) -> f32 {
 pub fn letters(st: &State, monitor: isize) -> Vec<(char, f32)> {
     let mut y = pins_height(st, usize::MAX) + files_height(st, monitor) + HEADING;
     match st.cfg.search.apps_as {
-        AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
+        AppsAs::Grid => applist::letters(grid_apps(st).iter().map(|a| st.cfg.search.name_for(&a.id, &a.name))).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
         AppsAs::List => {
             let mut out = vec![];
             for r in rows(st) {
@@ -153,7 +162,18 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
-    ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    let mut top = a.cut_top(48.0);
+    if let Some(id) = &st.edit_app {
+        let cancel_rect = top.cut_right(36.0).center(36.0, 36.0);
+        top.cut_right(4.0);
+        let save_rect = top.cut_right(36.0).center(36.0, 36.0);
+        top.cut_right(4.0);
+        ui.field(top, Field::AppName, &st.app_name(id), Some(g::EDIT), 15.0);
+        ui.icon_button(save_rect, g::CHECK, tr("Save"), Act::Submit(Field::AppName)).tip = Some(tr("Save").into());
+        ui.icon_button(cancel_rect, g::CLOSE, tr("Cancel"), Act::CancelAppName).tip = Some(tr("Cancel").into());
+    } else {
+        ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    }
     a.cut_top(12.0);
     if searching(st) {
         return results(ui, a);
@@ -327,7 +347,7 @@ pub fn paint_tile(ui: &Ui, r: Rect, tile: &Tile, group: Option<&str>) {
     match (tile, group) {
         (Tile::App(id), None) => {
             app_icon(ui, icon, id);
-            tile_name(ui, r, &ui.st.app_name(id));
+            tile_name(ui, r, &ui.st.start_name(id));
         }
         (Tile::App(id), Some(held)) => {
             folder_icon(ui, icon, [id.as_str(), held].into_iter());
@@ -515,7 +535,7 @@ fn tile_rows(ui: &mut Ui, a: &mut Rect, tiles: &[Tile], cols: usize, dragging: b
             let act = Act::StartTile(tile.clone());
             match tile {
                 Tile::App(id) => {
-                    ui.spot(q, &st.app_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    ui.spot(q, &st.start_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
                 }
                 Tile::Folder(id) => {
                     let Some(f) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) else { continue };
@@ -567,12 +587,13 @@ pub fn body(ui: &mut Ui) {
         return list(ui, a);
     }
     let cols = cols(st, false);
-    for row in listed(st).chunks(cols) {
+    for row in grid_apps(st).chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
-            ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+            let name = st.cfg.search.name_for(&app.id, &app.name);
+            ui.spot(q, name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
             app_icon(ui, tile_icon(q, st.cfg.search.icon_size), &app.id);
-            tile_name(ui, r, &app.name);
+            tile_name(ui, r, name);
         }
     }
 }
@@ -606,9 +627,10 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 let app = all[at];
                 let by = if inside { 32.0 } else { 0.0 };
                 let r = rect(r.x + by, r.y, r.w - by, r.h);
-                ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                let name = st.cfg.search.name_for(&app.id, &app.name);
+                ui.spot(r, name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
                 app_icon(ui, pic.offset(by, 0.0), &app.id);
-                ui.text(&app.name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
+                ui.text(name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
             }
         }
     }
@@ -841,6 +863,37 @@ mod tests {
         assert!(visible(&st, 2));
         assert_eq!(list_height(&st, 2), list_height(&st, 1));
     }
+    #[test]
+    fn start_alias_is_searchable_and_reorders_only_the_selected_shortcut() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        st.apps = ["first", "second"].map(|id| smooth_platform::apps::App { id: id.into(), name: "Alpha".into(), ..Default::default() }).into();
+        st.cfg.search.rename("first", "Alpha", "  Zebra  ");
+        assert_eq!(st.start_name("first"), "Zebra");
+        assert_eq!(st.app_name("first"), "Alpha");
+        assert_eq!(st.start_name("second"), "Alpha");
+        assert_eq!(grid_apps(&st)[0].id, "second");
+        for query in ["Alpha", "Zebra"] {
+            let hits = crate::search::results(&st, query);
+            assert!(hits.iter().any(|h| h.title == "Zebra" && h.sub == "Alpha" && matches!(&h.act, Act::Launch(id) if id == "first")));
+        }
+        let ctx = screen(800.);
+        let easel = Easel::new();
+        for mode in [AppsAs::Grid, AppsAs::List] {
+            st.cfg.search.apps_as = mode;
+            assert_eq!(letters(&st, 1).iter().map(|(l, _)| *l).collect::<String>(), "AZ");
+            let out = easel.draw(&st, ctx, (size(&st, ctx).0 - 2. * PAD, list_height(&st, 1)), body);
+            assert!(out.spots.iter().any(|s| s.label == "Zebra" && matches!(&s.act, Act::Launch(id) if id == "first")));
+        }
+        st.edit_app = Some("first".into());
+        let out = easel.draw(&st, ctx, size(&st, ctx), draw);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Submit(Field::AppName))));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::CancelAppName)));
+        st.cfg.search.rename("first", "Alpha", "");
+        assert_eq!(st.start_name("first"), "Alpha");
+        assert!(st.cfg.search.aliases.is_empty());
+    }
+
     #[test]
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());

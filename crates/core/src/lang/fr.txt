@@ -196,6 +196,7 @@ End task = Fin de tâche
 End {}? = Arrêter {} ?
 What is not saved in it is lost = Ce qui n’est pas enregistré sera perdu
 Unpin from Start = Désépingler de Démarrer
+Original name = Nom d’origine
 Hide from Start = Masquer de Démarrer
 What is on the bar = Contenu de la barre
 Configure {} = Configurer : {}

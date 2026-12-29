@@ -195,6 +195,7 @@ End task = Task beenden
 End {}? = {} beenden?
 What is not saved in it is lost = Nicht Gespeichertes geht verloren
 Unpin from Start = Von Start lösen
+Original name = Ursprünglicher Name
 Hide from Start = Aus Start ausblenden
 What is on the bar = Inhalt der Leiste
 Configure {} = {} konfigurieren

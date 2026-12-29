@@ -205,6 +205,18 @@ pub fn site(address: &str) -> Option<&str> {
 }
 
 impl SearchCfg {
+    /// A display name in Smooth, never the Windows shortcut or its launch identity.
+    pub fn name_for<'a>(&'a self, id: &str, original: &'a str) -> &'a str {
+        self.aliases.get(id).map(String::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(original)
+    }
+    pub fn rename(&mut self, id: &str, original: &str, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || name == original {
+            self.aliases.remove(id);
+        } else {
+            self.aliases.insert(id.to_owned(), name.to_owned());
+        }
+    }
     /// What searches the web, and its address for `q`. Without a usable address of one's own it is the first of the known ones.
     pub fn web(&self, q: &str) -> (&str, String) {
         let known = Engine::KNOWN.iter().find(|k| k.0 == self.engine).map(|k| (k.1, k.2));
@@ -1271,6 +1283,7 @@ pub struct SearchCfg {
     pub folders: bool,
     /// App ids that are not among them; the search still finds those.
     pub hidden: Vec<String>,
+    pub aliases: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1582,6 +1595,7 @@ impl Default for SearchCfg {
             apps_as: AppsAs::Grid,
             folders: false,
             hidden: vec![],
+            aliases: BTreeMap::new(),
         }
     }
 }

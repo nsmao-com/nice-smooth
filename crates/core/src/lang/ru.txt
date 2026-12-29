@@ -196,6 +196,7 @@ End task = Снять задачу
 End {}? = Завершить {}?
 What is not saved in it is lost = Несохранённые данные пропадут
 Unpin from Start = Открепить от меню «Пуск»
+Original name = Исходное имя
 Hide from Start = Скрыть из «Пуска»
 What is on the bar = Состав панели
 Configure {} = Настроить: {}

@@ -194,6 +194,7 @@ End task = Zakończ zadanie
 End {}? = Zakończyć {}?
 What is not saved in it is lost = Niezapisane zmiany przepadną
 Unpin from Start = Odepnij od Startu
+Original name = Oryginalna nazwa
 Hide from Start = Ukryj w Starcie
 What is on the bar = Co jest na pasku
 Configure {} = Ustawienia: {}
