@@ -397,6 +397,7 @@ pub struct App {
     pub switch_on: isize,
     /// The finger on a touch screen.
     pub finger: Option<crate::input::Touching>,
+    pub pen: Option<crate::input::Stroke>,
     /// Where it was last, and when. The pointer stays behind while a finger is used.
     pub touched: Option<((i32, i32), Instant)>,
     /// The window for which the keyboard on the screen was called.
@@ -602,6 +603,7 @@ impl App {
             opened: None,
             switch_on: 0,
             finger: None,
+            pen: None,
             touched: None,
             keyboard: None,
             key_used: false,

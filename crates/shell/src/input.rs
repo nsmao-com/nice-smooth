@@ -10,7 +10,7 @@ use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
-use crate::win::{self, Button, Ev, Touch};
+use crate::win::{self, Button, Ev, Pen, Touch};
 use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
@@ -66,6 +66,32 @@ pub enum Grab {
     Beside,
     /// The relative grip on Settings, independent of the screen which captured the mouse.
     Sheet((f32, f32)),
+}
+
+/// The barrel button can be released before the tip leaves the screen.
+/// Keep the original button and never complete another pointer's stroke.
+#[derive(Clone, Copy)]
+pub struct Stroke {
+    win: isize,
+    pointer: u32,
+    button: Button,
+}
+
+fn pen_event(stroke: &mut Option<Stroke>, h: isize, id: u32, action: Pen, x: i32, y: i32) -> Option<Ev> {
+    if stroke.is_some_and(|s| (s.win, s.pointer) != (h, id)) {
+        return None;
+    }
+    match action {
+        Pen::Down(button) if stroke.is_none() => {
+            *stroke = Some(Stroke { win: h, pointer: id, button });
+            Some(Ev::Press(h, button, x, y))
+        }
+        Pen::Move => Some(Ev::Move(h, x, y)),
+        Pen::Up => Some(Ev::Release(h, stroke.take()?.button, x, y)),
+        Pen::Lost => stroke.take().map(|_| Ev::Lost),
+        Pen::Leave if stroke.is_none() => Some(Ev::Leave(h)),
+        _ => None,
+    }
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -128,11 +154,46 @@ impl App {
     }
 
     pub fn input(&mut self, e: Ev) {
+        // Mouse and pen share hit testing, dragging, and the press/release
+        // identity checks. A pen reports its own position even in hover.
+        let pen = matches!(e, Ev::Pen(..));
+        let e = match e {
+            Ev::Pen(h, id, action, x, y) => {
+                if self.finger.is_some() || (self.pen.is_none() && (!matches!(self.grab, Grab::None) || self.index(h).is_none())) {
+                    return;
+                }
+                let Some(event) = pen_event(&mut self.pen, h, id, action, x, y) else { return };
+                if matches!(event, Ev::Lost | Ev::Leave(_)) {
+                    if event == Ev::Lost {
+                        win::capture(None);
+                        self.let_go();
+                    }
+                    self.touched = None;
+                    self.gone(h);
+                    return;
+                }
+                self.touched = Some(((x, y), Instant::now()));
+                self.last = (x, y);
+                event
+            }
+            // A disappearing display can take the final pen message with it.
+            // A fresh physical click must not be swallowed by a stale stroke.
+            Ev::Press(..) | Ev::Touch(_, Touch::Down, ..) if self.pen.is_some() => {
+                self.pen = None;
+                win::capture(None);
+                self.let_go();
+                e
+            }
+            Ev::Move(..) | Ev::Leave(_) | Ev::Release(..) | Ev::Touch(..) if self.pen.is_some() => return,
+            _ => e,
+        };
         match e {
             // The pointer has not moved then, only what is under it.
             Ev::Move(..) | Ev::Leave(_) if self.finger.is_some() => {}
             Ev::Move(h, x, y) => {
-                self.touched = None;
+                if !pen {
+                    self.touched = None;
+                }
                 self.moved(h, x, y)
             }
             Ev::Leave(h) => {
@@ -146,7 +207,10 @@ impl App {
             Ev::Press(h, b, x, y) => self.press(h, b, x, y),
             Ev::Release(h, b, x, y) => self.release(h, b, x, y),
             // Letting go ourselves also reports this, perhaps after the next press.
-            Ev::Lost if !win::captured() => self.let_go(),
+            Ev::Lost if !win::captured() => {
+                self.pen = None;
+                self.let_go();
+            }
             Ev::Wheel(h, d, x, y) => self.wheel(h, d, x, y),
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
@@ -2802,6 +2866,23 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pen_strokes_keep_their_button_and_do_not_complete_after_capture_loss() {
+        let mut stroke = None;
+        let mut send = |h, id, p| pen_event(&mut stroke, h, id, p, -175, 40);
+        assert_eq!(send(8, 1, Pen::Move), Some(Ev::Move(8, -175, 40)));
+        assert_eq!(send(8, 1, Pen::Down(Button::Right)), Some(Ev::Press(8, Button::Right, -175, 40)));
+        assert_eq!(send(8, 2, Pen::Lost), None);
+        assert_eq!(send(9, 1, Pen::Up), None);
+        assert_eq!(send(8, 1, Pen::Up), Some(Ev::Release(8, Button::Right, -175, 40)));
+        assert_eq!(send(8, 1, Pen::Up), None);
+        assert_eq!(send(8, 2, Pen::Down(Button::Left)), Some(Ev::Press(8, Button::Left, -175, 40)));
+        assert_eq!(send(8, 2, Pen::Move), Some(Ev::Move(8, -175, 40)));
+        assert_eq!(send(8, 2, Pen::Lost), Some(Ev::Lost));
+        assert_eq!(send(8, 2, Pen::Up), None);
+        assert_eq!(send(8, 2, Pen::Leave), Some(Ev::Leave(8)));
+    }
 
     #[test]
     fn changing_titles_keep_clicks_but_replacements_and_other_controls_do_not() {

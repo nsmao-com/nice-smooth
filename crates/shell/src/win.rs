@@ -28,6 +28,15 @@ pub enum Button {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pen {
+    Down(Button),
+    Move,
+    Up,
+    Leave,
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Touch {
     Down,
     Move,
@@ -58,6 +67,8 @@ pub enum Ev {
     Wheel(isize, Wheel, i32, i32),
     /// The first finger on a touch screen.
     Touch(isize, Touch, i32, i32),
+    /// Window, pointer ID, action and signed desktop coordinates.
+    Pen(isize, u32, Pen, i32, i32),
     /// The keyboard on the screen came up over this part of the desktop (`left, top, right, bottom`), or went away.
     Keyboard(isize, Option<(i32, i32, i32, i32)>),
     Key(u16),
@@ -153,6 +164,9 @@ pub const STRIP: u32 = WM_APP + 2;
 
 fn queue(q: &mut VecDeque<Ev>, e: Ev) {
     match (&e, q.back_mut()) {
+        (Ev::Pen(a, i, Pen::Move, ..), Some(Ev::Pen(b, j, Pen::Move, ..))) if a == b && i == j => {
+            q.pop_back();
+        }
         (Ev::Move(a, ..), Some(Ev::Move(b, ..))) | (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..))) if a == b => {
             q.pop_back();
         }
@@ -182,10 +196,24 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// Is this message about a finger? Pens and mice arrive as the mouse.
-fn finger(w: WPARAM) -> bool {
+fn pointer_type(pointer: u32) -> POINTER_INPUT_TYPE {
     let mut t = POINTER_INPUT_TYPE::default();
-    unsafe { GetPointerType((w.0 & 0xffff) as u32, &mut t).is_ok() && t == PT_TOUCH }
+    let _ = unsafe { GetPointerType(pointer, &mut t) };
+    t
+}
+
+fn pen_action(message: u32, flags: u32) -> Option<Pen> {
+    match message {
+        WM_POINTERCAPTURECHANGED => Some(Pen::Lost),
+        _ if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 => Some(Pen::Lost),
+        WM_POINTERUP => Some(Pen::Up),
+        WM_POINTERLEAVE => Some(Pen::Leave),
+        _ if flags & POINTER_MESSAGE_FLAG_PRIMARY == 0 => None,
+        WM_POINTERDOWN if flags & POINTER_MESSAGE_FLAG_SECONDBUTTON != 0 => Some(Pen::Down(Button::Right)),
+        WM_POINTERDOWN => Some(Pen::Down(Button::Left)),
+        WM_POINTERUPDATE | WM_POINTERENTER => Some(Pen::Move),
+        _ => None,
+    }
 }
 /// The pointer over text: a text cursor.
 pub fn text_cursor(on: bool) {
@@ -261,22 +289,37 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            // Answered here, a finger does not come back as a mouse that stays where it was lifted.
-            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP if finger(w) => {
+            // Handle the entire pen sequence here rather than relying on a driver to
+            // promote some of it to mouse input. Coordinates are already desktop pixels.
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERENTER | WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED => {
+                let pointer = (w.0 & 0xffff) as u32;
                 let flags = (w.0 >> 16) as u32;
-                // Any other finger only rests there.
-                if flags & POINTER_MESSAGE_FLAG_PRIMARY != 0 {
+                let kind = pointer_type(pointer);
+                if kind == PT_PEN {
+                    if let Some(action) = pen_action(m, flags) {
+                        push(Ev::Pen(me, pointer, action, x, y));
+                    }
+                } else if m == WM_POINTERCAPTURECHANGED {
+                    if kind == PT_TOUCH {
+                        push(Ev::Touch(me, Touch::Lost, 0, 0));
+                    } else {
+                        // The pointer may have ceased to exist already. Only a matching
+                        // stroke will be cancelled by the consumer.
+                        push(Ev::Pen(me, pointer, Pen::Lost, 0, 0));
+                        return DefWindowProcW(h, m, w, l);
+                    }
+                } else if kind != PT_TOUCH || matches!(m, WM_POINTERENTER | WM_POINTERLEAVE) {
+                    return DefWindowProcW(h, m, w, l);
+                } else if flags & POINTER_MESSAGE_FLAG_PRIMARY != 0 {
                     let what = match m {
                         _ if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 => Touch::Lost,
                         WM_POINTERDOWN => Touch::Down,
                         WM_POINTERUP => Touch::Up,
                         _ => Touch::Move,
                     };
-                    // These are pixels of the desktop already.
                     push(Ev::Touch(me, what, x, y));
                 }
             }
-            WM_POINTERCAPTURECHANGED if finger(w) => push(Ev::Touch(me, Touch::Lost, 0, 0)),
             WM_POINTERACTIVATE => return LRESULT(PA_NOACTIVATE as isize),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
@@ -738,6 +781,25 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pen_hover_tip_barrel_and_cancellation_are_distinct() {
+        let primary = POINTER_MESSAGE_FLAG_PRIMARY;
+        assert_eq!(pen_action(WM_POINTERENTER, primary), Some(Pen::Move));
+        assert_eq!(pen_action(WM_POINTERUPDATE, primary), Some(Pen::Move));
+        assert_eq!(pen_action(WM_POINTERDOWN, primary | POINTER_MESSAGE_FLAG_FIRSTBUTTON), Some(Pen::Down(Button::Left)));
+        assert_eq!(pen_action(WM_POINTERDOWN, primary | POINTER_MESSAGE_FLAG_SECONDBUTTON), Some(Pen::Down(Button::Right)));
+        assert_eq!(pen_action(WM_POINTERDOWN, POINTER_MESSAGE_FLAG_FIRSTBUTTON), None);
+        assert_eq!(pen_action(WM_POINTERUP, primary | POINTER_MESSAGE_FLAG_CANCELED), Some(Pen::Lost));
+        assert_eq!(pen_action(WM_POINTERCAPTURECHANGED, 0), Some(Pen::Lost));
+        assert_eq!(pen_action(WM_POINTERUP, 0), Some(Pen::Up));
+        assert_eq!(pen_action(WM_POINTERLEAVE, 0), Some(Pen::Leave));
+        let mut q = VecDeque::new();
+        for action in [Pen::Down(Button::Left), Pen::Move, Pen::Move, Pen::Up] {
+            queue(&mut q, Ev::Pen(1, 2, action, -300, 100));
+        }
+        assert_eq!(q.len(), 3);
+        assert_eq!(q[1], Ev::Pen(1, 2, Pen::Move, -300, 100));
+    }
     #[test]
     fn a_window_goes_to_its_icon() {
         let icon = [-640, 50, -610, 80];
