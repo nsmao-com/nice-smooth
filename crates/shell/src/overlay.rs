@@ -654,7 +654,6 @@ impl Overlay {
         let mine = |p: &Option<Panel>| p.as_ref().filter(|p| p.monitor == monitor).cloned();
         let (panel, menu) = (mine(&shown.panel), mine(&shown.menu));
         let flyout = menu.as_ref().filter(|m| m.what == What::Menu(Menu::System)).and_then(|_| mine(&shown.flyout));
-        let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w, self.m.id).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combined() && o.meter() && i.meter()));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
@@ -680,6 +679,12 @@ impl Overlay {
                 p.1.x = (x - p.1.w / 2.0).clamp(0.0, (self.ctx.w - p.1.w).max(0.0));
             }
         }
+        let card = self.card(st).map(|c| {
+            let bar = self.side == Side::Here;
+            let obstacle = if bar { None } else { places.iter().find(|p| self.side.shows(p.0)).map(|p| p.1) };
+            let from = layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note), bar, obstacle);
+            Panel { what: What::Note, monitor, from }
+        });
         let lens = shown
             .lens
             .filter(|(id, _)| *id == monitor && self.side == Side::Here && st.cfg.bar.magnify && !motion.reduced && grown.is_none_or(|(i, _)| i != Island::Apps) && held.is_none())

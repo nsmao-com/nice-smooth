@@ -303,12 +303,21 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
 pub fn follow_island(x: f32, was: Rect, is: Rect) -> f32 {
     is.x + (x - was.x).clamp(0.0, is.w)
 }
-/// A corner of the screen, clear of the bar.
-pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
+/// Reserve the full strip only while it is visible. A solitary clock or
+/// pill at the other end of the screen needs no clearance here.
+pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacle: Option<Rect>) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
     let top = matches!(c, Corner::TopLeft | Corner::TopRight);
-    let far = if st.edges_on(ctx.monitor).any(|edge| top == (edge == Edge::Top)) { strip(st) + MARGIN } else { MARGIN };
-    rect(if left { MARGIN } else { ctx.w - s.0 - MARGIN }, if top { far } else { ctx.h - s.1 - far }, s.0, s.1)
+    let dist = st.cfg.bar.distance;
+    let far = if bar && st.edges_on(ctx.monitor).any(|edge| top == (edge == Edge::Top)) { strip(st) + dist } else { dist };
+    let x = if left { dist } else { ctx.w - s.0 - dist };
+    let mut y = if top { far } else { ctx.h - s.1 - far };
+    if let Some(obs) = obstacle {
+        if x < obs.right() && x + s.0 > obs.x && y < obs.bottom() && y + s.1 > obs.y {
+            y = if top { obs.bottom() + GAP } else { obs.y - GAP - s.1 };
+        }
+    }
+    rect(x.clamp(0., (ctx.w - s.0).max(0.)), y.clamp(0., (ctx.h - s.1).max(0.)), s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
@@ -449,9 +458,20 @@ mod tests {
         for edge in [Edge::Bottom, Edge::Top] {
             st.cfg.bar.edge = edge;
             for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
-                let r = corner(&st, ctx, c, (360.0, 90.0));
-                let (above, below) = if edge == Edge::Top { (strip(&st), 0.0) } else { (0.0, strip(&st)) };
-                assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= above + MARGIN && r.bottom() <= ctx.h - below - MARGIN, "{edge:?} {c:?} {r:?}");
+                for distance in [0., 8., 16., 24.] {
+                    st.cfg.bar.distance = distance;
+                    let place = |bar, obs| corner(&st, ctx, c, (360., 90.), bar, obs);
+                    let top = matches!(c, Corner::TopLeft | Corner::TopRight);
+                    let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
+                    let offset = |r: Rect| if top { r.y } else { ctx.h - r.bottom() };
+                    let hidden = place(false, None);
+                    assert_eq!(if left { hidden.x } else { ctx.w - hidden.right() }, distance);
+                    assert_eq!(offset(hidden), distance);
+                    assert_eq!(offset(place(true, None)), distance + if top == (edge == Edge::Top) { strip(&st) } else { 0. });
+                    let y = if top { distance } else { ctx.h - distance - 46. };
+                    assert_eq!(place(false, Some(rect(880., y, 160., 46.))), hidden);
+                    assert_eq!(offset(place(false, Some(rect(hidden.x, y, 140., 46.)))), distance + 46. + GAP);
+                }
             }
         }
     }
