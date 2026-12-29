@@ -403,7 +403,36 @@ fn hdr(m: isize, set: Option<f32>) -> Option<f32> {
     out
 }
 
-/// The laptop panel is asked as such first; everything else only by way of its own cable, never by way of the panel.
+/// A MUX can report a laptop panel as external DisplayPort. A brightness
+/// interface and a monitor interface for the same target share the instance
+/// path, but not the final interface class GUID.
+fn same_target(monitor: &str, backlight: &str) -> bool {
+    let Some((a, _)) = monitor.rsplit_once("#{") else { return false };
+    let Some((b, _)) = backlight.rsplit_once("#{") else { return false };
+    !a.is_empty() && a.eq_ignore_ascii_case(b)
+}
+
+fn backlights() -> Result<Vec<String>> {
+    use windows::Devices::Enumeration::DeviceInformation;
+    let selector = h!("System.Devices.InterfaceClassGuid:=\"{FDE5BBA4-B3F9-46FB-BDAA-0728CE3100B4}\" AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True");
+    DeviceInformation::FindAllAsyncAqsFilter(selector)?.join()?.into_iter().map(|d| d.Id().map(|id| id.to_string())).collect()
+}
+
+fn mux_target(monitors: &[crate::util::Monitor], found: &[Screen]) -> Option<(isize, String)> {
+    if monitors.len() == found.len() || !paths().iter().any(|p| p.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL) {
+        return None;
+    }
+    let names = crate::util::monitor_names();
+    let lights = backlights().ok()?;
+    // The legacy LCD endpoint is global; never guess between two backlights.
+    let [light] = &lights[..] else { return None };
+    monitors.iter().find_map(|m| {
+        let target = names.get(&m.name)?;
+        (target.mirrors.is_empty() && !found.iter().any(|s| s.monitor == m.id) && same_target(&target.path, light)).then(|| (m.id, target.path.clone()))
+    })
+}
+
+/// Try a known laptop panel first. Other screens use their own HDR or DDC path.
 fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
     (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
 }
@@ -412,6 +441,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
     crate::util::thread("brightness", move || {
         let mut screens: Vec<Screen> = vec![];
+        let mut mux: Option<(isize, String)> = None;
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
         while let Ok(first) = rx.recv() {
             // A dragged slider sends many values; only the last one for each screen matters.
@@ -425,7 +455,18 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                     }
                 }
             }
-            let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
+            let mine = if set.is_empty() {
+                None
+            } else {
+                let all = crate::util::monitors();
+                own(&all).or_else(|| {
+                    let (id, path) = mux.as_ref()?;
+                    let m = all.iter().find(|m| m.id == *id)?;
+                    let names = crate::util::monitor_names();
+                    let current = names.get(&m.name)?;
+                    (current.mirrors.is_empty() && current.path.eq_ignore_ascii_case(path)).then_some(*id)
+                })
+            };
             for (m, v) in set {
                 if level(m, mine, Some(v)).is_some() {
                     if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
@@ -444,6 +485,16 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                         Some(Screen { monitor: m.id, level, panel: internal.is_some() })
                     })
                     .collect();
+                mux = None;
+                if mine.is_none() {
+                    if let Some((monitor, path)) = mux_target(&all, &screens) {
+                        if let Some(level) = panel(None) {
+                            mux = Some((monitor, path));
+                            screens.push(Screen { monitor, level, panel: true });
+                            screens.sort_by_key(|s| all.iter().position(|m| m.id == s.monitor));
+                        }
+                    }
+                }
                 post(screens.clone());
             }
         }
@@ -464,6 +515,24 @@ mod tests {
         assert_eq!(own_panel(&desk, Some(&[])), None, "lid shut, or a desktop computer");
         assert_eq!(own_panel(&desk, None), Some(1));
         assert_eq!(own_panel(&desk[1..], None), Some(2));
+    }
+    #[test]
+    #[ignore = "needs Windows device enumeration; does not change brightness"]
+    fn discover_brightness_interfaces() -> Result<()> {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+        for path in backlights()? {
+            assert!(!path.is_empty());
+        }
+        Ok(())
+    }
+    #[test]
+    fn mux_backlight_matches_the_instance_not_a_model_or_position() {
+        let built_in = r"\\?\DISPLAY#AUOD2A2#4&21&0&UID256#{monitor}";
+        let light = r"\\?\display#auod2a2#4&21&0&uid256#{brightness}";
+        assert!(same_target(built_in, light));
+        assert!(!same_target(&built_in.replace("256", "257"), light));
+        assert!(!same_target("", ""));
     }
     #[test]
     fn brightness_of_an_hdr_screen_is_that_of_the_windows_slider() {
