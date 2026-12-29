@@ -143,11 +143,34 @@ impl Side {
     }
 }
 
+/// A wheel gesture belongs to the icon under the pointer, not the first
+/// window that happens to share its executable on another display.
+#[derive(Clone)]
+pub struct AppLevel {
+    pub exe: String,
+    pub monitor: isize,
+    pub from: Rect,
+    pub level: Option<f32>,
+    pub until: Instant,
+}
+
+impl AppLevel {
+    fn tip(&self, monitor: isize, now: Instant, preview: Option<Rect>) -> Option<Panel> {
+        if monitor != self.monitor || now >= self.until {
+            return None;
+        }
+        // Keep the pictures and their close buttons clear.
+        let from = preview.map_or(self.from, |r| rect(self.from.x, r.y, self.from.w, r.h));
+        Some(Panel { monitor, from, what: views::bar::volume_tip(self.level?) })
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct Shown {
     pub panel: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
+    pub level: Option<AppLevel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
     /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
@@ -546,8 +569,9 @@ impl Overlay {
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
-        let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
-        let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
+        let monitor = self.m.id;
+        let mine = |p: &Option<Panel>| p.as_ref().filter(|p| p.monitor == monitor).cloned();
+        let (panel, menu) = (mine(&shown.panel), mine(&shown.menu));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combine && o.meter() && i.meter()));
@@ -730,6 +754,14 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
+        let tip = mine(&shown.picker).or_else(|| {
+            if self.side.shows(Island::Apps) && menu.is_none() && panel.as_ref().is_none_or(|p| matches!(p.what, What::Windows(_))) {
+                if let Some(tip) = shown.level.as_ref().and_then(|v| v.tip(self.m.id, Instant::now(), popover.as_ref().map(rect_of))) {
+                    return Some(tip);
+                }
+            }
+            mine(&shown.tip)
+        });
         let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { edge };
         let slots = [
             (&mut self.pop, popover, grows),
@@ -1534,6 +1566,22 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn app_volume_floats_on_the_pointed_screen_and_clears_the_preview() {
+        let now = Instant::now();
+        let from = rect(500., 730., 36., 32.);
+        let mut v = AppLevel { exe: "browser".into(), monitor: 2, from, level: None, until: now + Duration::from_secs(1) };
+        assert!(v.tip(2, now, None).is_none());
+        v.level = Some(0.4);
+        assert!(v.tip(1, now, None).is_none());
+        assert!(v.tip(2, v.until, None).is_none());
+        let tip = v.tip(2, now, None).unwrap();
+        assert_eq!(tip.from, from);
+        assert!(matches!(tip.what, What::Tip(t) if t.contains("40%")));
+        let preview = rect(380., 530., 360., 184.);
+        let above = v.tip(2, now, Some(preview)).unwrap().from;
+        assert_eq!((above.cx(), above.y, above.bottom()), (from.cx(), preview.y, preview.bottom()));
+    }
     #[test]
     fn an_icon_has_a_place_on_the_desktop() {
         let icon = rect(300.0, 20.0, 24.0, 24.0);

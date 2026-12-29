@@ -414,6 +414,9 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        if self.shown.level.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
         self.window_turn = 0;
         self.media_keys();
         // Another surface than before: that one loses its highlight.
@@ -1177,13 +1180,13 @@ impl App {
                 return;
             }
         }
-        let act = place.filter(|_| matches!(slot, Slot::Bar(_))).and_then(|p| self.screens[n].spot(slot, p)).map(|(s, _)| &s.act);
+        let act = place.filter(|_| matches!(slot, Slot::Bar(_))).and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (&s.act, r));
         match act {
             // The program may turn something itself while the pointer is on its icon.
-            Some(Act::Tray(_)) => return,
-            Some(act) if act.app().is_some() && self.st.cfg.bar.wheel != Wheel::Nothing => {
+            Some((Act::Tray(_), _)) => return,
+            Some((act, from)) if act.app().is_some() && self.st.cfg.bar.wheel != Wheel::Nothing => {
                 let (id, monitor) = (act.app().cloned().unwrap_or_default(), self.screens[n].m.id);
-                return self.wheel_over(id, monitor, turn.delta);
+                return self.wheel_over(id, monitor, from, turn.delta);
             }
             _ => {}
         }
@@ -1253,7 +1256,7 @@ impl App {
         steps
     }
     /// The wheel over an app of the bar.
-    fn wheel_over(&mut self, id: String, monitor: isize, delta: i32) {
+    fn wheel_over(&mut self, id: String, monitor: isize, from: Rect, delta: i32) {
         let notch = if self.st.cfg.bar.wheel == Wheel::Windows { 120 } else { 60 };
         self.turned += delta;
         let steps = self.turned / notch;
@@ -1264,6 +1267,8 @@ impl App {
         }
         if self.st.cfg.bar.wheel == Wheel::Volume {
             if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0]) {
+                let level = self.shown.level.as_ref().filter(|v| v.exe == w.exe && v.monitor == monitor && v.from == from && v.until > Instant::now()).and_then(|v| v.level);
+                self.shown.level = Some(crate::overlay::AppLevel { exe: w.exe.clone(), monitor, from, level, until: Instant::now() + LEVEL });
                 let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
             }
             return;
@@ -1316,7 +1321,7 @@ impl App {
     pub fn volume_shown(&mut self) {
         self.st.hush();
         self.st.volume_until = Some(Instant::now() + LEVEL);
-        self.st.louder = None;
+        self.shown.level = None;
         self.dirty |= topic::SOUND | topic::PILL;
     }
     pub fn brightness_shown(&mut self, percent: u8) {

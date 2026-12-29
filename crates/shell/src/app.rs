@@ -915,6 +915,7 @@ impl App {
         let st = &self.st;
         let ends = [
             st.volume_until,
+            self.shown.level.as_ref().map(|v| v.until),
             st.keyboard_until,
             st.song_until,
             st.light.map(|l| l.1),
@@ -1036,6 +1037,9 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                if self.shown.level.as_ref().is_some_and(|v| v.until <= now) {
+                    self.shown.level = None;
+                }
                 // A card stays while it is pointed at.
                 if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
                     t.until = t.until.max(now + Duration::from_secs(1));
@@ -1682,7 +1686,12 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
-                let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
+                if let Some((exe, value)) = s.stepped.take() {
+                    if let Some(target) = self.shown.level.as_mut().filter(|v| v.exe == exe) {
+                        target.level = Some(value);
+                        self.dirty |= topic::SOUND;
+                    }
+                }
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
@@ -1699,10 +1708,6 @@ impl App {
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
-                }
-                if louder.is_some() {
-                    self.volume_shown();
-                    self.st.louder = louder;
                 }
             }
             // One connection is reported many times.

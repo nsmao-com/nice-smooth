@@ -797,8 +797,6 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
-    /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
-    pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
@@ -1041,7 +1039,6 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
-            louder: None,
             song_until: None,
             lyrics: None,
             light: None,

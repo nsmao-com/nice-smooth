@@ -1463,22 +1463,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Volume => {
             f.gap(16.0);
-            let v = match &st.louder {
-                Some((id, v)) => {
-                    f.add(18.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(18.0, 18.0)));
-                    *v
-                }
-                None => {
-                    f.icon(volume_glyph(st), 16.0, c.text);
-                    if st.sound.muted {
-                        0.0
-                    } else {
-                        st.sound.volume
-                    }
-                }
-            };
+            f.icon(volume_glyph(st), 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, if st.sound.muted { 0.0 } else { st.sound.volume }, wide);
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
@@ -1533,6 +1520,9 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
         f.text(how, 12.5, 400, c.dim);
     }
     f.gap(18.0 + side);
+}
+pub fn volume_tip(level: f32) -> What {
+    What::Tip(format!("{} · {}", tr("Volume"), percent(level)))
 }
 /// A line that shows how much, and the number.
 fn level(f: &mut Flow, v: f32, wide: f32) {
