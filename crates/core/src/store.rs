@@ -242,6 +242,16 @@ pub struct Todo {
 pub struct OwnEvent {
     pub title: String,
     pub start: i64,
+    /// Older files use midnight for all-day entries. New entries can
+    /// explicitly name 00:00 without changing the meaning of old files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_day: Option<bool>,
+}
+
+impl OwnEvent {
+    pub fn is_all_day(&self) -> bool {
+        self.all_day.unwrap_or_else(|| crate::date::minutes(self.start) == 0)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -288,6 +298,17 @@ pub fn forget(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn midnight_and_legacy_appointments_survive_a_save() {
+        let old = |start| serde_json::from_value::<OwnEvent>(serde_json::json!({"title":"Train","start":start})).unwrap();
+        assert!(old(0).is_all_day());
+        assert!(!old(3600).is_all_day());
+        for all_day in [true, false] {
+            let event = OwnEvent { all_day: Some(all_day), ..old(0) };
+            let saved = serde_json::to_string(&event).unwrap();
+            assert_eq!(serde_json::from_str::<OwnEvent>(&saved).unwrap().is_all_day(), all_day);
+        }
+    }
     #[test]
     fn the_last_of_many_writes_stays() {
         let dir = std::env::temp_dir().join(format!("smooth-writer-{}", std::process::id()));

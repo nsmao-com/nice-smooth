@@ -5,7 +5,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::SoundPreset;
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Config, Corner, DateShows, Hide, Island, PreviewOrder, Previews, Profile, Saving, Several, Tool, TrayDrop};
-use smooth_core::date::{countdown, minutes, Date};
+use smooth_core::date::{countdown, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::habits::Habits;
@@ -1959,8 +1959,7 @@ impl State {
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
-        // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
+        let own = self.own.iter().filter(|e| !e.is_all_day()).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// The address of the video call that starts then, once it is time to go there.
@@ -1989,7 +1988,10 @@ impl State {
         let (events, own) = self.planned(day);
         let mut v: Vec<_> =
             events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None, e.link.clone(), self.event_colour(e))).collect();
-        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i), None, None)));
+        v.extend(own.map(|(i, e)| {
+            let (start, end) = if e.is_all_day() { (a, b) } else { (e.start, e.start) };
+            (start, end, e.title.clone(), String::new(), Some(i), None, None)
+        }));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
@@ -2451,7 +2453,7 @@ pub mod tests {
         assert!(st.between_songs(None, false) && !st.between_songs(Some(&track("a", true)), false));
         assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
         st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
-        st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
+        st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600, all_day: None }];
         assert!(st.between_songs(Some(&paused), false));
         assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
     }
@@ -2631,7 +2633,7 @@ pub mod tests {
             assert_eq!(st.marks(day).next(), Some(v[0].6));
         }
         assert!(st.agenda(d.add(2)).is_empty());
-        st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
+        st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60), all_day: None }).collect();
         assert_eq!([st.marks(d).take(3).count(), st.marks(d).count(), st.marks(d.add(1)).count(), st.marks(d.add(2)).count()], [3, 6, 1, 0]);
         assert!(st.marks(d).skip(1).all(|colour| colour.is_none()));
         st.cfg.feeds.colour_calendar(0, "");
@@ -2641,7 +2643,7 @@ pub mod tests {
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        let own = |title: &str, start| OwnEvent { title: title.into(), start, all_day: None };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(0), Pill::Next(d.at(15 * 60), "Dentist".into()));
@@ -2651,5 +2653,14 @@ pub mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+        let tomorrow = d.add(1);
+        let part = |st: &State| {
+            let e = &st.agenda(tomorrow)[0];
+            smooth_core::date::part(e.0, e.1, tomorrow)
+        };
+        assert_eq!(part(&st), smooth_core::date::Part::Whole);
+        st.own[0].all_day = Some(false);
+        assert_eq!(part(&st), smooth_core::date::Part::From(0));
+        assert_eq!(st.next_event(), Some((tomorrow.at(0), "Birthday")));
     }
 }

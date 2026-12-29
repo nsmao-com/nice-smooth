@@ -1212,7 +1212,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         link: None,
     };
     st.events = vec![ev(0, "Design review", "Small room", 0, 990, 45), ev(1, "Dinner with Ola", "", 0, 1140, 90), ev(1, "Dentist", "", 2, 600, 30), ev(0, "Release day", "", 4, 540, 60)];
-    st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
+    st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30), all_day: Some(false) }];
     st.weather = Some(Weather {
         temp: 17.0,
         feels: 15.4,
