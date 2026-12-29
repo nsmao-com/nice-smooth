@@ -522,6 +522,8 @@ pub struct Bar {
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
+    /// In single-bar mode, move it to the screen of the focused application.
+    pub follow_active: bool,
     /// What is different on single screens, by a name that stays the same when the computer starts again.
     pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
@@ -704,6 +706,9 @@ impl Bar {
         } else {
             v
         }
+    }
+    pub fn follows_active(&self) -> bool {
+        !self.all_screens && self.follow_active
     }
     /// Give a screen a bar or take it away. The last one stays.
     pub fn toggle_screen(&mut self, screen: &str, all: &[&str]) {
@@ -1346,6 +1351,7 @@ impl Default for Bar {
             mic_label: false,
             locked: false,
             all_screens: true,
+            follow_active: false,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -2130,6 +2136,12 @@ mod tests {
         b.all_screens = false;
         assert_eq!(b.bars(&all), [0]);
         assert!(b.bars(&[]).is_empty());
+        assert!(!b.follows_active());
+        b.follow_active = true;
+        assert!(b.follows_active());
+        b.all_screens = true;
+        assert!(!b.follows_active());
+        assert_eq!(b.bars(&all), [0, 1, 2]);
     }
     #[test]
     fn desktop_scope_is_local_to_the_switcher_and_follows_windows_by_default() {

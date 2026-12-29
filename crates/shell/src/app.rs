@@ -1172,6 +1172,7 @@ impl App {
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
+                self.follow_active();
                 for s in &mut self.screens {
                     s.check_thumbs();
                 }
@@ -1187,6 +1188,7 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                self.follow_active();
                 // Win+Shift+Arrow moves a window to another screen without a word.
                 let own = self.screens.len() > 1 && self.st.cfg.bar.apps_on != AppsOn::Everywhere;
                 if own && self.st.wins.iter().any(|w| wins::monitor_of(w.hwnd) != w.monitor) {
@@ -1904,6 +1906,9 @@ impl App {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
+                if self.st.cfg.bar.follows_active() {
+                    self.after(Tick::Look, 80);
+                }
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -2323,8 +2328,14 @@ impl App {
     pub fn wallpaper(&self) {
         let glass = self.wallpaper_glass();
         // The accent colour needs the main screen only.
-        let n = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { self.screens.len() } else { 1 };
-        let v = self.screens.iter().take(n).map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect();
+        let count = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { usize::MAX } else { 1 };
+        let area = |m: &util::Monitor| (m.id, m.x, m.y, m.w, m.h);
+        // Cache the backgrounds once, rather than decoding them on every Alt+Tab.
+        let v = if self.st.cfg.bar.follows_active() && self.run.screens == 0 {
+            util::monitors().iter().take(count).map(area).collect()
+        } else {
+            self.screens.iter().take(count).map(|s| area(&s.m)).collect()
+        };
         jobs::wallpaper(&self.link, v, glass);
     }
 
@@ -2337,12 +2348,52 @@ impl App {
             self.dirty = topic::ALL;
         }
         match self.run.screens {
-            0 => self.with_bar(&self.st.cfg).into_iter().map(|n| all[n].clone()).collect(),
+            0 => self.st.bar_screens(&self.st.cfg).into_iter().map(|n| all[n].clone()).collect(),
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
-    fn with_bar(&self, c: &Config) -> Vec<usize> {
-        c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
+    /// Move just the single overlay. Never reinitialise the tray, keys or device
+    /// workers on a focus change. Finish interacting with an open panel first.
+    fn follow_active(&mut self) {
+        if !self.st.cfg.bar.follows_active() || self.run.screens != 0 || self.run.hands_off || self.screens.len() != 1 || self.st.displays.len() < 2 {
+            return;
+        }
+        let front = wins::foreground();
+        let id = wins::monitor_of(front);
+        if id == self.st.main || !self.st.follow_target(front, wins::root_owner(front), id) {
+            return;
+        }
+        // Focus often changes on mouse-down, before the button comes up. Retry
+        // promptly rather than waiting for the next two-second display check.
+        if keys::mouse_down() || keys::modifiers_held() {
+            self.after(Tick::Look, 160);
+            return;
+        }
+        if self.interacting()
+            || self.shown.parked.is_some()
+            || self.shown.picker.is_some()
+            || self.shown.cargo.is_some()
+            || self.taking.is_some()
+            || self.tray_click.is_some()
+            || self.passing.is_some()
+        {
+            return;
+        }
+        let Some(m) = util::monitors().into_iter().find(|m| m.id == id) else { return };
+        // Make the destination before giving up a working bar and its reserved space.
+        let Ok(next) = Overlay::new(&self.gfx, &self.st, &m, wins::fullscreen(front) == Some(id), false) else { return };
+        if wins::foreground() != front || wins::monitor_of(front) != id {
+            return;
+        }
+        self.end_peek();
+        self.hide_tip();
+        self.tray_hover.end();
+        (self.hover, self.pointer, self.edge, self.focus, self.revealed, self.corner) = Default::default();
+        self.shown.level = None;
+        self.st.keys = None;
+        self.screens[0] = next;
+        self.bind_bars();
+        self.reserve();
     }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
@@ -2352,6 +2403,13 @@ impl App {
             let game = self.game && taken(full.as_slice(), m.id);
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
         }
+        self.bind_bars();
+        // Both take a while to answer, and the panel that shows them should open complete.
+        let _ = self.to.light.send(power::Cmd::Refresh);
+        let _ = self.to.power.send(power::Pick::Refresh);
+        Ok(())
+    }
+    fn bind_bars(&mut self) {
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
@@ -2360,15 +2418,11 @@ impl App {
         self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
         // The one that told may be gone.
         self.st.told_on = None;
-        let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
+        let px = if self.screens.iter().any(|s| s.scale > 1.55) || self.st.cfg.bar.follows_active() && crate::icons::SIZE.load(Relaxed) == 96 { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.restyle();
-        // Both take a while to answer, and the panel that shows them should open complete.
-        let _ = self.to.light.send(power::Cmd::Refresh);
-        let _ = self.to.power.send(power::Pick::Refresh);
-        Ok(())
     }
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
@@ -2581,7 +2635,7 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
         // leave the window in front its buttons.
         let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && c.bar.edge == Edge::Top;
-        wins::FOLLOW.store(c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        wins::FOLLOW.store(c.bar.follows_active() || c.bar.backing == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -2947,6 +3001,9 @@ impl App {
         self.covered.contains(&id) || self.gesture_blocked()
     }
     fn gesture_blocked(&self) -> bool {
+        self.interacting() || keys::mouse_down() || keys::modifiers_held()
+    }
+    fn interacting(&self) -> bool {
         !self.visible
             || self.game
             || self.xbox
@@ -2957,8 +3014,6 @@ impl App {
             || self.dropping
             || self.finger.is_some()
             || self.touched.is_some_and(|(_, at)| at.elapsed() < crate::input::RESTS)
-            || keys::mouse_down()
-            || keys::modifiers_held()
     }
     /// A corner preview follows the real cursor, even outside the bar's input window.
     pub fn corner_preview(&self) -> Option<(isize, isize)> {
@@ -4000,13 +4055,17 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
-        if was.general.size != now.general.size || scales(&was) != scales(&now) || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
+        if was.general.size != now.general.size || scales(&was) != scales(&now) || was.bar.edge != now.bar.edge || self.st.bar_screens(&was) != self.st.bar_screens(&now) {
             let open = self.shown.panel.clone().filter(|p| !matches!(p.what, What::Settings(_)));
             self.start_over();
             // Settings already resumed at the old scroll offset.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
+        } else if was.bar.follows_active() != now.bar.follows_active() {
+            self.reserve();
+            self.wallpaper();
+            self.after(Tick::Look, 0);
         }
         let g = |c: &Config| {
             let g = &c.general;

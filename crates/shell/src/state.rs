@@ -1395,6 +1395,26 @@ impl State {
                 .iter()
                 .any(|w| self.attention.contains(&w.hwnd) && self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.cfg.alerts.muted.contains(id)))
     }
+    /// A work area change may arrive immediately after moving the bar. Keep the
+    /// chosen screen across that refresh, but fall back if it was unplugged.
+    pub fn bar_screens(&self, cfg: &Config) -> Vec<usize> {
+        if cfg.bar.follows_active() {
+            let current = self.bars.first().copied().or_else(|| self.wins.iter().find(|w| w.hwnd == self.active && !w.minimized).map(|w| w.monitor));
+            if let Some(n) = self.displays.iter().position(|d| Some(d.monitor) == current) {
+                return vec![n];
+            }
+        }
+        cfg.bar.bars(&self.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
+    }
+    /// Ignore the desktop, transient system windows and our own popovers.
+    /// The live monitor can differ from the last window list after Win+Shift+Arrow.
+    pub fn follow_target(&self, front: isize, owner: isize, monitor: isize) -> bool {
+        self.cfg.bar.follows_active()
+            && self.bars.len() == 1
+            && self.main != monitor
+            && self.displays.iter().any(|d| d.monitor == monitor)
+            && self.wins.iter().any(|w| !w.minimized && (w.hwnd == front || w.hwnd == owner))
+    }
     /// The screens that can differ from each other. One alone follows the settings for all of them.
     pub fn choice(&self) -> &[Display] {
         if self.cfg.bar.all_screens && self.displays.len() > 1 {
@@ -1996,6 +2016,30 @@ pub mod tests {
         let balloon = note(0, "Mail", "there", 100);
         let filed = [note(1, "Mail", "there", 101), note(2, "Some.Program", "there", 100), note(3, "Chat", "there", 100), note(4, "Mail", "you", 100), note(5, "Mail", "there", 90)];
         assert_eq!(filed.map(|n| st.same_message(&balloon, &n)), [true, true, false, false, false]);
+    }
+    #[test]
+    fn one_bar_follows_apps_without_losing_the_other_modes() {
+        let mut st = with(vec![]);
+        st.displays = [(1, "one"), (2, "two")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.wins.push(os::wins::Win { hwnd: 17, title: "A".into(), aumid: "a".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 2 });
+        st.active = 17;
+        st.cfg.bar.all_screens = false;
+        assert_eq!(st.bar_screens(&st.cfg), [0]);
+        st.cfg.bar.follow_active = true;
+        assert_eq!(st.bar_screens(&st.cfg), [1], "start where the active app is");
+        (st.main, st.bars) = (2, vec![2]);
+        assert!(!st.follow_target(17, 17, 2));
+        assert!(!st.follow_target(40, 40, 1), "shell surface");
+        assert!(st.follow_target(17, 17, 1), "the active app moved");
+        assert!(st.follow_target(23, 17, 1), "its owned window");
+        st.wins[0].minimized = true;
+        assert!(!st.follow_target(17, 17, 1));
+        assert_eq!(st.bar_screens(&st.cfg), [1], "keep the last screen when the desktop has focus");
+        st.cfg.bar.all_screens = true;
+        assert_eq!(st.bar_screens(&st.cfg), [0, 1]);
+        st.cfg.bar.all_screens = false;
+        st.displays.pop();
+        assert_eq!(st.bar_screens(&st.cfg), [0], "the last screen is gone");
     }
     #[test]
     fn preview_order_does_not_change_the_click_target() {
