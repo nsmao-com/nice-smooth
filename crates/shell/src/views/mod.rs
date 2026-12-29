@@ -51,6 +51,8 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    /// Move the glass on pointer entry/exit without repainting the pages.
+    pub const LENS: u32 = 1 << 31;
     pub const ALL: u32 = u32::MAX;
 }
 

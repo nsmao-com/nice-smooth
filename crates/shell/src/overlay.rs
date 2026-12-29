@@ -179,6 +179,8 @@ pub struct Shown {
     pub picker: Option<Panel>,
     /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
     pub held: Option<(isize, Island, f32)>,
+    /// Display and local pointer position over the app strip.
+    pub lens: Option<(isize, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -256,6 +258,7 @@ pub struct Overlay {
     style: GlassStyle,
     wall: Option<Layer>,
     lens: Lens,
+    magnified: bool,
     thumbs: Thumbs,
     private_previews: bool,
     /// The opening zoom belongs to the popover, not to each page of its previews.
@@ -356,6 +359,7 @@ impl Overlay {
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), st.cfg.bar.edge == Edge::Top)?,
             wall: None,
             lens: Lens::new(gfx)?,
+            magnified: false,
             thumbs: Thumbs::new(show),
             private_previews: st.private_previews(m.id),
             preview_ready: None,
@@ -648,6 +652,19 @@ impl Overlay {
                 p.1.x = (x - p.1.w / 2.0).clamp(0.0, (self.ctx.w - p.1.w).max(0.0));
             }
         }
+        let lens = shown
+            .lens
+            .filter(|(id, _)| *id == monitor && self.side == Side::Here && st.cfg.bar.magnify && !motion.reduced && grown.is_none_or(|(i, _)| i != Island::Apps) && held.is_none())
+            .and_then(|(_, x)| places.iter().find(|(i, _)| *i == Island::Apps).map(|(_, r)| x - r.x));
+        if let Some(x) = lens {
+            self.lens.follow(x * self.scale)?;
+        }
+        let changing = self.magnified != lens.is_some();
+        if changing {
+            self.lens.strength(lens.is_some() as u8 as f32, motion.popover())?;
+            self.magnified = lens.is_some();
+        }
+        let surround = if self.magnified && !whole && grown.is_none() { layout::swell(&st.cfg.bar, self.ctx.w, &mut places) } else { None };
         self.depth = layout::strip(st);
         if self.edge != st.cfg.bar.edge {
             self.edge = st.cfg.bar.edge;
@@ -683,6 +700,7 @@ impl Overlay {
                     // Growing swings a little, going back does not.
                     let spring = match panel {
                         _ if held || unseen => None,
+                        _ if changing && !opens && matches!(s.what, What::Island(_)) => motion.follow(),
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -690,6 +708,9 @@ impl Overlay {
                         // It is raised in any case: when painting is tried again, it counts as open already.
                         if s.what != what && st.cfg.bar.styles.contains_key(i) {
                             s.glass.style(&self.style, &st.glass_palette(&what))?;
+                        }
+                        if *i == Island::Apps {
+                            s.surround = surround;
                         }
                         let painted = s.update(&cx, &what, *r, dirty, spring);
                         if opens || held {
@@ -712,7 +733,11 @@ impl Overlay {
                     // Over the edge, as when it comes alone, once the others have begun to make room.
                     let slides = *i == Island::Pill && what == What::Island(*i);
                     let make = || -> Result<(Surface, Carrier)> {
-                        let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                        let mut s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                        if *i == Island::Apps && surround.is_some() {
+                            s.surround = surround;
+                            s.update(&cx, &what, *r, 0, motion.follow())?;
+                        }
                         let c = Carrier::new(&self.gfx, &s.glass)?;
                         self.bars.Children()?.InsertAtTop(&c.visual)?;
                         Ok((s, c))
@@ -1126,14 +1151,15 @@ impl Overlay {
             let r = self.band_place(st);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.1.bounds())).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.note, &self.menu, &self.flyout].into_iter().flatten()) {
-            let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, s.rect.h) * k) as i32));
+            let bounds = s.bounds();
+            let r = px(bounds, k);
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, bounds.h) * k) as i32));
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);
@@ -1245,7 +1271,7 @@ impl Overlay {
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
             let below = || {
-                if !matches!(f.what, What::Island(_)) || !self.to_the_edge(st, f.rect).contains(x, y) {
+                if !matches!(f.what, What::Island(_)) || !self.to_the_edge(st, f.bounds()).contains(x, y) {
                     return None;
                 }
                 // Out in the corner it is the button next to it that is meant.
@@ -1253,7 +1279,9 @@ impl Overlay {
                 let lx = if f.rect.x <= x && x < f.rect.right() { x - f.rect.x } else { (x - f.rect.x).clamp(inside, (f.rect.w - inside).max(inside)) };
                 Some((lx, inside))
             };
-            let (lx, ly) = f.local(x, y).or_else(below)?;
+            // The raised part of a magnified icon still belongs to its
+            // original slot. The extra glass on either end is just padding.
+            let (lx, ly) = if f.surround.is_some_and(|r| r.contains(x, y)) { (x - f.rect.x, f.rect.h / 2.) } else { f.local(x, y).or_else(below)? };
             Some((s, f.page.hit(lx, ly)))
         })
     }
@@ -1282,17 +1310,6 @@ impl Overlay {
         self.island(Island::Pill).unwrap_or(rect(layout::alone(st, self.ctx, 0.0), y, 0.0, 0.0))
     }
 
-    /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
-        let _ = match x {
-            Some(x) => {
-                let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale)
-            }
-            None => Ok(()),
-        }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
-    }
     pub fn lens_to(&self, x: f32) {
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
         let _ = self.lens.follow((x - left) * self.scale);
@@ -1678,6 +1695,69 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn app_glass_grows_around_the_same_click_targets() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.backing = Backing::Off;
+        st.cfg.bar.magnify = true;
+        st.cfg.bar.order = vec![Island::Cpu, Island::Apps, Island::Memory];
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        let motion = Motion::default();
+        // Exercise the visible layout without showing either test window.
+        s.side = Side::Here;
+        let slot = Slot::Bar(Island::Apps);
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let mut shown = Shown::default();
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            let apps = s.surface(slot).unwrap();
+            let before = apps.rect;
+            let start = apps.page.out.spots[0].r;
+            let x = before.x + start.cx();
+            let hit = s.hit(&st, x, before.cy());
+            assert!(matches!(hit, Some((Slot::Bar(Island::Apps), Some(_)))));
+            let cpu = s.island(Island::Cpu).unwrap();
+            shown.lens = Some((1, x));
+            s.refresh(&st, motion, &shown, views::topic::LENS)?;
+            let apps = s.surface(slot).unwrap();
+            let after = apps.bounds();
+            assert_eq!(apps.rect, before);
+            assert!(after.w > before.w && after.h > before.h);
+            assert_eq!(apps.glass.target().rect, px(after, s.scale));
+            assert!(s.island(Island::Cpu).unwrap().x < cpu.x);
+            assert_eq!(s.hit(&st, x, before.cy()), hit);
+            let raised = if edge == Edge::Bottom { before.y - 1. } else { before.bottom() + 1. };
+            assert_eq!(s.hit(&st, x, raised), hit);
+            s.refresh(&st, motion, &shown, views::topic::CLOCK)?;
+            assert_eq!(s.surface(slot).unwrap().bounds(), after);
+            // Crossing from a magnified icon to its preview must not
+            // retarget the popover when the neighbouring islands return.
+            shown.panel = Some(Panel { what: What::Windows("Notes".into()), monitor: 1, from: start.offset(before.x, before.y) });
+            s.refresh(&st, motion, &shown, views::topic::VIEW)?;
+            let preview = s.surface(Slot::Pop).unwrap().rect;
+            shown.lens = None;
+            s.refresh(&st, motion, &shown, views::topic::LENS)?;
+            assert_eq!(s.surface(Slot::Pop).unwrap().rect, preview);
+            assert_eq!(s.hit(&st, preview.cx(), preview.cy()).unwrap().0, Slot::Pop);
+            assert_eq!(s.surface(slot).unwrap().bounds(), before);
+            assert_eq!(s.island(Island::Cpu), Some(cpu));
+            shown.panel = None;
+            shown.lens = Some((1, x));
+            s.refresh(&st, Motion { reduced: true, ..motion }, &shown, views::topic::LENS)?;
+            assert_eq!(s.surface(slot).unwrap().bounds(), before);
+            st.cfg.bar.magnify = false;
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            assert_eq!(s.surface(slot).unwrap().bounds(), before);
+            st.cfg.bar.magnify = true;
+        }
+        Ok(())
+    }
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
     fn fullscreen_edge_leaves_player_controls_clickable_until_revealed() -> Result<()> {

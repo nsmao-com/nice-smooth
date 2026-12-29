@@ -129,6 +129,46 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
     placed.into_iter().map(place).collect()
 }
 
+/// Expand only the glass. Keep every icon under the same pointer, even
+/// when the outside islands leave no room for horizontal growth.
+pub fn swell(bar: &Bar, width: f32, places: &mut [(Island, Rect)]) -> Option<Rect> {
+    let idx = places.iter().position(|(i, _)| *i == Island::Apps)?;
+    let apps = places[idx].1;
+
+    let extra = ((bar.grows() - 1.0) * bar.icon_size * 0.55).round().max(0.0);
+    let dy = (extra * 0.65).round();
+
+    let row: Vec<Placed<Island>> = places.iter().map(|(i, r)| Placed { kind: *i, x: r.x, w: r.w }).collect();
+
+    let left_need: f32 = row[..idx].iter().map(|p| p.w + GAP).sum();
+    let right_need: f32 = row[idx + 1..].iter().map(|p| p.w + GAP).sum();
+    let avail_l = (apps.x - left_need).max(0.0);
+    let avail_r = (width - apps.right() - right_need).max(0.0);
+    let dx = extra.min(avail_l).min(avail_r);
+
+    let (x, w) = if dx > 0.0 {
+        let target = Placed { kind: Island::Apps, x: (apps.x - dx).max(0.0), w: apps.w + dx * 2.0 };
+        let next = make_room(&row, target, width, GAP, 0.0);
+        if next.len() == row.len() {
+            for ((kind, r), p) in places.iter_mut().zip(&next) {
+                if *kind != Island::Apps {
+                    r.x = p.x;
+                }
+            }
+            (next[idx].x, next[idx].w)
+        } else {
+            (apps.x, apps.w)
+        }
+    } else {
+        (apps.x, apps.w)
+    };
+
+    let y = if bar.edge == Edge::Bottom { apps.y - dy } else { apps.y };
+    let h = apps.h + dy;
+
+    Some(rect(x, y, w, h))
+}
+
 /// Keep a separately positioned clock where it was. Otherwise borrow the clock end of Status
 /// without reserving another slot on the expanded bar.
 pub fn hidden_clock(st: &State, sh: &Shared, ctx: Ctx, places: &mut Vec<(Island, Rect)>) {
@@ -270,6 +310,26 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn magnification_keeps_the_last_island_and_only_moves_near_neighbours() {
+        let (_, st) = screen(960., 540.);
+        let apps = rect(68., 400., 100., 40.);
+        let row = [(Island::Cpu, rect(20., 400., 40., 40.)), (Island::Apps, apps), (Island::Memory, rect(176., 400., 40., 40.)), (Island::Clock, rect(244., 400., 40., 40.))];
+        for width in [284., 320.] {
+            let mut places = row;
+            let glass = swell(&st.cfg.bar, width, &mut places).unwrap();
+            assert_eq!(places[1].1, apps);
+            assert_eq!(glass.cx(), apps.cx());
+            assert!(places[0].1.right() + GAP <= glass.x);
+            assert!(places[2].1.x >= glass.right() + GAP);
+            assert_eq!(places[3], row[3]);
+        }
+        let mut tight = row[..3].to_vec();
+        let glass = swell(&st.cfg.bar, 216., &mut tight).unwrap();
+        assert_eq!(tight, row[..3]);
+        assert_eq!(glass.w, apps.w);
+        assert!(glass.h > apps.h);
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {

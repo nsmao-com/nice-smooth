@@ -1210,6 +1210,8 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// Expanded glass around a stationary app strip; the page stays pinned.
+    pub surround: Option<Rect>,
 }
 
 impl Surface {
@@ -1221,13 +1223,17 @@ impl Surface {
         }
         glass.style(style, &cx.st.glass_palette(what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
-        s.glass.move_to(s.shape(cx, r), None)?;
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, surround: None };
+        s.glass.move_to(s.shape(cx), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
-    fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
+    pub fn bounds(&self) -> Rect {
+        self.surround.unwrap_or(self.rect)
+    }
+    fn shape(&self, cx: &Cx) -> Shape {
+        let bounds = self.bounds();
+        Shape { rect: px(bounds, cx.scale), radius: views::radius(cx.st, &self.what, bounds.h) * cx.scale }
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
     pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {
@@ -1249,7 +1255,7 @@ impl Surface {
             }
             self.page.enter(cx.motion, self.glass.anchor())?;
         }
-        self.glass.move_to(self.shape(cx, self.rect), cx.motion.panel())?;
+        self.glass.move_to(self.shape(cx), cx.motion.panel())?;
         self.glass.fade_in(cx.motion.content_in())
     }
     pub fn fold(&self, motion: Motion, icon: Option<Shape>) -> Result<()> {
@@ -1307,7 +1313,7 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
-        self.glass.move_to(self.shape(cx, r), spring)
+        self.glass.move_to(self.shape(cx), spring)
     }
     pub fn discard_old(&mut self) {
         for (p, _) in self.old.drain(..) {
