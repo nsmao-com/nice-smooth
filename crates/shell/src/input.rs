@@ -1106,6 +1106,18 @@ impl App {
         self.st.preview_page = page;
         self.dirty |= topic::APPS;
     }
+    fn preview_key(&mut self, key: VIRTUAL_KEY) -> bool {
+        let Some(What::Windows(id)) = self.panel() else { return false };
+        let Some((n, Slot::Pop)) = self.front() else { return false };
+        let (page, pages, _) = crate::views::widgets::preview_range(&self.st, self.screens[n].ctx, id);
+        let Some(to) = preview_destination(key, page, pages) else { return false };
+        if to != page {
+            self.show_focus(None);
+            self.turn_preview(to);
+            self.focus_preview = true;
+        }
+        true
+    }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -1494,6 +1506,7 @@ impl App {
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if fonts && !self.st.draft(Field::Font).is_empty() => {
                 self.show_focus(None);
@@ -1776,8 +1789,30 @@ impl App {
         self.slide_end(&s);
         true
     }
+    fn preview_control(&self, w: isize, slot: Slot, p: Place) -> Option<PreviewControl> {
+        if slot != Slot::Pop {
+            return None;
+        }
+        let s = self.screens[self.index(w)?].surface(slot)?;
+        if !matches!(s.what, What::Windows(_)) {
+            return None;
+        }
+        preview_control(&s.page.spot(p)?.act)
+    }
+    pub(crate) fn preview_controls(&self) -> PreviewControls {
+        PreviewControls { hover: self.hover.and_then(|(w, slot, p)| self.preview_control(w, slot, p?)), focus: self.focus.and_then(|(w, slot, p)| self.preview_control(w, slot, p)) }
+    }
     /// After repainting: places have new numbers or are gone, and pages may be new.
-    pub fn check_focus(&mut self) {
+    pub(crate) fn check_focus(&mut self, before: PreviewControls) {
+        // An in-place repaint can put a different window (even with the same title) at this index.
+        let after = self.preview_controls();
+        if let (Some(target), Some((w, slot, _))) = (before.focus.filter(|c| Some(*c) != after.focus), self.focus) {
+            let place = self.index(w).and_then(|n| {
+                let s = self.screens[n].surface(slot).filter(|s| matches!(s.what, What::Windows(_)))?;
+                preview_place(s.page.out.spots.iter().map(|spot| &spot.act), target)
+            });
+            self.show_focus(place.map(|p| (w, slot, p)));
+        }
         // A list changed under its chrome: a place kept by number would be another control.
         let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input, slot))).collect();
         if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {
@@ -1797,7 +1832,14 @@ impl App {
                 self.hover = None;
             }
         }
-        if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
+        if std::mem::take(&mut self.focus_preview) && !self.soft && matches!(self.panel(), Some(What::Windows(_))) {
+            if let Some((n, Slot::Pop)) = self.front() {
+                let first = self.screens[n].surface(Slot::Pop).and_then(|s| s.page.out.spots.iter().position(|b| matches!(b.act, Act::Window(_))));
+                if let Some(i) = first {
+                    self.focus_on(n, Slot::Pop, Place::Chrome(i));
+                }
+            }
+        } else if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));
                 if let Some(p) = p {
@@ -1812,7 +1854,10 @@ impl App {
             if let Some(n) = self.index(w) {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
-                if hit == over {
+                if hit == over && before.hover != after.hover {
+                    self.hover = None;
+                    self.point(n, Some((x, y)));
+                } else if hit == over {
                     if let Some((_, slot, place)) = over {
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
                     }
@@ -2384,6 +2429,46 @@ fn switch_row(cards: impl Iterator<Item = (isize, Rect)> + Clone, current: isize
     cards.filter(|(_, r)| (r.y - here.y) * dy > 1.0).min_by(|a, b| distance(a.1).total_cmp(&distance(b.1))).map(|(w, _)| w)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PreviewControl {
+    Window(isize),
+    Close(isize),
+    Pin(isize, u32, bool),
+    Page(usize),
+    Media(smooth_platform::media::Cmd),
+}
+
+pub(crate) struct PreviewControls {
+    hover: Option<PreviewControl>,
+    focus: Option<PreviewControl>,
+}
+
+fn preview_control(act: &Act) -> Option<PreviewControl> {
+    match act {
+        Act::Window(h) => Some(PreviewControl::Window(*h)),
+        Act::CloseWindow(h) => Some(PreviewControl::Close(*h)),
+        Act::Topmost(h, pid, on) => Some(PreviewControl::Pin(*h, *pid, *on)),
+        Act::PreviewPage(i) => Some(PreviewControl::Page(*i)),
+        Act::Media(cmd) => Some(PreviewControl::Media(*cmd)),
+        _ => None,
+    }
+}
+
+fn preview_place<'a>(mut actions: impl Iterator<Item = &'a Act>, target: PreviewControl) -> Option<Place> {
+    actions.position(|act| preview_control(act) == Some(target)).map(Place::Chrome)
+}
+
+fn preview_destination(key: VIRTUAL_KEY, page: usize, pages: usize) -> Option<usize> {
+    let last = pages.checked_sub(1)?;
+    match key {
+        VK_PRIOR => Some(page.saturating_sub(1)),
+        VK_NEXT => Some((page + 1).min(last)),
+        VK_HOME => Some(0),
+        VK_END => Some(last),
+        _ => None,
+    }
+}
+
 /// What moving the pointer means for the window that is shown whole.
 #[derive(Debug, PartialEq)]
 enum Peek {
@@ -2468,6 +2553,26 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_focus_follows_the_action_not_its_position_or_title() {
+        let close = preview_control(&Act::CloseWindow(7)).unwrap();
+        let reordered = [Act::Window(8), Act::CloseWindow(8), Act::Window(7), Act::CloseWindow(7)];
+        assert_ne!(preview_control(&reordered[1]), Some(close));
+        assert_eq!(preview_place(reordered.iter(), close), Some(Place::Chrome(3)));
+        assert_eq!(preview_place(reordered[..3].iter(), close), None);
+        assert_ne!(preview_control(&Act::Topmost(7, 42, true)), preview_control(&Act::Topmost(7, 45, true)));
+        assert_ne!(preview_control(&Act::Window(7)), preview_control(&Act::Window(8)));
+    }
+
+    #[test]
+    fn preview_keyboard_pages_stop_at_both_ends() {
+        for (key, page, to) in [(VK_PRIOR, 0, 0), (VK_NEXT, 5, 5), (VK_PRIOR, 5, 4), (VK_NEXT, 2, 3), (VK_HOME, 4, 0), (VK_END, 1, 5)] {
+            assert_eq!(preview_destination(key, page, 6), Some(to));
+        }
+        assert_eq!(preview_destination(VK_END, 0, 1), Some(0));
+        assert_eq!(preview_destination(VK_RETURN, 1, 6), None);
+    }
 
     #[test]
     fn switcher_rows_follow_windows_not_button_indices() {

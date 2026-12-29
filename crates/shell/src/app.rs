@@ -344,6 +344,7 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
+    pub focus_preview: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -541,6 +542,7 @@ impl App {
             flipped: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
+            focus_preview: false,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -724,6 +726,15 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        let preview = self.preview_controls();
+        // Remember the page actually drawn when closing the last window on a page.
+        if self.st.preview_page != 0 && dirty & (topic::APPS | topic::PLAYERS | topic::VIEW) != 0 {
+            if let Some(Panel { what: What::Windows(id), monitor, .. }) = &self.shown.panel {
+                if let Some(s) = self.screen(*monitor) {
+                    self.st.preview_page = crate::views::widgets::preview_range(&self.st, s.ctx, id).0;
+                }
+            }
+        }
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
         for s in &mut self.screens {
@@ -767,7 +778,7 @@ impl App {
                 });
             }
         }
-        self.check_focus();
+        self.check_focus(preview);
         self.demand();
         self.aim();
         crate::uia::publish(self);
@@ -2861,8 +2872,14 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        // Clicking to keep a hover preview open should keep the page under the pointer.
+        if !matches!(what, What::Windows(_)) || !self.is_open(&what, monitor) || self.st.preview_one.is_some() {
+            self.st.preview_page = 0;
+        }
+        if matches!(what, What::Windows(_)) {
+            self.dirty |= topic::APPS;
+        }
         self.st.preview_one = None;
-        self.st.preview_page = 0;
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
