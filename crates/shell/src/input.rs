@@ -2499,9 +2499,9 @@ fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
     role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
 }
 
-/// A click beside the switcher only closes it, on the bar too.
+/// Consume clicks outside or between the tiles before releasing Alt can activate the selection.
 fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
-    open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, _)))
+    open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, Some(_))))
 }
 
 /// The window a button is about.
@@ -2660,10 +2660,12 @@ mod tests {
     }
 
     #[test]
-    fn a_click_beside_the_switcher_closes_it() {
+    fn blank_switcher_clicks_cancel_but_controls_keep_their_actions() {
         let switcher = Some(&What::Switcher);
         assert!(beside(switcher, None) && beside(switcher, Some((Slot::Bar(Island::Apps), Some(Place::Chrome(0))))));
-        assert!(!beside(switcher, Some((Slot::Sheet, None))), "between two windows of the list");
+        assert!(beside(switcher, Some((Slot::Sheet, None))), "padding, gaps and empty filter results");
+        assert!(!beside(switcher, Some((Slot::Sheet, Some(Place::Chrome(0))))), "window tile or close button");
+        assert!(!beside(Some(&What::Clips), Some((Slot::Sheet, None))));
         assert!(!beside(None, None) && !beside(Some(&What::Start), None));
     }
     #[test]

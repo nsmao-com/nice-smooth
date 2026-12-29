@@ -60,6 +60,8 @@ Below them are all apps, as tiles or as a list with letters. Start opens out of 
 searched with the engine you like, or with an address of your own.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
+Click a gap between windows or press Esc to cancel without switching. For a close button on each tile,
+turn on **Close buttons in Alt+Tab** in Settings.
 
 **On a touch screen** a tap is a click, a finger that rests opens the menu, and lists scroll with it and go on when they are pushed.
 Tapping a text field calls the keyboard of Windows, and the bar and its panels move above it.
