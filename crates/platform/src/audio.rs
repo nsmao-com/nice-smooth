@@ -422,6 +422,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             if now != last {
                 last = now.clone();
+                // Each wheel step needs a reply, even at 0% or 100% on another screen.
+                last.stepped = None;
                 post(now);
             }
             next = match kept.take() {
