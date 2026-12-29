@@ -16,6 +16,10 @@ pub fn starts_something(name: &str) -> bool {
 }
 /// Whether a file that was called `from` and is now called `to` has just been downloaded.
 pub fn complete(from: &str, to: &str) -> bool {
+    // Word saves by renaming a ~WRD… temporary file, including in the Downloads folder.
+    if from.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("~wr")) && from.to_ascii_lowercase().ends_with(".tmp") {
+        return false;
+    }
     unfinished(from) && !unfinished(to)
 }
 
@@ -26,6 +30,14 @@ mod tests {
     fn programs_are_not_opened_by_a_click() {
         assert!(["setup.exe", "photo.jpg.SCR", "tool.PS1", "game.url", "disk.iso"].iter().all(|n| starts_something(n)));
         assert!(["report.pdf", "exe", "notes.exe.txt", "archive.zip"].iter().all(|n| !starts_something(n)));
+    }
+    #[test]
+    fn word_saves_are_not_downloads_but_downloaded_documents_are() {
+        assert!(!complete("~WRD0001.tmp", "letter.docx"));
+        assert!(!complete("~wrd4A2F.TMP", "草稿.doc"));
+        assert!(complete("letter.docx.crdownload", "letter.docx"));
+        assert!(complete("letter.tmp", "letter.docx"));
+        assert!(complete("~WRD0001.tmp.part", "letter.docx"));
     }
     #[test]
     fn complete_when_it_gets_its_name() {

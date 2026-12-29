@@ -252,10 +252,15 @@ pub fn as_url(q: &str) -> Option<String> {
         return Some(format!("{}://{q}", if near { "http" } else { "https" }));
     }
     let tld = host.rsplit('.').next()?.to_ascii_lowercase();
+    // These common build inputs share their extension with India's country code.
+    if host.contains('\\') || host.eq_ignore_ascii_case("configure.in") || host.eq_ignore_ascii_case("Makefile.in") {
+        return None;
+    }
     // Besides these the countries that speak a language of the interface, but not `py` and `do`: those are files.
     let known = [
         "com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs", "ar", "at", "bo", "br", "by", "ch", "cl", "cn", "cr", "cu", "cz",
-        "ec", "es", "fr", "gt", "hk", "hn", "hu", "it", "jp", "kr", "kz", "mx", "ni", "pa", "pe", "pt", "ru", "sv", "tr", "tw", "uy", "ve", "vn",
+        "ec", "es", "fr", "gt", "hk", "hn", "hu", "it", "jp", "kr", "kz", "mx", "ni", "pa", "pe", "pt", "ru", "sv", "tr", "tw", "uy", "ve", "vn", "au", "bd", "be", "bg", "ca", "dk", "ee", "fi", "gh",
+        "gr", "hr", "id", "ie", "in", "ke", "lt", "lu", "lv", "ng", "nl", "no", "nz", "ro", "se", "si", "sk", "th", "ua", "us", "za",
     ];
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
@@ -374,6 +379,16 @@ mod tests {
             assert_eq!(other_layout(q), None, "{q}");
         }
     }
+    #[test]
+    fn country_addresses_open_directly_without_promoting_common_filenames() {
+        for q in ["amazon.nl", "svt.se", "abc.net.au/news", "canada.ca", "example.IN:8443/a", "www.gov.za", "site.com.ua?q=1", "site.be", "site.lu"] {
+            assert_eq!(as_url(q), Some(format!("https://{q}")), "{q}");
+        }
+        for q in ["README.md", "main.py", "configure.in", "Makefile.in", r"build\sample.in", "someone@example.ca"] {
+            assert_eq!(as_url(q), None, "{q}");
+        }
+    }
+
     #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
