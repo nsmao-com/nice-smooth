@@ -1361,6 +1361,11 @@ fn alerts(l: &mut List) {
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);
     let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
     l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+    if st.notes_denied {
+        l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
+    } else if cfg.alerts.in_pill {
+        l.toggle(tr("Hide the banners of Windows"), tr("Keep Windows notifications on. Calls, alarms and reminders keep their buttons."), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+    }
     if cfg.bar.all_screens {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }
@@ -1380,11 +1385,7 @@ fn alerts(l: &mut List) {
         let k = id.clone();
         l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
     }
-    if st.notes_denied {
-        l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
-    }
     if cfg.alerts.in_pill {
-        l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
         l.toggle(tr("When a window flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
     }
 }
@@ -1771,6 +1772,28 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hiding_windows_banners_keeps_the_notification_feed_and_the_pill() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1100.), |ui| body(ui, Page::Alerts)).spots;
+        let title = tr("Hide the banners of Windows");
+        st.cfg.alerts.only_ours = false;
+        st.cfg.alerts.in_pill = true;
+        let spots = paint(&st);
+        let Act::Set(toggle) = &spots.iter().find(|s| s.label == title).unwrap().act else { panic!() };
+        toggle(&mut st.cfg);
+        assert!(st.cfg.reads_notifications() && st.cfg.alerts.in_pill && st.cfg.hides_banners());
+        st.notes_denied = true;
+        let denied = paint(&st);
+        assert!(denied.iter().any(|s| matches!(&s.act, Act::Url(url) if url == "ms-settings:privacy-notifications")));
+        assert!(!denied.iter().any(|s| s.label == title));
+        st.notes_denied = false;
+        st.cfg.alerts.in_pill = false;
+        assert!(!st.cfg.hides_banners());
+        assert!(!paint(&st).iter().any(|s| s.label == title));
+    }
+
     #[test]
     fn calendar_swatches_apply_to_one_source_without_exposing_private_links() {
         use crate::ui::tests::{screen, state, Easel};

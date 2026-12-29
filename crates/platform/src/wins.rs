@@ -815,6 +815,15 @@ fn is_banner(h: HWND) -> bool {
 fn banner_wide(w: i32, dpi: u32) -> bool {
     (w * 96 - 396 * dpi as i32).abs() <= 2 * 96
 }
+/// ShellExperienceHost can either show a hidden window or uncloak one that
+/// already exists. A hide from another window must not release our banner.
+fn banner_visibility(event: u32, watching: Option<isize>, window: isize, enabled: bool, matches: impl FnOnce() -> bool) -> Option<bool> {
+    match event {
+        EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED if watching == Some(window) => Some(false),
+        EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED if enabled => matches().then_some(true),
+        _ => None,
+    }
+}
 fn put(h: HWND, x: i32, y: i32) {
     let _ = unsafe { SetWindowPos(h, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
 }
@@ -847,7 +856,7 @@ thread_local! {
     static POST: RefCell<Option<Post<Change>>> = const { RefCell::new(None) };
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     /// Listens to the thread of the banner that is there.
-    static BANNERS: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+    static BANNERS: Cell<Option<(isize, HWINEVENTHOOK)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -858,8 +867,11 @@ pub fn watch(post: Post<Change>) {
         if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
             return;
         }
+        if let Some(there) = banner_visibility(ev, BANNERS.get().map(|b| b.0), id(h), NO_BANNERS.load(Relaxed), || is_banner(h)) {
+            return banner(h, there);
+        }
         let what = match ev {
-            EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED if (NO_BANNERS.load(Relaxed) || BANNERS.get().is_some()) && is_banner(h) => return banner(h, ev == EVENT_OBJECT_UNCLOAKED),
+            EVENT_OBJECT_HIDE => return,
             EVENT_SYSTEM_FOREGROUND => {
                 follow(h);
                 Change::Foreground
@@ -903,20 +915,23 @@ pub fn watch(post: Post<Change>) {
     }
     /// It gets its place, and another for each that joins it, after it is there.
     unsafe extern "system" fn moved(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-        if obj == OBJID_WINDOW.0 && child == 0 && NO_BANNERS.load(Relaxed) && is_banner(h) && put_away(h) {
+        if obj == OBJID_WINDOW.0 && child == 0 && NO_BANNERS.load(Relaxed) && BANNERS.get().is_some_and(|b| b.0 == id(h)) && is_banner(h) && put_away(h) {
             tell(Change::Banner);
         }
     }
     fn banner(h: HWND, there: bool) {
-        if let Some(old) = BANNERS.take() {
-            let _ = unsafe { UnhookWinEvent(old) };
-        }
-        if !there || !NO_BANNERS.load(Relaxed) {
+        let active = there && NO_BANNERS.load(Relaxed);
+        if !active || BANNERS.get().is_none_or(|b| b.0 != id(h)) {
+            if let Some((_, old)) = BANNERS.take() {
+                let _ = unsafe { UnhookWinEvent(old) };
+            }
             *BANNER.lock().unwrap() = (None, 0);
-            return;
+            if !active {
+                return;
+            }
+            let e = EVENT_OBJECT_LOCATIONCHANGE;
+            BANNERS.set(Some((id(h), unsafe { SetWinEventHook(e, e, None, Some(moved), 0, GetWindowThreadProcessId(h, None), WINEVENT_OUTOFCONTEXT) })));
         }
-        let e = EVENT_OBJECT_LOCATIONCHANGE;
-        BANNERS.set(Some(unsafe { SetWinEventHook(e, e, None, Some(moved), 0, GetWindowThreadProcessId(h, None), WINEVENT_OUTOFCONTEXT) }));
         if put_away(h) {
             tell(Change::Banner);
         }
@@ -943,7 +958,7 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
@@ -985,6 +1000,16 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn banner_show_and_cloak_events_follow_only_the_banner_window() {
+        for (shown, hidden) in [(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_CLOAKED)] {
+            assert_eq!(banner_visibility(shown, None, 7, false, || panic!()), None);
+            assert_eq!(banner_visibility(shown, None, 7, true, || false), None);
+            assert_eq!(banner_visibility(shown, None, 7, true, || true), Some(true));
+            assert_eq!(banner_visibility(hidden, Some(7), 8, true, || panic!()), None);
+            assert_eq!(banner_visibility(hidden, Some(7), 7, false, || panic!()), Some(false));
+        }
+    }
     #[test]
     fn a_banner_is_wider_than_the_notification_centre() {
         // As measured at 175 %.

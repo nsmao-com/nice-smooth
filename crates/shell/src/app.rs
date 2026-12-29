@@ -3609,6 +3609,7 @@ impl App {
             // Read before they were switched off.
             return;
         }
+        let was_denied = self.st.notes_denied;
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
@@ -3634,6 +3635,9 @@ impl App {
             }
         }
         self.banners();
+        if was_denied != self.st.notes_denied {
+            self.dirty |= topic::VIEW;
+        }
         self.dirty |= topic::NOTES;
     }
     /// What we show needs no banner of Windows. While we may not read it, there is only the banner.
