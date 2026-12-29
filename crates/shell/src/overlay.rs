@@ -1680,6 +1680,30 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
+    fn fullscreen_edge_leaves_player_controls_clickable_until_revealed() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.bar.fullscreen_edge = true;
+        st.bars = vec![1];
+        st.monitor = 1;
+        win::register()?;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1366, h: 768, scale: 1., primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        let motion = Motion::default();
+        s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+        assert!(s.region.is_empty());
+        let side = |revealed| Side::of(Scene { away: true, revealed, ..Default::default() });
+        s.step_aside(&st, motion, side(true), Some(640.));
+        assert_eq!(s.side, Side::Here);
+        assert!(!s.region.is_empty());
+        s.step_aside(&st, motion, side(false), None);
+        assert_eq!(s.side, Side::Gone);
+        assert!(s.region.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
     fn settings_stay_interactive_behind_previews_and_move_to_a_scaled_screen() -> Result<()> {
         use crate::ui::tests::{state, Easel};
         let (mut st, easel) = (state(), Easel::new());

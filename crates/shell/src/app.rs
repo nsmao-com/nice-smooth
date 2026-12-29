@@ -85,10 +85,48 @@ impl CornerVisit {
     }
 }
 
+/// The full-screen app owns every pixel until the pointer deliberately visits
+/// the outer edge. In particular a seek drag ending there must not call the bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FullscreenEdge {
+    #[default]
+    WaitForExit,
+    Ready,
+    Hover(isize, Instant),
+}
+impl FullscreenEdge {
+    fn visit(&mut self, monitor: Option<isize>, blocked: bool, now: Instant) -> Option<isize> {
+        let Some(id) = monitor else {
+            *self = Self::Ready;
+            return None;
+        };
+        if blocked {
+            *self = Self::WaitForExit;
+        }
+        match *self {
+            Self::WaitForExit => {}
+            Self::Hover(m, since) if m == id => {
+                if now.duration_since(since) >= Duration::from_millis(400) {
+                    *self = Self::WaitForExit;
+                    return Some(id);
+                }
+            }
+            _ => *self = Self::Hover(id, now),
+        }
+        None
+    }
+}
+
+fn on_fullscreen_edge(m: &util::Monitor, edge: Edge, (x, y): (i32, i32)) -> bool {
+    let depth = if edge == Edge::Bottom { m.y + m.h - 1 - y } else { y - m.y };
+    (m.x..m.x + m.w).contains(&x) && (0..(2.0 * m.scale).round().max(2.0) as i32).contains(&depth)
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     HotCorner,
+    FullscreenEdge,
     DeskKey,
     Minute,
     TrayBlink,
@@ -391,6 +429,7 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    fullscreen_edge: FullscreenEdge,
     corner: Option<CornerVisit>,
     pub desk_key: Option<(usize, Instant)>,
     pub game: bool,
@@ -583,6 +622,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            fullscreen_edge: FullscreenEdge::default(),
             corner: None,
             desk_key: None,
             game: false,
@@ -1006,6 +1046,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::FullscreenEdge => self.watch_fullscreen_edge(),
             Tick::HotCorner => {
                 if self.visible && !self.run.hands_off && !self.run.trial {
                     self.after(Tick::HotCorner, 100);
@@ -2719,6 +2760,11 @@ impl App {
         }
     }
 
+    fn known_game(&self, hwnd: isize) -> bool {
+        let exe = self.st.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.exe.to_lowercase()).unwrap_or_default();
+        exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe)
+    }
+
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         let foreground = wins::foreground();
@@ -2745,11 +2791,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
         }
-        let front_is_game = !covered.is_empty() && {
-            let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
-            let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase())) || wins::listed_game(&exe);
-            self.xbox || wins::fullscreen(front).is_some() && known || wins::game_running()
-        };
+        let front_is_game = !covered.is_empty() && (self.xbox || self.known_game(front) && wins::fullscreen(front).is_some() || wins::game_running());
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         let changed = game != self.game;
@@ -2773,9 +2815,18 @@ impl App {
             let on = top && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
+        let watch = self.st.cfg.bar.fullscreen_edge && self.visible && !self.run.hands_off && !self.run.trial && !game && !front_is_game && !covered.is_empty();
+        if !watch || self.covered != covered {
+            self.fullscreen_edge = FullscreenEdge::default();
+        }
+        if watch {
+            self.after(Tick::FullscreenEdge, 100);
+        } else {
+            self.cancel(Tick::FullscreenEdge);
+        }
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
-            let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
+            let near = (!covered.contains(&m) || watch && self.covered.contains(&m)) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
             if !near && !busy {
                 self.revealed = None;
@@ -2861,11 +2912,44 @@ impl App {
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
+    // Observe instead of adding a hit region over the player's controls.
+    fn watch_fullscreen_edge(&mut self) {
+        if !self.visible || !self.st.cfg.bar.fullscreen_edge || self.game || self.xbox || self.covered.is_empty() {
+            self.fullscreen_edge = FullscreenEdge::default();
+            return;
+        }
+        self.after(Tick::FullscreenEdge, 100);
+        let Some(pos) = util::try_cursor() else {
+            self.fullscreen_edge = FullscreenEdge::default();
+            return;
+        };
+        let screen = self.screens.iter().find(|s| self.covered.contains(&s.m.id) && on_fullscreen_edge(&s.m, self.st.cfg.bar.edge, pos));
+        let blocked = screen.is_some_and(|s| s.side == Side::Here || self.gesture_blocked() || win::cursor_confined());
+        if let Some(id) = self.fullscreen_edge.visit(screen.map(|s| s.m.id), blocked, Instant::now()) {
+            // Refresh game detection before raising anything. A game may have
+            // taken the same monitor during the dwell.
+            self.look_around();
+            if !self.waiting(Tick::FullscreenEdge) || !self.covered.contains(&id) || self.gesture_blocked() || win::cursor_confined() || wins::front_is_locked() {
+                return;
+            }
+            // A game on this monitor may not own the keyboard.
+            if in_sight(&self.st.wins, &wins::behind_desktop()).find(|w| w.monitor == id).is_some_and(|w| self.known_game(w.hwnd)) {
+                return;
+            }
+            if self.screen(id).is_some_and(|s| util::try_cursor().is_some_and(|p| on_fullscreen_edge(&s.m, self.st.cfg.bar.edge, p))) {
+                self.revealed = Some(id);
+                self.aside();
+                self.after(Tick::Look, 400);
+            }
+        }
+    }
     fn corner_blocked(&self, id: isize) -> bool {
+        self.covered.contains(&id) || self.gesture_blocked()
+    }
+    fn gesture_blocked(&self) -> bool {
         !self.visible
             || self.game
             || self.xbox
-            || self.covered.contains(&id)
             || self.shown.panel.is_some()
             || self.shown.menu.is_some()
             || self.in_tray_menu()
@@ -3934,6 +4018,9 @@ impl App {
             self.take_over();
             self.look_around();
         } else {
+            if was.bar.fullscreen_edge != now.bar.fullscreen_edge {
+                self.look_around();
+            }
             if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush {
                 self.reserve();
             }
@@ -4281,6 +4368,32 @@ mod tests {
         assert_eq!(corner_at(&left, (-1, 880), 4), None);
     }
 
+    #[test]
+    fn fullscreen_edge_needs_a_fresh_visit_without_a_drag() {
+        let start = Instant::now();
+        let mut state = FullscreenEdge::default();
+        let mut sample = |id, drag, ms| state.visit(id, drag, start + Duration::from_millis(ms));
+        assert_eq!(sample(Some(1), false, 500), None, "cursor already parked when full screen started");
+        sample(None, false, 600);
+        sample(Some(1), false, 700);
+        sample(Some(1), true, 900);
+        assert_eq!(sample(Some(1), false, 1500), None);
+        sample(None, false, 1600);
+        sample(Some(1), false, 1700);
+        assert_eq!(sample(Some(2), false, 2100), None);
+        assert_eq!(sample(Some(2), false, 2499), None);
+        assert_eq!(sample(Some(2), false, 2500), Some(2));
+        assert_eq!(sample(Some(2), false, 3100), None);
+    }
+    #[test]
+    fn fullscreen_edge_follows_the_bar_on_a_scaled_screen() {
+        let m = util::Monitor { id: 1, name: String::new(), x: -1920, y: -200, w: 1920, h: 1080, scale: 1.5, primary: false };
+        assert!(on_fullscreen_edge(&m, Edge::Top, (-1920, -198)));
+        assert!(!on_fullscreen_edge(&m, Edge::Top, (-1920, -197)));
+        assert!(on_fullscreen_edge(&m, Edge::Bottom, (-1, 877)));
+        assert!(!on_fullscreen_edge(&m, Edge::Bottom, (-1, 880)));
+        assert!(!on_fullscreen_edge(&m, Edge::Bottom, (0, 879)));
+    }
     #[test]
     fn corner_dwell_restarts_between_screens_and_latches_after_a_drag() {
         let start = Instant::now();

@@ -534,6 +534,8 @@ pub struct Bar {
     pub edge_glow: bool,
     /// Require a click rather than incidental mouse travel. Touch and drag keep their gestures.
     pub click_edge: bool,
+    /// Dwell at the edge to call the bar over full-screen apps without intercepting clicks.
+    pub fullscreen_edge: bool,
     pub keep_clock: bool,
     /// A thin line stays at the edge while the bar is hidden.
     pub line: bool,
@@ -1351,6 +1353,7 @@ impl Default for Bar {
             reveal_alerts: false,
             edge_glow: true,
             click_edge: false,
+            fullscreen_edge: false,
             keep_clock: false,
             line: false,
             reserve_space: true,
@@ -2141,6 +2144,14 @@ mod tests {
         assert!(cfg.bar.click_edge && cfg.bar.keep_clock);
         assert_eq!(cfg.bar.hot_corners[3], HotAction::Peek);
         assert_eq!(cfg.switcher.desktops, DeskScope::All);
+    }
+    #[test]
+    fn fullscreen_edge_is_independent_of_normal_auto_hide() {
+        assert!(!Config::parse("").bar.fullscreen_edge);
+        let bar = Config::parse("[bar]\nfullscreen_edge = true").bar;
+        assert!(bar.fullscreen_edge);
+        assert_eq!(bar.hide, Hide::Never);
+        assert!(!bar.click_edge);
     }
     #[test]
     fn hot_corner_overrides_survive_saving() {

@@ -359,6 +359,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reveal_alerts",
             "bar.edge_glow",
             "bar.click_edge",
+            "bar.fullscreen_edge",
             "bar.keep_clock",
             "bar.line",
             "bar.reserve_space",
@@ -771,6 +772,7 @@ fn bar(l: &mut List) {
         }
     }
     hiding_note(l, cfg.bar.hide);
+    l.toggle(tr("Reveal the bar in full screen"), tr("Pause at the screen edge · Except in games"), cfg.bar.fullscreen_edge, |c| c.bar.fullscreen_edge ^= true);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
         l.toggle(tr("Click the edge to show the bar"), "", cfg.bar.click_edge, |c| c.bar.click_edge ^= true);
         if cfg.status.shows(Symbol::Clock) {
