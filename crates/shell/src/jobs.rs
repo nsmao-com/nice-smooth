@@ -42,6 +42,7 @@ pub static MAGPIE: Turn = Turn(AtomicU64::new(0));
 pub static ROUTES: Turn = Turn(AtomicU64::new(0));
 pub static LIVE: Turn = Turn(AtomicU64::new(0));
 pub static REPORT: Turn = Turn(AtomicU64::new(0));
+static QR: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -77,6 +78,7 @@ pub enum Msg {
     Reads(bool),
     /// The words in a picture, or what went wrong.
     Words(Result<String, String>),
+    Qr(u64, smooth_core::qr::Scan),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -268,6 +270,25 @@ pub fn reads(link: &Link) {
 pub fn words(link: &Link, path: String) {
     let link = link.clone();
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
+}
+
+pub fn scan_file(path: &str) -> smooth_core::qr::Scan {
+    use smooth_core::qr;
+    match os::image::load(path, 3072) {
+        Ok(p) => qr::scan(p.w as usize, p.h as usize, &p.bgra),
+        Err(_) => qr::Scan::Unreadable,
+    }
+}
+
+/// Read only the file whose button was pressed, never the current clipboard.
+pub fn read_qr(link: &Link, path: String) -> u64 {
+    let (link, turn) = (link.clone(), QR.next());
+    thread("read QR", move || {
+        if QR.counts(turn) {
+            link.send(Msg::Qr(turn, scan_file(&path)));
+        }
+    });
+    turn
 }
 
 /// Measures the computer when asked. `None`: nobody looks any more.

@@ -416,6 +416,22 @@ impl App {
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
+            Act::ReadQr(id) => self.read_qr(id),
+            Act::QrBack => self.qr_back(),
+            Act::QrCopy => {
+                if let Some(text) = self.st.qr.as_ref().and_then(QrScan::text) {
+                    let copied = self.copy_code(text);
+                    if let Some(scan) = &mut self.st.qr {
+                        scan.copied = Some(copied);
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::QrOpen => {
+                if let Some(url) = self.st.qr.as_ref().and_then(QrScan::web) {
+                    self.act(Act::Url(url.into()), at);
+                }
+            }
             Act::Words(path) => {
                 self.close(true);
                 jobs::words(&self.link, path);

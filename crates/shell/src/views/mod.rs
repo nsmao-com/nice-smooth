@@ -196,6 +196,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Home => ("home".into(), format!("{:?}:{:?}", st.tab, st.reading().map(|n| n.id))),
         What::Widget(I::Notifications) => ("notifications".into(), format!("{:?}", st.reading().map(|n| n.id))),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
+        What::Clips | What::Shot if st.qr.is_some() => ("read-qr".into(), String::new()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).trim().is_empty()), String::new()),
@@ -219,6 +220,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Start => start::size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::Code => bar::CODE_SIZE,
+        What::Clips | What::Shot if st.qr.is_some() => (380., 264.),
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
@@ -261,6 +263,9 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    if let Some(scan) = ui.st.qr.as_ref().filter(|_| matches!(w, What::Clips | What::Shot)) {
+        return clips::qr_result(ui, scan);
+    }
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
@@ -294,6 +299,12 @@ pub use bar::singing;
 pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
+    if let Some(scan) = ui.st.qr.as_ref().filter(|_| matches!(w, What::Clips | What::Shot)) {
+        if let Some(text) = scan.text() {
+            clips::qr_body(ui, text);
+        }
+        return;
+    }
     match w {
         What::Home | What::Player => home::body(ui),
         What::Widget(smooth_core::config::Island::Todos) => home::list_body(ui, Tab::Todo),
@@ -313,6 +324,43 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qr_actions_are_bound_to_the_image_and_never_replace_it() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::{qr::Scan, stash::StashKind};
+        let (mut st, ctx, easel) = (state(), screen(680.), Easel::new());
+        let image = StashKind::Image("picture.png".into());
+        st.stash.push(image.clone(), 0, None);
+        let id = st.stash.items[0].id;
+        st.shot = Some(Shot { id, until: std::time::Instant::now(), away: false });
+        st.clips = vec![id];
+        st.reads = Some(true);
+        for (what, bounds) in [(What::Shot, (380., 264.)), (What::Clips, clips::size(ctx))] {
+            let panel = |s: &State| easel.draw(s, ctx, if s.qr.is_some() { (380., 264.) } else { bounds }, |ui| draw(ui, &what));
+            let original = panel(&st);
+            let read = original.spots.iter().find(|s| matches!(s.act, Act::ReadQr(i) if i == id)).unwrap();
+            assert!(original.spots.iter().any(|s| matches!(s.act, Act::Words(_))));
+            assert_eq!(original.spots.iter().filter(|s| s.r.contains(read.r.cx(), read.r.cy())).count(), 1);
+            st.qr = Some(QrScan { source: id, turn: 7, result: None, copied: None });
+            for result in [None, Some(Scan::Missing), Some(Scan::Hidden), Some(Scan::Unreadable)] {
+                st.qr.as_mut().unwrap().result = result;
+                let out = panel(&st);
+                assert!(out.body.is_none());
+                assert!(matches!(out.spots.as_slice(), [s] if matches!(s.act, Act::QrBack)));
+            }
+            st.qr.as_mut().unwrap().result = Some(Scan::Text("One line of text\n".repeat(50)));
+            let out = panel(&st);
+            let (area, height) = out.body.unwrap();
+            assert!(height > area.h);
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::QrCopy) && s.r.y >= area.bottom()));
+            assert!(!out.spots.iter().any(|s| matches!(s.act, Act::QrOpen)));
+            st.qr.as_mut().unwrap().result = Some(Scan::Text("https://example.org/".into()));
+            assert!(panel(&st).spots.iter().any(|s| matches!(s.act, Act::QrOpen)));
+            st.qr = None;
+            assert_eq!(st.stash.get(id).unwrap().kind, image);
+        }
+    }
+
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

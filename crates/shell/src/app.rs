@@ -1928,6 +1928,12 @@ impl App {
                 self.dirty |= topic::LISTS;
             }
             Msg::Words(found) => self.words(found),
+            Msg::Qr(turn, result) => {
+                if let Some(scan) = st.qr.as_mut().filter(|s| s.turn == turn) {
+                    scan.result = Some(result);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
             Msg::Towns(turn, _) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
@@ -2836,6 +2842,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.st.qr = None;
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2921,6 +2928,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.st.qr = None;
         self.st.preview_one = None;
         self.st.preview_page = 0;
         self.shown.panel = Some(Panel { what, monitor, from });
@@ -3025,6 +3033,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.qr = None;
         self.st.preview_one = None;
         self.st.preview_page = 0;
         self.end_peek();

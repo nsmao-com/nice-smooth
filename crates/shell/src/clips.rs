@@ -156,6 +156,9 @@ impl App {
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
             self.drop_shot();
         }
+        if self.st.qr.as_ref().is_some_and(|s| self.st.stash.get(s.source).is_none()) {
+            self.qr_back();
+        }
         if self.panel() == Some(&What::Clips) {
             self.list_clips();
         }
@@ -231,7 +234,7 @@ impl App {
     }
     /// The keyboard in the list; `false` when the key means nothing there.
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
-        if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
+        if self.st.qr.is_some() || self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
@@ -308,6 +311,43 @@ impl App {
             self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
+        }
+    }
+    pub fn read_qr(&mut self, source: u64) {
+        if self.st.qr.is_some() || !matches!(self.panel(), Some(What::Clips | What::Shot | What::Home)) {
+            return;
+        }
+        let Some(StashKind::Image(path)) = self.st.stash.get(source).map(|item| &item.kind) else { return };
+        let path = path.clone();
+        if self.panel() == Some(&What::Shot) {
+            if self.st.shot.is_none_or(|s| s.id != source) {
+                return;
+            }
+            // Keep an explicitly requested result open when the pointer leaves the screenshot.
+            let from = self.shown.panel.as_ref().map(|p| p.from);
+            self.open(What::Shot, None, from);
+        } else {
+            if self.panel() == Some(&What::Home) {
+                self.open(What::Clips, None, None);
+            }
+            if let Some(n) = self.st.clips.iter().position(|id| *id == source) {
+                self.st.selected = n;
+            }
+        }
+        self.show_focus(None);
+        self.set_field(None);
+        let turn = crate::jobs::read_qr(&self.link, path);
+        self.st.qr = Some(QrScan { source, turn, result: None, copied: None });
+        self.dirty |= topic::VIEW;
+    }
+    pub fn qr_back(&mut self) {
+        if self.st.qr.take().is_some() {
+            self.show_focus(None);
+            if self.panel() == Some(&What::Clips) {
+                self.set_field(Some(Field::Clips));
+                self.reveal = true;
+            }
+            self.dirty |= topic::VIEW;
         }
     }
     /// Text was read from a picture.

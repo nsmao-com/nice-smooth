@@ -42,6 +42,10 @@ notification, a volume change, a microphone or camera in use, a login code to co
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 The text in a picture can be copied, and a link becomes a QR code for your phone. How many things stay, and for how long, is up to you.
 
+Choose **Read QR code** on a screenshot or right-click a picture in <kbd>Win</kbd>+<kbd>V</kbd> to read it on this PC.
+Check the result before choosing **Copy** or **Open link**. Press <kbd>Esc</kbd> to go back to the picture.
+Authenticator setup codes stay hidden.
+
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 A finished download can wait there in the same way, if you switch that on under *Settings → Notifications*.

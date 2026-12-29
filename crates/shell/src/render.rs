@@ -30,6 +30,7 @@ use windows::Win32::System::WinRT::*;
 
 /// `what out.png [light] [contrast] [12h] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
+/// Use `qr=picture.png` with shot or clips-picture to render a real local scan.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -101,6 +102,10 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if let Some(path) = val("qr").filter(|_| matches!(name, "shot" | "clips-picture")) {
+            st.qr = Some(QrScan { source: st.shot.map_or(0, |s| s.id), turn: 1, result: Some(crate::jobs::scan_file(path)), copied: None });
+            st.field = None;
+        }
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };

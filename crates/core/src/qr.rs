@@ -1,6 +1,66 @@
 //! A QR code for a short text, by ISO/IEC 18004: bytes, the lowest level of error correction, versions 1 to 20.
 //! Read from a clean screen it needs no more, and the smaller code is easier to catch.
 
+/// Only displayable text leaves the decoder. Results are transient, not stash entries.
+#[derive(PartialEq)]
+pub enum Scan {
+    Text(String),
+    Hidden,
+    Missing,
+    Unreadable,
+}
+
+impl Scan {
+    fn from_text(text: String) -> Self {
+        let lower = text.to_ascii_lowercase();
+        if ["otpauth:", "otpauth-migration:", "wifi:", "dpp:", "fido:/"].iter().any(|scheme| lower.contains(scheme)) || crate::secrets::looks_secret(&text) {
+            Self::Hidden
+        } else if text.trim().is_empty() || text.contains('\0') {
+            Self::Unreadable
+        } else {
+            Self::Text(text)
+        }
+    }
+
+    /// A scanned message is never a shell command. Only explicit web addresses get an Open button.
+    pub fn web(&self) -> Option<&str> {
+        let Self::Text(text) = self else { return None };
+        let url = text.trim();
+        let (scheme, rest) = url.split_once("://")?;
+        if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+            || url.contains(|c: char| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '"' | '<' | '>' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        {
+            return None;
+        }
+        let host = rest.split(['/', '?', '#']).next()?;
+        if host.contains(['@', '%']) || host.starts_with(':') || !host.chars().any(char::is_alphanumeric) {
+            return None;
+        }
+        Some(url)
+    }
+}
+
+/// A bounded, premultiplied BGRA image from the Windows image loader. Composite transparency on white.
+pub fn scan(w: usize, h: usize, bgra: &[u8]) -> Scan {
+    if w.max(h) > 3072 || w.min(h) == 0 || bgra.len() != w * h * 4 {
+        return Scan::Unreadable;
+    }
+    if w.min(h) < 21 {
+        return Scan::Missing;
+    }
+    let pixels = bgra.as_chunks::<4>().0;
+    let mut image = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
+        let [b, g, r, a] = pixels[y * w + x].map(u32::from);
+        (((77 * r + 150 * g + 29 * b) >> 8) + 255 - a).min(255) as u8
+    });
+    for grid in image.detect_grids() {
+        if let Ok((_, text)) = grid.decode() {
+            return Scan::from_text(text);
+        }
+    }
+    Scan::Missing
+}
+
 /// Codewords for error correction in each block and the number of blocks, by version.
 const BLOCKS: [(usize, usize); 20] =
     [(7, 1), (10, 1), (15, 1), (20, 1), (26, 1), (18, 2), (20, 2), (24, 2), (30, 2), (18, 4), (20, 4), (24, 4), (26, 4), (30, 4), (22, 6), (24, 6), (28, 6), (30, 6), (28, 7), (28, 8)];
@@ -230,6 +290,44 @@ fn masked(mask: usize, x: usize, y: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scans_our_codes_on_opaque_and_transparent_paper() {
+        for (text, alpha) in [("https://example.org/page?a=b", 255u8), ("扫描二维码\n带有换行", 0), ("OtPaUtH://totp/sample", 255)] {
+            let qr = code(text).unwrap();
+            let side = (qr.size + 8) * 6;
+            let mut bgra = Vec::new();
+            for y in 0..side {
+                for x in 0..side {
+                    let (x, y) = (x / 6, y / 6);
+                    let ink = (4..4 + qr.size).contains(&x) && (4..4 + qr.size).contains(&y) && qr.dark(x - 4, y - 4);
+                    bgra.extend(if ink { [0, 0, 0, 255] } else { [alpha; 4] });
+                }
+            }
+            let read = scan(side, side, &bgra);
+            if text.starts_with("OtP") {
+                assert!(read == Scan::Hidden);
+            } else {
+                assert!(matches!(read, Scan::Text(t) if t == text));
+            }
+        }
+        assert!(scan(40, 40, &[255; 6400]) == Scan::Missing);
+        assert!(scan(10, 10, &[255; 400]) == Scan::Missing);
+        assert!(scan(40, 40, &[0; 7]) == Scan::Unreadable);
+        assert!(scan(usize::MAX, 10, &[]) == Scan::Unreadable);
+    }
+
+    #[test]
+    fn setup_codes_never_become_text_and_only_web_links_can_open() {
+        for value in ["\u{feff}otpauth://totp/example", " OTPAUTH-MIGRATION://offline", "WIFI:T:WPA;S:example;;", "FIDO:/1234", "DPP:K:example;;"] {
+            assert!(Scan::from_text(value.into()) == Scan::Hidden);
+        }
+        for value in ["file:///C:/doc", "ms-settings:display", "example.com", "https://", "https://user@example.org", "https://x\\a", "https://x\nopen", "https://x/\u{202e}a"] {
+            assert!(Scan::from_text(value.into()).web().is_none());
+        }
+        assert_eq!(Scan::from_text(" HTTPS://example.org/q?a=1 ".into()).web(), Some("HTTPS://example.org/q?a=1"));
+    }
+
     /// Read it back the way a camera would, from the squares alone.
     fn read(c: &Code) -> String {
         let (n, version) = (c.size, (c.size - 17) / 4);

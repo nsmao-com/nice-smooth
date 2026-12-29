@@ -13,6 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 miniz_oxide.workspace = true
+rqrr.workspace = true
 
 [build-dependencies]
 miniz_oxide.workspace = true

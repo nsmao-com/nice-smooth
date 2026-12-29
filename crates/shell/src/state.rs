@@ -330,6 +330,10 @@ pub enum Act {
     StashClear,
     /// Copy the words in a picture.
     Words(String),
+    ReadQr(u64),
+    QrBack,
+    QrCopy,
+    QrOpen,
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
     Sort(Sort),
@@ -578,6 +582,42 @@ pub struct Code {
     pub from: String,
     pub copied: bool,
     pub until: Instant,
+}
+
+/// Only the open panel owns the result; a late answer cannot replace another image.
+pub struct QrScan {
+    pub source: u64,
+    pub turn: u64,
+    pub result: Option<smooth_core::qr::Scan>,
+    pub copied: Option<bool>,
+}
+impl QrScan {
+    pub fn text(&self) -> Option<&str> {
+        match &self.result {
+            Some(smooth_core::qr::Scan::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn web(&self) -> Option<&str> {
+        self.result.as_ref()?.web()
+    }
+    pub fn message(&self) -> &'static str {
+        use smooth_core::qr::Scan;
+        match &self.result {
+            None => tr("Reading QR code…"),
+            Some(Scan::Missing) => tr("No QR code found"),
+            Some(Scan::Hidden) => tr("Private code hidden"),
+            Some(Scan::Unreadable) => tr("Windows could not read this picture"),
+            Some(Scan::Text(_)) => "",
+        }
+    }
+    pub fn copy_label(&self) -> &'static str {
+        match self.copied {
+            Some(true) => tr("Copied"),
+            Some(false) => tr("That did not work"),
+            None => tr("Copy"),
+        }
+    }
 }
 
 /// A screenshot the pill has on offer.
@@ -829,6 +869,7 @@ pub struct State {
     pub peek: bool,
     /// Whether Windows can read words in pictures; asked when it first matters.
     pub reads: Option<bool>,
+    pub qr: Option<QrScan>,
     pub screen_day: i64,
     /// The network whose password is asked for.
     pub wifi_ask: Option<String>,
@@ -1054,6 +1095,7 @@ impl State {
             selected: 0,
             peek: false,
             reads: None,
+            qr: None,
             screen_day: 0,
             wifi_ask: None,
             wifi_show: false,

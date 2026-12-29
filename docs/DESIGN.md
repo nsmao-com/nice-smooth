@@ -225,6 +225,11 @@ Text that looks like an access key, a token or a private key is not remembered (
 or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
 `core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
 
+Reading a QR code is an explicit action. A worker loads only the chosen picture through Windows, at most 3072 pixels on its longer side.
+`rqrr` detects and decodes the grid without a second image library. Setup codes and recognized secrets are filtered before the worker
+returns text. Only the requesting panel accepts the answer. Copy uses the private clipboard path, and only HTTP(S) links offer a separate
+Open action. The original picture follows the usual retention settings.
+
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
 sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.

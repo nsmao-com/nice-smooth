@@ -281,6 +281,46 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim);
 }
 
+pub fn qr_result(ui: &mut Ui, s: &QrScan) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(16., 16.);
+
+    let mut top = a.cut_top(36.);
+    let back_r = top.cut_left(32.).center(28., 28.);
+    ui.icon_button(back_r, g::LEFT, tr("Back"), Act::QrBack);
+    top.cut_left(6.);
+    ui.text(tr("QR code"), top, 15., 600, c.text);
+
+    a.cut_top(12.);
+
+    let Some(text) = s.text() else {
+        ui.empty(a, g::QR, s.message(), "");
+        return;
+    };
+
+    let mut bot = a.cut_bottom(36.);
+    a.cut_bottom(12.);
+
+    if s.web().is_some() {
+        let gap = 8.;
+        let half = ((bot.w - gap) * 0.5).max(0.);
+        let left_btn = bot.cut_left(half);
+        bot.cut_left(gap);
+        ui.button(left_btn, Some(g::COPY), s.copy_label(), Kind::Primary, Act::QrCopy);
+        ui.button(bot, Some(g::GLOBE), tr("Open link"), Kind::Normal, Act::QrOpen);
+    } else {
+        ui.button(bot, Some(g::COPY), s.copy_label(), Kind::Primary, Act::QrCopy);
+    }
+
+    ui.plate(a, 12., c.well);
+    let r = a.inset(10., 10.);
+    ui.out.body = Some((r, ui.p.height(text, 14., 400, r.w) + 4.));
+}
+
+pub fn qr_body(ui: &mut Ui, text: &str) {
+    ui.p.text(text, ui.p.area(), TextStyle { size: 14., weight: 400, align: Align::Left, color: ui.c.text, wrap: true });
+}
+
 /// A closer look at what is selected, and all that can be done with it.
 fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let (st, c) = (ui.st, ui.c);
@@ -291,6 +331,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     match &i.kind {
         StashKind::Image(p) => {
             more.extend((st.reads == Some(true)).then(|| (g::TEXT, tr("Copy the text in it"), Act::Words(p.clone()))));
+            more.push((g::QR, tr("Read QR code"), Act::ReadQr(i.id)));
             more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
         }
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
@@ -302,10 +343,25 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     }
     more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
     more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
-    for (glyph, label, act) in more.into_iter().rev() {
-        ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
+    if row.w >= 78. + more.len() as f32 * 24. {
+        let slot = ((row.w - 78.) / more.len() as f32).min(36.);
+        for (glyph, label, act) in more.into_iter().rev() {
+            ui.icon_button(row.cut_right(slot).center(slot - 2., slot - 2.), glyph, label, act);
+        }
+        row.cut_right(6.);
+    } else {
+        // Keep Paste on its own line rather than squeezing out the image actions.
+        let per_line = ((row.w / 24.) as usize).max(1);
+        for chunk in more.chunks(per_line).rev() {
+            a.cut_bottom(4.);
+            let icons = a.cut_bottom(32.);
+            let slot = (icons.w / chunk.len() as f32).min(32.);
+            let mut strip = icons.center(slot * chunk.len() as f32, icons.h);
+            for (glyph, label, act) in chunk {
+                ui.icon_button(strip.cut_left(slot).center(slot - 2., slot - 2.), *glyph, label, act.clone());
+            }
+        }
     }
-    row.cut_right(6.0);
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
     a.cut_bottom(10.0);
 
@@ -455,6 +511,7 @@ pub fn shot(ui: &mut Ui) {
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
+        (g::QR, tr("Read QR code"), Act::ReadQr(i.id)),
     ]
     .into_iter()
     .chain(read)
