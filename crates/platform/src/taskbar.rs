@@ -175,7 +175,7 @@ fn clear(h: HWND) {
         }
     }
 }
-fn is_clear(h: HWND) -> bool {
+pub(crate) fn is_clear(h: HWND) -> bool {
     alpha(h) == Some(0)
 }
 /// Every taskbar that can be seen goes: at once, and see-through as soon as Explorer has answered. One that cannot be made so stays hidden.

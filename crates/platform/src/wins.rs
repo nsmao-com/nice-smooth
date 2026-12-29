@@ -575,7 +575,7 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     ) {
         return false;
     }
-    if r.left > q.left || r.top > q.top || r.right < q.right || r.bottom < q.bottom {
+    if !covers(r, q) {
         return false;
     }
     // Programs that draw their own title bar clear `WS_CAPTION`, or resize to `rcWork` without
@@ -594,6 +594,38 @@ pub fn behind_desktop() -> Vec<isize> {
     let below = |h: &HWND| unsafe { GetWindow(*h, GW_HWNDNEXT).ok() };
     let desktop = Some(unsafe { GetShellWindow() }).filter(|h| !h.is_invalid());
     std::iter::successors(desktop, below).skip(1).take(1000).map(id).collect()
+}
+
+/// The region is relative to GetWindowRect, not the client or DWM frame. No region
+/// is the ordinary case. An explicitly empty one must not fall back to that frame.
+fn clip_bounds(frame: RECT, origin: RECT, region: RECT) -> Option<RECT> {
+    let r = RECT {
+        left: frame.left.max(origin.left.saturating_add(region.left)),
+        top: frame.top.max(origin.top.saturating_add(region.top)),
+        right: frame.right.min(origin.left.saturating_add(region.right)),
+        bottom: frame.bottom.min(origin.top.saturating_add(region.bottom)),
+    };
+    (r.left < r.right && r.top < r.bottom).then_some(r)
+}
+
+fn visible_bounds(w: HWND, frame: RECT, window: Option<RECT>, ex: WINDOW_EX_STYLE) -> Option<RECT> {
+    if ex.contains(WS_EX_LAYERED) && crate::taskbar::is_clear(w) {
+        return None;
+    }
+    let mut region = RECT::default();
+    unsafe {
+        match GetWindowRgnBox(w, &mut region) {
+            NULLREGION => None,
+            SIMPLEREGION | COMPLEXREGION => {
+                let mut origin = window.unwrap_or_default();
+                if window.is_none() {
+                    GetWindowRect(w, &mut origin).ok()?;
+                }
+                clip_bounds(frame, origin, region)
+            }
+            _ => Some(frame),
+        }
+    }
 }
 
 /// The monitor a window covers completely, taskbar area included.
@@ -621,7 +653,11 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        if !covers(r, i.rcMonitor) {
+            return None;
+        }
+        let visible = visible_bounds(w, r, Some(r), ex)?;
+        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), visible, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -635,7 +671,9 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         if IsZoomed(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor {
             return false;
         }
-        seen(w).is_some_and(|q| q.left < r && q.right > l && q.top < b && q.bottom > t)
+        let overlaps = |q: RECT| q.left < r && q.right > l && q.top < b && q.bottom > t;
+        let Some(frame) = seen(w).filter(|q| overlaps(*q)) else { return false };
+        visible_bounds(w, frame, None, WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32)).is_some_and(overlaps)
     }
 }
 /// Where a window is, without the invisible edges that are there to be grabbed.
@@ -1083,6 +1121,33 @@ mod tests {
         for p in all {
             assert!(listed_game(&p.to_lowercase()), "{p}");
         }
+    }
+    #[test]
+    fn only_the_fully_transparent_part_of_a_fade_is_ignored() {
+        unsafe {
+            let w = CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), None, WS_POPUP, 0, 0, 100, 100, None, None, None, None).unwrap();
+            let mut frame = RECT::default();
+            GetWindowRect(w, &mut frame).unwrap();
+            for alpha in [255, 0, 1, 255] {
+                SetLayeredWindowAttributes(w, COLORREF(0), alpha, LWA_ALPHA).unwrap();
+                assert_eq!(visible_bounds(w, frame, Some(frame), WS_EX_LAYERED), (alpha > 0).then_some(frame));
+            }
+            DestroyWindow(w).unwrap();
+        }
+    }
+    #[test]
+    fn window_regions_follow_the_outer_origin_on_a_secondary_display() {
+        let screen = RECT { left: -1920, top: -180, right: 0, bottom: 900 };
+        let outer = RECT { left: -1928, top: -188, right: 8, bottom: 908 };
+        let region = RECT { left: 8, top: 8, right: 1928, bottom: 1088 };
+        let clipped = |r| clip_bounds(screen, outer, r);
+        assert_eq!(clipped(region), Some(screen));
+        assert_eq!(clipped(RECT::default()), None);
+        let sliver = clipped(RECT { bottom: 9, ..region }).unwrap();
+        assert_eq!(sliver.bottom, -179);
+        assert!(!is_fullscreen_window("Game", WS_POPUP, false, sliver, screen, || true));
+        assert!(is_fullscreen_window("Game", WS_POPUP, false, clipped(region).unwrap(), screen, || false));
+        assert_eq!(clipped(RECT { left: 0, top: 0, right: 8, bottom: 8 }), None);
     }
     #[test]
     fn borderless_maximised_windows_are_not_full_screen() {
