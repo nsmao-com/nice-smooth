@@ -717,6 +717,9 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let list = st.previews_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
     let player = preview_player(st, id);
+    // Media sessions identify an app, not an HWND. A page, screen or separate
+    // taskbar button can show just one of several windows owned by that app.
+    let artwork = player.filter(|p| p.playing && st.track.as_ref().is_some_and(|t| t.playing) && st.owner.values().filter(|owner| *owner == id).take(2).count() == 1);
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
         let cmd = |b| Cmd::Preview(p.key, b);
@@ -740,7 +743,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let spot = ui.spot(r, &label, 15.0, Act::Window(w.hwnd));
         spot.role = Role::Radio(on);
         spot.tip = tip;
-        preview(ui, w, &label, r, true, player);
+        preview(ui, w, &label, r, true, artwork);
     }
 }
 fn preview_pages(ui: &mut Ui, area: &mut Rect, page: usize, pages: usize) {
@@ -1072,6 +1075,23 @@ mod tests {
             sources: 1,
             source: None,
         });
+        // Session and track updates may arrive in either order.
+        assert_eq!(shown(&st), [1]);
+        st.players[1].playing = true;
         assert!(shown(&st).is_empty());
+        // A paused session may keep its old artwork even after changing tabs.
+        st.track.as_mut().unwrap().playing = false;
+        assert_eq!(shown(&st), [1]);
+        st.track.as_mut().unwrap().playing = true;
+        st.owner.insert(2, "Player".into());
+        st.wins.push(Win { hwnd: 2, monitor: 2, ..st.wins[0].clone() });
+        assert_eq!(shown(&st), [1, 2]);
+        assert_eq!(preview_player(&st, "Player").unwrap().key, 2);
+        st.preview_one = Some(2);
+        assert_eq!(shown(&st), [2]);
+        st.preview_one = None;
+        st.bars = vec![1, 2];
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        assert_eq!(shown(&st), [1]);
     }
 }
