@@ -91,6 +91,7 @@ pub enum Menu {
     Language,
     /// The typefaces to choose from.
     Fonts,
+    HotCorner(Option<String>, usize),
     /// The screens to change the settings for.
     Screens,
     /// The ways to show the date.
@@ -288,6 +289,8 @@ pub enum Act {
     TaskView,
     EmptyRecycleBin,
     CloseWindow(isize),
+    Topmost(isize, u32, bool),
+    PreviewPage(usize),
     Media(os::media::Cmd),
     Timer(i64),
     Focus,
@@ -620,6 +623,7 @@ pub struct State {
     pub wins: Vec<os::wins::Win>,
     pub opening_order: Vec<(isize, u32)>,
     pub preview_one: Option<isize>,
+    pub preview_page: usize,
     pub style_island: Island,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
@@ -880,6 +884,7 @@ impl State {
             wins: vec![],
             opening_order: vec![],
             preview_one: None,
+            preview_page: 0,
             style_island: Island::Apps,
             away: vec![],
             owner: Default::default(),
@@ -1210,7 +1215,7 @@ impl State {
         self.choice().iter().find(|d| Some(&d.key) == self.only.as_ref())
     }
     /// What the settings call a screen.
-    fn key(&self, monitor: isize) -> &str {
+    pub fn key(&self, monitor: isize) -> &str {
         self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
@@ -1650,7 +1655,7 @@ pub mod tests {
             smooth_core::tasks::track_opening(&mut st.opening_order, stacked);
             st.wins.clear();
             for &(hwnd, pid) in stacked {
-                st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: "a".into(), exe: String::new(), pid, minimized: false, monitor: if hwnd == 2 { 2 } else { 1 } });
+                st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: "a".into(), exe: String::new(), pid, topmost: false, minimized: false, monitor: if hwnd == 2 { 2 } else { 1 } });
                 st.owner.insert(hwnd, "a".into());
             }
         };
@@ -1679,7 +1684,7 @@ pub mod tests {
     fn wheel_wraps_in_a_stable_order_and_respects_the_screen() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         for hwnd in [3, 2, 1] {
-            st.wins.push(os::wins::Win { hwnd, title: String::new(), aumid: "a".into(), exe: String::new(), pid: 1, minimized: hwnd == 3, monitor: if hwnd == 2 { 2 } else { 1 } });
+            st.wins.push(os::wins::Win { hwnd, title: String::new(), aumid: "a".into(), exe: String::new(), pid: 1, topmost: false, minimized: hwnd == 3, monitor: if hwnd == 2 { 2 } else { 1 } });
             st.owner.insert(hwnd, "a".into());
         }
         st.opening_order = vec![(1, 1), (2, 1), (3, 1)];
@@ -1704,7 +1709,7 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         (st.main, st.bars) = (1, vec![1, 2]);
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
-            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
+            st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
         }
         st.attention.insert(11);
@@ -1728,7 +1733,7 @@ pub mod tests {
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
         // Nor may a window on a screen without a bar go missing.
-        st.wins.push(os::wins::Win { hwnd: 13, title: "x".into(), aumid: "c".into(), exe: String::new(), pid: 1, minimized: false, monitor: 3 });
+        st.wins.push(os::wins::Win { hwnd: 13, title: "x".into(), aumid: "c".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 3 });
         st.owner.insert(13, "c".into());
         st.tasks.push(task("c", &[13], false));
         assert_eq!((shown(&st, 1), shown(&st, 2), windows(&st, "c", 1)), ("pin0 a1 b1 c1".into(), "a1".into(), vec![13]));
@@ -1919,7 +1924,7 @@ pub mod tests {
         let mut st = with(vec![]);
         for (hwnd, app) in [(1, "one"), (2, "two"), (3, "two")] {
             st.owner.insert(hwnd, app.into());
-            st.wins.push(os::wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+            st.wins.push(os::wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
         }
         let mut shown = |p| {
             st.cfg.bar.previews = p;

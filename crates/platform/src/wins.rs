@@ -35,6 +35,7 @@ pub struct Win {
     pub aumid: String,
     pub exe: String,
     pub pid: u32,
+    pub topmost: bool,
     pub minimized: bool,
     pub monitor: isize,
 }
@@ -216,7 +217,8 @@ impl Lister {
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = monitor_of(id(h));
-                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: minimized(id(h)), monitor }, aside))
+                let topmost = WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
+                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, topmost, minimized: minimized(id(h)), monitor }, aside))
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
@@ -294,6 +296,16 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+/// A preview can outlive its window. Check the owner again (including Store app frames)
+/// before requesting a z-order change. The next enumeration reads the actual result.
+pub fn set_topmost(h: isize, owner: u32, above: bool) -> bool {
+    let w = hwnd(h);
+    if owner == 0 || !exists(h) || elsewhere(h) || owner_of(w).pid != owner {
+        return false;
+    }
+    let after = if above { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { SetWindowPos(w, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOOWNERZORDER) }.is_ok()
 }
 /// Out of sight, although it is still open.
 pub fn minimized(h: isize) -> bool {

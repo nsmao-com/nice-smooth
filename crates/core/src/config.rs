@@ -18,6 +18,9 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(HotAction { Off, Desktop, Start, Notes, Quick, TaskView, Previous, Next });
+
+const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
 choice!(
     /// How the cards in an app's window picker are arranged.
@@ -422,6 +425,7 @@ pub struct General {
     pub size: f32,
     pub replace_taskbar: bool,
     pub win_key: bool,
+    pub desk_keys: bool,
     pub alt_tab: bool,
     pub switch_close: bool,
     pub media_keys: bool,
@@ -553,6 +557,9 @@ pub struct Bar {
     pub bits: bool,
     pub desktops: Desks,
     pub scrolling: Scrolling,
+    pub wrap_desks: bool,
+    pub hot_corners: [HotAction; 4],
+    pub corner_delay: u16,
     pub gpu: GpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -594,6 +601,9 @@ pub enum ScreenLayout {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnScreen {
+    /// Absence follows the global action; Off explicitly disables it here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hot_corners: BTreeMap<String, HotAction>,
     pub size: u8,
     pub layout: ScreenLayout,
     /// There is no bar on it.
@@ -606,6 +616,31 @@ pub struct OnScreen {
 
 impl Bar {
     pub const ALL_DRIVES: &'static str = "all";
+    pub fn corner_setting(&self, screen: Option<&str>, n: usize) -> Option<HotAction> {
+        match screen {
+            None => Some(self.hot_corners[n]),
+            Some(k) => self.screens.get(k)?.hot_corners.get(CORNERS[n]).copied(),
+        }
+    }
+    pub fn set_corner(&mut self, screen: Option<&str>, n: usize, action: Option<HotAction>) {
+        if let Some(k) = screen {
+            self.on_screen(k, |s| {
+                if let Some(a) = action {
+                    s.hot_corners.insert(CORNERS[n].into(), a);
+                } else {
+                    s.hot_corners.remove(CORNERS[n]);
+                }
+            });
+        } else {
+            self.hot_corners[n] = action.unwrap_or_default();
+        }
+    }
+    pub fn corners_on(&self, screen: &str) -> [HotAction; 4] {
+        if screen.is_empty() || !self.screens.contains_key(screen) {
+            return self.hot_corners;
+        }
+        std::array::from_fn(|n| self.corner_setting(Some(screen), n).unwrap_or(self.hot_corners[n]))
+    }
     /// The drives the disk island is about. One that is not there may come back; until then it is the first.
     pub fn drives<'a, T>(&self, all: &'a [T], letter: impl Fn(&T) -> char) -> &'a [T] {
         let one = |d: &T| self.drive.len() == 1 && self.drive.starts_with(letter(d));
@@ -825,6 +860,9 @@ impl Bar {
             self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
         }
         self.shadow = self.shadow.min(100);
+        if !matches!(self.corner_delay, 300 | 500 | 800 | 1200) {
+            self.corner_delay = 500;
+        }
         self.preview_delay = self.preview_delay.min(Self::PREVIEW_DELAY_MAX);
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
@@ -1130,6 +1168,7 @@ impl Default for General {
             size: 100.0,
             replace_taskbar: true,
             win_key: true,
+            desk_keys: false,
             alt_tab: true,
             switch_close: false,
             media_keys: true,
@@ -1217,6 +1256,9 @@ impl Default for Bar {
             bits: false,
             desktops: Desks::Dots,
             scrolling: Scrolling::Volume,
+            wrap_desks: false,
+            hot_corners: [HotAction::Off; 4],
+            corner_delay: 500,
             gpu: GpuShows::Load,
             pins: None,
             hidden_apps: vec![],
@@ -1864,6 +1906,18 @@ mod tests {
         b.all_screens = false;
         assert_eq!(b.bars(&all), [0]);
         assert!(b.bars(&[]).is_empty());
+    }
+    #[test]
+    fn hot_corner_overrides_survive_saving() {
+        let mut c = Config::parse("[bar]\ncorner_delay = 1");
+        assert_eq!(c.bar.corner_delay, 500);
+        assert_eq!(c.bar.hot_corners, [HotAction::Off; 4]);
+        c.bar.set_corner(None, 0, Some(HotAction::Next));
+        c.bar.set_corner(Some("tv"), 0, Some(HotAction::Off));
+        c.bar.set_corner(Some("tv"), 1, Some(HotAction::Previous));
+        let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c.bar.corners_on("tv"), [HotAction::Off, HotAction::Previous, HotAction::Off, HotAction::Off]);
+        assert_eq!(c.bar.corners_on("main")[0], HotAction::Next);
     }
     #[test]
     fn a_screen_differs_only_where_it_was_told_to() {

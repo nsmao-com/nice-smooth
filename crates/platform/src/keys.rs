@@ -15,6 +15,8 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Ctrl+Win+1…9, counted from 0.
+    Desktop(usize),
     Quick,
     /// Win+X: the tools of the system.
     System,
@@ -48,6 +50,7 @@ pub enum Key {
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
+pub static DESK_KEYS: AtomicBool = AtomicBool::new(false);
 /// Win alone and Ctrl+Esc open the Start menu of Windows, so they are left to it.
 pub static THEIR_START: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
@@ -106,6 +109,8 @@ struct Machine {
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
+    /// Only desktop jumps suppress digit repeats after Win is released.
+    desk_digits: [bool; 9],
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -127,6 +132,7 @@ impl Default for Machine {
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
+            desk_digits: [false; 9],
         }
     }
 }
@@ -138,6 +144,7 @@ struct Verdict {
     key: Option<Key>,
 }
 struct On {
+    desk_keys: bool,
     win_only: bool,
     win: bool,
     their_start: bool,
@@ -223,7 +230,19 @@ impl Machine {
             }
         }
         let was = std::mem::replace(&mut self.down[i], down);
+        // Releasing the modifiers before the digit must not type the repeated digit into the new desktop.
+        if (0x31..=0x39).contains(&vk) {
+            let digit = &mut self.desk_digits[i - 0x31];
+            if !down {
+                *digit = false;
+            } else if was && *digit {
+                return Verdict { swallow: true, ..Default::default() };
+            }
+        }
         let mut out = self.decide(vk, down, was, injected, on, now);
+        if let Some(Key::Desktop(n)) = out.key {
+            self.desk_digits[n] = true;
+        }
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
         } else if !out.swallow {
@@ -336,6 +355,10 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if ctrl && !self.alt && !self.shift && on.desk_keys && (0x31..=0x39).contains(&vk) {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Desktop((vk - 0x31) as usize)) };
+            }
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
@@ -441,7 +464,7 @@ fn strokes(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Vec<(VIRTUAL_KEY, bool)> {
 /// Press a shortcut of Windows for the user. `false` if Windows does not take it, as while a program that runs as administrator
 /// is in front, or if a key is held that would make another one of it.
 pub fn shortcut(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
-    if held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU]) {
+    if modifiers_held() {
         return false;
     }
     // All at once, so that no key can stay down, whatever happens to us in between.
@@ -452,6 +475,12 @@ pub fn shortcut(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
         send(&all[with.len() + 1..]);
     }
     sent == all.len()
+}
+pub fn modifiers_held() -> bool {
+    held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU])
+}
+pub fn mouse_down() -> bool {
+    held(&[VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2])
 }
 fn held(keys: &[VIRTUAL_KEY]) -> bool {
     keys.iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -507,6 +536,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let mut on = On {
+                    desk_keys: DESK_KEYS.load(Relaxed),
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     their_start: THEIR_START.load(Relaxed),
@@ -623,8 +653,39 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        desk_keys: false,
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        switching: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
+
+    #[test]
+    fn desk_numbers_are_opt_in_and_never_repeat() {
+        let chord = [(VK_LCONTROL.0, true), (LWIN, true), (0x39, true), (0x39, true), (0x39, false), (LWIN, false), (VK_LCONTROL.0, false)];
+        let off = run(&mut Machine::default(), &ALL, &chord);
+        assert!(!off[2].swallow);
+        let on = On { win: false, desk_keys: true, ..ALL };
+        let v = run(&mut Machine::default(), &on, &chord);
+        assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::Desktop(8)]);
+        assert!(v[2..5].iter().all(|v| v.swallow));
+        assert!(!v[5].swallow && !v[6].swallow);
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_RCONTROL.0, true), (0x31, true), (LWIN, false), (VK_RCONTROL.0, false), (0x31, true), (0x31, false), (0x31, true)]);
+        assert_eq!(v[2].key, Some(Key::Desktop(0)));
+        assert!(v[5].swallow && v[6].swallow && !v[7].swallow);
+        let v = run(&mut Machine::default(), &On { win: true, ..on }, &[(LWIN, true), (0x31, true), (LWIN, false), (0x31, true), (0x31, false)]);
+        assert_eq!(v[1].key, Some(Key::App(0, false)));
+        assert!(!v[3].swallow && !v[4].swallow);
+    }
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }

@@ -362,6 +362,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.shadow",
             "bar.locked",
             "bar.scrolling",
+            "bar.wrap_desks",
+            "bar.hot_corners",
+            "bar.corner_delay",
         ],
         Page::Islands => &[
             "bar.order",
@@ -474,7 +477,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.switch_close", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.desk_keys", "general.alt_tab", "general.switch_close", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -645,6 +648,50 @@ fn hiding_note(l: &mut List, now: Hide) {
     }
 }
 
+pub fn hot_name(action: HotAction) -> &'static str {
+    match action {
+        HotAction::Off => tr("Off"),
+        HotAction::Desktop => tr("Show desktop"),
+        HotAction::Start => tr("Start and search"),
+        HotAction::Notes => tr("Notifications"),
+        HotAction::Quick => tr("Quick settings"),
+        HotAction::TaskView => tr("Task view"),
+        HotAction::Previous => tr("Previous desktop"),
+        HotAction::Next => tr("Next desktop"),
+    }
+}
+
+fn hot_corners(l: &mut List, screen: Option<String>) {
+    l.section(tr("Hot corners"));
+    let bar = &l.ui.st.cfg.bar;
+    let rows = [(0, "↖", tr("Top left")), (1, "↗", tr("Top right")), (2, "↙", tr("Bottom left")), (3, "↘", tr("Bottom right"))].map(|(n, arrow, name)| {
+        let label = match bar.corner_setting(screen.as_deref(), n) {
+            Some(action) => hot_name(action),
+            None => tr("Automatic"),
+        };
+        (n, format!("{arrow} {name}"), label)
+    });
+
+    for (n, s, label) in rows {
+        let title = s.as_str();
+        l.select(title, "", label, 180.0, Menu::HotCorner(screen.clone(), n));
+    }
+
+    if screen.is_none() {
+        let bar = &l.ui.st.cfg.bar;
+        l.pick(
+            tr("Activation delay"),
+            "",
+            picks!(bar.corner_delay, bar.corner_delay;
+                "300 ms" => 300,
+                "500 ms" => 500,
+                "800 ms" => 800,
+                "1200 ms" => 1200
+            ),
+        );
+    }
+}
+
 fn bar(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -674,6 +721,7 @@ fn bar(l: &mut List) {
                     (n, s.layout == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.layout = v)) as Change)
                 }),
             );
+            hot_corners(l, Some(key));
         }
         return;
     }
@@ -712,6 +760,8 @@ fn bar(l: &mut List) {
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
+    l.toggle(tr("Cycle through desktops"), "", cfg.bar.wrap_desks, |c| c.bar.wrap_desks ^= true);
+    hot_corners(l, None);
 }
 
 fn islands(l: &mut List) {
@@ -1204,6 +1254,7 @@ fn keys(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Taken over from Windows"));
     l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
+    l.toggle("Ctrl+Win+1–9", tr("Switch directly to a desktop"), cfg.general.desk_keys, |c| c.general.desk_keys ^= true);
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
     if cfg.general.alt_tab {
         l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);

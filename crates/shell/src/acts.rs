@@ -18,6 +18,27 @@ use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, 
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
+fn desk_target(now: isize, by: isize, count: isize, wrap: bool) -> isize {
+    if count <= 1 {
+        return now;
+    }
+    if wrap {
+        (now + by).rem_euclid(count)
+    } else {
+        (now + by).clamp(0, count - 1)
+    }
+}
+
+#[test]
+fn wrapping_desktops_is_optional_and_preserves_direct_jumps() {
+    assert_eq!(desk_target(0, -1, 3, false), 0);
+    assert_eq!(desk_target(0, -1, 3, true), 2);
+    assert_eq!(desk_target(2, 1, 3, true), 0);
+    assert_eq!(desk_target(2, 1, 3, false), 2);
+    assert_eq!(desk_target(0, 1, 1, true), 0);
+    assert_eq!(desk_target(4, -3, 6, true), 1);
+}
+
 /// Where an action was started.
 #[derive(Clone, Copy)]
 pub struct At {
@@ -86,10 +107,10 @@ impl App {
             self.say(tr("Virtual desktops"), tr("That did not work"));
         }
     }
-    /// So many desktops further, but not past the last or the first one.
+    /// Wheel and corner gestures can optionally wrap at the first and last desktop.
     pub fn next_desk(&mut self, by: isize) {
         let now = self.st.desks.shown as isize;
-        let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
+        let to = desk_target(now, by, self.st.desks.all.len() as isize, self.st.cfg.bar.wrap_desks);
         if to != now {
             self.at_desks(|| desks::go(to - now));
         }
@@ -286,6 +307,17 @@ impl App {
                 util::thread("empty bin", util::empty_recycle_bin);
             }
             Act::CloseWindow(h) => self.close_window(h),
+            Act::Topmost(h, pid, above) => {
+                self.end_peek();
+                self.hide_tip();
+                if !self.run.hands_off && self.st.wins.iter().any(|w| w.hwnd == h && w.pid == pid) {
+                    if !wins::set_topmost(h, pid, above) {
+                        self.say(tr("Always on top"), tr("Windows did not allow it"));
+                    }
+                    self.after(Tick::Windows, 150);
+                }
+            }
+            Act::PreviewPage(page) => self.turn_preview(page),
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {

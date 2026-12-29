@@ -11,6 +11,7 @@ use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::config::HotAction;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
 };
@@ -50,9 +51,46 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
     }
 }
 
+/// Corner coordinates are physical desktop pixels. Do not clamp a gap between monitors
+/// onto the nearest screen. The right and bottom edges are exclusive.
+fn corner_at(m: &util::Monitor, (x, y): (i32, i32), radius: i32) -> Option<usize> {
+    let (dx, dy) = (x - m.x, y - m.y);
+    if !(0..m.w).contains(&dx) || !(0..m.h).contains(&dy) {
+        return None;
+    }
+    let r = (m.scale * radius as f32).round().max(1.0) as i32;
+    let right = dx >= m.w - r;
+    let bottom = dy >= m.h - r;
+    ((dx < r || right) && (dy < r || bottom)).then_some(2 * bottom as usize + right as usize)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CornerVisit {
+    target: (isize, usize, HotAction),
+    since: Instant,
+    spent: bool,
+}
+impl CornerVisit {
+    /// A drag ending here, a menu closing or a game giving up the screen is not a new visit.
+    fn fire(visit: &mut Option<Self>, target: (isize, usize, HotAction), now: Instant, delay: u16, blocked: bool) -> bool {
+        if visit.is_none_or(|v| v.target != target) {
+            *visit = Some(Self { target, since: now, spent: false });
+        }
+        let v = visit.as_mut().unwrap();
+        v.spent |= blocked;
+        if v.spent || now.duration_since(v.since) < Duration::from_millis(delay.into()) {
+            return false;
+        }
+        v.spent = true;
+        true
+    }
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    HotCorner,
+    DeskKey,
     Minute,
     TrayBlink,
     Second,
@@ -316,6 +354,8 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    corner: Option<CornerVisit>,
+    pub desk_key: Option<(usize, Instant)>,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -496,6 +536,8 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            corner: None,
+            desk_key: None,
             game: false,
             xbox: false,
             visible: true,
@@ -796,7 +838,20 @@ impl App {
             self.cancel(Tick::Line);
         }
         self.sings = sings;
-        if self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
+        let mut corners = false;
+        let mut desk_actions = false;
+        for s in &self.screens {
+            let actions = self.st.cfg.bar.corners_on(self.st.key(s.m.id));
+            corners |= actions.iter().any(|a| *a != HotAction::Off);
+            desk_actions |= actions.iter().any(|a| matches!(a, HotAction::Previous | HotAction::Next));
+        }
+        if corners && self.visible && !self.run.hands_off && !self.run.trial {
+            self.after(Tick::HotCorner, 100);
+        } else {
+            self.cancel(Tick::HotCorner);
+            self.corner = None;
+        }
+        if !desk_actions && !self.st.cfg.general.desk_keys && self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
@@ -863,6 +918,25 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::HotCorner => {
+                if self.visible && !self.run.hands_off && !self.run.trial {
+                    self.after(Tick::HotCorner, 100);
+                    self.hot_corner();
+                }
+            }
+            Tick::DeskKey => {
+                // Windows will not accept the navigation shortcut until both modifiers are up.
+                if let Some((n, at)) = self.desk_key.take() {
+                    if self.visible && !self.game && !self.run.trial && !self.run.hands_off && self.st.cfg.general.desk_keys && at.elapsed() < Duration::from_secs(2) {
+                        if keys::modifiers_held() {
+                            self.desk_key = Some((n, at));
+                            self.after(Tick::DeskKey, 40);
+                        } else if n < self.st.desks.all.len() {
+                            self.next_desk(n as isize - self.st.desks.shown as isize);
+                        }
+                    }
+                }
+            }
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
@@ -2205,6 +2279,7 @@ impl App {
         let win_only = !self.run.trial && self.game && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
+        keys::DESK_KEYS.store(on && g.desk_keys, Relaxed);
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
@@ -2217,7 +2292,7 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
+        if win_only || alt_tab || on && (g.win_key || g.desk_keys || g.media_keys || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2549,6 +2624,55 @@ impl App {
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
+    fn hot_corner(&mut self) {
+        let Some(pos) = util::try_cursor() else {
+            self.corner = None;
+            return;
+        };
+        // Leave a wider margin after firing, so slight mouse jitter cannot undo Show Desktop.
+        if self.corner.is_some_and(|v| v.spent && self.screen(v.target.0).is_some_and(|s| corner_at(&s.m, pos, 12) == Some(v.target.1))) {
+            return;
+        }
+        let Some((id, n)) = self.screens.iter().find_map(|s| corner_at(&s.m, pos, 4).map(|n| (s.m.id, n))) else {
+            self.corner = None;
+            return;
+        };
+        let action = self.st.cfg.bar.corners_on(self.st.key(id))[n];
+        let blocked = action == HotAction::Off
+            || self.game
+            || self.xbox
+            || self.covered.contains(&id)
+            || self.shown.panel.is_some()
+            || self.shown.menu.is_some()
+            || self.in_tray_menu()
+            || !matches!(self.grab, crate::input::Grab::None)
+            || self.dropping
+            || self.finger.is_some()
+            || self.touched.is_some_and(|(_, at)| at.elapsed() < crate::input::RESTS)
+            || keys::mouse_down()
+            || keys::modifiers_held();
+        if !CornerVisit::fire(&mut self.corner, (id, n, action), Instant::now(), self.st.cfg.bar.corner_delay, blocked) {
+            return;
+        }
+        self.look_around();
+        if self.game || self.covered.contains(&id) || wins::front_is_locked() || util::try_cursor().and_then(|p| self.screen(id).and_then(|s| corner_at(&s.m, p, 4))) != Some(n) {
+            return;
+        }
+        self.end_peek();
+        match action {
+            HotAction::Off => {}
+            HotAction::Desktop => self.show_desktop(),
+            HotAction::Start => self.key(keys::Key::Search),
+            HotAction::Notes => self.key(keys::Key::Notifications),
+            HotAction::Quick => self.key(keys::Key::Quick),
+            HotAction::TaskView => self.act(Act::TaskView, self.keyboard()),
+            HotAction::Previous => self.next_desk(-1),
+            HotAction::Next => self.next_desk(1),
+        }
+    }
+    pub fn is_hot_corner(&self, s: &Overlay) -> bool {
+        !self.run.trial && !self.run.hands_off && corner_at(&s.m, self.pointer(), 4).is_some_and(|n| self.st.cfg.bar.corners_on(self.st.key(s.m.id))[n] != HotAction::Off)
+    }
     /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
         match self.touched {
@@ -2568,7 +2692,7 @@ impl App {
         (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer().0)
+        self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer().0) && !self.is_hot_corner(s)
     }
     fn near(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
@@ -2660,6 +2784,7 @@ impl App {
         });
         let fresh = self.panel() != Some(&what);
         self.st.preview_one = None;
+        self.st.preview_page = 0;
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
@@ -2702,6 +2827,7 @@ impl App {
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.st.preview_one = None;
+        self.st.preview_page = 0;
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2805,6 +2931,7 @@ impl App {
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.st.preview_one = None;
+        self.st.preview_page = 0;
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3428,7 +3555,7 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
@@ -3687,6 +3814,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adjacent_screens_do_not_share_a_corner() {
+        let left = util::Monitor { id: 1, name: String::new(), x: -1920, y: -200, w: 1920, h: 1080, scale: 1.5, primary: false };
+        let right = util::Monitor { id: 2, x: 0, scale: 1.0, ..left.clone() };
+        for (p, index) in [((-1920, -200), 0), ((-1, -200), 1), ((-1920, 879), 2), ((-1, 879), 3)] {
+            assert_eq!(corner_at(&left, p, 4), Some(index));
+            assert_eq!(corner_at(&right, p, 4), None);
+        }
+        assert_eq!(corner_at(&left, (0, 879), 4), None);
+        assert_eq!(corner_at(&right, (0, 879), 4), Some(2));
+        assert_eq!(corner_at(&left, (-6, 874), 4), Some(3));
+        assert_eq!(corner_at(&left, (-7, 874), 4), None);
+        assert_eq!(corner_at(&left, (-7, 874), 12), Some(3));
+        assert_eq!(corner_at(&left, (-1, 880), 4), None);
+    }
+
+    #[test]
+    fn corner_dwell_restarts_between_screens_and_latches_after_a_drag() {
+        let start = Instant::now();
+        let mut state = None;
+        let mut fire = |monitor, ms, blocked| CornerVisit::fire(&mut state, (monitor, 3, HotAction::Desktop), start + Duration::from_millis(ms), 500, blocked);
+        assert!(!fire(1, 0, false));
+        assert!(!fire(2, 490, false));
+        assert!(!fire(2, 989, false));
+        assert!(fire(2, 990, false));
+        assert!(!fire(2, 2000, false));
+        assert!(!fire(1, 2100, true));
+        assert!(!fire(1, 2800, false));
+    }
+
+    #[test]
     fn a_bar_next_to_a_game_is_still_measured() {
         assert_eq!(measure_every(true, false, true, 30), Some(5000));
         assert_eq!(measure_every(true, false, false, 30), Some(2000));
@@ -3716,7 +3873,7 @@ mod tests {
 
     #[test]
     fn a_game_behind_the_desktop_covers_nothing() {
-        let win = |hwnd, minimized| wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 1 };
+        let win = |hwnd, minimized| wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, topmost: false, minimized, monitor: 1 };
         let all = [win(1, true), win(2, false), win(3, false)];
         let seen = |behind: &[isize]| in_sight(&all, behind).map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!((seen(&[]), seen(&[2])), (vec![2, 3], vec![3]));

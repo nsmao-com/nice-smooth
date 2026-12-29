@@ -480,8 +480,10 @@ impl App {
         let (input, slot, Some(place)) = self.hover.filter(|_| self.may_peek())? else { return None };
         let screen = &self.screens[self.index(input)?];
         match (slot, &screen.spot(slot, place)?.0.act) {
-            (Slot::Bar(_), Act::ShowDesktop) => Some((0, screen.show)),
-            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h)) if self.peek_panel_hovered() => self.st.wins.iter().any(|w| w.hwnd == *h && !wins::elsewhere(*h)).then_some((*h, screen.show)),
+            (Slot::Bar(_), Act::ShowDesktop) if !self.is_hot_corner(screen) => Some((0, screen.show)),
+            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Topmost(h, _, _)) if self.peek_panel_hovered() => {
+                self.st.wins.iter().any(|w| w.hwnd == *h && !wins::elsewhere(*h)).then_some((*h, screen.show))
+            }
             _ => None,
         }
     }
@@ -560,7 +562,7 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
-    fn hide_tip(&mut self) {
+    pub fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
@@ -1087,6 +1089,12 @@ impl App {
             s.page.drag(cx, &what, y - s.rect.y)
         });
     }
+    pub fn turn_preview(&mut self, page: usize) {
+        self.end_peek();
+        self.hide_tip();
+        self.st.preview_page = page;
+        self.dirty |= topic::APPS;
+    }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -1097,6 +1105,19 @@ impl App {
         // Not those in a list, which has to scroll on when one of them comes along.
         let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
         if matches!(self.grab, Grab::None) && !self.dropping {
+            if slot == Slot::Pop {
+                if let Some(What::Windows(id)) = self.panel() {
+                    let (page, pages, _) = crate::views::widgets::preview_range(&self.st, self.screens[n].ctx, id);
+                    if pages > 1 {
+                        let steps = self.window_steps(turn.delta);
+                        let to = page.saturating_add_signed(-(steps as isize)).min(pages - 1);
+                        if to != page {
+                            self.turn_preview(to);
+                        }
+                        return;
+                    }
+                }
+            }
             if slot == Slot::Sheet && self.panel() == Some(&What::Switcher) {
                 let steps = self.window_steps(turn.delta);
                 if steps != 0 {
@@ -1864,6 +1885,10 @@ impl App {
                 // The icons only have places once the panel has been painted.
                 self.focus_tray = true;
             }
+            Key::Desktop(n) => {
+                self.desk_key = Some((n, Instant::now()));
+                self.later(Tick::DeskKey, 40);
+            }
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
@@ -2385,7 +2410,7 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
 /// The window a button is about.
 fn window_of(act: &Act) -> Option<isize> {
     match act {
-        Act::Window(h) | Act::CloseWindow(h) => Some(*h),
+        Act::Window(h) | Act::CloseWindow(h) | Act::Topmost(h, _, _) => Some(*h),
         _ => None,
     }
 }
@@ -2482,7 +2507,7 @@ mod tests {
         assert_eq!(reach(&st, 1, bar, &app), None, "nothing is started");
         for hwnd in [1, 2] {
             st.owner.insert(hwnd, "a".into());
-            st.wins.push(wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: hwnd });
+            st.wins.push(wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: hwnd });
         }
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));

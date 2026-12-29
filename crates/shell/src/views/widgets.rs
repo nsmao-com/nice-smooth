@@ -15,6 +15,7 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const PAGER: f32 = 36.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -25,6 +26,22 @@ fn grid(ctx: Ctx, n: usize) -> (usize, f32) {
     (cols, width.min(avail / cols as f32))
 }
 
+/// A crowded preview should never shrink until its title buttons cover another window.
+/// Keep the same number of rows on the last page so the navigation stays under the pointer.
+fn page_grid(ctx: Ctx, n: usize, keys: f32, requested: usize) -> (usize, usize, usize) {
+    let (cols, _) = grid(ctx, n);
+    let available = ctx.h - 90.0 - 20.0 - keys;
+    let rows = n.div_ceil(cols).max(1);
+    let per_page = if available >= rows as f32 * 112.0 { rows } else { (((available - PAGER) / 112.0).floor() as usize).max(1) };
+    let pages = rows.div_ceil(per_page);
+    (requested.min(pages - 1), pages, per_page * cols)
+}
+
+pub fn preview_range(st: &State, ctx: Ctx, id: &str) -> (usize, usize, usize) {
+    let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
+    page_grid(ctx, st.previews_on(id, ctx.monitor).len(), keys, st.preview_page)
+}
+
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
@@ -33,7 +50,9 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let n = st.previews_on(id, ctx.monitor).len().max(1);
             let (cols, width) = grid(ctx, n);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols as f32 * width + 20.0, (n.div_ceil(cols) as f32 * 176.0 + 20.0 + keys).min(max))
+            let (_, pages, count) = page_grid(ctx, n, keys, st.preview_page);
+            let pager = if pages > 1 { PAGER } else { 0.0 };
+            (cols as f32 * width + 20.0, ((count / cols) as f32 * 176.0 + 20.0 + keys + pager).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -688,24 +707,51 @@ fn app_windows(ui: &mut Ui, id: &str) {
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
     let (cols, width) = grid(ui.ctx, list.len());
-    let rows = list.len().div_ceil(cols).max(1);
+    let (page, pages, count) = page_grid(ui.ctx, list.len(), if player.is_some() { TRANSPORT } else { 0.0 }, st.preview_page);
+    preview_pages(ui, &mut area, page, pages);
+    let rows = count / cols;
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
-    for (n, w) in list.iter().enumerate() {
+    for (n, w) in list.iter().skip(page * count).take(count).enumerate() {
         let r = rect(13.0 + (n % cols) as f32 * width, 13.0 + (n / cols) as f32 * step, width - 6.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.chosen(r, 15.0, 0.18);
         }
-        ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd)).role = Role::Radio(on);
+        // The title loses 14 pixels to the inset and 26 + 28 to Close and Pin.
+        let tip = (!w.title.is_empty() && ui.p.measure(&w.title, 12.0, 400) > r.w - 68.0).then(|| w.title.clone());
+        let spot = ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd));
+        spot.role = Role::Radio(on);
+        spot.tip = tip;
         preview(ui, w, r, true, player);
     }
 }
+fn preview_pages(ui: &mut Ui, area: &mut Rect, page: usize, pages: usize) {
+    if pages <= 1 {
+        return;
+    }
+    let r = area.cut_bottom(PAGER);
+    let (cx, y) = (r.cx(), r.cy() - 14.0);
+    if page > 0 {
+        ui.icon_button(rect(cx - 60.0, y, 28.0, 28.0), g::LEFT, tr("Previous page"), Act::PreviewPage(page - 1));
+    }
+    ui.center(&format!("{} / {}", page + 1, pages), r, 12.0, 600, ui.c.dim);
+    if page + 1 < pages {
+        ui.icon_button(rect(cx + 32.0, y, 28.0, 28.0), g::RIGHT, tr("Next page"), Act::PreviewPage(page + 1));
+    }
+}
+
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
     let x = h.cut_right(26.0);
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+        let p = h.cut_right(28.0).center(24.0, 24.0);
+        if w.topmost {
+            ui.chosen(p, 12.0, 0.18);
+        }
+        let (icon, tip) = if w.topmost { (g::UNPIN, tr("Stop keeping on top")) } else { (g::PIN, tr("Always on top")) };
+        ui.icon_button(p, icon, tip, Act::Topmost(w.hwnd, w.pid, !w.topmost));
     }
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
@@ -817,7 +863,7 @@ mod tests {
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
-        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, topmost: false, minimized: false, monitor: 1 });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
@@ -880,6 +926,7 @@ mod tests {
             st.owner.insert(h, "Player".into());
             st.wins.push(Win { hwnd: h, ..st.wins[0].clone() });
         }
+        st.wins[1].title = "Northern Lights – The Quiet Hours — Live session recording".into();
         for (target, expected) in [(None, vec![1, 2, 3, 4]), (Some(2), vec![2]), (Some(3), vec![3])] {
             st.preview_one = target;
             let (w, h) = size(&st, ctx, &panel);
@@ -888,12 +935,46 @@ mod tests {
             assert_eq!(out.thumbs.iter().map(|t| t.0).collect::<Vec<_>>(), expected);
             for (hwnd, r) in out.thumbs {
                 assert!(r.x >= 0. && r.y >= 0. && r.right() <= w && r.bottom() <= h - TRANSPORT);
-                assert!(out.spots.iter().any(|s| matches!(s.act,Act::Window(x) if x==hwnd)));
+                let card = out.spots.iter().find(|s| matches!(s.act,Act::Window(x) if x==hwnd)).unwrap();
+                assert_eq!(card.tip.as_ref(), (hwnd == 2).then_some(&st.wins[1].title));
                 assert!(out.spots.iter().any(|s| matches!(s.act,Act::CloseWindow(x) if x==hwnd)));
+                assert!(out.spots.iter().any(|s| matches!(s.act,Act::Topmost(x,1,true) if x==hwnd)));
             }
         }
     }
 
+    #[test]
+    fn preview_pages_reach_every_window_and_clamp_after_closing() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { w: 610., h: 480., monitor: 1, apps: 1 };
+        let what = What::Windows("Player".into());
+        for hwnd in 2..=21 {
+            st.owner.insert(hwnd, "Player".into());
+            st.wins.push(Win { hwnd, topmost: hwnd == 21, ..st.wins[0].clone() });
+        }
+        let (_, pages, count) = preview_range(&st, ctx, "Player");
+        assert_eq!((pages, count), (6, 4));
+        let bounds = size(&st, ctx, &what);
+        let mut seen = vec![];
+        for page in 0..pages {
+            st.preview_page = page;
+            assert_eq!(size(&st, ctx, &what), bounds);
+            let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what));
+            assert_eq!(out.spots.iter().any(|s| matches!(s.act,Act::PreviewPage(i) if i>page)), page + 1 < pages);
+            assert_eq!(out.spots.iter().any(|s| matches!(s.act,Act::PreviewPage(i) if i<page)), page > 0);
+            for (hwnd, r) in out.thumbs {
+                assert!(r.h > 40. && r.bottom() <= bounds.1 - PAGER - TRANSPORT);
+                let pin = out.spots.iter().find(|s| matches!(s.act,Act::Topmost(h,1,on) if h==hwnd && on==(h!=21))).unwrap();
+                let close = out.spots.iter().find(|s| matches!(s.act,Act::CloseWindow(h) if h==hwnd)).unwrap();
+                assert!(pin.r.right() < close.r.x && pin.r.bottom() <= r.y);
+                seen.push(hwnd);
+            }
+        }
+        assert_eq!(seen, (1..=21).collect::<Vec<_>>());
+        st.wins.pop();
+        assert_eq!(preview_range(&st, ctx, "Player"), (4, 5, 4));
+    }
     #[test]
     fn hidden_and_stale_plans_are_not_recommended() {
         let mut st = example();

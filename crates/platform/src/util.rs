@@ -381,11 +381,12 @@ pub fn monitor_names() -> HashMap<String, MonitorName> {
     out
 }
 pub fn cursor() -> (i32, i32) {
+    try_cursor().unwrap_or_default()
+}
+/// The input desktop may be locked. A failed query is not the top left corner.
+pub fn try_cursor() -> Option<(i32, i32)> {
     let mut p = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut p);
-    }
-    (p.x, p.y)
+    unsafe { GetCursorPos(&mut p) }.ok().map(|_| (p.x, p.y))
 }
 /// Whether a key was pressed since this was last asked, whoever has the keyboard.
 pub fn pressed(k: VIRTUAL_KEY) -> bool {

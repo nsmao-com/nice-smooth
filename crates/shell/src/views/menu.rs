@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine};
+use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine, HotAction};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -253,6 +253,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Fonts => font_items(st),
+        Menu::HotCorner(screen, n) => {
+            let now = st.cfg.bar.corner_setting(screen.as_deref(), *n);
+            screen
+                .is_some()
+                .then_some(None)
+                .into_iter()
+                .chain(HotAction::ALL.iter().copied().map(Some))
+                .map(|v| {
+                    let label = match v {
+                        Some(action) => super::settings::hot_name(action),
+                        None => tr("Automatic"),
+                    };
+                    let k = screen.clone();
+                    let idx = *n;
+                    i(if now == v { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.set_corner(k.as_deref(), idx, v))))
+                })
+                .collect()
+        }
         Menu::StyleIsland => smooth_core::config::Island::ALL.iter().map(|&k| i(if k == st.style_island { g::CHECK } else { NONE }, super::settings::island_name(k), Act::StyleIsland(k))).collect(),
         Menu::Engine => {
             let now = st.cfg.search.engine;
@@ -550,6 +568,25 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hot_corner_menu_distinguishes_off_from_following_the_default() {
+        let st = crate::ui::tests::state();
+        let choose = |cfg: &mut Config, menu: Menu, label: &str| {
+            let list = items(&st, crate::ui::tests::screen(1080.0), &menu);
+            let item = list.iter().flatten().find(|i| i.label == label).unwrap();
+            let Act::Set(change) = &item.act else { panic!() };
+            change(cfg);
+        };
+        let mut cfg = Config::default();
+        choose(&mut cfg, Menu::HotCorner(None, 3), tr("Show desktop"));
+        let screen = Menu::HotCorner(Some("tv".into()), 3);
+        choose(&mut cfg, screen.clone(), tr("Off"));
+        assert_eq!(cfg.bar.corners_on("tv")[3], HotAction::Off);
+        assert_eq!(cfg.bar.corners_on("main")[3], HotAction::Desktop);
+        choose(&mut cfg, screen, tr("Automatic"));
+        assert_eq!(cfg.bar.corners_on("tv")[3], HotAction::Desktop);
+        assert!(!cfg.bar.screens.contains_key("tv"));
+    }
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();
