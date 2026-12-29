@@ -188,7 +188,11 @@ impl Sampler {
         let entries = self.processes();
         let (_, total) = cpu_times();
         let samples = self.process_samples(entries, total);
-        self.top_at = Some(now);
+        // The first reading establishes a baseline. Sorting all-zero CPU
+        // deltas by memory would briefly show the wrong programs.
+        if self.top_at.replace(now).is_none() && by == By::Cpu {
+            return vec![];
+        }
         let gpu = |all: &[Instance]| self.cards.as_ref().map_or(0.0, |c| c.program(&all.iter().map(|i| i.pid).collect::<Vec<_>>()));
         smooth_core::stats::top(&samples, windows, n, by, gpu)
     }
@@ -412,7 +416,8 @@ mod tests {
     #[test]
     fn this_process_is_found_with_what_it_uses() {
         let mut s = Sampler::default();
-        s.top(1, By::Cpu, &HashSet::new());
+        assert!(s.top(1, By::Cpu, &HashSet::new()).is_empty());
+        assert_eq!(s.top(1, By::Cpu, &HashSet::new()).len(), 1);
         let me = std::process::id();
         let all = s.top(usize::MAX, By::Memory, &[me].into());
         let own = all.iter().find(|p| p.all.iter().any(|i| i.pid == me)).unwrap();

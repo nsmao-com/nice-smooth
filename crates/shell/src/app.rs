@@ -36,6 +36,19 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+fn reading_meter(visible: bool, panel: Option<&What>) -> bool {
+    visible && (panel == Some(&What::Meters) || matches!(panel, Some(What::Widget(i)) if i.meter()))
+}
+
+fn ranking(panel: Option<&What>) -> Option<stats::By> {
+    match panel {
+        Some(What::Widget(Island::Memory)) => Some(stats::By::Memory),
+        Some(What::Widget(Island::Cpu)) => Some(stats::By::Cpu),
+        Some(What::Widget(Island::Gpu)) => Some(stats::By::Gpu),
+        _ => None,
+    }
+}
+
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
 fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u64> {
     match () {
@@ -915,27 +928,8 @@ impl App {
         }
     }
 
-    /// Start and stop whatever costs something, depending on what is on show.
-    fn demand(&mut self) {
-        self.media_keys();
-        if self.st.cfg.ai.magpie && self.st.cfg.ai.live && !self.game && self.shows(|i| i == Island::Pill) {
-            if !self.st.live_loading && !self.waiting(Tick::Live) {
-                self.after(Tick::Live, 0);
-            }
-        } else {
-            self.cancel(Tick::Live);
-            if std::mem::take(&mut self.st.live_loading) {
-                jobs::LIVE.next();
-            }
-            if self.st.live.take().is_some() {
-                self.dirty |= topic::PILL;
-            }
-        }
-        let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
-            Some(What::Widget(i)) => Some(*i),
-            _ => None,
-        };
-        let reading = self.panel() == Some(&What::Meters) || widget.is_some_and(Island::meter);
+    fn schedule_stats(&mut self) {
+        let reading = reading_meter(self.visible, self.panel());
         if let Some(ms) = measure_every(self.shows(Island::meter), reading, self.game, self.looks) {
             self.cancel(Tick::Memory);
             if !self.waiting(Tick::Stats) {
@@ -953,6 +947,25 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
+    }
+
+    /// Start and stop whatever costs something, depending on what is on show.
+    fn demand(&mut self) {
+        self.media_keys();
+        if self.st.cfg.ai.magpie && self.st.cfg.ai.live && !self.game && self.shows(|i| i == Island::Pill) {
+            if !self.st.live_loading && !self.waiting(Tick::Live) {
+                self.after(Tick::Live, 0);
+            }
+        } else {
+            self.cancel(Tick::Live);
+            if std::mem::take(&mut self.st.live_loading) {
+                jobs::LIVE.next();
+            }
+            if self.st.live.take().is_some() {
+                self.dirty |= topic::PILL;
+            }
+        }
+        self.schedule_stats();
         let playful = self.st.cfg.pill.playful && !self.game && self.st.moves() && !self.st.saving() && self.shows(|i| i == Island::Pill);
         let seconds = self.st.cfg.status.seconds
             && self.st.cfg.status.shows(Symbol::Clock)
@@ -1134,6 +1147,9 @@ impl App {
                 }
             }
             Tick::Stats => {
+                if !self.visible {
+                    return;
+                }
                 self.looks = self.looks.saturating_add(1);
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
@@ -1148,13 +1164,7 @@ impl App {
                     graphics_card: self.st.cfg.bar.graphics_card.clone(),
                     gpu: card || gpu,
                     celsius: card || gpu && matches!(self.st.cfg.bar.gpu, GpuShows::Temperature | GpuShows::All),
-                    top: match widget {
-                        Some(Island::Memory) => Some(stats::By::Memory),
-                        Some(Island::Cpu) => Some(stats::By::Cpu),
-                        Some(Island::Gpu) => Some(stats::By::Gpu),
-                        _ => None,
-                    }
-                    .map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
+                    top: ranking(self.panel()).map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
                 };
                 let _ = self.to.stats.send(Some(ask));
             }
@@ -1582,10 +1592,12 @@ impl App {
             return;
         }
         if code == FLASH {
+            // Remember early flashes, but a hidden helper with no icon has
+            // nothing to repaint. Listing a new window already paints the bar.
             if h != self.st.active && self.st.attention.insert(h) {
-                self.glow_edge(&[h]);
-                self.dirty |= topic::APPS;
                 if let Some(id) = self.st.owner.get(&h).cloned() {
+                    self.glow_edge(&[h]);
+                    self.dirty |= topic::APPS;
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
                     self.flashes(id);
                 }
@@ -1987,6 +1999,7 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
+            Msg::Stats { .. } if !self.visible => {}
             Msg::Stats { sample: s, disks_scanned, top } => {
                 if self.watch_memory() {
                     self.memory_sample(s.mem_used, s.mem_total);
@@ -2015,7 +2028,7 @@ impl App {
                     st.traffic.pop_front();
                 }
                 apply_sample(&mut st.stats, s, disks_scanned);
-                if let Some(t) = top {
+                if let Some((_, t)) = top.filter(|(by, _)| Some(*by) == ranking(self.shown.panel.as_ref().map(|p| &p.what))) {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
@@ -2027,6 +2040,11 @@ impl App {
                 if changed && !self.unsaved.usage {
                     self.unsaved.usage = true;
                     self.after(Tick::Save, 60_000);
+                }
+                // Identical compact readings skip refresh(), which normally
+                // schedules the next sample. Do not force a paint just to poll.
+                if self.dirty == 0 {
+                    self.schedule_stats();
                 }
             }
             Msg::Copied(c) => self.copied(c),
@@ -3452,7 +3470,10 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
-            What::Meters => self.later(Tick::Stats, 0),
+            What::Meters => {
+                self.looks = 0;
+                self.later(Tick::Stats, 0);
+            }
             What::Widget(Island::Notifications | Island::Todos) => {
                 self.st.reading_id = None;
                 self.st.unfolded = None;
@@ -3463,6 +3484,7 @@ impl App {
             }
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
+                self.looks = 0;
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
@@ -4618,6 +4640,18 @@ mod tests {
         assert!(!fire(2, 2000, false));
         assert!(!fire(1, 2100, true));
         assert!(!fire(1, 2800, false));
+    }
+
+    #[test]
+    fn open_meters_stop_when_the_display_sleeps_and_restart_with_two_samples() {
+        for panel in [What::Meters, What::Widget(Island::Cpu), What::Widget(Island::Memory), What::Widget(Island::Disk)] {
+            let delay = |visible, looks| measure_every(false, reading_meter(visible, Some(&panel)), false, looks);
+            assert_eq!(delay(false, 12), None);
+            assert_eq!([0, 1, 2].map(|n| delay(true, n)), [Some(0), Some(250), Some(1000)]);
+        }
+        assert!(!reading_meter(true, Some(&What::Widget(Island::Ai))));
+        assert_eq!(ranking(Some(&What::Widget(Island::Cpu))), Some(stats::By::Cpu));
+        assert_eq!(ranking(Some(&What::Meters)), None);
     }
 
     #[test]

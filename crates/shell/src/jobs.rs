@@ -76,7 +76,7 @@ pub enum Msg {
     Stats {
         sample: os::stats::Stats,
         disks_scanned: bool,
-        top: Option<Vec<os::stats::Process>>,
+        top: Option<(os::stats::By, Vec<os::stats::Process>)>,
     },
     Copied(Copied),
     Downloaded(os::downloads::Download),
@@ -319,7 +319,7 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
             };
             let now = s.sample(&ask);
             let list = match &ask.top {
-                Some((by, windows)) => Some(s.top(6, *by, windows)),
+                Some((by, windows)) => Some((*by, s.top(6, *by, windows))),
                 None => {
                     s.clear_top();
                     None
