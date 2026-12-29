@@ -3357,7 +3357,11 @@ impl App {
             let now = self.monitors();
             !now.is_empty() && now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
-        if same {
+        // Windows may restore the monitor geometry while the session is locked but leave the
+        // bar surfaces and hit regions at the compact scale they used on the lock screen. A
+        // wake rebuild must therefore recreate the surfaces even when the monitor list looks
+        // unchanged; merely moving the old HWNDs back leaves drawing and clicks out of sync.
+        if same && !waking {
             for s in &self.screens {
                 if s.restore_geometry() {
                     self.dirty = topic::ALL;

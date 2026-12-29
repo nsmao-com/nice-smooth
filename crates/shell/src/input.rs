@@ -1030,7 +1030,7 @@ impl App {
         }
         // An open panel says more than the bubble of an island, which would lie on top of it. One that has grown out of its
         // island is in the place of that, and what is in it still has something to say.
-        let own = self.panel().and_then(|w| crate::overlay::grows_from(&self.st, w));
+        let own = self.panel().and_then(|w| crate::overlay::grows_from(&self.st, w, mon));
         if matches!(slot, Slot::Bar(i) if own != Some(i)) && !self.soft && self.shown.panel.is_some() {
             return;
         }
