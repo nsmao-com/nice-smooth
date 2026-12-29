@@ -1266,6 +1266,7 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    pub calendar_colours: BTreeMap<String, String>,
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
     pub skip_secrets: bool,
@@ -1561,7 +1562,42 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), calendars: vec![], calendar_colours: BTreeMap::new(), clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+    }
+}
+
+impl Feeds {
+    pub fn calendar_colour(&self, index: usize) -> &str {
+        if self.calendar_colours.is_empty() {
+            return "";
+        }
+        self.calendars.get(index).and_then(|u| self.calendar_colours.get(&crate::feeds::calendar_key(u))).map_or("", String::as_str)
+    }
+
+    pub fn colour_calendar(&mut self, index: usize, hex: &str) {
+        let Some(url) = self.calendars.get(index) else { return };
+        let key = crate::feeds::calendar_key(url);
+        if let Some(colour) = Color::parse(hex) {
+            self.calendar_colours.insert(key, colour.hex());
+        } else if hex.is_empty() {
+            self.calendar_colours.remove(&key);
+        }
+    }
+
+    pub fn subscribe(&mut self, url: String, hex: &str) {
+        if !self.calendars.contains(&url) {
+            self.calendars.push(url);
+            self.colour_calendar(self.calendars.len() - 1, hex);
+        }
+    }
+
+    pub fn unsubscribe(&mut self, index: usize) {
+        if index < self.calendars.len() {
+            let url = self.calendars.remove(index);
+            if !self.calendars.contains(&url) {
+                self.calendar_colours.remove(&crate::feeds::calendar_key(&url));
+            }
+        }
     }
 }
 
@@ -1758,6 +1794,24 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calendar_colours_follow_subscriptions_not_their_position() {
+        let mut c = Config::parse("[feeds]\ncalendars=['https://example.org/one?token=private']");
+        assert_eq!(c.feeds.calendar_colour(0), "");
+        c.feeds.colour_calendar(0, "#fb7185");
+        c.feeds.subscribe("https://example.org/two".into(), "#4ade80");
+        c.feeds.subscribe("https://example.org/two".into(), "");
+        c.feeds.calendars.reverse();
+        let text = c.text().unwrap();
+        assert_eq!(text.matches("token=private").count(), 1);
+        let mut f = Config::parse(&text).feeds;
+        assert_eq!(f.calendar_colour(0), "#4ade80");
+        assert_eq!(f.calendar_colour(1), "#fb7185");
+        f.unsubscribe(0);
+        assert_eq!(f.calendar_colour(0), "#fb7185");
+        f.colour_calendar(0, "");
+        assert!(f.calendar_colours.is_empty());
+    }
     #[test]
     fn a_reset_touches_only_what_it_names() {
         let mut c = Config::default();

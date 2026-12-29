@@ -17,6 +17,8 @@ const ZONE_STEPS: u32 = 400_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
+    /// Set when combining subscriptions from the same calendar request.
+    pub calendar: Option<usize>,
     pub title: String,
     pub place: String,
     /// Local seconds.
@@ -356,7 +358,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
         .into_iter()
         .map(|(start, at, end)| {
             let r = &raws[at];
-            Event { title: r.title.clone(), place: r.place.clone(), start, end, all_day: r.start.is_some_and(|x| x.1), link: r.link.clone() }
+            Event { calendar: None, title: r.title.clone(), place: r.place.clone(), start, end, all_day: r.start.is_some_and(|x| x.1), link: r.link.clone() }
         })
         .collect();
     out.sort_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));

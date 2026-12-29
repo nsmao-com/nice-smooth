@@ -817,6 +817,10 @@ impl App {
                     self.say(tr("Copied"), &t);
                 }
             }
+            Act::CalendarColour(hex) => {
+                self.st.calendar_colour = hex;
+                self.dirty |= topic::VIEW;
+            }
             Act::Town(t) => {
                 self.st.drafts.insert(Field::Town, TextBox::default());
                 self.set_field(None);
@@ -1191,11 +1195,8 @@ impl App {
                 if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
                     clear(self);
                     self.set_field(None);
-                    self.set(|c| {
-                        if !c.feeds.calendars.contains(&url) {
-                            c.feeds.calendars.push(url)
-                        }
-                    });
+                    let colour = std::mem::take(&mut self.st.calendar_colour);
+                    self.set(|c| c.feeds.subscribe(url, colour));
                 } else if !from.is_empty() {
                     let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
                     self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");

@@ -416,6 +416,7 @@ pub enum Act {
     Unlist(String),
     Copy(String),
     Town(Town),
+    CalendarColour(&'static str),
     Set(Change),
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
@@ -684,8 +685,13 @@ pub enum Pill {
     Idle,
 }
 
-/// Start, end, title, place, number of an own event, address of its video call.
-pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>);
+pub fn calendar_ink(pal: Palette, hex: &str) -> Option<Color> {
+    let colour = Color::parse(hex)?;
+    Some(if colour.contrast(pal.solid) < 2.5 { colour.mix(pal.text, 0.35) } else { colour })
+}
+
+/// Start, end, title, place, number of an own event, video call, calendar colour.
+pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>, Option<Color>);
 
 /// A tray icon on the pointer. The settings change when it is let go.
 pub struct TrayDrag {
@@ -855,6 +861,7 @@ pub struct State {
     pub forecast: usize,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub calendar_colour: &'static str,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
@@ -1103,6 +1110,7 @@ impl State {
             forecast: 0,
             towns: vec![],
             events: vec![],
+            calendar_colour: "",
             own: vec![],
             todos: vec![],
             stash: Default::default(),
@@ -1869,17 +1877,24 @@ impl State {
         let (a, b) = (day.at(0), day.add(1).at(0));
         (self.events.iter().filter(move |e| e.start < b && e.end.max(e.start + 1) > a), self.own.iter().enumerate().filter(move |(_, e)| e.start >= a && e.start < b))
     }
-    /// How many that are, for the dots under a day. More than `most` are not counted.
-    pub fn count(&self, day: Date, most: usize) -> usize {
+    fn event_colour(&self, event: &Event) -> Option<Color> {
+        if self.pal.edge.is_some() {
+            return None;
+        }
+        calendar_ink(self.pal, self.cfg.feeds.calendar_colour(event.calendar?))
+    }
+    /// The day view and month grid use the same source, even for recurring or multi-day events.
+    pub fn marks(&self, day: Date) -> impl Iterator<Item = Option<Color>> + '_ {
         let (events, own) = self.planned(day);
-        events.map(drop).chain(own.map(drop)).take(most).count()
+        events.map(|e| self.event_colour(e)).chain(own.map(|_| None))
     }
     /// Events of one day, own ones included, in order.
     pub fn agenda(&self, day: Date) -> Vec<Entry> {
         let (a, b) = (day.at(0), day.add(1).at(0));
         let (events, own) = self.planned(day);
-        let mut v: Vec<_> = events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None, e.link.clone())).collect();
-        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i), None)));
+        let mut v: Vec<_> =
+            events.map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None, e.link.clone(), self.event_colour(e))).collect();
+        v.extend(own.map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i), None, None)));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
@@ -2405,7 +2420,7 @@ pub mod tests {
     fn music_paused_in_the_pill_stays_there() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.track = Some(track("player", false));
-        st.events = vec![Event { title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false, link: None }];
+        st.events = vec![Event { calendar: None, title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false, link: None }];
         assert!(matches!(st.pill(0), Pill::Next(..)));
         st.keys = Some(Keys { monitor: 1, width: 200.0, hold: true });
         assert_eq!(st.pill(0), Pill::Media);
@@ -2486,15 +2501,21 @@ pub mod tests {
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        assert_eq!(st.count(d, 3), 0);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: None }];
+        assert_eq!(st.marks(d).count(), 0);
+        st.cfg.feeds.subscribe("https://example.org/calendar".into(), "#4ade80");
+        st.events = vec![Event { calendar: Some(0), title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: None }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!(v[0].6, Color::parse("#4ade80"));
+            assert_eq!(st.marks(day).next(), Some(v[0].6));
         }
         assert!(st.agenda(d.add(2)).is_empty());
         st.own = (0..5).map(|h| OwnEvent { title: "x".into(), start: d.at(h * 60) }).collect();
-        assert_eq!([st.count(d, 3), st.count(d, 9), st.count(d.add(1), 3), st.count(d.add(2), 3)], [3, 6, 1, 0]);
+        assert_eq!([st.marks(d).take(3).count(), st.marks(d).count(), st.marks(d.add(1)).count(), st.marks(d.add(2)).count()], [3, 6, 1, 0]);
+        assert!(st.marks(d).skip(1).all(|colour| colour.is_none()));
+        st.cfg.feeds.colour_calendar(0, "");
+        assert!(st.agenda(d).iter().all(|e| e.6.is_none()));
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
@@ -2504,7 +2525,7 @@ pub mod tests {
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(0), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
+        st.events = vec![Event { calendar: None, title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
         assert_eq!(st.pill(0), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);

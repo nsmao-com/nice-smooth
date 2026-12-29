@@ -1565,6 +1565,42 @@ fn ai(l: &mut List) {
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }
 
+const CALENDAR_COLOURS: [(&str, &str); 7] = [("", "Automatic"), ("#7aa2f7", "Blue"), ("#a78bfa", "Violet"), ("#fb7185", "Rose"), ("#fb923c", "Orange"), ("#4ade80", "Green"), ("#2dd4bf", "Teal")];
+
+fn calendar_row(l: &mut List, title: &str, sub: &str, current: &str, choose: impl Fn(&'static str) -> Act, remove: Option<Act>) {
+    let step = 30.;
+    let right_w = CALENDAR_COLOURS.len() as f32 * step + 34.;
+    let Some(mut q) = l.row(title, sub, right_w) else {
+        return;
+    };
+    let remove_r = q.cut_right(30.).center(28., 28.);
+    q.cut_right(4.);
+    let mut cells = [q; CALENDAR_COLOURS.len()];
+    for cell in cells.iter_mut().rev() {
+        *cell = q.cut_right(step).center(28., 28.);
+    }
+    let c = l.ui.c;
+    for (&(hex, label), r) in CALENDAR_COLOURS.iter().zip(cells) {
+        let selected = hex == current;
+        let col = crate::state::calendar_ink(c, hex).unwrap_or(c.accent);
+        let name = tr(label);
+        l.ui.p.circle(r.cx(), r.cy(), 9., col);
+        if selected {
+            l.ui.p.ring(r.cx(), r.cy(), 12., 1.6, 1., c.text, c.text);
+        }
+        if hex.is_empty() {
+            l.ui.center("A", r, 11., 600, c.on_accent);
+        }
+        let s = l.ui.spot(r, name, 13., choose(hex));
+        s.role = Role::Radio(selected);
+        s.detail = title.into();
+        s.tip = Some(name.into());
+    }
+    if let Some(act) = remove {
+        l.ui.icon_button(remove_r, g::CLOSE, tr("Remove"), act).detail = title.into();
+    }
+}
+
 fn feeds(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1584,17 +1620,16 @@ fn feeds(l: &mut List) {
     }
     l.section(tr("Calendars"));
     for (i, u) in cfg.feeds.calendars.iter().enumerate() {
-        l.button(
-            &short_url(u),
+        calendar_row(
+            l,
+            &format!("{}. {}", i + 1, short_url(u)),
             tr("Refreshes every half hour"),
-            tr("Remove"),
-            Act::Set(Rc::new(move |c| {
-                if i < c.feeds.calendars.len() {
-                    c.feeds.calendars.remove(i);
-                }
-            })),
+            cfg.feeds.calendar_colour(i),
+            |hex| Act::Set(Rc::new(move |c| c.feeds.colour_calendar(i, hex))),
+            Some(Act::Set(Rc::new(move |c| c.feeds.unsubscribe(i)))),
         );
     }
+    calendar_row(l, tr("New calendar colour"), "", st.calendar_colour, Act::CalendarColour, None);
     l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
     l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
     l.section(tr("Accounts"));
@@ -1694,14 +1729,38 @@ fn accent(l: &mut List) {
 /// Where a calendar comes from, without what is secret in its address.
 fn short_url(u: &str) -> String {
     match u.split_once("://") {
-        Some((_, rest)) => format!("{}/…", rest.split('/').next().unwrap_or(rest)),
-        None => u.rsplit('\\').next().unwrap_or(u).into(),
+        Some((_, rest)) => {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            format!("{}/…", host.rsplit('@').next().unwrap_or_default())
+        }
+        None => u.rsplit(['\\', '/']).next().unwrap_or(u).into(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn calendar_swatches_apply_to_one_source_without_exposing_private_links() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.feeds.subscribe("https://example.org?private".into(), "");
+        st.cfg.feeds.subscribe("https://user:private@example.org/holiday".into(), "#4ade80");
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1100.), |ui| body(ui, Page::Feeds)).spots;
+        let spots = paint(&st);
+        assert!(!spots.iter().any(|s| s.detail.contains("private") || s.label.contains("private")));
+        assert_eq!(spots.iter().filter(|s| matches!(s.act, Act::CalendarColour(_))).count(), CALENDAR_COLOURS.len());
+        let first = spots.iter().find(|s| s.detail == "1. example.org/…" && s.label == tr("Rose")).unwrap();
+        let Act::Set(change) = &first.act else { panic!() };
+        change(&mut st.cfg);
+        assert_eq!(st.cfg.feeds.calendar_colour(0), "#fb7185");
+        assert_eq!(st.cfg.feeds.calendar_colour(1), "#4ade80");
+        let spots = paint(&st);
+        assert!(spots.iter().any(|s| s.detail == "1. example.org/…" && s.label == tr("Rose") && matches!(s.role, Role::Radio(true))));
+        let Act::Set(remove) = &spots.iter().find(|s| s.detail == "1. example.org/…" && s.label == tr("Remove")).unwrap().act else { panic!() };
+        remove(&mut st.cfg);
+        assert_eq!(st.cfg.feeds.calendar_colour(0), "#4ade80");
+    }
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
@@ -1726,6 +1785,7 @@ mod tests {
             "weather.town",
             "feeds.github",
             "feeds.calendars",
+            "feeds.calendar_colours",
             "ai.sources",
             "ai.accounts",
         ];

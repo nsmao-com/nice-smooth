@@ -501,9 +501,9 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let dir = data_dir().join("calendars");
         let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
-        for u in &urls {
+        for (index, u) in urls.iter().enumerate() {
             let local = std::path::Path::new(u).is_file();
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
+            let copy = dir.join(format!("{}.ics", feeds::calendar_key(u)));
             let text = if local {
                 std::fs::read_to_string(u).unwrap_or_default()
             } else {
@@ -515,14 +515,11 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
                     _ => std::fs::read_to_string(&copy).unwrap_or_default(),
                 }
             };
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local).into_iter().map(|e| Event { calendar: Some(index), ..e }));
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(turn, all));
     });
-}
-fn hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {

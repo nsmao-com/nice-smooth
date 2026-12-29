@@ -700,9 +700,21 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
                 c.text
             };
             ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
-            let n = st.count(d, 3);
-            for k in 0..n {
-                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+            let marks: Vec<_> = st.marks(d).take(3).collect();
+            for (k, &colour) in marks.iter().enumerate() {
+                let x = q.cx() + (k as f32 - (marks.len() as f32 - 1.) / 2.) * 5.5;
+                let y = q.bottom() - 6.5;
+                match colour {
+                    Some(col) => {
+                        if on {
+                            ui.p.circle(x, y, 2.6, c.on_accent);
+                        }
+                        ui.p.circle(x, y, 1.8, col);
+                    }
+                    None => {
+                        ui.p.circle(x, y, 1.8, if on { c.on_accent } else { c.accent });
+                    }
+                }
             }
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
@@ -728,7 +740,7 @@ pub fn day(ui: &mut Ui) {
     let list = st.agenda(st.day);
     let times: Vec<(bool, String)> = list
         .iter()
-        .map(|(start, end, _, _, own, _)| match part(*start, *end, st.day) {
+        .map(|(start, end, _, _, own, _, _)| match part(*start, *end, st.day) {
             Part::Whole => (true, tr("All day").into()),
             // One of your own without a time is kept at midnight.
             Part::From(0) if own.is_some() => (true, tr("All day").into()),
@@ -738,11 +750,30 @@ pub fn day(ui: &mut Ui) {
         .collect();
     // The titles stay in line, also behind a long time.
     let wide = times.iter().map(|t| ui.p.measure(&t.1, 12.5, 600) + 8.0).fold(62.0, f32::max);
-    for (i, ((_, end, title, place, own, link), (all_day, when))) in list.iter().zip(&times).enumerate() {
+    for (i, ((_, end, title, place, own, link, colour), (all_day, when))) in list.iter().zip(&times).enumerate() {
         let mut r = day_row(w, i).inset(0.0, 2.0);
         ui.plate(r, 11.0, c.card);
         let past = st.day < st.today() || !all_day && *end < st.now;
-        ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
+        ui.p.fill(
+            rect(r.x + 7., r.y + 8., 3., r.h - 16.),
+            1.5,
+            match *colour {
+                Some(col) => {
+                    if past {
+                        col.alpha(0.65)
+                    } else {
+                        col
+                    }
+                }
+                None => {
+                    if past {
+                        c.faint
+                    } else {
+                        c.accent
+                    }
+                }
+            },
+        );
         r.cut_left(18.0);
         ui.text(when, r.cut_left(wide), 12.5, 600, c.dim);
         if let Some(k) = own {

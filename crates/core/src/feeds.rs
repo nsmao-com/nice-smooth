@@ -182,6 +182,13 @@ pub fn air_level(index: f32, american: bool) -> usize {
     steps.iter().filter(|s| index > **s).count()
 }
 
+/// Keep the on-disk cache identity stable. A subscription address can
+/// include a private token and need not be copied into colour settings.
+pub fn calendar_key(address: &str) -> String {
+    let id = address.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    format!("{id:016x}")
+}
+
 /// The address to fetch a calendar from. `webcal` is what links call it that are meant for a calendar program.
 pub fn calendar(typed: &str) -> Option<String> {
     let (scheme, rest) = typed.trim().split_once("://")?;
