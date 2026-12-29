@@ -1558,13 +1558,7 @@ impl App {
         self.ask_keyboard(keyboard::Ask::Next(wins::foreground(), by));
     }
     fn typed_with(&mut self, now: keyboard::Now) {
-        let was = std::mem::replace(&mut self.st.keyboard, now);
-        let now = &self.st.keyboard;
-        // Another window may well have another language. That is no news, only a change is.
-        if self.st.cfg.status.keyboard_pill && was.current.id != 0 && was.current != now.current && was.window == now.window {
-            let name = now.layout().map_or(String::new(), |l| l.name.clone());
-            self.st.hush();
-            self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
+        if let Some(name) = self.st.update_keyboard(now, self.visible && !self.game) {
             crate::uia::announce(self, &name);
         }
         if self.st.keyboard.refused {
@@ -3866,6 +3860,9 @@ impl App {
             }
             self.to.badges = now.bar.badges.then(|| badges::start(self.link.post(Msg::Numbers)));
             self.st.numbers.clear();
+        }
+        if !now.status.keyboard_pill || now.status.keyboard == Shows::Never {
+            self.st.keyboard_until = None;
         }
         if was.status.keyboard != now.status.keyboard || was.status.keyboard_case != now.status.keyboard_case {
             self.look_at_keyboard();

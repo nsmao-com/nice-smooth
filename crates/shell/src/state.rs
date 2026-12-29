@@ -1550,6 +1550,28 @@ impl State {
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
     }
+    /// Switching 中/英 in a single input method leaves the layout and profile unchanged.
+    /// A different foreground window, or recovering from a missing IME reply, isn't a switch.
+    pub fn update_keyboard(&mut self, now: os::keyboard::Now, visible: bool) -> Option<String> {
+        let was = std::mem::replace(&mut self.keyboard, now);
+        let now = &self.keyboard;
+        if !visible || !self.cfg.status.keyboard_pill || was.window != now.window || now.window == 0 || was.current.id == 0 || now.layout().is_none() {
+            self.keyboard_until = None;
+            return None;
+        }
+        let mode_changed = matches!((was.sign, now.sign), (Some(a), Some(b)) if a != b);
+        if was.current == now.current && !mode_changed || now.refused {
+            return None;
+        }
+        let layout = now.layout()?;
+        let name = match now.sign {
+            Some(mode) => format!("{} · {mode}", layout.name),
+            None => layout.name.clone(),
+        };
+        self.hush();
+        self.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
+        Some(name)
+    }
     /// The music, if the pill is to show it.
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| self.heard(t))
@@ -1728,6 +1750,38 @@ impl State {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    #[test]
+    fn keyboard_pill_announces_only_confirmed_changes_in_the_same_window() {
+        let mut st = with(vec![]);
+        let layout = smooth_core::keyboard::Layout { id: 0x804, language: "zh".into(), name: "拼音".into(), ..Default::default() };
+        let mut now = os::keyboard::Now { window: 1, current: layout.choice(), layouts: vec![layout], sign: Some("中"), refused: false };
+        assert_eq!(st.update_keyboard(now.clone(), true), None);
+        now.sign = Some("英");
+        assert_eq!(st.update_keyboard(now.clone(), true).as_deref(), Some("拼音 · 英"));
+        let end = st.keyboard_until;
+        assert!(matches!(st.pill(1), Pill::Keyboard));
+        assert_eq!(st.update_keyboard(now.clone(), true), None);
+        assert_eq!(st.keyboard_until, end);
+        now.window = 2;
+        now.sign = Some("中");
+        assert_eq!(st.update_keyboard(now.clone(), true), None);
+        assert!(st.keyboard_until.is_none());
+        for mode in [None, Some("英")] {
+            now.sign = mode;
+            assert_eq!(st.update_keyboard(now.clone(), true), None);
+        }
+        now.sign = Some("中");
+        assert_eq!(st.update_keyboard(now.clone(), false), None);
+        st.cfg.status.keyboard_pill = false;
+        now.sign = Some("英");
+        assert_eq!(st.update_keyboard(now.clone(), true), None);
+        st.cfg.status.keyboard_pill = true;
+        now.layouts[0] = smooth_core::keyboard::Layout { id: 0x409, name: "English".into(), ..Default::default() };
+        now.current = now.layouts[0].choice();
+        now.sign = None;
+        assert_eq!(st.update_keyboard(now, true).as_deref(), Some("English"));
+    }
+
     fn with(apps: Vec<os::apps::App>) -> State {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;

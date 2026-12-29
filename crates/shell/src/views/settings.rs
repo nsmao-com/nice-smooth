@@ -990,7 +990,7 @@ fn islands(l: &mut List) {
     );
     if cfg.status.keyboard != Shows::Never {
         l.toggle(tr("Show English letter case"), tr("Show A or a with the language when typing in English"), cfg.status.keyboard_case, |c| c.status.keyboard_case ^= true);
-        l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
+        l.toggle(tr("Name it in the pill"), tr("Briefly show language and input mode changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
     }
     pill(l);
 }

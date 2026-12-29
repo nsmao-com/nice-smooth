@@ -1047,7 +1047,7 @@ pub struct Status {
     pub devices: bool,
     pub keyboard: Shows,
     pub keyboard_case: bool,
-    /// The pill names the new language when it changes.
+    /// Briefly name a change of keyboard language or input mode in the pill.
     pub keyboard_pill: bool,
 }
 impl Status {
