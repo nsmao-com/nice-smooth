@@ -374,6 +374,8 @@ fn look(l: &mut List) {
         l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
     }
     accent(l);
+    l.field(tr("Custom colour"), tr("Enter #RRGGBB or clear to follow the wallpaper"), Field::Accent, "#RRGGBB");
+    l.amount(tr("Theme colour strength"), &percent(cfg.look.colour), cfg.look.colour as f32 / 100.0, Slide::Colour);
     l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
     l.section(tr("Motion"));
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));

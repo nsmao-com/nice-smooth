@@ -11,8 +11,7 @@ use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Shows, StartButton, Symbol, TellOn, Theme, Tile};
+use smooth_core::config::{Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Shows, StartButton, Symbol, TellOn, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{self, Song};
@@ -1795,17 +1794,6 @@ impl App {
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, sys.language));
         smooth_core::i18n::set_typed(&util::typed_languages());
         self.gfx.shared.set_locale(smooth_core::i18n::tag());
-        let dark = match cfg.look.theme {
-            Theme::Dark => true,
-            Theme::Light => false,
-            Theme::Auto => sys.dark,
-        };
-        let accent = match cfg.look.accent.as_str() {
-            "windows" => sys.accent.map(|c| smooth_core::color::readable(smooth_core::color::rgb(c))),
-            // The file can say any colour, also one that would be lost on dark glass.
-            c => Color::parse(c).map(|c| if dark { smooth_core::color::readable(c) } else { c }),
-        };
-        let accent = accent.unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
@@ -1815,7 +1803,8 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = self.st.palette();
+        let dark = self.st.pal.dark;
         if crate::icons::LIGHT.swap(!dark, Relaxed) == dark {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
@@ -2532,6 +2521,7 @@ impl App {
                 }
                 self.st.day = self.st.today();
                 self.st.unfolded = None;
+                self.st.reading_id = None;
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {
@@ -2569,6 +2559,7 @@ impl App {
             }
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
+                self.st.sync_accent();
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Font, &c.look.font), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
@@ -2696,6 +2687,9 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                if self.st.reading().is_none() {
+                    self.st.reading_id = None;
+                }
                 if !new.is_empty() {
                     self.banner.told(Instant::now());
                 }
@@ -3129,6 +3123,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.look.accent != now.look.accent {
+            self.st.sync_accent();
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -3196,6 +3193,7 @@ impl App {
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
+            self.st.reading_id = None;
             self.st.notes_denied = false;
         }
         self.banners();

@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Engine, Island, Layout, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
@@ -53,6 +53,8 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        st.pal = st.palette();
+        st.sync_accent();
         if !st.cfg.status.names_keyboard(&[1, 2]) {
             st.keyboard = Default::default();
         }
@@ -171,6 +173,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
+            What::Home
+        }
+        "notes-read" => {
+            st.tab = Tab::Notes;
+            st.reading_id = Some(st.notes[0].id);
             What::Home
         }
         "notes" | "notes-many" | "notes-open" => {
@@ -838,7 +845,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.desktops.insert(1, Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = st.palette();
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

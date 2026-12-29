@@ -378,6 +378,8 @@ pub struct Look {
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    /// How far the accent spreads to the bar and panel surfaces, in per cent.
+    pub colour: u8,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
@@ -893,6 +895,7 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
+            colour: 0,
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -1133,6 +1136,7 @@ impl Config {
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.colour = self.look.colour.min(100);
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -1546,5 +1550,7 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        assert_eq!(c.look.colour, 0);
+        assert_eq!(Config::parse("[look]\ncolour = 150\n").look.colour, 100);
     }
 }

@@ -293,6 +293,7 @@ impl App {
             }
             Act::Tab(t) => {
                 self.set_field(None);
+                self.st.reading_id = None;
                 self.st.tab = t;
                 if self.screen(at.monitor).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
                     self.st.month = false;
@@ -347,6 +348,20 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::ReadNote(id) => {
+                self.set_field(None);
+                self.st.tab = Tab::Notes;
+                self.st.reading_id = id.filter(|id| self.st.notes.iter().any(|n| n.id == *id));
+                self.dirty |= topic::NOTES;
+            }
+            Act::CopyNote(id) => {
+                if let Some(n) = self.st.reading().filter(|n| n.id == id) {
+                    let text = [n.title.as_str(), n.body.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+                    // Notifications can include login codes. Keep the copy out of synced history and banners.
+                    let copied = self.copy_code(&text);
+                    self.say(if copied { tr("Copied") } else { tr("That did not work") }, "");
+                }
+            }
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
@@ -377,6 +392,7 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.reading_id = None;
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
@@ -778,6 +794,9 @@ impl App {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
         }
+        if self.st.reading().is_none() {
+            self.st.reading_id = None;
+        }
         if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             audio::ring(false);
         }
@@ -929,7 +948,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Font | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Font | Field::Accent | Field::Engine | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -945,6 +964,20 @@ impl App {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Accent => {
+                let digits = t.strip_prefix('#').unwrap_or(&t);
+                if t.is_empty() {
+                    // Windows and Automatic both have an empty field. Focusing it alone changes nothing.
+                    if self.st.cfg.look.accent != "windows" {
+                        self.set(|c| c.look.accent.clear());
+                    }
+                } else if let Some(colour) = smooth_core::color::Color::parse(digits).filter(|_| digits.bytes().all(|b| b.is_ascii_hexdigit())) {
+                    self.set(|c| c.look.accent = colour.hex());
+                } else {
+                    self.say(tr("Custom colour"), tr("Enter #RRGGBB or clear to follow the wallpaper"));
+                }
+                self.st.sync_accent();
+            }
             Field::Engine => {
                 let own = if t.is_empty() || t.contains("://") { t } else { format!("https://{t}") };
                 self.set(|c| c.search.own = own)

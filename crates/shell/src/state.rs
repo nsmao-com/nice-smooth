@@ -152,6 +152,7 @@ pub enum Field {
     /// What the pill says at rest.
     Words,
     Font,
+    Accent,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
@@ -168,6 +169,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    Colour,
     BarShadow,
     PreviewDelay,
     IconSize,
@@ -268,6 +270,8 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    ReadNote(Option<u32>),
+    CopyNote(u32),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -590,6 +594,8 @@ pub struct State {
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// A notification being read in Home. Do not retain its text after it is removed.
+    pub reading_id: Option<u32>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -727,6 +733,22 @@ pub struct NoteRow {
     pub open: bool,
 }
 impl State {
+    pub fn palette(&self) -> Palette {
+        use smooth_core::color::{readable, rgb};
+        use smooth_core::config::Theme;
+        let look = &self.cfg.look;
+        let dark = match look.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::Auto => self.look.dark,
+        };
+        let accent = match look.accent.as_str() {
+            "windows" => self.look.accent.map(|c| readable(rgb(c))),
+            c => Color::parse(c).map(|c| if dark { readable(c) } else { c }),
+        };
+        Palette::new(dark, accent.unwrap_or(self.accent), look.tint).themed(look.colour)
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -779,6 +801,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             unfolded: None,
+            reading_id: None,
             toast: None,
             code: None,
             shot: None,
@@ -883,6 +906,10 @@ impl State {
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
+    }
+    pub fn sync_accent(&mut self) {
+        let hex = Color::parse(&self.cfg.look.accent).map(Color::hex).unwrap_or_default();
+        self.drafts.insert(Field::Accent, TextBox::new(&hex));
     }
     /// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
     /// it. In a search the best is always the first.
@@ -1190,6 +1217,10 @@ impl State {
     /// The one on show first: it may know about a tray icon.
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
+    }
+    pub fn reading(&self) -> Option<&os::notify::Note> {
+        let id = self.reading_id.filter(|_| self.tab == Tab::Notes && self.cfg.home.notifications)?;
+        self.notes.iter().find(|n| n.id == id)
     }
     pub fn unread(&self) -> usize {
         self.notes.len()

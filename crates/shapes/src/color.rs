@@ -157,6 +157,37 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// Spread the accent to surfaces independently of glass opacity.
+    pub fn themed(mut self, colour: u8) -> Self {
+        let strength = (colour.min(100) as f32) / 100.0;
+        if strength <= 0.0 {
+            return self;
+        }
+
+        let (h, s, _) = self.accent.hsl();
+        let sat = s * 0.65;
+
+        let dye = |base: Color, light_dark: f32, light_bright: f32, weight: f32| -> Color {
+            let l = if self.dark { light_dark } else { light_bright };
+            let target = Color::from_hsl(h, sat, l).alpha(base.a);
+            base.mix(target, (strength * weight).clamp(0.0, 1.0)).alpha(base.a)
+        };
+
+        self.tint.0 = dye(self.tint.0, 0.16, 0.90, 1.0);
+        self.tint.1 = dye(self.tint.1, 0.115, 0.85, 1.0);
+        self.solid = dye(self.solid, 0.13, 0.90, 1.0);
+
+        self.card = dye(self.card, 0.18, 0.96, 0.36);
+        self.well = dye(self.well, 0.10, 0.88, 0.42);
+        self.track = dye(self.track, 0.22, 0.84, 0.45);
+        self.raised = dye(self.raised, 0.23, 0.98, 0.34);
+
+        self.glow = dye(self.glow, 0.36, 0.99, 0.32);
+        self.line = dye(self.line, 0.28, 0.80, 0.38);
+
+        self
+    }
+
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
@@ -262,6 +293,28 @@ mod tests {
                     let (dim, faint) = (on(p.dim, below).contrast(below), on(p.faint, below).contrast(below));
                     assert!(faint >= 4.5, "hue {h} dark {dark}: {faint}");
                     assert!(dim >= faint * 1.4, "the two greys can be told apart: {dim} {faint}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn surface_colour_preserves_opacity_and_text_contrast() {
+        for h in (0..360).step_by(15) {
+            for dark in [true, false] {
+                let original = Palette::new(dark, vivid(Color::from_hsl(h as f32, 0.9, 0.4)), 0.7);
+                assert_eq!(original.themed(0), original);
+                for amount in [50, 100] {
+                    let p = original.themed(amount);
+                    assert_ne!(p.solid, original.solid);
+                    assert_eq!((p.tint.0.a, p.tint.1.a), (original.tint.0.a, original.tint.1.a));
+                    assert_eq!((p.good, p.bad, p.warn), (original.good, original.bad, original.warn));
+                    for surface in [p.solid, p.tint.0, p.tint.1] {
+                        let on = |c: Color, below: Color| below.mix(c.alpha(1.0), c.a);
+                        for below in [surface, on(p.card, surface), on(p.well, surface)] {
+                            assert!(p.text.contrast(below) >= 7.0);
+                            assert!(on(p.dim, below).contrast(below) >= 4.5);
+                        }
+                    }
                 }
             }
         }

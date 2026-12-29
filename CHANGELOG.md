@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.5
+
+### Nice Smooth
+
+- In Home → Notifications, click the down arrow below the × to read the full title and message supplied by Windows. Scroll through long messages, copy their text, or use Back or Esc to return to the list. Reading does not dismiss the notification or open its app.
+- In Settings → Appearance, choose an accent or enter a custom #RRGGBB colour. Theme colour strength extends it to the bar, panels and controls in light and dark themes. At 0% the original look is unchanged. Glass opacity is independent.
+
 ## 0.6.4
 
 ### Nice Smooth

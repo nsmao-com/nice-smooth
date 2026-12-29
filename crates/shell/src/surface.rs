@@ -379,6 +379,8 @@ pub struct Page {
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
+    /// Return from a notification to the same part of the list.
+    notes_scroll: Option<f32>,
     /// The list of the day, which scrolls apart from the other one.
     day: Option<Body>,
     hover: Option<Frame>,
@@ -416,6 +418,7 @@ impl Page {
             chrome,
             size: Rect::default(),
             body: None,
+            notes_scroll: None,
             day: None,
             hover: None,
             ring: None,
@@ -462,7 +465,14 @@ impl Page {
             was => {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
                 if swap {
-                    b.scroll = 0.0;
+                    if *w == What::Home {
+                        if cx.st.reading().is_some() {
+                            self.notes_scroll = was.as_ref().map(|old| old.scroll);
+                        } else if let Some(y) = self.notes_scroll.take().filter(|_| cx.st.tab == crate::state::Tab::Notes) {
+                            b.scroll = y.clamp(0.0, b.limit());
+                            glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
+                        }
+                    }
                     fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     if let Some(old) = was {
                         self.retire(cx, old)?;

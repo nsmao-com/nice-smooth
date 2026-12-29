@@ -97,6 +97,9 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
 /// another one is chosen. What was copied is always a lot, and has a window of its own.
 fn needs(st: &State) -> f32 {
+    if st.reading().is_some() {
+        return LIST_MOST;
+    }
     tabs(st).into_iter().map(|t| if t == Tab::Stash { 0.0 } else { rows(st, t) as f32 * row_height(t) + if t == Tab::Todo { 42.0 } else { 34.0 } }).fold(0.0, f32::max)
 }
 /// Whether the whole month leaves no room for the lists.
@@ -183,11 +186,14 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
-        if on == Tab::Notes && rows > 0 {
+        let reading = st.reading();
+        if on == Tab::Notes && rows > 0 && reading.is_none() {
             ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
             list.cut_bottom(6.0);
         }
-        if rows == 0 {
+        if let Some(n) = reading {
+            reader(ui, list, n);
+        } else if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
@@ -461,6 +467,40 @@ pub fn ago(st: &State, utc: i64) -> String {
     }
 }
 
+fn reader(ui: &mut Ui, mut list: Rect, n: &smooth_platform::notify::Note) {
+    let cols = list.cut_bottom(32.0).columns(2, 8.0);
+    list.cut_bottom(6.0);
+    ui.button(cols[0], Some(g::BACK), tr("Back"), Kind::Normal, Act::ReadNote(None));
+    ui.button(cols[1], Some(g::COPY), tr("Copy"), Kind::Normal, Act::CopyNote(n.id));
+    ui.out.body = Some((list, reader_layout(ui, n, list.w, false)));
+}
+
+/// Measure and paint the same paragraphs. Only the text scrolls, not Back or Copy.
+fn reader_layout(ui: &Ui, n: &smooth_platform::notify::Note, width: f32, paint: bool) -> f32 {
+    let inner = width - 24.0;
+    let paragraph = |s: &str, x, y, w, size, weight, color| {
+        let h = ui.p.shared().measure(s, size, weight, Some(w)).1.ceil() + 1.0;
+        if paint {
+            ui.p.text(s, rect(x, y, w, h), smooth_compose::TextStyle { size, weight, align: Align::Left, color, wrap: true });
+        }
+        h
+    };
+    let mut y = 10.0;
+    if paint {
+        ui.sender(n, rect(12.0, y, 18.0, 18.0));
+    }
+    y += paragraph(&n.whole_sender(), 38.0, y, inner - 26.0, 12.0, 500, ui.c.dim).max(18.0);
+    if !n.title.is_empty() {
+        y += 10.0;
+        y += paragraph(&n.title, 12.0, y, inner, 15.0, 600, ui.c.text);
+    }
+    if !n.body.is_empty() {
+        y += 8.0;
+        y += paragraph(&n.body, 12.0, y, inner, 13.0, 400, ui.c.text);
+    }
+    y + 14.0
+}
+
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = tab(st) else { return };
@@ -532,6 +572,10 @@ pub fn body(ui: &mut Ui) {
             }
         }
         Tab::Notes => {
+            if let Some(n) = st.reading() {
+                reader_layout(ui, n, a.w, true);
+                return;
+            }
             let rows = st.note_rows();
             if let Some(first) = rows.iter().position(|r| r.open) {
                 let n = rows.iter().filter(|r| r.open).count();
@@ -545,7 +589,10 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
-                let close = r.cut_right(30.0).center(28.0, 28.0);
+                let actions = r.cut_right(30.0).center(28.0, 58.0);
+                let close = rect(actions.x, actions.y, 28.0, 28.0);
+                let expand = rect(actions.x, actions.y + 30.0, 28.0, 28.0);
+                ui.icon_button(expand, g::DOWN, tr("Read full notification"), Act::ReadNote(Some(n.id))).detail = n.title.clone();
                 if row.open || row.behind.is_empty() {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
                 } else {
@@ -685,6 +732,32 @@ mod tests {
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
+    }
+
+    #[test]
+    fn reading_a_notification_keeps_the_list_and_scrolls_the_whole_message() {
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(680.0), state());
+        st.tab = Tab::Notes;
+        st.notes = notes(4);
+        st.notes[1].app = "Calendar".into();
+        st.notes[0].body = "Long first paragraph.\n第二段，保留换行。\n".repeat(15);
+        let list = easel.draw(&st, ctx, (420.0, 186.0), body);
+        let read = list.spots.iter().find(|s| matches!(s.act, Act::ReadNote(Some(1)))).unwrap();
+        let hit = list.spots.iter().rfind(|s| s.r.contains(read.r.cx(), read.r.cy())).unwrap();
+        assert!(matches!(hit.act, Act::ReadNote(Some(1))));
+        assert!(list.spots.iter().any(|s| matches!(s.act, Act::NotesDismiss(_))));
+        st.reading_id = Some(1);
+        let out = easel.draw(&st, ctx, size(&st, ctx), draw);
+        let (area, total) = out.body.unwrap();
+        assert!(total > area.h * 3.0);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::ReadNote(None)) && s.r.y >= area.bottom()));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::CopyNote(1)) && s.r.y >= area.bottom()));
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::NotesClear)));
+        assert_eq!(st.unread(), 4);
+        st.notes.remove(0);
+        assert!(st.reading().is_none());
+        assert!(easel.draw(&st, ctx, size(&st, ctx), draw).spots.iter().any(|s| matches!(s.act, Act::NotesClear)));
     }
 
     #[test]
