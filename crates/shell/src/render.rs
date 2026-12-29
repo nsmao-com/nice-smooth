@@ -102,6 +102,11 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if let Some(q) = val("query").filter(|_| name == "search") {
+            st.drafts.insert(Field::Search, TextBox::new(q));
+            st.results = crate::search::results(&st, q);
+            st.selected = val("index").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(st.results.len().saturating_sub(1));
+        }
         if let Some(path) = val("qr").filter(|_| matches!(name, "shot" | "clips-picture")) {
             st.qr = Some(QrScan { source: st.shot.map_or(0, |s| s.id), turn: 1, result: Some(crate::jobs::scan_file(path)), copied: None });
             st.field = None;

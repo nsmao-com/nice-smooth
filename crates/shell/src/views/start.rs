@@ -114,7 +114,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
+        let list = st.results.iter().map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     rest(st, ctx)
@@ -349,6 +349,9 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
 }
 
 pub fn body(ui: &mut Ui) {
+    if searching(ui.st) {
+        return result_rows(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if st.cfg.search.pinned {
@@ -434,14 +437,28 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
+    let total = st.results.len();
+    if total > ROWS {
+        let count = format!("{} / {total}", st.selected + 1);
+        if foot.w >= ui.p.measure(&count, 11.5, 400) + 8. {
+            ui.right(&count, foot, 11.5, 400, c.faint);
+        }
+    }
     a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
+    let side = a.cut_right(a.w * 0.4);
     a.cut_right(14.0);
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    ui.out.body = Some((a, total as f32 * ROW));
+    result_card(ui, side);
+}
+
+fn result_rows(ui: &mut Ui) {
+    let mut a = ui.p.area();
+    let (st, c) = (ui.st, ui.c);
+    for (i, h) in st.results.iter().enumerate() {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
@@ -454,6 +471,10 @@ fn results(ui: &mut Ui, mut a: Rect) {
             (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
             _ => Act::None,
         };
+        // All rows participate in keyboard navigation, only visible ones need measuring.
+        if !ui.p.sees(q) {
+            continue;
+        }
         let mut r = q.inset(10.0, 0.0);
         ui.picture(&h.icon, r.cut_left(30.0).center(28.0, 28.0));
         r.cut_left(12.0);
@@ -467,6 +488,10 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
+}
+
+fn result_card(ui: &mut Ui, mut side: Rect) {
+    let (st, c) = (ui.st, ui.c);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
@@ -503,6 +528,34 @@ mod tests {
 
     fn state(cfg: Config) -> State {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
+    }
+
+    #[test]
+    fn results_beyond_the_first_page_can_be_chosen_and_learned() {
+        use crate::search;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        st.apps = (0..18).map(|n| smooth_platform::apps::App { id: format!("id{n}"), name: format!("Choice {n:02}"), ..Default::default() }).collect();
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("c"));
+        st.results = search::results(&st, "c");
+        let at = st.results.iter().position(|h| h.title == "Choice 17").unwrap();
+        assert!(at >= ROWS);
+        st.selected = at;
+        let (ctx, easel) = (screen(768.), Easel::new());
+        let page = easel.draw(&st, ctx, size(&st, ctx), draw);
+        let (area, total) = page.body.unwrap();
+        assert!(total > area.h && area.h < ROW * (at as f32));
+        assert!(page.spots.iter().any(|s| matches!(s.act, Act::Result(n) if n == at)));
+        let out = easel.draw(&st, ctx, (area.w, total), body);
+        assert_eq!(out.spots.len(), st.results.len());
+        assert_eq!(out.ring.unwrap().0, out.spots[at].r);
+        assert!(matches!(out.spots[at].act, Act::Result(n) if n == at));
+        assert!(matches!(&out.spots[at].alt, Act::Open(What::Menu(Menu::StartApp(id))) if id == "id17"));
+        let chosen = &st.results[at];
+        st.habits.learn("c", search::habit(chosen).unwrap(), 10);
+        let ranked = search::results(&st, "c");
+        assert_eq!(ranked[0].title, "Choice 17");
+        assert_eq!(search::reselect(&ranked, at, Some(chosen)), 0);
     }
 
     #[test]

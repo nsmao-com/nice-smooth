@@ -55,7 +55,8 @@ A finished download can wait there in the same way, if you switch that on under 
 **Start and search** open with the Windows key: apps, Steam games, programs on your desktop, settings, the tools of Windows such as
 the Device Manager, files, sums (`today + 90` too), a few words with a meaning of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. One slip of the fingers does no harm, nor does Russian typed on the English layout or the other way round.
-What you chose for the same letters before comes first. Pinned apps can be dragged into order, and onto one another to make a folder.
+Scroll through all matches or use ↑/↓ and Page Up/Page Down. Choosing an app even far down the list teaches Start which
+one you meant by those letters. Pinned apps can be dragged into order, and onto one another to make a folder.
 Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
 

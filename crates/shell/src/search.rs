@@ -250,6 +250,17 @@ pub fn habit(h: &Hit) -> Option<&str> {
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
+/// Files can arrive after the user has moved down the list. Keep Enter on the
+/// same target, but let the default first result follow the ranking.
+pub fn reselect(results: &[Hit], at: usize, prior: Option<&Hit>) -> usize {
+    let Some(hit) = prior.filter(|_| at != 0) else { return 0 };
+    let same = |h: &Hit| match (&hit.act, &h.act) {
+        (Act::Launch(a), Act::Launch(b)) | (Act::Url(a), Act::Url(b)) => a == b,
+        (Act::Window(a), Act::Window(b)) => a == b,
+        _ => h.title == hit.title && h.kind == hit.kind && h.icon == hit.icon,
+    };
+    results.iter().position(same).unwrap_or_else(|| at.min(results.len().saturating_sub(1)))
+}
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);

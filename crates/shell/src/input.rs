@@ -1471,6 +1471,7 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                self.reveal = true;
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -1565,10 +1566,10 @@ impl App {
             // The letters stand in rows, other menus are one column.
             VK_UP | VK_DOWN if fonts => return self.step_font(k == VK_DOWN),
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
-            VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
-                if n > 0 {
-                    self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if searching && !menu && self.focus.is_none() => {
+                if let Some(index) = search_step(self.st.results.len(), self.st.selected, k) {
+                    self.st.selected = index;
+                    self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }
                 return;
@@ -2499,6 +2500,19 @@ fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
     role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
 }
 
+/// Arrow keys wrap; a page at either end stops there.
+fn search_step(n: usize, at: usize, key: VIRTUAL_KEY) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    let at = at.min(last);
+    match key {
+        VK_UP => Some(at.checked_sub(1).unwrap_or(last)),
+        VK_DOWN => Some((at + 1) % n),
+        VK_PRIOR => Some(at.saturating_sub(crate::views::start::ROWS)),
+        VK_NEXT => Some((at + crate::views::start::ROWS).min(last)),
+        _ => None,
+    }
+}
+
 /// Consume clicks outside or between the tiles before releasing Alt can activate the selection.
 fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, Some(_))))
@@ -2592,6 +2606,16 @@ mod tests {
         assert_eq!(peek_change(Some(2), None, false), Peek::End);
         assert_eq!(peek_change(None, None, true), Peek::Keep);
         assert_eq!(peek_change(None, None, false), Peek::Keep);
+    }
+    #[test]
+    fn search_moves_through_the_full_list() {
+        assert_eq!(search_step(0, 0, VK_DOWN), None);
+        assert_eq!(search_step(22, 6, VK_DOWN), Some(7));
+        assert_eq!(search_step(22, 0, VK_UP), Some(21));
+        assert_eq!(search_step(22, 21, VK_DOWN), Some(0));
+        assert_eq!(search_step(22, 7, VK_NEXT), Some(14));
+        assert_eq!(search_step(22, 20, VK_NEXT), Some(21));
+        assert_eq!(search_step(22, 3, VK_PRIOR), Some(0));
     }
     #[test]
     fn right_enters_the_selected_results_actions_only_after_editing() {
