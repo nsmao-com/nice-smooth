@@ -1595,7 +1595,8 @@ impl State {
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
         let (was, is) = (self.track.as_ref()?, next.filter(|t| self.cfg.home.new_songs && self.heard(t))?);
-        if (&was.title, &was.artist, &was.app) != (&is.title, &is.artist, &is.app) {
+        let live = was.duration <= 0.0 && is.duration <= 0.0;
+        if was.app != is.app || (!live && (&was.title, &was.artist) != (&is.title, &is.artist)) {
             is.playing.then_some(Duration::from_millis(2500))
         } else {
             (was.playing != is.playing).then_some(Duration::from_millis(1500))

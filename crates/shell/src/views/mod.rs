@@ -172,7 +172,12 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill(monitor) {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                Pill::Media => match &st.track {
+                    // Live calls often put their elapsed time in the title.
+                    Some(t) if t.duration <= 0.0 => format!("live:{}", t.app),
+                    Some(t) => format!("m{}", t.title),
+                    None => String::new(),
+                },
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),

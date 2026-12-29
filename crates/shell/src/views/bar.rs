@@ -1189,10 +1189,10 @@ const COVER: f32 = 48.0;
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let c = ui.c;
-    let full = ui.p.measure(&t.title, 13.0, 600);
+    let marquee = t.duration > 0.0 && st.cfg.look.marquee && st.moves() && !st.saving();
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
     let style = Ui::style(13.0, 600, c.text, Align::Left);
-    if full > r.w && st.cfg.look.marquee && st.moves() && !st.saving() {
+    if marquee && ui.p.measure(&t.title, 13.0, 600) > r.w {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
@@ -1326,7 +1326,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(8.);
                 return;
             }
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+            let w = if t.duration > 0.0 { f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0 } else { 210.0 };
             let shown = w.clamp(60.0, 210.0);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor) else {
                 if singing(st) {
@@ -1589,6 +1589,38 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn live_titles_update_without_moving_or_restarting_the_pill() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        use crate::views::{change, key, Change};
+        let mut st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = screen(1280.);
+        let pill = |st: &State| key(st, &What::Island(Island::Pill), ctx.monitor);
+        st.cfg.home.new_songs = true;
+        st.cfg.look.marquee = true;
+        let mut call = crate::state::tests::track("chrome", true);
+        call.duration = 0.0;
+        st.track = Some(call.clone());
+        let initial = pill(&st);
+        let dimensions = size(&st, &sh, ctx, Island::Pill);
+        for second in 0..60 {
+            call.title = format!("{}:{second:02}", "Call".repeat(second + 1));
+            assert_eq!(st.song_news(Some(&call)), None);
+            st.track = Some(call.clone());
+            assert_eq!(change(&initial, &pill(&st)), Change::InPlace);
+            assert_eq!(size(&st, &sh, ctx, Island::Pill), dimensions);
+        }
+        assert!(e.draw(&st, ctx, dimensions, |ui| draw(ui, Island::Pill)).marquee.is_none());
+        st.track.as_mut().unwrap().app = "other".into();
+        assert_eq!(change(&initial, &pill(&st)), Change::Page);
+        st.track = Some(crate::state::tests::track("player", true));
+        let song = pill(&st);
+        st.track.as_mut().unwrap().title = "Next".into();
+        assert_eq!(change(&song, &pill(&st)), Change::Page);
     }
     #[test]
     fn independent_controls_keep_their_actions() {
