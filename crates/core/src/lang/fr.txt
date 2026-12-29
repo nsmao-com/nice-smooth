@@ -198,6 +198,7 @@ What is not saved in it is lost = Ce qui n’est pas enregistré sera perdu
 Unpin from Start = Désépingler de Démarrer
 Hide from Start = Masquer de Démarrer
 What is on the bar = Contenu de la barre
+Configure {} = Configurer : {}
 Task Manager = Gestionnaire des tâches
 Terminal = Terminal
 Terminal (Admin) = Terminal (administrateur)

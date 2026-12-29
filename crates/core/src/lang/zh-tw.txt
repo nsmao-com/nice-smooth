@@ -200,6 +200,7 @@ What is not saved in it is lost = 未儲存的內容將會遺失
 Unpin from Start = 從「開始」取消釘選
 Hide from Start = 從「開始」中隱藏
 What is on the bar = 工具列上的項目
+Configure {} = 設定「{}」
 Task Manager = 工作管理員
 Terminal = 終端機
 Terminal (Admin) = 終端機（系統管理員）

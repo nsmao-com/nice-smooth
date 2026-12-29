@@ -202,6 +202,7 @@ What is not saved in it is lost = Kaydedilmeyenler kaybolur
 Unpin from Start = Başlat’tan kaldır
 Hide from Start = Başlat’ta gizle
 What is on the bar = Çubuktakiler
+Configure {} = {} ayarları
 Task Manager = Görev Yöneticisi
 Terminal = Terminal
 Terminal (Admin) = Terminal (Yönetici)

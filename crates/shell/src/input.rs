@@ -901,7 +901,9 @@ impl App {
             }
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
-                self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+                if let Slot::Bar(i) = slot {
+                    self.open_menu(What::Menu(Menu::BarIsland(i)), self.screens[n].m.id, x, y);
+                }
             } else {
                 self.set_field(self.home_field().filter(|f| *f != Field::Find));
                 if let (Slot::Bar(i), Button::Left, true) = (slot, button, self.is_island(n, slot)) {
@@ -1017,7 +1019,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+                            (Act::None, Slot::Bar(i)) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::BarIsland(i))),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
                                 let pid = smooth_platform::tray::owner_pid(icon);

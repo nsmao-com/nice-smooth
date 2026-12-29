@@ -834,6 +834,12 @@ fn bar(l: &mut List) {
     hot_corners(l, None);
 }
 
+fn mark_source(l: &mut List, top: f32) {
+    let r = rect(l.a.x, top, l.a.w, l.a.y - top).inset(0.0, 3.0);
+    l.ui.p.stroke(r.inset(1.0, 1.0), ROW_RADIUS - 1.0, 1.5, l.ui.c.accent);
+    l.ui.out.centre = Some(r);
+}
+
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -884,7 +890,11 @@ fn islands(l: &mut List) {
             Island::Tray if !cfg.bar.has_tray() => {}
             _ => {
                 let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
+                let top = l.a.y;
+                l.pick(island_name(i), sub, &places);
+                if !l.dry && l.find.is_none() && st.settings_island == Some(i) {
+                    mark_source(l, top);
+                }
             }
         }
         if i == Island::Memory && now.is_some() {

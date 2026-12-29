@@ -553,6 +553,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
         "menu-bar" => What::Menu(Menu::Bar),
+        "menu-island" => What::Menu(Menu::BarIsland(Island::Memory)),
+        "island-settings" => {
+            st.settings_island = Some(Island::Memory);
+            What::Settings(Page::Islands)
+        }
         "menu-date" => What::Menu(Menu::Date),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),

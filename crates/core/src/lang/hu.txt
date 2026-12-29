@@ -199,6 +199,7 @@ What is not saved in it is lost = Ami nincs mentve, elvész
 Unpin from Start = Leválasztás a Start menüről
 Hide from Start = Elrejtés a Startból
 What is on the bar = Mi van a sávon
+Configure {} = {} beállításai
 Task Manager = Feladatkezelő
 Terminal = Terminál
 Terminal (Admin) = Terminál (rendszergazda)

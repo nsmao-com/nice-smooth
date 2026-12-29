@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine, HotAction};
+use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine, HotAction, Island};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -107,6 +107,11 @@ pub fn first_font(st: &State) -> Option<Act> {
 
 fn i(glyph: char, label: &str, act: Act) -> Option<Item> {
     Some(Item { glyph, label: label.into(), act, bad: false })
+}
+
+fn configure(island: Island) -> Option<Item> {
+    let label = tr("Configure {}").replace("{}", super::settings::island_name(island));
+    i(g::SLIDERS, &label, Act::Configure(island))
 }
 
 fn group_action(tile: Tile) -> Option<Item> {
@@ -252,13 +257,16 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Bar => {
+        Menu::Bar | Menu::BarIsland(_) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
                 v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
             }
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
+            }
+            if let Menu::BarIsland(island) = m {
+                v.push(configure(*island));
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
@@ -387,7 +395,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if desks.all.len() > 1 {
                 v.push(i(g::CLOSE, tr("Close desktop"), Act::CloseDesktop));
             }
-            v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
+            v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, configure(Island::Desktops), i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
             v
         }
         Menu::Drive => {
@@ -400,7 +408,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::RecycleBin => {
-            vec![i(g::FOLDER, tr("Open"), Act::Url(super::bar::BIN.into())), None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyRecycleBin)]
+            vec![i(g::FOLDER, tr("Open"), Act::Url(super::bar::BIN.into())), configure(Island::RecycleBin), None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyRecycleBin)]
         }
         Menu::Route(id) => {
             let mut items = vec![says(QUESTION, id.clone())];
@@ -700,6 +708,19 @@ mod tests {
             assert_eq!(saved.pill.return_from, id);
             assert_eq!(st.sound, before);
         }
+    }
+    #[test]
+    fn island_shortcut_keeps_the_general_menu_and_native_actions() {
+        let st = crate::ui::tests::state();
+        let menu = |m| items(&st, crate::ui::tests::screen(768.), &m).into_iter().flatten().map(|row| row.act).collect::<Vec<_>>();
+        assert!(!menu(Menu::Bar).iter().any(|a| matches!(a, Act::Configure(_))));
+        for island in Island::ALL {
+            let actions = menu(Menu::BarIsland(*island));
+            assert!(actions.iter().any(|a| matches!(a, Act::Configure(i) if i == island)));
+            assert!(actions.iter().any(|a| matches!(a, Act::Open(What::Settings(Page::Islands)))));
+        }
+        assert!(menu(Menu::RecycleBin).iter().any(|a| matches!(a, Act::EmptyRecycleBin)));
+        assert!(menu(Menu::Desktops).iter().any(|a| matches!(a, Act::TaskView)));
     }
     #[test]
     fn start_place_menu_respects_the_floating_override_without_losing_the_choice() {

@@ -180,6 +180,12 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Configure(i) => {
+                // A screen override can hide a component, but cannot change its placement.
+                self.st.only = None;
+                self.open(What::Settings(Page::Islands), Some(at.monitor), None);
+                self.st.settings_island = Some(i);
+            }
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)

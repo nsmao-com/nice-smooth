@@ -200,6 +200,7 @@ What is not saved in it is lost = 未保存的内容将会丢失
 Unpin from Start = 从开始菜单取消固定
 Hide from Start = 从“开始”中隐藏
 What is on the bar = 任务栏内容
+Configure {} = 设置「{}」
 Task Manager = 任务管理器
 Terminal = 终端
 Terminal (Admin) = 终端（管理员）

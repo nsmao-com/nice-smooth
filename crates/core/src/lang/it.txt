@@ -196,6 +196,7 @@ What is not saved in it is lost = Ciò che non è salvato andrà perso
 Unpin from Start = Rimuovi da Start
 Hide from Start = Nascondi da Start
 What is on the bar = Contenuto della barra
+Configure {} = Configura: {}
 Task Manager = Gestione attività
 Terminal = Terminale
 Terminal (Admin) = Terminale (amministratore)

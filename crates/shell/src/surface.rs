@@ -1471,6 +1471,26 @@ mod tests {
     }
 
     #[test]
+    fn island_shortcut_scrolls_to_the_actual_controls_on_first_paint() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx).unwrap();
+        let ctx = screen(650.);
+        let what = What::Settings(crate::state::Page::Islands);
+        for (target, scale) in [(Island::Pill, 1.), (Island::Memory, 1.25), (Island::ShowDesktop, 1.5)] {
+            st.settings_island = Some(target);
+            let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale, lens: &lens };
+            let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, scale, (0., 0.), false).unwrap();
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+            let s = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &what, rect(0., 0., w, h), (0.5, 0.5)).unwrap();
+            let body = s.page.body.as_ref().unwrap();
+            let row = body.out.centre.unwrap();
+            assert!(row.y >= body.scroll && row.bottom() <= body.scroll + body.area.h);
+            assert!(body.out.spots.iter().any(|s| s.detail == views::settings::island_name(target) && row.contains(s.r.cx(), s.r.cy())));
+        }
+    }
+    #[test]
     fn settings_rebuild_restores_logical_scroll_before_paint_and_clamps_it() {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, easel) = (state(), Easel::new());

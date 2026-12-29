@@ -95,7 +95,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), a.h), whole.1);
-        s.alt = Act::Open(What::Menu(if i == Island::RecycleBin { Menu::RecycleBin } else { Menu::Bar }));
+        s.alt = Act::Open(What::Menu(if i == Island::RecycleBin { Menu::RecycleBin } else { Menu::BarIsland(i) }));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -792,7 +792,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::BarIsland(i)));
                     s.detail = detail;
                     s.tip = tip;
                 }

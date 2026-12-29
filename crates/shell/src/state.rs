@@ -89,6 +89,7 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    BarIsland(Island),
     /// The tools of Windows, as under Win+X.
     System,
     Power,
@@ -266,6 +267,7 @@ impl Act {
 pub enum Act {
     None,
     Open(What),
+    Configure(Island),
     Toggle(What),
     Close,
     App(String),
@@ -975,6 +977,8 @@ pub struct State {
     pub settings_at: (f32, f32),
     /// Logical offset for the first frame after replacing the settings surface.
     pub settings_scroll: Option<f32>,
+    /// A shortcut from the bar directly to the island's placement controls.
+    pub settings_island: Option<Island>,
 }
 
 /// A screen, as the settings list it.
@@ -1205,6 +1209,7 @@ impl State {
             installed: false,
             settings_at: (0.0, 0.0),
             settings_scroll: None,
+            settings_island: None,
         }
     }
     pub fn usage_totals(&self) -> [(u64, u64); 3] {

@@ -3223,6 +3223,7 @@ impl App {
         if matches!(what, What::Settings(_) | What::Welcome(_)) {
             self.shown.parked = None;
             self.st.settings_scroll = None;
+            self.st.settings_island = None;
         } else {
             self.park_settings();
         }

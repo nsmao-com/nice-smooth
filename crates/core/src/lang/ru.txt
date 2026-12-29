@@ -198,6 +198,7 @@ What is not saved in it is lost = Несохранённые данные про
 Unpin from Start = Открепить от меню «Пуск»
 Hide from Start = Скрыть из «Пуска»
 What is on the bar = Состав панели
+Configure {} = Настроить: {}
 Task Manager = Диспетчер задач
 Terminal = Терминал
 Terminal (Admin) = Терминал (администратор)

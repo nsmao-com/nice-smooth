@@ -200,6 +200,7 @@ What is not saved in it is lost = 保存していない内容は失われます
 Unpin from Start = スタートからピン留めを外す
 Hide from Start = スタートに表示しない
 What is on the bar = バーに表示するもの
+Configure {} = 「{}」の設定
 Task Manager = タスク マネージャー
 Terminal = ターミナル
 Terminal (Admin) = ターミナル (管理者)
