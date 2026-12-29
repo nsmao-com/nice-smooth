@@ -239,6 +239,7 @@ pub enum Island {
     Tray,
     Desktops,
     ShowDesktop,
+    RecycleBin,
 }
 
 impl Island {
@@ -264,6 +265,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::Desktops,
+        Island::RecycleBin,
         Island::ShowDesktop,
     ];
     /// Those that measure the computer.
@@ -737,6 +739,9 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
+        if i == Island::RecycleBin {
+            self.recycle_bin = false;
+        }
         let detach = i == Island::ShowDesktop && self.desktop_by_apps;
         if !detach && self.zone(i) == to {
             return;
@@ -749,7 +754,21 @@ impl Bar {
         }
         let Some(z) = to else { return };
         let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        let at = match (z, i) {
+            (Zone::Right, Island::RecycleBin) => row.iter().position(|&x| x == Island::ShowDesktop).unwrap_or(row.len()),
+            (Zone::Right, k) if k != Island::ShowDesktop => 0,
+            _ => row.len(),
+        };
+        row.insert(at, i);
+    }
+    pub fn bin_by_apps(&mut self, on: bool) {
+        if on {
+            self.put(Island::RecycleBin, None);
+        }
+        self.recycle_bin = on;
+    }
+    pub fn has_bin(&self) -> bool {
+        self.recycle_bin || self.zone(Island::RecycleBin).is_some()
     }
     // A desktop button coupled to Apps moves with it, not as a separate step.
     fn neighbor(&self, i: Island, right: bool) -> Option<(Zone, usize, usize)> {
@@ -773,6 +792,9 @@ impl Bar {
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        if i == Island::RecycleBin {
+            self.recycle_bin = false;
+        }
         if i == Island::ShowDesktop {
             self.desktop_by_apps = false;
         }
@@ -788,7 +810,7 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
-        if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
+        if self.left.is_empty() && self.right.iter().all(|i| matches!(i, Island::RecycleBin | Island::ShowDesktop)) {
             return Some(Layout::Middle);
         }
         let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
@@ -809,15 +831,16 @@ impl Bar {
         };
         let before = SavedLayout { layout: other, rows: Self::ZONES.map(|z| self.row(z).clone()) };
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | RecycleBin | ShowDesktop));
         let status = [Tray, Status].into_iter().filter(is);
+        let corner = [RecycleBin, ShowDesktop].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
                 let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
-                (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
+                (vec![], row.collect(), corner.collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
+            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain(corner).collect()),
         };
         self.alternate = Some(before);
         if let Some(mut prior) = saved {
@@ -902,6 +925,9 @@ impl Bar {
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
+        }
+        if seen.contains(&Island::RecycleBin) {
+            self.recycle_bin = false;
         }
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
@@ -1895,6 +1921,23 @@ mod tests {
         assert_eq!(c.order, [Pill, Disk, Apps]);
         let all = Config { bar: c, ..Default::default() };
         assert_eq!(Config::parse(&toml::to_string_pretty(&all).unwrap()), all);
+    }
+    #[test]
+    fn the_bin_can_move_from_apps_to_the_corner_without_a_duplicate() {
+        use Island::*;
+        let mut b = Config::parse("[bar]\nrecycle_bin = true\nright = ['status', 'show-desktop']").bar;
+        assert!(b.recycle_bin && b.zone(RecycleBin).is_none());
+        b.put(RecycleBin, Some(Zone::Right));
+        assert!(!b.recycle_bin);
+        assert_eq!(b.right, [Status, RecycleBin, ShowDesktop]);
+        b.arrange(Layout::Windows);
+        assert!(b.right.ends_with(&[RecycleBin, ShowDesktop]));
+        b.bin_by_apps(true);
+        assert!(b.recycle_bin && b.zone(RecycleBin).is_none());
+        b.put(RecycleBin, None);
+        assert!(!b.has_bin());
+        let b = Config::parse("[bar]\nrecycle_bin = true\nleft = ['recycle-bin']").bar;
+        assert!(!b.recycle_bin && b.zone(RecycleBin) == Some(Zone::Left));
     }
     #[test]
     fn the_button_for_the_desktop_keeps_its_corner() {

@@ -311,6 +311,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::RecycleBin => tr("Recycle Bin"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -809,7 +810,7 @@ fn islands(l: &mut List) {
         let places = [(tr("Off"), None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let by_apps = i == Island::ShowDesktop && cfg.bar.desktop_by_apps;
+        let by_apps = i == Island::ShowDesktop && cfg.bar.desktop_by_apps || i == Island::RecycleBin && cfg.bar.recycle_bin;
         let mut places: Vec<_> = places
             .map(|(name, z)| {
                 (*name, !by_apps && now == *z, {
@@ -820,6 +821,9 @@ fn islands(l: &mut List) {
             .collect();
         if i == Island::ShowDesktop {
             places.push((tr("By apps"), by_apps, Rc::new(|c: &mut Config| c.bar.desktop_by_apps = true)));
+        }
+        if i == Island::RecycleBin {
+            places.push((tr("By apps"), by_apps, Rc::new(|c: &mut Config| c.bar.bin_by_apps(true))));
         }
         match i {
             Island::Tray if !cfg.bar.has_tray() => {}
@@ -1043,7 +1047,7 @@ fn apps(l: &mut List) {
     l.pick(tr("Scrolling over an app"), "", picks!(cfg.bar.wheel, bar.wheel; tr("Off") => Wheel::Nothing, tr("Its windows") => Wheel::Windows, tr("Volume") => Wheel::Volume));
     let n = cfg.bar.recent;
     l.amount(tr("Recently used apps"), &n.to_string(), n as f32 / Bar::RECENT_MAX as f32, Slide::Recent);
-    l.toggle(tr("Recycle Bin"), tr("Behind the apps, to drop files on"), cfg.bar.recycle_bin, |c| c.bar.recycle_bin ^= true);
+    l.toggle(tr("Recycle Bin"), tr("Behind the apps, to drop files on"), cfg.bar.recycle_bin, |c| c.bar.bin_by_apps(!c.bar.recycle_bin));
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
     l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);

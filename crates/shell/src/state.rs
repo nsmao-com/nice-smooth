@@ -774,6 +774,7 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
+    pub bin: Option<(u64, u64)>,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
     pub gpu: VecDeque<f32>,
@@ -1024,6 +1025,7 @@ impl State {
             keyboard: Default::default(),
             keyboard_until: None,
             stats: Default::default(),
+            bin: None,
             cpu: Default::default(),
             gpu: Default::default(),
             traffic: Default::default(),

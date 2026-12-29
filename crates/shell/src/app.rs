@@ -416,6 +416,7 @@ pub struct App {
     /// One of our own events that was just written down, to scroll to.
     pub written: Option<usize>,
     apps_at: Option<Instant>,
+    bin_busy: bool,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
     /// When the settings file was written that we know.
@@ -585,6 +586,7 @@ impl App {
             reveal: false,
             written: None,
             apps_at: None,
+            bin_busy: false,
             apps_again: vec![],
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
@@ -983,6 +985,7 @@ impl App {
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
+                self.refresh_bin();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Clock => {
@@ -2104,7 +2107,18 @@ impl App {
                 self.say(tr("The settings are loaded"), "");
             }
             Msg::Picked(p) => self.picked(p),
-            Msg::Recycled(what) => self.say(tr("Moved to the Recycle Bin"), &what),
+            Msg::Recycled(what) => {
+                self.refresh_bin();
+                self.say(tr("Moved to the Recycle Bin"), &what);
+            }
+            Msg::BinChanged => self.refresh_bin(),
+            Msg::BinTotals(totals) => {
+                self.bin_busy = false;
+                if st.cfg.bar.has_bin() && st.bin != totals {
+                    st.bin = totals;
+                    self.dirty |= topic::APPS;
+                }
+            }
         }
     }
 
@@ -3642,6 +3656,16 @@ impl App {
         self.timer_changed();
     }
 
+    pub fn refresh_bin(&mut self) {
+        if !self.st.cfg.bar.has_bin() {
+            self.st.bin = None;
+        } else if !self.bin_busy {
+            self.bin_busy = true;
+            let link = self.link.clone();
+            util::thread("bin totals", move || link.send(Msg::BinTotals(util::bin_totals())));
+        }
+    }
+
     // Settings and files.
 
     /// Change the settings and do whatever follows from the change.
@@ -3655,6 +3679,9 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.has_bin() != now.bar.has_bin() {
+            self.refresh_bin();
+        }
         if was.home.timer_history && !now.home.timer_history {
             self.st.recent_timers.clear();
             self.unsaved.recent_timers = true;

@@ -331,7 +331,11 @@ impl App {
             Act::EmptyRecycleBin => {
                 self.expect();
                 self.close(false);
-                util::thread("empty bin", util::empty_recycle_bin);
+                let link = self.link.clone();
+                util::thread("empty bin", move || {
+                    util::empty_recycle_bin();
+                    link.send(jobs::Msg::BinChanged);
+                });
             }
             Act::CloseWindow(h) => self.close_window(h),
             Act::Topmost(h, pid, above) => {

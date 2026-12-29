@@ -88,7 +88,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), a.h), whole.1);
-        s.alt = Act::Open(What::Menu(Menu::Bar));
+        s.alt = Act::Open(What::Menu(if i == Island::RecycleBin { Menu::RecycleBin } else { Menu::Bar }));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -99,6 +99,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             Island::Pill if st.cfg.pill.compact && st.pill(ctx.monitor) == Pill::Media => Some(s.label.clone()),
             Island::Brightness | Island::Clipboard | Island::Notifications | Island::Todos | Island::Music => Some(s.label.clone()),
@@ -240,6 +241,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Music => Some((tr("Music").into(), if st.track.is_some() { Act::Toggle(What::Player) } else { Act::Toggle(What::Home) })),
         Island::Batteries => Some((tr("Batteries of devices").into(), Act::Toggle(What::Quick(Quick::Bluetooth)))),
         Island::Wallpaper => w("Wallpaper"),
+        Island::RecycleBin => Some((tr("Recycle Bin").into(), Act::Url(BIN.into()))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -606,6 +608,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::RecycleBin => return f.add(H, |ui, r| bin_icon(ui, r)),
         Island::Status | Island::Clock => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -1104,13 +1107,30 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     if st.cfg.bar.recycle_bin {
         f.add(SLOT, |ui, r| {
-            ui.p.icon(g::DELETE, r, 18.0, c.dim);
+            bin_icon(ui, r);
             let s = ui.spot(r.center(38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
-            s.tip = st.cfg.bar.labels.then(|| tr("Recycle Bin").into());
+            s.tip = st.cfg.bar.labels.then(|| bin_tip(st));
         });
     }
     f.gap(5.0);
+}
+
+fn bin_icon(ui: &Ui, r: Rect) {
+    let full = ui.st.bin.is_some_and(|(count, _)| count > 0);
+    ui.p.icon(g::DELETE, r, 18., if full { ui.c.accent } else { ui.c.dim });
+}
+
+fn bin_tip(st: &State) -> String {
+    let title = tr("Recycle Bin");
+    match st.bin {
+        None => title.into(),
+        Some((0, _)) => format!("{title} · {}", plural(0, "item", "items")),
+        Some((count, size)) => {
+            let total = if size < 1024 { format!("{size} {}", tr("B")) } else { bytes(size) };
+            format!("{title} · {} · {total}", plural(count, "item", "items"))
+        }
+    }
 }
 
 /// What an agent is up to.
@@ -1722,6 +1742,30 @@ mod tests {
         st.cfg.bar.bits = true;
         assert_eq!(detail(&st, Island::Network, 0), "Download 3.2 Kbps, Upload 360 bps");
         assert_eq!(speed(&st.cfg.bar, 125.), "1 Kbps");
+    }
+
+    #[test]
+    fn independent_bin_reuses_the_file_target_and_context_menu() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.put(Island::RecycleBin, Some(smooth_core::config::Zone::Right));
+        let easel = Easel::new();
+        for totals in [None, Some((0, 0)), Some((2, 2048)), Some((1, 48))] {
+            st.bin = totals;
+            let out = easel.draw(&st, screen(768.), (H, H), |ui| draw(ui, Island::RecycleBin));
+            assert_eq!(out.spots.len(), 1);
+            let spot = &out.spots[0];
+            assert!(matches!(&spot.act, Act::Url(s) if s == BIN));
+            assert!(matches!(spot.alt, Act::Open(What::Menu(Menu::RecycleBin))));
+            let tip = spot.tip.as_ref().unwrap();
+            match totals {
+                Some((2, _)) => assert!(tip.contains("2 items") && tip.contains("2 KB")),
+                Some((1, _)) => assert!(tip.contains("1 item") && tip.contains("48 B")),
+                Some(_) => assert!(tip.contains("0 items")),
+                None => assert_eq!(tip, "Recycle Bin"),
+            }
+        }
     }
 
     #[test]

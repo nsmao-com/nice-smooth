@@ -128,6 +128,8 @@ pub enum Msg {
     ChosenIcon(String, String),
     /// What is in the recycle bin now.
     Recycled(String),
+    BinChanged,
+    BinTotals(Option<(u64, u64)>),
     ChosenTool(Tool, String),
     ChosenTimerSound(String),
     /// The settings are in the file the user chose, or what went wrong.

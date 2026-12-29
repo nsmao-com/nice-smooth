@@ -447,6 +447,13 @@ pub fn reveal(path: &str) {
     run(&explorer(), &format!("/select,\"{path}\""), false);
 }
 
+/// Aggregate shell totals only. A failed query is not an empty bin.
+pub fn bin_totals() -> Option<(u64, u64)> {
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe { SHQueryRecycleBinW(None, &mut info).ok()? };
+    Some((info.i64NumItems.try_into().ok()?, info.i64Size.try_into().ok()?))
+}
+
 /// Windows asks before it does this, and says so when it did not work. Blocks, as `recycle` does.
 pub fn empty_recycle_bin() {
     for_dialogs();

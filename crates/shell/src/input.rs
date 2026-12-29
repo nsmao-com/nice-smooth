@@ -615,6 +615,9 @@ impl App {
             return;
         }
         if matches!(slot, Slot::Bar(_)) {
+            if matches!(&s.act, Act::Url(to) if to == crate::views::bar::BIN) {
+                self.refresh_bin();
+            }
             if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
                 if self.soft || self.shown.panel.is_none() {
                     self.open_soft(What::Windows(id.into()), mon, r);
