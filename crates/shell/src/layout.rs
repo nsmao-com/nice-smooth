@@ -96,7 +96,7 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| st.zone_on(ctx.monitor, i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = row_layout(st, *ctx).place([&left, &middle, &right]);
+    let mut placed = row_layout(st, *ctx).place_around([&left, &middle, &right], |i| bar.center_pill && i == Island::Pill);
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match anchor_zone(st, *ctx, i) {
@@ -533,6 +533,26 @@ mod tests {
         st.cfg.bar.left = vec![Island::Apps];
         st.cfg.bar.right = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Status, Island::ShowDesktop];
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+    }
+    #[test]
+    fn the_pill_stays_put_as_apps_open_and_close() {
+        let sh = shared();
+        for width in [1536., 2048.] {
+            let (mut ctx, mut st) = screen(width, 1152.);
+            st.cfg.bar.order = vec![Island::Apps, Island::Pill, Island::Tray, Island::Status];
+            st.cfg.bar.center_pill = true;
+            for n in 0..9 {
+                let row = islands(&st, &sh, &mut ctx, None);
+                let pill = row.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+                assert_eq!(pill.cx(), width / 2.);
+                assert!(row.windows(2).all(|p| (p[1].1.x - p[0].1.right() - GAP).abs() < 0.01));
+                st.tasks.push(smooth_core::tasks::Task { id: n.to_string(), pinned: true, ..Default::default() });
+            }
+            st.cfg.pill.visible = false;
+            let hidden = islands(&st, &sh, &mut ctx, None);
+            st.cfg.bar.center_pill = false;
+            assert_eq!(hidden, islands(&st, &sh, &mut ctx, None));
+        }
     }
     #[test]
     fn packing_the_middle_respects_centered_screens_and_opens_towards_free_space() {

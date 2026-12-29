@@ -32,6 +32,12 @@ pub struct RowLayout {
 
 impl RowLayout {
     pub fn place<K: Copy>(self, parts: [&[Item<K>]; 3]) -> Vec<Placed<K>> {
+        self.place_around(parts, |_| false)
+    }
+
+    /// Pin a member of the middle row to the screen centre. If either half
+    /// would hit an end group, use the normal layout without dropping items.
+    pub fn place_around<K: Copy>(self, parts: [&[Item<K>]; 3], anchor: impl Fn(K) -> bool) -> Vec<Placed<K>> {
         let Self { width, gap, margin, align } = self;
         // Each with the gap behind it.
         let [left, middle, right] = parts.map(|v| v.iter().map(|i| i.w + gap).sum::<f32>());
@@ -40,7 +46,13 @@ impl RowLayout {
         let starts = if from + middle <= to {
             let x = match align {
                 Zone::Left => from,
-                Zone::Middle => centred(middle).min(to - middle).max(from),
+                Zone::Middle => {
+                    let start = parts[1].iter().position(|i| anchor(i.kind)).map(|n| {
+                        let before: f32 = parts[1][..n].iter().map(|i| i.w + gap).sum();
+                        (width - parts[1][n].w) / 2.0 - before
+                    });
+                    start.filter(|x| *x >= from && *x + middle <= to).unwrap_or_else(|| centred(middle).min(to - middle).max(from))
+                }
                 Zone::Right => to - middle,
             };
             [margin, x, to]
@@ -62,12 +74,27 @@ impl RowLayout {
     /// that. `parts` are the rows without it, `now` is where it was, and so is the answer: which row, and which number in it.
     /// What the bar looks like in the meantime plays no part, so nothing can jump to and fro.
     pub fn drop_at<K: Copy>(self, parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usize, usize)) -> (usize, usize) {
+        self.drop_around(parts, held, x, now, |_| false)
+    }
+
+    pub fn drop_around<K: Copy>(self, parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usize, usize), anchor: impl Fn(K) -> bool) -> (usize, usize) {
+        // While moving the anchor itself, compare unanchored slots: all of
+        // its candidate centres would otherwise coincide.
+        let moving_anchor = anchor(held.kind);
         let away = |(z, n): (usize, usize)| {
             let mut all = parts.map(<[_]>::to_vec);
             all[z].insert(n, held);
             let before: usize = all[..z].iter().map(Vec::len).sum();
-            let p = self.place([&all[0], &all[1], &all[2]])[before + n];
-            (p.x + p.w / 2.0 - x).abs()
+            let rows = [&all[0][..], &all[1], &all[2]];
+            let distance = |p: Placed<K>| (p.x + p.w / 2.0 - x).abs();
+            let d = distance(self.place_around(rows, |k| !moving_anchor && anchor(k))[before + n]);
+            // A slight tug should not move the pill to a different slot just
+            // because its normal (unanchored) position was far from the pointer.
+            if moving_anchor && (z, n) == now {
+                d.min(distance(self.place_around(rows, &anchor)[before + n]))
+            } else {
+                d
+            }
         };
         let places = (0..3).flat_map(|z| (0..=parts[z].len()).map(move |n| (z, n)));
         // On a full bar the end of one row and the beginning of the next are the same place.
@@ -266,6 +293,30 @@ mod tests {
                 assert!(even(&p) && p.len() == items.len(), "{p:?}");
                 assert!((p[0].x - (w - last.x - last.w)).abs() <= 1.0, "{p:?}");
             }
+        }
+    }
+    #[test]
+    fn centred_anchor_keeps_gaps_and_falls_back_before_touching_end_groups() {
+        let layout = RowLayout { width: 1601., gap: 8., margin: 10., align: Zone::Middle };
+        let (l, m, r) = ([it('l', 90.)], [it('a', 480.), it('p', 200.), it('s', 60.)], [it('r', 100.)]);
+        let parts = [&l[..], &m, &r];
+        let anchor = |k| k == 'p';
+        let placed = layout.place_around(parts, anchor);
+        assert_eq!(placed[2].x + 100., 800.5);
+        assert!(even(&placed[1..4]));
+        let x = placed[3].x + 30.;
+        assert_eq!(layout.drop_around([&l, &m[..2], &r], m[2], x, (2, 0), anchor), (1, 2));
+        let rest = [m[0], it('b', 90.), m[2]];
+        let drop_pill = |x| layout.drop_around([&[], &rest, &[]], m[1], x, (1, 2), anchor);
+        assert_eq!(drop_pill(795.), (1, 2));
+        assert_eq!(drop_pill(120.), (0, 0));
+        for width in [1000., 1200., 1350.] {
+            let tight = RowLayout { width, ..layout };
+            assert_eq!(tight.place_around(parts, anchor), tight.place(parts));
+        }
+        for align in [Zone::Left, Zone::Right] {
+            let packed = RowLayout { align, ..layout };
+            assert_eq!(packed.place_around(parts, anchor), packed.place(parts));
         }
     }
     #[test]

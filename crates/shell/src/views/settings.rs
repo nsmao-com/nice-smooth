@@ -368,6 +368,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.distance",
             "bar.strip_distance",
             "bar.middle_align",
+            "bar.center_pill",
             "bar.backing",
             "bar.shadow",
             "bar.locked",
@@ -790,6 +791,9 @@ fn bar(l: &mut List) {
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
     l.pick(tr("Middle group alignment"), "", picks!(cfg.bar.middle_align, bar.middle_align; tr("Left") => Zone::Left, tr("Middle") => Zone::Middle, tr("Right") => Zone::Right));
+    if cfg.bar.middle_align == Zone::Middle {
+        l.toggle(tr("Keep the pill centred"), tr("Centre the group instead when space is tight"), cfg.bar.center_pill, |c| c.bar.center_pill ^= true);
+    }
     l.pick(
         tr("Background behind the bar"),
         tr("One strip of glass from side to side"),

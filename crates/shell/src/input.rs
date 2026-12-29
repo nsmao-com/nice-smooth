@@ -1220,7 +1220,7 @@ impl App {
         let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
-        let to = row_layout(&self.st, s.ctx).drop_at([&others[0], &others[1], &others[2]], held, x, now);
+        let to = row_layout(&self.st, s.ctx).drop_around([&others[0], &others[1], &others[2]], held, x, now, |k| bar.center_pill && k == Island::Pill);
         if to != now {
             let after = to.1.checked_sub(1).map(|k| others[to.0][k].kind);
             self.set(|c| c.bar.move_to(i, Bar::ZONES[to.0], after));
