@@ -697,12 +697,21 @@ mod tests {
                         }
                     }
                 }
-                // Here is room enough, so the pill is in the middle and a panel at one end moves nobody.
+                // The room between the pill and the right-hand group depends on font metrics.
                 if w >= 1920.0 {
                     let rest = islands(&st, &sh, &mut ctx, None);
                     assert!((rest[1].1.cx() - w / 2.0).abs() <= 1.0, "{rest:?}");
-                    let open = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
-                    assert_eq!(open[..2], rest[..2]);
+                    let status = rest.iter().find(|(i, _)| *i == Island::Status).unwrap().1;
+                    let limit = status.w + rest[2].1.x - rest[1].1.right() - GAP;
+                    for width in [384.0, limit, limit + 3.0] {
+                        let open = islands(&st, &sh, &mut ctx, Some((Island::Status, (width, 500.0))));
+                        // The apps stay put. Once the gap runs out, the pill moves
+                        // by exactly the missing width, not by the entire expansion.
+                        assert_eq!(open[0], rest[0]);
+                        let (kind, pill) = rest[1];
+                        assert_eq!(open[1], (kind, pill.offset(-(width - limit).max(0.0), 0.0)), "panel {width}, limit {limit}");
+                        assert!(open[1].1.right() + GAP <= open[2].1.x);
+                    }
                 }
             }
         }
