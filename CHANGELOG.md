@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.22
+
+### Nice Smooth
+
+- Find missed calendar reminders in Notifications until you dismiss them or exit Smooth. If several are due together, all are listed, with meeting links where available (upstream #1967).
+- Reminders no longer depend on when the clock was drawn. Late calendar syncs and newly added events can still trigger a reminder, and a clock change does not repeat one you already saw (upstream #1966).
+- Type 00:00 for a midnight appointment or leave out the time for an all-day event. Existing all-day entries keep their meaning (upstream #1966).
+- Start a Chinese timer with 计时器 10 or 10分钟倒计时. Traditional Chinese 計時器 works too (upstream #1969).
+- Korean appointments now keep the minutes in phrases such as 3시 30분에 and 3시 반에 (upstream #1971).
+- Quota reset times from Magpie and custom usage files accept offsets such as +0530 as well as +05:30 (upstream #1964).
+- Smooth picks up live edits to config.toml saved as Windows Unicode (UTF-16LE with a byte order mark). A broken encoding leaves current settings in place without repeated reads (upstream #1968).
+- Compact and number-only meters keep measuring when consecutive readings look the same (upstream #1975).
+- An open meter panel stops sampling while the screen is off or the session is locked (upstream #1962).
+- The CPU panel takes a second reading after a quarter of a second instead of initially ranking programs by memory (upstream #1963).
+- A flashing background window without a taskbar icon no longer makes Smooth repaint the app row (upstream #1974).
+
 ## 0.6.21
 
 ### Nice Smooth
