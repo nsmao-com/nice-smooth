@@ -63,11 +63,21 @@ pub struct Thumbs {
 struct Retry {
     attempts: usize,
     at: Option<Instant>,
+    /// After the startup burst, only a real window/display event may trigger another probe.
+    on_event: Option<Instant>,
 }
 
 impl Retry {
     fn failed(&mut self, now: Instant) {
-        self.at = [80, 240, 720].get(self.attempts).map(|ms| now + Duration::from_millis(*ms));
+        const BURST: [u64; 3] = [80, 240, 720];
+        self.at = BURST.get(self.attempts).map(|ms| now + Duration::from_millis(*ms));
+        // A slow application may have just finished opening. Give the first event a
+        // chance, then throttle permanently unavailable sources without a polling timer.
+        self.on_event = match self.attempts.cmp(&BURST.len()) {
+            std::cmp::Ordering::Less => None,
+            std::cmp::Ordering::Equal => Some(now),
+            std::cmp::Ordering::Greater => Some(now + Duration::from_secs(5)),
+        };
         self.attempts += 1;
     }
 }
@@ -131,6 +141,9 @@ impl Thumbs {
     /// A source can resize or lose its DWM registration without moving the destination card.
     /// Check on window-list events, not every animation frame. Keep neighbouring pictures alive.
     pub fn invalidate_resized(&mut self) -> bool {
+        self.invalidate_at(Instant::now())
+    }
+    fn invalidate_at(&mut self, now: Instant) -> bool {
         let mut changed = false;
         for i in (0..self.shown.len()).rev() {
             let p = &self.shown[i];
@@ -142,6 +155,12 @@ impl Thumbs {
         }
         if changed {
             self.wanted.clear();
+        } else if self.retry.on_event.is_some_and(|at| now >= at) {
+            // A missing registration has no Pic to query. Reuse the normal apply path
+            // so neighbouring thumbnails stay registered and keep their current positions.
+            self.retry.on_event = None;
+            self.retry.at = Some(now);
+            return true;
         }
         changed
     }
@@ -358,6 +377,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_late_windows_event_rechecks_a_missing_picture_without_restarting_the_burst() {
+        let mut thumbs = Thumbs::new(0);
+        let t = Instant::now();
+        let card = [(0, rect(0., 0., 100., 80.))];
+        for ms in [0, 80, 320, 1040] {
+            thumbs.show_at(&card, 9., t + Duration::from_millis(ms));
+        }
+        assert!(thumbs.shown.is_empty());
+        assert!(thumbs.shows(&card));
+        let late = t + Duration::from_secs(2);
+        assert!(thumbs.invalidate_at(late), "a later window event never gives the refused card another chance");
+        assert!(!thumbs.shows(&card));
+        assert_eq!(thumbs.show_at(&card, 9., late), None);
+        assert!(thumbs.shows(&card));
+        assert!(!thumbs.invalidate_at(late + Duration::from_secs(4)));
+        assert!(thumbs.invalidate_at(late + Duration::from_secs(5)));
+        thumbs.clear();
+        assert!(!thumbs.invalidate_at(late + Duration::from_secs(10)));
+    }
+
+    #[test]
     fn refused_thumbnails_retry_only_at_bounded_deadlines() {
         // Null source and destination cannot register with DWM; no live desktop window is involved.
         let mut thumbs = Thumbs::new(0);
@@ -412,11 +452,32 @@ mod tests {
             DwmFlush()?;
         }
         let mut thumbs = Thumbs::new(host.id());
+        // Simulate a target that becomes available only after the initial retries:
+        // the same source HWND and card must recover without reopening the panel.
+        let card = [(ready.id(), rect(0., 0., 100., 80.))];
+        let mut delayed = Thumbs::new(0);
+        let mut now = Instant::now();
+        for _ in 0..3 {
+            now = delayed.show_at(&card, 9., now).unwrap();
+        }
+        assert_eq!(delayed.show_at(&card, 9., now), None);
+        assert!(delayed.shown.is_empty());
+        delayed.win = host.0;
+        assert!(delayed.invalidate_at(now));
+        assert_eq!(delayed.show_at(&card, 9., now), None);
+        assert_eq!(delayed.shown.len(), 1);
+        assert!(!delayed.invalidate_at(now + Duration::from_secs(6)));
+        drop(delayed);
         let mut list = [(ready.id(), rect(0., 0., 100., 80.)), (0, rect(110., 0., 100., 80.))];
         let retry = thumbs.show(&list, 9.).expect("invalid source should be retried");
         assert_eq!(thumbs.shown.len(), 1);
         let first = thumbs.shown[0].id;
-        assert!(thumbs.show_at(&list, 9., retry).is_some_and(|at| at > retry));
+        let next = thumbs.show_at(&list, 9., retry).unwrap();
+        let last = thumbs.show_at(&list, 9., next).unwrap();
+        assert!(last > next && next > retry);
+        assert_eq!(thumbs.show_at(&list, 9., last), None);
+        assert!(thumbs.invalidate_at(last));
+        assert_eq!(thumbs.show_at(&list, 9., last), None);
         assert_eq!(thumbs.shown.len(), 1);
         assert_eq!(thumbs.shown[0].id, first);
         list[1].0 = replacement.id();
