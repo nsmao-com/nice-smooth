@@ -143,7 +143,7 @@ impl Thumbs {
     pub fn invalidate_resized(&mut self) -> bool {
         self.invalidate_at(Instant::now())
     }
-    fn invalidate_at(&mut self, now: Instant) -> bool {
+    fn drop_resized(&mut self) -> bool {
         let mut changed = false;
         for i in (0..self.shown.len()).rev() {
             let p = &self.shown[i];
@@ -153,6 +153,10 @@ impl Thumbs {
                 changed = true;
             }
         }
+        changed
+    }
+    fn invalidate_at(&mut self, now: Instant) -> bool {
+        let changed = self.drop_resized();
         if changed {
             self.wanted.clear();
         } else if self.retry.on_event.is_some_and(|at| now >= at) {
@@ -184,6 +188,11 @@ impl Thumbs {
             return self.retry.at;
         }
         let attempt = self.retry.at.map_or(self.retry.attempts == 0, |at| now >= at);
+        // Resize notifications are coalesced while the overlay waits for this
+        // deadline. Refresh stale neighbours without restarting the retry budget.
+        if attempt && self.retry.at.is_some() {
+            self.drop_resized();
+        }
         // Rebuilding the device below must not restart the retry budget for the same windows.
         let attempts = self.retry.attempts;
         self.apply(list, radius, true, attempt);
@@ -472,6 +481,24 @@ mod tests {
         let retry = thumbs.show(&list, 9.).expect("invalid source should be retried");
         assert_eq!(thumbs.shown.len(), 1);
         let first = thumbs.shown[0].id;
+        // During the retry delay the overlay defers resize checks. A healthy
+        // neighbour can change shape before the next registration attempt.
+        let mixed = [list[0], list[1], (replacement.id(), rect(220., 0., 100., 80.))];
+        let mut pending = Thumbs::new(host.id());
+        let due = pending.show(&mixed, 9.).unwrap();
+        let kept = pending.shown[0].id;
+        unsafe {
+            SetWindowPos(replacement.0, None, 0, 0, 240, 120, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?;
+            DwmFlush()?;
+        }
+        assert_eq!(pending.show_at(&mixed, 9., due), Some(due + Duration::from_millis(240)));
+        assert_eq!(pending.shown[0].id, kept);
+        assert_eq!(pending.shown[1].fills.h, 50.);
+        drop(pending);
+        unsafe {
+            SetWindowPos(replacement.0, None, 0, 0, 240, 240, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?;
+            DwmFlush()?;
+        }
         let next = thumbs.show_at(&list, 9., retry).unwrap();
         let last = thumbs.show_at(&list, 9., next).unwrap();
         assert!(last > next && next > retry);
