@@ -83,11 +83,23 @@ fn icons_behind_the_arrow_take_no_more_room_than_they_need() {
 }
 pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = super::bar::other_tray(st, ctx).len().max(1);
-    (across(n) as f32 * 42.0 + 14.0, n.div_ceil(across(n)) as f32 * 42.0 + 14.0)
+    let height = n.div_ceil(across(n)) as f32 * 42.0 + 14.0;
+    (across(n) as f32 * 42.0 + 14.0, height.min(crate::layout::popover_room(st, ctx).max(56.)))
 }
 pub fn tray_panel(ui: &mut Ui) {
     let icons = super::bar::other_tray(ui.st, ui.ctx);
     let mut a = ui.p.area().inset(7.0, 7.0);
+    let cols = across(icons.len());
+    let height = icons.len().div_ceil(cols) as f32 * 42.;
+    if height > a.h {
+        ui.out.body = Some((a, height));
+    } else {
+        tray_rows(ui, &mut a, &icons, cols);
+    }
+}
+pub fn tray_body(ui: &mut Ui) {
+    let icons = super::bar::other_tray(ui.st, ui.ctx);
+    let mut a = ui.p.area();
     tray_rows(ui, &mut a, &icons, across(icons.len()));
 }
 fn display_name(st: &State, monitor: isize) -> String {
@@ -696,18 +708,32 @@ fn wide_tiles(ui: &mut Ui, a: &mut Rect) {
     }
 }
 
-/// Keep the sliders and the tray outside the scrollable area. If the wide
-/// group alone would crowd them out, let both groups scroll together.
-fn scroll_wide(st: &State, ctx: Ctx) -> bool {
+/// Let wide tiles scroll with small tiles first, then include the tray if
+/// pinning it leaves less than one row. Keep the volume and footer fixed.
+fn scrolling(st: &State, ctx: Ctx) -> (bool, bool) {
     let sliders = if st.screens.is_empty() { 48.0 } else { 96.0 };
     let shortcuts = if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
-    let room = ctx.h - 24.0 - 2.0 * PAD - foot_height(st) - sliders - shortcuts;
-    tiles_height(tiles(st, true).len(), WIDE) + SMALL.1 > room
+    let foot = foot_height(st);
+    let room = ctx.h - 24.0 - 2.0 * PAD - foot - sliders - shortcuts;
+    (tiles_height(tiles(st, true).len(), WIDE) + SMALL.1 > room, foot > 36. && room < SMALL.1)
+}
+
+fn tray_section(ui: &mut Ui, a: &mut Rect) {
+    let icons = tray(ui.st);
+    if !icons.is_empty() {
+        let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
+        let label = tr("Pin icons");
+        let width = ui.p.measure(label, 13.0, 600) + 40.0;
+        ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
+        ui.text(tr("In the background"), heading, 12.5, 600, ui.c.dim);
+        tray_rows(ui, a, &icons, TRAY_COLS);
+        a.cut_top(8.0);
+    }
 }
 
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let together = scroll_wide(st, ui.ctx);
+    let (together, scroll_tray) = scrolling(st, ui.ctx);
     if !together {
         wide_tiles(ui, &mut a);
     }
@@ -753,8 +779,12 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let room = a.h - foot_height(st);
     // Don't push an otherwise complete row of shortcuts below the fold.
     let full = privacy.is_some() && room >= all + PRIVACY_ROW;
-    let mut area = a.cut_top(all.min((room - if full { PRIVACY_ROW } else { 0.0 }).max(0.0)));
-    if st.mixer {
+    let available = if scroll_tray { a.h - 36. } else { all.min(room - if full { PRIVACY_ROW } else { 0.0 }) };
+    let mut area = a.cut_top(available.max(0.));
+    if scroll_tray {
+        let content = if st.mixer { 28. + session_height(st) } else { all };
+        ui.out.body = Some((area, content + foot_height(st) - 36.));
+    } else if st.mixer {
         ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         area.cut_bottom(12.0);
         ui.out.body = Some((area, session_height(st)));
@@ -765,15 +795,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
     } else {
         small_tiles(ui, area);
     }
-    let icons = tray(st);
-    if !icons.is_empty() {
-        let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
-        let label = tr("Pin icons");
-        let width = ui.p.measure(label, 13.0, 600) + 40.0;
-        ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
-        ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
-        tray_rows(ui, &mut a, &icons, TRAY_COLS);
-        a.cut_top(8.0);
+    if !scroll_tray {
+        tray_section(ui, &mut a);
     }
     let mut foot = a.cut_bottom(36.0);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
@@ -1133,12 +1156,22 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 choice(ui, a.cut_top(42.0).inset(0.0, 2.0), &p.name, p.active, Act::Plan(p.id));
             }
         }
-        Quick::Main if st.mixer => sessions(ui, a),
         Quick::Main => {
-            if scroll_wide(st, ui.ctx) {
-                wide_tiles(ui, &mut a);
+            let (together, scroll_tray) = scrolling(st, ui.ctx);
+            if st.mixer {
+                if scroll_tray {
+                    ui.text(tr("Volume mixer"), a.cut_top(28.).inset(4., 0.), 12.5, 600, c.dim);
+                }
+                sessions(ui, a.cut_top(session_height(st)));
+            } else {
+                if together {
+                    wide_tiles(ui, &mut a);
+                }
+                small_tiles(ui, a.cut_top(small_height(st)));
             }
-            small_tiles(ui, a);
+            if scroll_tray {
+                tray_section(ui, &mut a);
+            }
         }
     }
 }
@@ -1443,6 +1476,30 @@ mod tests {
             .spots
             .iter()
             .any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Power))) && matches!(&s.alt, Act::Url(url) if url == "ms-settings:powersleep") && s.r.y > 0.5 * size(&st, ctx, Quick::Main).1));
+    }
+    #[test]
+    fn every_tray_row_is_reachable_on_short_screens() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel, ctx) = (state(), Easel::new(), screen(420.));
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        for (arrow, mixer, count) in [(false, false, 41), (false, true, 41), (true, false, 97)] {
+            st.cfg.bar.tray_arrow = arrow;
+            st.mixer = mixer;
+            st.tray = vec![icon.clone(); count];
+            let panel = if arrow { tray_size(&st, ctx) } else { size(&st, ctx, Quick::Main) };
+            assert!(panel.1 < ctx.h);
+            let out = easel.draw(&st, ctx, panel, |ui| if arrow { tray_panel(ui) } else { draw(ui, Quick::Main) });
+            let (area, height) = out.body.unwrap();
+            assert!(area.h > 0. && area.h < height && area.bottom() <= panel.1);
+            let rows = easel.draw(&st, ctx, (area.w, height), |ui| if arrow { tray_body(ui) } else { body(ui, Quick::Main) });
+            let buttons: Vec<_> = rows.spots.iter().filter(|s| matches!(s.act, Act::Tray(_))).collect();
+            assert_eq!(buttons.len(), count);
+            for (i, s) in buttons.iter().enumerate() {
+                assert!(s.r.bottom() <= height && s.r.y >= 0. && s.r.h == 38.);
+                assert!(buttons[..i].iter().all(|b| b.r.right() <= s.r.x || b.r.bottom() <= s.r.y));
+            }
+        }
     }
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

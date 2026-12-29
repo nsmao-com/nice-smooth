@@ -912,6 +912,9 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Tray) {
+        return super::quick::tray_body(ui);
+    }
     if *w == What::Meters {
         return overview_body(ui);
     }
