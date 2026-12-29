@@ -871,16 +871,14 @@ impl Overlay {
                 let gone = s.glass.pop_out(motion.popover());
                 self.leaving.push((s, None));
                 self.thumbs.clear();
+                self.thumbs_at = None;
                 self.thumbs_for.clear();
                 gone?;
             }
             (None, None) => {}
         }
         if self.cargo.is_some() {
-            self.thumbs_at = None;
-            self.thumbs_for.clear();
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.show_pictures();
         }
 
         let k = self.scale;
@@ -961,13 +959,19 @@ impl Overlay {
             }
             ThumbPlan::Keep => {}
             ThumbPlan::Wait(at) => {
-                if !self.thumbs.any(&list) {
-                    // The windows of another app, whose panel this was a moment ago.
-                    self.thumbs.clear();
-                }
+                self.thumbs.hide_stale(&list);
                 self.thumbs_for = list;
                 self.thumbs_at = Some(at);
             }
+        }
+    }
+    fn show_pictures(&mut self) {
+        let list = self.wanted_pictures();
+        self.thumbs_at = self.thumbs.show(&list, 9.0 * self.scale);
+        if self.thumbs_at.is_some() {
+            self.thumbs_for = list;
+        } else {
+            self.thumbs_for.clear();
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
@@ -1428,10 +1432,7 @@ impl Overlay {
             self.freshen();
         }
         if self.thumbs_at.is_some_and(|t| now >= t) {
-            self.thumbs_at = None;
-            self.thumbs_for.clear();
-            let list = self.wanted_pictures();
-            self.thumbs.show(&list, 9.0 * self.scale);
+            self.show_pictures();
         }
         soon(self.thumbs_at);
         let panels = &self.panels;

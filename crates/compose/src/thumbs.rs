@@ -1,6 +1,7 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
 use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -54,6 +55,21 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    retry: Retry,
+}
+
+/// DWM can report no size while a window is opening. A protected window may never be available.
+#[derive(Default)]
+struct Retry {
+    attempts: usize,
+    at: Option<Instant>,
+}
+
+impl Retry {
+    fn failed(&mut self, now: Instant) {
+        self.at = [80, 240, 720].get(self.attempts).map(|ms| now + Duration::from_millis(*ms));
+        self.attempts += 1;
+    }
 }
 
 struct Pic {
@@ -92,7 +108,7 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], retry: Retry::default() }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -109,22 +125,31 @@ impl Thumbs {
     }
     /// Whether this exact list has already been applied on a healthy device.
     pub fn shows(&self, list: &[(isize, Rect)]) -> bool {
-        settled(self.healthy(), &self.wanted, list)
+        self.retry.at.is_none() && settled(self.healthy(), &self.wanted, list)
     }
     /// Drop the composition device so the next preview builds a fresh one after a display or DWM reset.
     pub fn recover(&mut self) {
         self.clear();
         self.tree = None;
     }
-    /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
-    pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
+    /// Fit windows into their places, in pixels. Returns the next deadline for missing thumbnails only.
+    pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) -> Option<Instant> {
+        self.show_at(list, radius, Instant::now())
+    }
+    fn show_at(&mut self, list: &[(isize, Rect)], radius: f32, now: Instant) -> Option<Instant> {
         if !self.healthy() {
             self.recover();
         }
-        if self.wanted == list {
-            return;
+        // Moving a dragged preview must not register a refused window on every mouse move.
+        if !self.wanted.iter().map(|p| p.0).eq(list.iter().map(|p| p.0)) {
+            self.retry = Retry::default();
+        } else if self.retry.at.is_none_or(|at| now < at) && self.wanted == list {
+            return self.retry.at;
         }
-        self.apply(list, radius, true);
+        let attempt = self.retry.at.map_or(self.retry.attempts == 0, |at| now >= at);
+        // Rebuilding the device below must not restart the retry budget for the same windows.
+        let attempts = self.retry.attempts;
+        self.apply(list, radius, true, attempt);
         let mut rebuilt = false;
         loop {
             let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
@@ -133,54 +158,71 @@ impl Thumbs {
                 Recovery::Rebuild => {
                     rebuilt = true;
                     self.recover();
-                    self.apply(list, radius, true);
+                    self.apply(list, radius, true, true);
                 }
                 Recovery::Plain => {
                     self.recover();
-                    self.apply(list, radius, false);
+                    self.apply(list, radius, false, true);
                     break;
                 }
             }
         }
         self.wanted.clear();
         self.wanted.extend_from_slice(list);
+        if self.shown.len() == list.len() {
+            self.retry = Retry::default();
+        } else if attempt || rebuilt {
+            self.retry.attempts = attempts;
+            self.retry.failed(now);
+        }
+        self.retry.at
     }
-    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
+    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool, attempt: bool) {
         let mut old = std::mem::take(&mut self.shown);
         for (source, at) in list {
             // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
             // pixels may have changed its size by one.
-            let same = |p: &Pic| p.source == *source && (p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5;
-            let pic = match old.iter().position(same) {
-                Some(i) => Some(old.remove(i).moved(*at)),
-                None => self.add(*source, *at, radius, rounded),
-            };
+            if let Some(i) = old.iter().position(|p| p.source == *source) {
+                let mut p = old.remove(i);
+                if p.at == *at || ((p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5 && p.move_to(*at).is_ok()) {
+                    self.shown.push(p);
+                    continue;
+                }
+                self.drop_pic(p);
+            } else if !attempt {
+                continue;
+            }
+            let pic = self.add(*source, *at, radius, rounded);
             self.shown.extend(pic);
         }
         for p in old {
             self.drop_pic(p);
         }
     }
-    /// Whether any of these windows is on show.
-    pub fn any(&self, list: &[(isize, Rect)]) -> bool {
-        self.shown.iter().any(|p| list.iter().any(|l| l.0 == p.source))
-    }
-    pub fn clear(&mut self) {
+    /// While the popover moves, never leave an old thumbnail under another window's title.
+    pub fn hide_stale(&mut self, list: &[(isize, Rect)]) {
+        self.retry = Retry::default();
         self.wanted.clear();
-        if self.shown.is_empty() {
-            if !self.healthy() {
-                self.tree = None;
+        let mut changed = false;
+        for i in (0..self.shown.len()).rev() {
+            let p = &self.shown[i];
+            if !list.contains(&(p.source, p.at)) {
+                let p = self.shown.swap_remove(i);
+                changed |= p.page.is_some();
+                self.drop_pic(p);
             }
-            return;
-        }
-        for p in std::mem::take(&mut self.shown) {
-            self.drop_pic(p);
         }
         if let Some(t) = &self.tree {
-            if !t.valid() || unsafe { t.dev.Commit() }.is_err() {
+            if !t.valid() || (changed && unsafe { t.dev.Commit() }.is_err()) {
                 self.tree = None;
+                for p in std::mem::take(&mut self.shown) {
+                    self.drop_pic(p);
+                }
             }
         }
+    }
+    pub fn clear(&mut self) {
+        self.hide_stale(&[]);
     }
     fn drop_pic(&self, p: Pic) {
         unsafe {
@@ -229,32 +271,34 @@ impl Thumbs {
                 }
             }
             let p = Pic { source: src, at, fills: q, id: plain, page: None };
-            p.put();
+            if p.put().is_err() {
+                self.drop_pic(p);
+                return None;
+            }
             Some(p)
         }
     }
 }
 
 impl Pic {
-    fn moved(mut self, at: Rect) -> Pic {
+    fn move_to(&mut self, at: Rect) -> Result<()> {
         let q = at.center(self.fills.w, self.fills.h);
         // Between two pixels it would be blurred.
         self.fills = rect(q.x.round(), q.y.round(), q.w, q.h);
         self.at = at;
-        self.put();
-        self
+        self.put()
     }
-    fn put(&self) {
+    fn put(&self) -> Result<()> {
         let q = self.fills;
         unsafe {
-            let _ = match &self.page {
+            match &self.page {
                 Some(v) => v.SetTransform2(&Matrix3x2::translation(q.x, q.y)),
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
                     let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
                     DwmUpdateThumbnailProperties(self.id, &p)
                 }
-            };
+            }
         }
     }
 }
@@ -293,6 +337,94 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_thumbnails_retry_only_at_bounded_deadlines() {
+        // Null source and destination cannot register with DWM; no live desktop window is involved.
+        let mut thumbs = Thumbs::new(0);
+        let t = Instant::now();
+        let card = [(0, rect(0., 0., 100., 80.))];
+        let moved = [(0, rect(7., 3., 100., 80.))];
+        let at = |ms| t + Duration::from_millis(ms);
+        assert_eq!(thumbs.show_at(&card, 9., t), Some(at(80)));
+        assert!(!thumbs.shows(&card));
+        assert_eq!(thumbs.show_at(&card, 9., at(40)), Some(at(80)));
+        assert_eq!(thumbs.show_at(&moved, 9., at(60)), Some(at(80)));
+        assert_eq!(thumbs.show_at(&moved, 9., at(80)), Some(at(320)));
+        assert_eq!(thumbs.show_at(&moved, 9., at(320)), Some(at(1040)));
+        assert_eq!(thumbs.show_at(&moved, 9., at(1040)), None);
+        assert!(thumbs.shows(&moved));
+        assert_eq!(thumbs.show_at(&card, 9., at(1200)), None);
+        thumbs.recover();
+        assert_eq!(thumbs.show_at(&card, 9., at(1300)), Some(at(1380)));
+        thumbs.clear();
+        assert_eq!(thumbs.show_at(&[], 9., at(1400)), None);
+        assert!(thumbs.shows(&[]));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows compositor"]
+    fn live_thumbnail_survives_a_refused_neighbor_and_its_replacement() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+
+        struct Hidden(HWND);
+        impl Hidden {
+            fn id(&self) -> isize {
+                (self.0).0 as isize
+            }
+            fn new(side: i32) -> Result<Self> {
+                unsafe {
+                    let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                    CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, 0, 0, side, side, None, None, None, None).map(Self)
+                }
+            }
+        }
+        impl Drop for Hidden {
+            fn drop(&mut self) {
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+        let host = Hidden::new(400)?;
+        let ready = Hidden::new(200)?;
+        let replacement = Hidden::new(240)?;
+        let mut thumbs = Thumbs::new(host.id());
+        let mut list = [(ready.id(), rect(0., 0., 100., 80.)), (0, rect(110., 0., 100., 80.))];
+        let retry = thumbs.show(&list, 9.).expect("invalid source should be retried");
+        assert_eq!(thumbs.shown.len(), 1);
+        let first = thumbs.shown[0].id;
+        assert!(thumbs.show_at(&list, 9., retry).is_some_and(|at| at > retry));
+        assert_eq!(thumbs.shown.len(), 1);
+        assert_eq!(thumbs.shown[0].id, first);
+        list[1].0 = replacement.id();
+        assert_eq!(thumbs.show(&list, 9.), None);
+        assert_eq!(thumbs.shown.len(), 2);
+        assert_eq!(thumbs.shown[0].id, first);
+        (list[0].0, list[1].0) = (replacement.id(), ready.id());
+        assert_eq!(thumbs.show(&list, 9.), None);
+        assert_eq!(thumbs.shown[1].id, first);
+        assert_eq!(thumbs.shown[1].at, list[1].1);
+        assert!(thumbs.shown[1].fills.x >= list[1].1.x);
+        thumbs.recover();
+        assert_eq!(thumbs.show(&list, 9.), None);
+        assert_eq!(thumbs.shown.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn a_partial_reorder_keeps_only_cards_still_under_their_own_title() {
+        let mut thumbs = Thumbs::new(0);
+        let left = rect(0., 0., 100., 80.);
+        let right = rect(108., 0., 100., 80.);
+        let card = |source, at| Pic { source, at, fills: at, id: 0, page: None };
+        thumbs.shown = vec![card(1, left), card(2, right)];
+        thumbs.wanted = vec![(1, left), (2, right)];
+        thumbs.hide_stale(&[(3, left), (2, right)]);
+        assert_eq!(thumbs.shown.len(), 1);
+        assert_eq!(thumbs.shown[0].source, 2);
+        assert!(!thumbs.shows(&[(1, left), (2, right)]));
+        thumbs.hide_stale(&[(2, left)]);
+        assert!(thumbs.shown.is_empty());
+    }
 
     #[test]
     fn commit_failure_rebuilds_once_then_falls_back_to_plain() {
