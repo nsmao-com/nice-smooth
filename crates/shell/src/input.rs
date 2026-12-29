@@ -319,7 +319,7 @@ impl App {
                 return;
             }
             // Reparent the existing page, not a new Settings session: keep the query and edits.
-            let scroll = self.st.settings_scroll.or_else(|| self.screen(p.monitor)?.surface(Slot::Sheet).map(|s| s.page.body_scroll()));
+            let scroll = self.st.settings_scroll.or_else(|| self.screen(p.monitor)?.surface(Slot::Settings).map(|s| s.page.body_scroll()));
             self.st.settings_at = crate::layout::aside(dest.ctx, size, by).1;
             self.st.settings_scroll = scroll;
             self.st.monitor = id;
@@ -621,6 +621,10 @@ impl App {
         self.tray_hover.to(icon, x, y, place);
     }
 
+    fn can_preview(&self) -> bool {
+        self.shown.menu.is_none() && (self.shown.panel.is_none() || matches!(self.panel(), Some(What::Settings(_))) && self.st.field.is_none() && self.focus.is_none())
+    }
+
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
@@ -664,7 +668,7 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.can_preview() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -719,7 +723,7 @@ impl App {
                 self.refresh_bin();
             }
             if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
-                if self.soft || self.shown.panel.is_none() {
+                if self.soft || self.can_preview() {
                     self.open_soft(What::Windows(id.into()), mon, r);
                     self.st.preview_one = one;
                     self.dirty |= topic::APPS;
@@ -744,6 +748,16 @@ impl App {
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
             self.dirty |= topic::VIEW;
+        }
+    }
+
+    fn activate_settings(&mut self, h: isize) {
+        if self.shown.parked.is_some() {
+            self.close(false);
+            self.restore_settings();
+        }
+        if wins::foreground() != h {
+            self.keep_open(h);
         }
     }
 
@@ -810,18 +824,18 @@ impl App {
             }
             return;
         };
+        if slot == Slot::Settings {
+            self.activate_settings(h);
+        }
         if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
             win::capture(Some(h));
             self.grab = Grab::Scroll(slot, d);
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if let Some(r) = self.screens[n].surface(slot).filter(|s| slot == Slot::Sheet && button == Button::Left && matches!(s.what, What::Settings(_))).map(|s| s.rect) {
+            if let Some(r) = self.screens[n].surface(slot).filter(|_| slot == Slot::Settings && button == Button::Left).map(|s| s.rect) {
                 self.resume_tray_input(h);
                 self.set_field(None);
-                if wins::foreground() != h {
-                    self.keep_open(h);
-                }
                 win::capture(Some(h));
                 self.grab = Grab::Sheet(((x - r.x) / r.w, (y - r.y) / r.h));
                 return;
@@ -851,7 +865,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -1267,11 +1281,12 @@ impl App {
                 }
                 return;
             }
-            if self.st.cfg.bar.wheel == Wheel::Windows && slot == Slot::Bar(Island::Apps) && matches!(self.panel(), None | Some(What::Windows(_))) {
+            if self.st.cfg.bar.wheel == Wheel::Windows && slot == Slot::Bar(Island::Apps) && matches!(self.panel(), None | Some(What::Windows(_) | What::Settings(_))) {
                 if let Some(Act::App(id)) = &over {
                     let steps = self.window_steps(turn.delta);
                     if let Some(w) = self.st.wheel_target(id, self.screens[n].m.id, steps) {
                         self.hide_tip();
+                        self.park_settings();
                         self.close(false);
                         if !self.run.hands_off {
                             wins::activate(w);
@@ -1396,6 +1411,7 @@ impl App {
         // An app that is not in use comes forward with the window used last.
         let to = smooth_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
         if to != now {
+            self.park_settings();
             self.close(false);
             self.flipped = Some((to, Instant::now()));
             wins::activate(to);
@@ -1816,6 +1832,9 @@ impl App {
         if self.shown.flyout.is_some() && self.screens[n].surface(Slot::Flyout).is_some() {
             return Some((n, Slot::Flyout));
         }
+        if matches!(p.what, What::Settings(_)) {
+            return Some((n, Slot::Settings));
+        }
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what, p.monitor).map(Slot::Bar))?))
     }
@@ -2076,6 +2095,7 @@ impl App {
                     return self.leave_menu();
                 }
                 // The keyboard goes back to the same window as before.
+                self.park_settings();
                 let before = self.before;
                 self.close(false);
                 self.before = before;
@@ -2117,6 +2137,7 @@ impl App {
                 self.later(Tick::DeskKey, 40);
             }
             Key::App(n, new) => {
+                self.park_settings();
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
@@ -2567,6 +2588,9 @@ impl App {
         }
         let Some(n) = self.index(h) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+        if slot == Slot::Settings {
+            self.activate_settings(h);
+        }
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),
             (Ask::Value(v), Act::Slide(x)) => {

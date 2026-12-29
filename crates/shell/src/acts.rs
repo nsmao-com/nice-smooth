@@ -143,6 +143,9 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        if matches!(at.slot, Slot::Bar(_) | Slot::Note) {
+            self.park_settings();
+        }
         if at.slot == Slot::Flyout && self.shown.flyout.is_none() {
             return;
         }

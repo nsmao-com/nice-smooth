@@ -288,7 +288,7 @@ pub struct SettingsPlace {
 
 impl SettingsPlace {
     fn still_current(&self, turn: u64, shown: &Shown) -> bool {
-        self.turn == turn && shown.panel.is_none() && shown.menu.is_none()
+        self.turn == turn && shown.panel.is_none() && shown.menu.is_none() && shown.parked.is_none()
     }
 
     fn destination(&self, bars: &[isize], game: bool, covered: &[isize]) -> Option<isize> {
@@ -729,6 +729,7 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        self.restore_settings();
         if self.dirty != 0 {
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -2303,7 +2304,7 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     fn start_over(&mut self) {
-        let settings = self.settings_place();
+        let settings = self.settings_place(self.shown.settings());
         let focused = settings.is_some_and(|p| self.screen(p.monitor).is_some_and(|s| wins::foreground() == s.input));
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
@@ -2702,6 +2703,10 @@ impl App {
             self.game = game;
             self.motion.reduced = game || !self.st.moves();
             if game {
+                if self.shown.parked.take().is_some() {
+                    self.st.only = None;
+                    self.dirty |= topic::VIEW;
+                }
                 self.close(false);
                 self.take_keys();
             } else {
@@ -2729,8 +2734,13 @@ impl App {
             self.leave_to_game();
         }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
+        if self.shown.settings().is_some_and(|p| wins::fullscreen(front) == Some(p.monitor)) {
+            if self.shown.parked.take().is_some() {
+                self.st.only = None;
+                self.dirty |= topic::VIEW;
+            } else {
+                self.close(false);
+            }
         }
         self.aside();
     }
@@ -2761,7 +2771,11 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id) || away && !full && !self.game && self.st.alert_on(id) && !self.quiet(),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true)
+                    || self.shown.parked.as_ref().is_some_and(|p| p.monitor == id)
+                    || cargo
+                    || s.card(&self.st).is_some()
+                    || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
                 clock: !full && !self.game && self.st.cfg.bar.keep_clock && self.st.cfg.status.shows(Symbol::Clock) && self.st.cfg.bar.is_on(Island::Clock, self.st.key(id)),
             });
@@ -2929,16 +2943,32 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
-    fn settings_place(&self) -> Option<SettingsPlace> {
-        let Panel { what: What::Settings(page), monitor, .. } = self.shown.panel.as_ref()? else { return None };
-        let scroll = self.st.settings_scroll.unwrap_or_else(|| self.screen(*monitor).and_then(|s| s.surface(Slot::Sheet)).map_or(0.0, |s| s.page.body_scroll()));
+    pub fn park_settings(&mut self) {
+        if matches!(self.panel(), Some(What::Settings(_))) {
+            self.set_field(None);
+            self.show_focus(None);
+            self.shown.park_settings();
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    pub fn restore_settings(&mut self) {
+        if let Some(monitor) = self.shown.restore_settings() {
+            self.st.monitor = monitor;
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    fn settings_place(&self, panel: Option<&Panel>) -> Option<SettingsPlace> {
+        let Panel { what: What::Settings(page), monitor, .. } = panel? else { return None };
+        let scroll = self.st.settings_scroll.unwrap_or_else(|| self.screen(*monitor).and_then(|s| s.surface(Slot::Settings)).map_or(0.0, |s| s.page.body_scroll()));
         Some(SettingsPlace { page: *page, monitor: *monitor, scroll, turn: self.panel_turn })
     }
 
     // File pickers run on another thread, below the topmost overlay. Leave room for
     // them and return even on Cancel. An app's context menu has no settings to resume.
     pub fn file_dialog(&mut self) -> jobs::FileDialog {
-        let back = self.settings_place();
+        let back = self.settings_place(self.shown.panel.as_ref());
         self.close(false);
         jobs::FileDialog { link: self.link.clone(), back }
     }
@@ -2960,8 +2990,13 @@ impl App {
     }
 
     fn open_panel(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>, focus: bool) {
+        if matches!(what, What::Settings(_) | What::Welcome(_)) {
+            self.shown.parked = None;
+            self.st.settings_scroll = None;
+        } else {
+            self.park_settings();
+        }
         self.panel_turn += 1;
-        self.st.settings_scroll = None;
         self.st.qr = None;
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3048,6 +3083,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.park_settings();
         self.st.qr = None;
         self.st.preview_one = None;
         self.st.preview_page = 0;
@@ -3174,7 +3210,9 @@ impl App {
         self.set_field(None);
         self.st.start_folder = None;
         self.forget_password();
-        self.st.only = None;
+        if self.shown.parked.is_none() {
+            self.st.only = None;
+        }
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
@@ -3187,7 +3225,9 @@ impl App {
         if back {
             self.hand_back();
         }
-        self.before = 0;
+        if self.shown.parked.is_none() {
+            self.before = 0;
+        }
         self.leave_to_game();
     }
     /// While the switcher is open a click anywhere is about it, on every screen. It has no focus to lose that would tell of
@@ -4132,6 +4172,21 @@ mod tests {
         assert!(!back.still_current(8, &shown));
         shown.menu = shown.panel.take();
         assert!(!back.still_current(8, &shown));
+        shown.menu = None;
+        let settings = Panel { what: What::Settings(Page::Look), monitor: 2, from: Rect::default() };
+        shown.panel = Some(settings.clone());
+        shown.park_settings();
+        assert_eq!(shown.settings(), Some(&settings));
+        assert!(!back.still_current(8, &shown));
+        shown.panel = Some(Panel { what: What::Start, monitor: 1, from: Rect::default() });
+        shown.park_settings();
+        assert_eq!(shown.restore_settings(), None);
+        shown.menu = shown.panel.take();
+        assert_eq!(shown.restore_settings(), None);
+        shown.menu = None;
+        assert_eq!(shown.restore_settings(), Some(2));
+        assert_eq!(shown.panel.take(), Some(settings));
+        assert_eq!(shown.restore_settings(), None);
     }
 
     #[test]
