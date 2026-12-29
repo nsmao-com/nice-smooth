@@ -299,6 +299,7 @@ pub struct Services {
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
     pub loader: Loader,
+    picture_pending: bool,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -532,7 +533,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
-        st.user = util::user_name();
+        jobs::user_name(&link, util::user_name);
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
         st.stash = store::load(&file(STASH));
@@ -564,6 +565,7 @@ impl App {
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
+            picture_pending: false,
         };
         let writer = {
             let link = link.clone();
@@ -2031,6 +2033,19 @@ impl App {
                 });
                 self.say(tr("The pins are in Start now"), "");
             }
+            Msg::UserName(name) => {
+                if st.user != name {
+                    st.user = name;
+                    self.dirty |= topic::PILL | topic::VIEW;
+                }
+            }
+            Msg::UserPicture(path) => {
+                self.to.picture_pending = false;
+                if st.user_picture != path {
+                    st.user_picture = path;
+                    self.dirty |= topic::ICONS;
+                }
+            }
             Msg::Apps(v) => {
                 if st.apps == v {
                     return;
@@ -3351,7 +3366,10 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
                 self.st.open_folders.clear();
-                self.st.user_picture = util::account_picture();
+                if !self.to.picture_pending {
+                    self.to.picture_pending = true;
+                    jobs::user_picture(&self.link);
+                }
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
                 if self.st.cfg.search.windows_settings {

@@ -95,6 +95,8 @@ pub enum Msg {
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
+    UserName(String),
+    UserPicture(Option<String>),
     /// Installed apps changed on this computer.
     AppsChanged,
     /// Something was written in our own folder, by us or by somebody else.
@@ -387,6 +389,15 @@ pub fn uninstall(link: &Link, a: os::apps::App) {
         };
         link.send(Msg::Uninstalled(a.id, a.name, done));
     });
+}
+/// Windows may wait for an unreachable domain controller when resolving a display name.
+pub fn user_name(link: &Link, lookup: impl FnOnce() -> String + Send + 'static) {
+    let link = link.clone();
+    thread("account-name", move || link.send(Msg::UserName(lookup())));
+}
+pub fn user_picture(link: &Link) {
+    let link = link.clone();
+    thread("account-picture", move || link.send(Msg::UserPicture(os::util::account_picture())));
 }
 pub fn describe(link: &Link, exe: String) {
     let link = link.clone();
@@ -821,6 +832,22 @@ impl FileDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_account_lookup_does_not_hold_up_startup() {
+        let (link, inbox) = Link::new(0);
+        link.woken.store(true, SeqCst); // No window to wake.
+        let (release, gate) = channel();
+        let timeout = Duration::from_secs(5);
+        user_name(&link, move || {
+            gate.recv_timeout(timeout).unwrap();
+            "Ada".into()
+        });
+        link.send(Msg::AppsChanged);
+        assert!(matches!(inbox.try_recv(), Ok(Msg::AppsChanged)));
+        release.send(()).unwrap();
+        assert!(matches!(inbox.recv_timeout(timeout), Ok(Msg::UserName(name)) if name == "Ada"));
+    }
 
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {
