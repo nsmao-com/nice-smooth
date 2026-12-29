@@ -206,6 +206,8 @@ pub struct Overlay {
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
+    /// The opening zoom belongs to the popover, not to each page of its previews.
+    preview_ready: Option<Instant>,
     thumbs_at: Option<Instant>,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
@@ -300,6 +302,7 @@ impl Overlay {
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
+            preview_ready: None,
             thumbs_at: None,
             thumbs_for: vec![],
             strip: None,
@@ -798,6 +801,9 @@ impl Overlay {
                     // Alt+Tab has waited already, and somebody is waiting for it.
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.4) } else { motion.popover() };
                     note(s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time));
+                    if matches!(p.what, What::Windows(_)) {
+                        self.preview_ready = Some(Instant::now() + time);
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -946,7 +952,13 @@ impl Overlay {
         let list = self.wanted_pictures();
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
-        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        let delay = if self.sheet.is_some() {
+            motion.content_out() / 2
+        } else if matches!(self.pop.as_ref().map(|p| &p.what), Some(What::Windows(_))) {
+            self.preview_ready.map_or(Duration::ZERO, |at| at.saturating_duration_since(now)).max(there)
+        } else {
+            motion.popover().max(there)
+        };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();
@@ -958,6 +970,7 @@ impl Overlay {
                 self.thumbs_for.clear();
             }
             ThumbPlan::Keep => {}
+            ThumbPlan::Now => self.apply_pictures(list),
             ThumbPlan::Wait(at) => {
                 self.thumbs.hide_stale(&list);
                 self.thumbs_for = list;
@@ -966,7 +979,9 @@ impl Overlay {
         }
     }
     fn show_pictures(&mut self) {
-        let list = self.wanted_pictures();
+        self.apply_pictures(self.wanted_pictures());
+    }
+    fn apply_pictures(&mut self, list: Vec<(isize, Rect)>) {
         self.thumbs_at = self.thumbs.show(&list, 9.0 * self.scale);
         if self.thumbs_at.is_some() {
             self.thumbs_for = list;
@@ -1491,6 +1506,7 @@ enum ThumbPlan {
     Clear,
     Shown,
     Keep,
+    Now,
     Wait(Instant),
 }
 
@@ -1505,6 +1521,9 @@ fn plan_thumbs(list: &[(isize, Rect)], shown: bool, pending_at: Option<Instant>,
     }
     if pending_at.is_some() && pending_for == list {
         return ThumbPlan::Keep;
+    }
+    if delay.is_zero() {
+        return ThumbPlan::Now;
     }
     ThumbPlan::Wait(now + delay)
 }
@@ -1550,6 +1569,9 @@ mod tests {
         assert_eq!(plan_thumbs(&a, false, None, &[], t0, delay), ThumbPlan::Wait(t0 + delay));
         // Another refresh arrives before the reveal deadline: keep the original deadline.
         assert_eq!(plan_thumbs(&a, false, Some(t0 + delay), &a, t0 + Duration::from_millis(80), delay), ThumbPlan::Keep);
+        // Paging on stationary glass need not wait for another opening animation. DWM retries still do.
+        assert_eq!(plan_thumbs(&b, false, Some(t0 + delay), &a, t0, Duration::ZERO), ThumbPlan::Now);
+        assert_eq!(plan_thumbs(&a, false, Some(t0 + delay), &a, t0, Duration::ZERO), ThumbPlan::Keep);
         // Once shown on a healthy device, no extra timer is armed.
         assert_eq!(plan_thumbs(&a, true, None, &[], t0 + delay, delay), ThumbPlan::Shown);
         // Switching to another app reschedules for the new target.

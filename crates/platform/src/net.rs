@@ -67,6 +67,8 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// Last manual refresh completed, even when exactly the same devices were found.
+    pub device_refresh: u32,
     /// What they have not done yet, or not at all.
     pub asked: Vec<Asked>,
     /// How many times something was switched on or off here. What was read before the last of them is out of date.
@@ -150,6 +152,7 @@ pub enum Cmd {
     Scanned(Instant),
     /// List paired Bluetooth devices.
     Devices,
+    RefreshDevices(u32),
     /// Say when one of them connects or leaves.
     WatchDevices(bool),
     WifiPower(bool),
@@ -557,6 +560,10 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             let mut devices = matches!(cmd, Cmd::Devices);
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
+                Cmd::RefreshDevices(request) => {
+                    devices = true;
+                    net.device_refresh = request;
+                }
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
                     if let Some(done) = pending.take_if(|s| s.notice.until == until) {

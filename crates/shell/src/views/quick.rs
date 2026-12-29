@@ -581,19 +581,23 @@ pub fn battery(b: &smooth_platform::power::Battery) -> String {
     }
 }
 
+fn refresh_button(ui: &mut Ui, foot: &mut Rect, busy: bool, act: Act) {
+    let refresh = foot.cut_left(132.0);
+    foot.cut_left(8.0);
+    if busy {
+        ui.button(refresh, None, tr("Refreshing…"), Kind::Quiet, Act::None).glow = None;
+    } else {
+        ui.button(refresh, Some(g::REFRESH), tr("Refresh"), Kind::Normal, act);
+    }
+}
+
 fn wifi(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
     let mut foot = a.cut_bottom(36.0);
     if on {
-        let refresh = foot.cut_left(132.0);
-        foot.cut_left(8.0);
-        if st.net.scanning {
-            ui.button(refresh, None, tr("Refreshing…"), Kind::Quiet, Act::None).glow = None;
-        } else {
-            ui.button(refresh, Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshWifi);
-        }
+        refresh_button(ui, &mut foot, st.net.scanning, Act::RefreshWifi);
     }
     ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
     a.cut_bottom(10.0);
@@ -653,7 +657,10 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let on = st.net.bluetooth.unwrap_or(false);
     head(ui, &mut a, "Bluetooth", st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
-    let foot = a.cut_bottom(36.0);
+    let mut foot = a.cut_bottom(36.0);
+    if on {
+        refresh_button(ui, &mut foot, st.refreshing_devices(), Act::RefreshBluetooth);
+    }
     ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url(DEVICES.into()));
     a.cut_bottom(10.0);
     if !on {
@@ -941,6 +948,28 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_refresh_waits_for_its_own_answer_and_leaves_pairing_available() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let easel = Easel::new();
+        let ctx = screen(640.);
+        let button = |st: &State| {
+            let panel = easel.draw(st, ctx, size(st, ctx, Quick::Bluetooth), |ui| draw(ui, Quick::Bluetooth));
+            assert!(panel.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u == DEVICES)));
+            panel.spots.iter().any(|s| matches!(s.act, Act::RefreshBluetooth))
+        };
+        st.net.bluetooth = Some(true);
+        assert!(button(&st));
+        st.device_request = 1;
+        st.net.scanning = true;
+        assert!(!button(&st));
+        st.net.device_refresh = 1;
+        assert!(button(&st));
+        st.net.bluetooth = Some(false);
+        assert!(!button(&st));
+    }
 
     #[test]
     fn every_paired_device_answers_a_click() {

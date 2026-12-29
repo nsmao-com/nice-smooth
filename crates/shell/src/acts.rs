@@ -39,6 +39,31 @@ fn wrapping_desktops_is_optional_and_preserves_direct_jumps() {
     assert_eq!(desk_target(4, -3, 6, true), 1);
 }
 
+/// A normal click on WeChat should reopen its background instance, not start a new login.
+/// Never guess an account from the icon's title or from a matching file name alone.
+fn chat_icon(target: &str, icons: impl Iterator<Item = (usize, String)>) -> Option<usize> {
+    let path = std::path::Path::new(target);
+    let name = path.file_name()?.to_str()?;
+    if !path.is_absolute() || !(name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe")) {
+        return None;
+    }
+    let mut matches = icons.filter(|(_, exe)| exe.eq_ignore_ascii_case(target));
+    let (index, _) = matches.next()?;
+    matches.next().is_none().then_some(index)
+}
+
+#[test]
+fn chat_uses_only_a_unique_tray_owner_from_the_same_install() {
+    let target = r"C:\Tencent\Weixin.exe";
+    let icons = || [(0, r"D:\Tencent\Weixin.exe".into()), (3, r"C:\TENCENT\weixin.exe".into())].into_iter();
+    assert_eq!(chat_icon(target, icons()), Some(3));
+    assert_eq!(chat_icon(target, icons().take(1)), None);
+    assert_eq!(chat_icon(target, icons().chain([(5, target.into())])), None);
+    for (path, expected) in [(r"C:\Apps\WeChat.exe", Some(2)), ("WeChat.exe", None), (r"C:\Apps\WeChatAppEx.exe", None), (r"C:\Apps\other.exe", None)] {
+        assert_eq!(chat_icon(path, [(2, path.into())].into_iter()), expected);
+    }
+}
+
 /// Where an action was started.
 #[derive(Clone, Copy)]
 pub struct At {
@@ -174,7 +199,7 @@ impl App {
                     self.open(w, Some(at.monitor), Some(at.from))
                 }
             }
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at),
             Act::Seek(to) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
                     (t.position, t.at) = (to, Instant::now());
@@ -543,6 +568,16 @@ impl App {
                 self.dirty |= topic::NET;
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
+            Act::RefreshBluetooth => {
+                if self.st.net.bluetooth == Some(true) && !self.st.refreshing_devices() {
+                    let request = self.st.device_request.wrapping_add(1);
+                    if self.to.net.send(net::Cmd::RefreshDevices(request)).is_ok() {
+                        self.st.device_request = request;
+                        self.dirty |= topic::NET;
+                        self.after(Tick::Rescan, 10_000);
+                    }
+                }
+            }
             Act::Airplane(on) => {
                 self.st.net.airplane = Some(on);
                 if on {
@@ -855,9 +890,19 @@ impl App {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
-        let w = self.windows_of(id, monitor);
+    fn app(&mut self, id: &str, at: At) {
+        let w = self.windows_of(id, at.monitor);
         if w.is_empty() {
+            if at.slot == Slot::Bar(Island::Apps) && !self.run.hands_off && !self.st.owner.values().any(|o| o == id) {
+                let target = self.st.app(id).filter(|a| !a.shared).map_or(id, |a| &a.target);
+                let icons = self.st.tray.iter().enumerate().filter(|(_, i)| i.available() && tray::reachable(i));
+                let owners = icons.filter_map(|(index, i)| Some((index, util::process_path(tray::owner_pid(i))?)));
+                if let Some(index) = chat_icon(target, owners) {
+                    self.close(false);
+                    self.poke(id, Poke::Hop(STEP));
+                    return self.tray_icon(index, at, tray::Click::Double);
+                }
+            }
             return self.launch(id.to_string(), false);
         }
         self.turn_to(id, &w);

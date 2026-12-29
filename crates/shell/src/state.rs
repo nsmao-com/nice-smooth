@@ -359,6 +359,7 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    RefreshBluetooth,
     Bluetooth(bool),
     Airplane(bool),
     Hotspot(bool),
@@ -714,6 +715,7 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    pub device_request: u32,
     pub battery: Option<os::power::Battery>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
@@ -967,6 +969,7 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            device_request: 0,
             battery: None,
             saver: 0,
             saver_sources: 0,
@@ -1229,6 +1232,9 @@ impl State {
     pub fn same_message(&self, balloon: &os::notify::Note, filed: &os::notify::Note) -> bool {
         let from = self.sender(filed);
         (&balloon.title, &balloon.body) == (&filed.title, &filed.body) && (balloon.at - filed.at).abs() <= 5 && (from == self.sender(balloon) || self.app(&from).is_none())
+    }
+    pub fn refreshing_devices(&self) -> bool {
+        self.device_request != self.net.device_refresh
     }
     /// The app a program is part of, or else the program itself.
     pub fn app_of(&self, exe: String) -> String {
