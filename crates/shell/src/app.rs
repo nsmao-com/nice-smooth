@@ -1555,6 +1555,20 @@ impl App {
         }
     }
 
+    fn glow_edge(&mut self, windows: &[isize]) {
+        if windows.is_empty() || !self.st.cfg.bar.edge_glow_apps || !self.visible || self.motion.reduced || self.game || self.quiet() {
+            return;
+        }
+        // The window list can arrive before the next fullscreen check.
+        let full = wins::fullscreen(wins::foreground());
+        let time = Duration::from_secs(self.st.cfg.bar.edge_glow_seconds.into());
+        for s in &mut self.screens {
+            if full != Some(s.m.id) && !self.covered.contains(&s.m.id) && self.st.glow_on(s.m.id, windows) {
+                s.touched_for(&self.st, s.ctx.w * 0.5, time);
+            }
+        }
+    }
+
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         /// The title or the icon of a window is another one.
@@ -1569,6 +1583,7 @@ impl App {
         }
         if code == FLASH {
             if h != self.st.active && self.st.attention.insert(h) {
+                self.glow_edge(&[h]);
                 self.dirty |= topic::APPS;
                 if let Some(id) = self.st.owner.get(&h).cloned() {
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
@@ -2823,7 +2838,15 @@ impl App {
             let lately = st.closed.iter().map(String::as_str).chain(st.screen.lately()).filter(known);
             tasks.extend(smooth_core::tasks::recent(&tasks, lately, st.cfg.bar.recent.into()));
         }
-        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
+        let mut glow = vec![];
+        for t in smooth_core::tasks::opened(&st.tasks, &tasks) {
+            if st.cfg.bar.edge_glow_apps && !self.screens.is_empty() {
+                // Remapping a known window to a better app ID is not a launch.
+                glow.extend(t.windows.iter().copied().filter(|h| !st.owner.contains_key(h)));
+            }
+            if !t.id.contains(":\\") || !st.icons.borrow().contains_key(&t.id) {
+                continue;
+            }
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
@@ -2843,6 +2866,7 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.glow_edge(&glow);
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {

@@ -1481,8 +1481,10 @@ impl Overlay {
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.
     pub fn touched(&mut self, st: &State, motion: Motion, x: f32) {
-        let time = motion.bloom();
-        if time.is_zero() || self.side == Side::Here {
+        self.touched_for(st, x, motion.bloom());
+    }
+    pub fn touched_for(&mut self, st: &State, x: f32, time: Duration) {
+        if time.is_zero() || self.side == Side::Here || self.kept_off {
             return;
         }
         // With a line there the window is up anyway, and stays.

@@ -371,6 +371,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.hide",
             "bar.reveal_alerts",
             "bar.edge_glow",
+            "bar.edge_glow_apps",
+            "bar.edge_glow_seconds",
             "bar.click_edge",
             "bar.fullscreen_edge",
             "bar.keep_clock",
@@ -812,6 +814,10 @@ fn bar(l: &mut List) {
             l.toggle(tr("Keep the clock visible"), tr("Except over full-screen apps"), cfg.bar.keep_clock, |c| c.bar.keep_clock ^= true);
         }
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
+        l.toggle(tr("Glow when an app opens or flashes"), "", cfg.bar.edge_glow_apps, |c| c.bar.edge_glow_apps ^= true);
+        if cfg.bar.edge_glow_apps {
+            l.pick(tr("For how long"), "", picks!(cfg.bar.edge_glow_seconds, bar.edge_glow_seconds; tr("1 s") => 1, tr("2 s") => 2, tr("3 s") => 3, tr("5 s") => 5));
+        }
         l.toggle(tr("Reveal the bar for alerts"), "", cfg.bar.reveal_alerts, |c| c.bar.reveal_alerts ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
     }

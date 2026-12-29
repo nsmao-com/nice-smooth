@@ -1474,16 +1474,17 @@ impl State {
     fn belongs(&self, w: &os::wins::Win, monitor: isize) -> bool {
         w.monitor == monitor || monitor == self.main && !self.bars.contains(&w.monitor)
     }
+    fn can_alert(&self, w: &os::wins::Win, monitor: isize) -> bool {
+        self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.cfg.alerts.muted.contains(id))
+    }
+    pub fn glow_on(&self, monitor: isize, windows: &[isize]) -> bool {
+        self.cfg.bar.edge_glow_apps && self.wins.iter().any(|w| windows.contains(&w.hwnd) && self.can_alert(w, monitor))
+    }
     pub fn alert_on(&self, monitor: isize) -> bool {
         if self.cfg.bar.reveal_alerts && monitor == self.main && self.tray_blink.as_ref().is_some_and(|id| !self.cfg.alerts.muted.contains(id) && self.owner.get(&self.active) != Some(id)) {
             return true;
         }
-        self.cfg.bar.reveal_alerts
-            && !self.attention.is_empty()
-            && self
-                .wins
-                .iter()
-                .any(|w| self.attention.contains(&w.hwnd) && self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.cfg.alerts.muted.contains(id)))
+        self.cfg.bar.reveal_alerts && !self.attention.is_empty() && self.wins.iter().any(|w| self.attention.contains(&w.hwnd) && self.can_alert(w, monitor))
     }
     /// A work area change may arrive immediately after moving the bar. Keep the
     /// chosen screen across that refresh, but fall back if it was unplugged.
@@ -2217,10 +2218,17 @@ pub mod tests {
             st.owner.insert(hwnd, id.into());
         }
         st.attention.insert(11);
+        assert!(!st.glow_on(2, &[11]));
+        st.cfg.bar.edge_glow_apps = true;
+        assert!(st.glow_on(2, &[11]) && !st.glow_on(1, &[11]));
+        st.away.push(11);
+        assert!(!st.glow_on(2, &[11]));
+        st.away.clear();
         assert!(!st.alert_on(2));
         st.cfg.bar.reveal_alerts = true;
         assert!(!st.alert_on(1) && st.alert_on(2));
         st.cfg.alerts.muted.push("a".into());
+        assert!(!st.glow_on(2, &[11]));
         assert!(!st.alert_on(2));
         st.cfg.alerts.muted.clear();
         st.attention.clear();

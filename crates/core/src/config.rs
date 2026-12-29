@@ -550,6 +550,8 @@ pub struct Bar {
     pub reveal_alerts: bool,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
+    pub edge_glow_apps: bool,
+    pub edge_glow_seconds: u8,
     /// Require a click rather than incidental mouse travel. Touch and drag keep their gestures.
     pub click_edge: bool,
     /// Dwell at the edge to call the bar over full-screen apps without intercepting clicks.
@@ -1022,6 +1024,9 @@ impl Bar {
             self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
         }
         self.shadow = self.shadow.min(100);
+        if !matches!(self.edge_glow_seconds, 1 | 2 | 3 | 5) {
+            self.edge_glow_seconds = 2;
+        }
         if !matches!(self.corner_delay, 300 | 500 | 800 | 1200) {
             self.corner_delay = 500;
         }
@@ -1457,6 +1462,8 @@ impl Default for Bar {
             hide: Hide::Never,
             reveal_alerts: false,
             edge_glow: true,
+            edge_glow_apps: false,
+            edge_glow_seconds: 2,
             click_edge: false,
             fullscreen_edge: false,
             keep_clock: false,
@@ -2222,6 +2229,10 @@ resized = ["hotspot","unknown","hotspot"]"#,
     }
     #[test]
     fn preview_controls_are_independent_and_keep_old_defaults() {
+        let b = Config::parse("[bar]\nedge_glow_seconds = 0").bar;
+        assert!(!b.edge_glow_apps && b.edge_glow_seconds == 2);
+        let b = Config::parse("[bar]\nedge_glow = false\nedge_glow_apps = true\nedge_glow_seconds = 5").bar;
+        assert!(b.edge_glow_apps && !b.edge_glow && !b.line && b.edge_glow_seconds == 5);
         let c = Config::parse("[bar]\npreview_order = 'oldest'");
         assert_eq!((c.bar.previews, c.bar.preview_delay), (Previews::Always, 250));
         assert_eq!((c.bar.several, c.bar.wheel, c.general.switch_close), (Several::Next, Wheel::Nothing, false));
