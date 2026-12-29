@@ -1714,6 +1714,11 @@ impl App {
         let system = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System));
         if system {
             self.cancel(Tick::PowerMenu);
+            if !ctrl && !win::held(VK_MENU) && self.shown.flyout.is_none() && self.system_key(k.0) {
+                // Do not send the matching character into a newly opened search field.
+                self.key_used = true;
+                return;
+            }
         }
         let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
@@ -1972,6 +1977,21 @@ impl App {
         if let Some((p, _)) = best {
             self.focus_on(n, slot, p);
         }
+    }
+    /// Invoke the actual rendered row. Optional system tools may be missing.
+    fn system_key(&mut self, key: u16) -> bool {
+        let Some((n, Slot::Menu)) = self.front() else { return false };
+        let Some(menu) = self.screens[n].surface(Slot::Menu).filter(|s| s.what == What::Menu(Menu::System)) else { return false };
+        let Some(i) = menu.page.out.spots.iter().position(|s| s.access_key.is_some_and(|k| k as u16 == key)) else { return false };
+        let place = Place::Chrome(i);
+        if let Some((_, row)) = self.power_row(self.screens[n].input, place) {
+            if self.expand_power(n, row) {
+                return true;
+            }
+        }
+        self.focus_on(n, Slot::Menu, place);
+        self.press_focus(false);
+        true
     }
     /// To the next entry of the menu that begins with a letter.
     fn menu_letter(&mut self, l: char) {

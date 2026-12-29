@@ -14,6 +14,7 @@ use smooth_platform::stats::{may_end, Process};
 use smooth_platform::util;
 
 struct Item {
+    key: Option<char>,
     glyph: char,
     label: String,
     act: Act,
@@ -50,7 +51,7 @@ fn font_items(st: &State) -> Vec<Option<Item>> {
     let line = |name: &str, label: &str, selected: bool| {
         let chosen = name.to_string();
         let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.font = chosen.clone()));
-        Some(Item { glyph: if selected { g::CHECK } else { NONE }, label: label.into(), act, bad: false })
+        Some(Item { key: None, glyph: if selected { g::CHECK } else { NONE }, label: label.into(), act, bad: false })
     };
     let mut rows = vec![];
     if query.is_empty() {
@@ -106,7 +107,7 @@ pub fn first_font(st: &State) -> Option<Act> {
 }
 
 fn i(glyph: char, label: &str, act: Act) -> Option<Item> {
-    Some(Item { glyph, label: label.into(), act, bad: false })
+    Some(Item { key: None, glyph, label: label.into(), act, bad: false })
 }
 
 fn icon_options(v: &mut Vec<Option<Item>>, st: &State, id: &str) {
@@ -149,8 +150,8 @@ pub(super) fn visibility(id: &str, show: bool) -> Act {
 }
 
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
+    let bad = |glyph, label: &str, act| Some(Item { key: None, glyph, label: label.into(), act, bad: true });
+    let says = |glyph, label| Some(Item { key: None, glyph, label, act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -255,7 +256,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { key: None, glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -359,20 +360,30 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let tools = ["Installed apps", "Power options", "Event Viewer", "About this PC", "Device Manager", "Network connections", "Disk Management", "Computer Management"];
-            let mut v: Vec<_> = tools.into_iter().filter_map(search::tool).map(|(glyph, label, act)| i(glyph, label, act)).collect();
+            let hot = |key, glyph, label: &str, act| Some(Item { key: Some(key), glyph, label: label.into(), act, bad: false });
+            let tools = [
+                ('P', "Installed apps"),
+                ('O', "Power options"),
+                ('V', "Event Viewer"),
+                ('Y', "About this PC"),
+                ('M', "Device Manager"),
+                ('W', "Network connections"),
+                ('K', "Disk Management"),
+                ('G', "Computer Management"),
+            ];
+            let mut v: Vec<_> = tools.into_iter().filter_map(|(key, name)| search::tool(name).map(|(g, l, a)| hot(key, g, l, a))).collect();
             v.extend([
-                i(g::CODE, tr("Terminal"), Act::Terminal(false)),
-                i(g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
+                hot('I', g::CODE, tr("Terminal"), Act::Terminal(false)),
+                hot('A', g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
-                i(g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
-                i(g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
-                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
-                i(g::WINDOW, tr("Run"), Act::RunDialog),
+                hot('T', g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
+                hot('N', g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
+                hot('E', g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
+                hot('S', g::SEARCH, tr("Search"), Act::Open(What::Start)),
+                hot('R', g::WINDOW, tr("Run"), Act::RunDialog),
                 None,
-                i(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
-                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
+                hot('U', g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
+                hot('D', g::HIDE, tr("Show desktop"), Act::ShowDesktop),
             ]);
             v
         }
@@ -614,6 +625,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
+        _ if i.key.is_some() => sh.measure(&i.label, 13.0, 400, None).0 + 44.0,
         _ if is_power_row(&i.act) => sh.measure(&i.label, 13.0, 400, None).0 + 18.0,
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
@@ -673,7 +685,11 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
             continue;
         }
         let power = is_power_row(&i.act);
-        ui.spot(r, &i.label, 11.0, i.act);
+        let spot = ui.spot(r, &i.label, 11.0, i.act);
+        spot.access_key = i.key;
+        if let Some(key) = i.key {
+            spot.detail = key.to_string();
+        }
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
@@ -683,6 +699,14 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
         q.cut_left(12.0);
         if power {
             ui.p.icon(g::RIGHT, q.cut_right(18.0), 11.0, c.dim);
+        }
+        if let Some(k) = i.key {
+            if !power {
+                q.cut_right(18.0);
+            }
+            let kr = q.cut_right(18.0);
+            ui.center(k.encode_utf8(&mut [0; 4]), kr, 12.0, 500, c.dim);
+            q.cut_right(8.0);
         }
         if fonts && i.label != tr("Like Windows") {
             ui.p.sample(&i.label, q, Ui::style(14.0, 400, col, smooth_compose::Align::Left));
@@ -704,6 +728,15 @@ mod tests {
         let e = Easel::new();
         let system = e.draw(&st, ctx, size(&st, &sh, ctx, &Menu::System), |ui| draw(ui, &Menu::System));
         assert_eq!(system.spots.iter().filter(|s| is_power_row(&s.act)).count(), 1);
+        let mut keys = std::collections::HashSet::new();
+        for row in &system.spots {
+            let key = row.access_key.unwrap();
+            assert!(keys.insert(key));
+            assert_eq!(is_power_row(&row.act), key == 'U');
+            assert_eq!(matches!(row.act, Act::Terminal(true)), key == 'A');
+            assert_eq!(matches!(row.act, Act::RunDialog), key == 'R');
+        }
+        assert!("IATNESRUD".chars().all(|k| keys.contains(&k)));
         assert!(!system.spots.iter().any(|s| matches!(s.act, Act::Session(_))));
         for hibernate in [false, true] {
             st.can_hibernate = hibernate;
@@ -716,6 +749,7 @@ mod tests {
             assert!(left.right() < from.x - 7. && left.y >= 8.);
             assert!(flyout(Ctx { w: 360., ..ctx }, rect(30., 45., 240., 30.), size).is_none());
             let power = e.draw(&st, ctx, size, |ui| draw(ui, &Menu::Power));
+            assert!(power.spots.iter().all(|row| row.access_key.is_none()));
             assert_eq!(power.spots.iter().filter(|s| matches!(s.act, Act::Session(_))).count(), 5 + usize::from(hibernate));
         }
     }

@@ -119,6 +119,8 @@ pub enum Role {
 
 #[derive(Clone)]
 pub struct Spot {
+    /// A virtual letter key, independent of keyboard layout and translated labels.
+    pub access_key: Option<char>,
     pub r: Rect,
     pub act: Act,
     /// Right click.
@@ -329,6 +331,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
         self.out.spots.push(Spot {
+            access_key: None,
             r,
             act,
             alt: Act::None,
