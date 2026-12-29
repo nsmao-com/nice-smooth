@@ -367,13 +367,13 @@ pub enum Act {
     Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
-    NoteOpen(u32),
-    ReadNote(Option<u32>),
-    CopyNote(u32),
+    NoteOpen(u64),
+    ReadNote(Option<u64>),
+    CopyNote(u64),
     /// Show a thread of T3 Code.
     Agent(String),
-    NoteDismiss(u32),
-    NotesDismiss(Vec<u32>),
+    NoteDismiss(u64),
+    NotesDismiss(Vec<u64>),
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
@@ -860,11 +860,13 @@ pub struct State {
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
+    last_local_note: u64,
+    reminded: HashSet<(i64, Option<usize>, String)>,
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
     /// A notification being read in Home. Do not retain its text after it is removed.
-    pub reading_id: Option<u32>,
+    pub reading_id: Option<u64>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -1031,7 +1033,7 @@ pub struct NoteRow {
     /// Which one it is.
     pub i: usize,
     /// The older ones of the same sender.
-    pub behind: Vec<u32>,
+    pub behind: Vec<u64>,
     /// What unfolds them, on the newest one.
     pub group: Option<String>,
     /// All of that sender are listed.
@@ -1130,6 +1132,8 @@ impl State {
             adapters: vec![],
             top: vec![],
             notes: vec![],
+            last_local_note: u32::MAX.into(),
+            reminded: HashSet::new(),
             notes_denied: false,
             unfolded: None,
             reading_id: None,
@@ -2003,8 +2007,66 @@ impl State {
             self.day.add(n * 7)
         }
     }
+    /// The Windows listener replaces its own snapshot, not local reminders.
+    pub fn set_windows_notes(&mut self, mut incoming: Vec<os::notify::Note>) {
+        incoming.extend(self.notes.drain(..).filter(|n| n.id > u64::from(u32::MAX)));
+        incoming.sort_by_key(|n| std::cmp::Reverse(n.at));
+        self.notes = incoming;
+    }
+    pub fn remove_note(&mut self, id: u64) -> Option<u32> {
+        let windows = self.note(id).and_then(os::notify::Note::windows_id);
+        self.notes.retain(|n| n.id != id);
+        windows
+    }
+    /// Check the entire lead window rather than the last displayed clock
+    /// value. Opening Home, a delayed feed and the seconds hand can all race
+    /// the minute tick. Dismissal must not make a reminder eligible again.
+    pub fn file_reminders(&mut self, now: i64, utc: i64) -> Option<os::notify::Note> {
+        let before = self.cfg.home.remind_minutes * 60;
+        self.reminded.retain(|(start, _, _)| *start >= now - 86_400);
+        if before == 0 {
+            return None;
+        }
+        let calendar = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.calendar, &e.title, e.place.as_str(), e.link.as_ref()));
+        let own = self.own.iter().filter(|e| !e.is_all_day()).map(|e| (e.start, None, &e.title, "", None));
+        let mut due: Vec<_> = calendar.chain(own).filter(|e| smooth_core::date::reminder_window(e.0, before, now)).collect();
+        due.sort_by_key(|e| e.0);
+        let mut batch = vec![];
+        for (start, source, title, place, link) in due {
+            if !self.reminded.insert((start, source, title.clone())) {
+                continue;
+            }
+            self.last_local_note += 1;
+            let when = self.clock(smooth_core::date::minutes(start));
+            batch.push(os::notify::Note {
+                id: self.last_local_note,
+                app: smooth_core::APP.into(),
+                aumid: String::new(),
+                title: title.clone(),
+                body: if place.is_empty() { when } else { format!("{when}  {place}") },
+                at: utc,
+                face: None,
+                link: link.cloned(),
+                source: None,
+                tray: None,
+                asks: false,
+            });
+        }
+        let first = batch.first()?.clone();
+        self.notes.splice(0..0, batch);
+        // Bound the session history without trimming Windows notifications.
+        let mut local = 0;
+        self.notes.retain(|n| {
+            if n.id <= u64::from(u32::MAX) {
+                return true;
+            }
+            local += 1;
+            local <= 128
+        });
+        Some(first)
+    }
     /// The one on show first: it may know about a tray icon.
-    pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
+    pub fn note(&self, id: u64) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
     pub fn reading(&self) -> Option<&os::notify::Note> {
@@ -2638,6 +2700,49 @@ pub mod tests {
         assert!(st.marks(d).skip(1).all(|colour| colour.is_none()));
         st.cfg.feeds.colour_calendar(0, "");
         assert!(st.agenda(d).iter().all(|e| e.6.is_none()));
+    }
+    #[test]
+    fn reminders_survive_clock_refresh_and_calendar_sync_without_repeating() {
+        let mut st = with(vec![]);
+        let start = Date::new(2026, 12, 24).at(0);
+        let event = |title: &str, start, all_day| OwnEvent { title: title.into(), start, all_day };
+        st.own = vec![event("Legacy", start, None), event("Night train", start, Some(false)), event("Birthday", start, Some(true))];
+        st.now = start - 600;
+        st.cfg.home.remind_minutes = 0;
+        assert!(st.file_reminders(st.now, 1).is_none());
+        st.cfg.home.remind_minutes = 10;
+        assert!(st.file_reminders(start - 601, 2).is_none());
+        let first = st.file_reminders(st.now, 3).unwrap();
+        assert_eq!(first.title, "Night train");
+        assert_eq!(st.notes.len(), 1);
+        assert_eq!(first.windows_id(), None);
+        assert_eq!(st.remove_note(first.id), None);
+        assert!(st.file_reminders(start - 3600, 4).is_none());
+        assert!(st.file_reminders(start - 600, 5).is_none());
+        assert!(st.notes.is_empty());
+
+        // Two appointments arrive after the lead boundary, with an expired
+        // event and a recurring all-day entry in the same calendar snapshot.
+        let link = "https://meet.google.com/abc-defg-hij";
+        let meeting = |title: &str, start, all_day| Event { calendar: Some(0), title: title.into(), place: "Studio".into(), start, end: start + 3600, all_day, link: Some(link.into()) };
+        st.events = vec![meeting("Later", start + 60, false), meeting("Earlier", start, false), meeting("Old", start - 600, false), meeting("Holiday", start, true)];
+        let n = st.file_reminders(start - 300, 6).unwrap();
+        assert_eq!(n.title, "Earlier");
+        assert_eq!(n.link.as_deref(), Some(link));
+        assert!(n.body.ends_with("Studio"));
+        assert_eq!(st.notes.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Earlier", "Later"]);
+        assert!(st.file_reminders(start, 7).is_none());
+        let win = os::notify::Note { id: u64::from(u32::MAX), at: 8, ..n.clone() };
+        st.set_windows_notes(vec![win.clone()]);
+        assert_eq!(st.notes[0], win);
+        assert_eq!(st.remove_note(n.id), None);
+        assert_eq!(st.remove_note(win.id), Some(u32::MAX));
+        st.set_windows_notes(vec![]);
+        assert_eq!(st.notes.len(), 1);
+        assert_eq!(st.notes[0].title, "Later");
+        st.notes.clear();
+        st.set_windows_notes(vec![]);
+        assert!(st.file_reminders(start + 10, 9).is_none() && st.notes.is_empty());
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

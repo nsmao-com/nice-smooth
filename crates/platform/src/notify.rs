@@ -18,7 +18,9 @@ use windows::UI::Notifications::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    pub id: u32,
+    /// Windows supplies a u32. Smooth's session-only reminders use the
+    /// disjoint range above it; zero remains an unfiled message.
+    pub id: u64,
     pub app: String,
     pub aumid: String,
     pub title: String,
@@ -36,6 +38,9 @@ pub struct Note {
     pub asks: bool,
 }
 impl Note {
+    pub fn windows_id(&self) -> Option<u32> {
+        u32::try_from(self.id).ok().filter(|id| *id != 0)
+    }
     /// The program, and the website if there is one.
     pub fn whole_sender(&self) -> String {
         self.source.as_ref().map_or_else(|| self.app.clone(), |s| format!("{} · {s}", self.app))
@@ -46,7 +51,7 @@ pub enum Event {
     /// Windows does not let us read them.
     Denied,
     /// Everything there is, and which of it is new.
-    All(Vec<Note>, Vec<u32>),
+    All(Vec<Note>, Vec<u64>),
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
@@ -110,7 +115,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         let mut lines = lines(&xml, &values);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
-            id,
+            id: id.into(),
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
             link: link(&xml).or_else(|| session(&sender, &group)),
             aumid: sender,
@@ -140,7 +145,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
     }
     let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
     Ok(Note {
-        id: n.Id()?,
+        id: n.Id()?.into(),
         app: info.as_ref().and_then(|i| i.DisplayInfo().ok()?.DisplayName().ok()).map(|s| s.to_string()).unwrap_or_default(),
         aumid: info.and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default(),
         title,
@@ -202,7 +207,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut last: Vec<Note> = vec![];
         // Since when it cannot be read, and when to ask Windows instead.
         let (mut late, mut asks): (Option<Instant>, _) = (None, Asks::default());
-        let mut seen: Option<HashSet<u32>> = None;
+        let mut seen: Option<HashSet<u64>> = None;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         let (mut looks, mut before) = (Looks::default(), Instant::now());
@@ -217,9 +222,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 }
                 Ok(Cmd::Clear) => {
                     // `ClearNotifications` finds nothing unless the program was installed as a package.
-                    for n in &last {
-                        let _ = l.RemoveNotification(n.id);
-                        gone.insert(n.id);
+                    for id in last.iter().filter_map(Note::windows_id) {
+                        let _ = l.RemoveNotification(id);
+                        gone.insert(id);
                     }
                     looks.again();
                 }
@@ -247,7 +252,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             let (ids, mut now): (Vec<u32>, Vec<Note>) = match read(&last) {
                 Some(v) => {
                     late = None;
-                    (v.iter().map(|n| n.id).collect(), v)
+                    (v.iter().filter_map(Note::windows_id).collect(), v)
                 }
                 // Windows may be busy with it.
                 None if late.get_or_insert_with(Instant::now).elapsed() < 5 * TURN => {
@@ -268,7 +273,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                             looks.again();
                         }
                         // Still the same, except for what the user got rid of.
-                        (last.iter().map(|n| n.id).chain(gone.iter().copied()).collect(), last.clone())
+                        (last.iter().filter_map(Note::windows_id).chain(gone.iter().copied()).collect(), last.clone())
                     } else {
                         looks.again();
                         continue;
@@ -278,9 +283,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             still_gone(&mut gone, &ids);
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
-            now.retain(|n| !gone.contains(&n.id));
+            now.retain(|n| n.windows_id().is_none_or(|id| !gone.contains(&id)));
             now.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
+            let ids: HashSet<u64> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
             let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
             seen = Some(ids);

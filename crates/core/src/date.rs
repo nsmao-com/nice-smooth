@@ -131,7 +131,12 @@ pub fn countdown(secs: i64) -> String {
 /// Whether to tell now, so many seconds before, that something starts. `last`: when that was asked before. A computer that
 /// slept through that moment is only told what has not begun, or just has.
 pub fn soon(start: i64, before: i64, last: i64, now: i64) -> bool {
-    (last + 1..=now).contains(&(start - before)) && start > now - 300
+    start.saturating_sub(before) > last && reminder_window(start, before, now)
+}
+
+/// A late calendar sync can still bring news after the lead time has passed.
+pub fn reminder_window(start: i64, before: i64, now: i64) -> bool {
+    start.saturating_sub(before) <= now && start > now.saturating_sub(300)
 }
 
 /// `4h 13m`, `8m`, `20s`.

@@ -488,8 +488,8 @@ impl App {
             }
 
             Act::Join(link) => {
-                if self.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::Event(_))) {
-                    self.dismiss(0);
+                if let Some(t) = self.st.toast.as_ref().filter(|t| matches!(&t.to, To::Event(Some(url)) if url == &link)) {
+                    self.dismiss(t.note.id);
                 }
                 self.act(Act::Url(link), at);
             }
@@ -614,7 +614,9 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
             Act::NotesClear => {
-                self.to.notes(notify::Cmd::Clear);
+                if self.st.notes.iter().any(|n| n.windows_id().is_some()) {
+                    self.to.notes(notify::Cmd::Clear);
+                }
                 self.st.notes.clear();
                 self.st.reading_id = None;
                 self.st.toast = None;
@@ -1175,16 +1177,15 @@ impl App {
             self.close(true);
         }
     }
-    fn dismiss(&mut self, id: u32) {
+    fn dismiss(&mut self, id: u64) {
         // Windows may have filed the message of a tray icon under a number of its own.
         let shown = self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == 0 && id == 0);
-        if let Some(filed) = shown.and_then(|c| self.st.notes.iter().find(|n| self.st.same_message(c, n))).map(|n| n.id) {
-            self.to.notes(notify::Cmd::Remove(filed));
-            self.st.notes.retain(|n| n.id != filed);
-        }
-        if id != 0 {
-            self.to.notes(notify::Cmd::Remove(id));
-            self.st.notes.retain(|n| n.id != id);
+        let filed = shown.and_then(|c| self.st.notes.iter().find(|n| n.windows_id().is_some() && self.st.same_message(c, n)));
+        let remove = filed.map_or(id, |n| n.id);
+        if remove != 0 {
+            if let Some(windows) = self.st.remove_note(remove) {
+                self.to.notes(notify::Cmd::Remove(windows));
+            }
         }
         if self.st.reading().is_none() {
             self.st.reading_id = None;
@@ -1324,6 +1325,9 @@ impl App {
                     }
                     (_, m) => {
                         self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)), all_day: Some(m.is_none()) });
+                        if m.is_some() && self.st.cfg.home.remind_minutes > 0 {
+                            self.check_reminders();
+                        }
                         self.events_changed();
                         if f == Field::Todo {
                             self.st.day = day;

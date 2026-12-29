@@ -36,6 +36,10 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+fn next_minute(local: i64, millis: u32) -> u64 {
+    (60 - local.rem_euclid(60)) as u64 * 1000 - u64::from(millis) + 20
+}
+
 fn reading_meter(visible: bool, panel: Option<&What>) -> bool {
     visible && (panel == Some(&What::Meters) || matches!(panel, Some(What::Widget(i)) if i.meter()))
 }
@@ -465,6 +469,8 @@ pub struct App {
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
     visible: bool,
+    /// Only the minute tick advances this, not a clock refresh or an open panel.
+    minute_day: i64,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -599,6 +605,7 @@ impl App {
         };
         let mut a = App {
             gfx,
+            minute_day: st.now.div_euclid(86_400),
             st,
             motion: Motion::default(),
             run,
@@ -1102,9 +1109,11 @@ impl App {
             }
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
-                let was = std::mem::replace(&mut self.st.now, util::local_now());
-                let was_day = was.div_euclid(86_400);
-                self.remind(was);
+                let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                self.st.now = util::to_local(now.as_secs() as i64);
+                self.after(Tick::Minute, next_minute(self.st.now, now.subsec_millis()));
+                let was_day = std::mem::replace(&mut self.minute_day, self.st.now.div_euclid(86_400));
+                self.remind(self.st.now, now.as_secs() as i64);
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
@@ -1117,7 +1126,6 @@ impl App {
                 self.screen_time();
                 self.expire_clips();
                 self.refresh_bin();
-                self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Clock => {
                 self.st.now = util::local_now();
@@ -1322,7 +1330,8 @@ impl App {
                 let urls = self.st.cfg.feeds.calendars.clone();
                 if !urls.is_empty() {
                     jobs::calendars(&self.link, urls);
-                    self.after(Tick::Calendars, 30 * 60_000);
+                    let minutes = if self.st.cfg.home.remind_minutes > 0 { 10 } else { 30 };
+                    self.after(Tick::Calendars, minutes * 60_000);
                 }
             }
             Tick::Github => {
@@ -1467,6 +1476,13 @@ impl App {
                 self.after(Tick::Display, 400);
             }
             Ev::Display => self.after(Tick::Display, 400),
+            Ev::TimeChange => {
+                self.later(Tick::Minute, 0);
+                if self.waiting(Tick::Clock) {
+                    self.later(Tick::Clock, 0);
+                }
+                self.later(Tick::Calendars, 250);
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.later(Tick::WakeDisplay, 5000);
@@ -2200,6 +2216,7 @@ impl App {
             }
             Msg::Events(_, v) => {
                 st.events = v;
+                self.check_reminders();
                 self.dirty |= topic::AGENDA;
             }
             Msg::Github(_, v) => {
@@ -3440,10 +3457,10 @@ impl App {
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
                     self.st.tab = Tab::Stash;
                 }
+                self.st.now = util::local_now();
                 self.st.day = self.st.today();
                 self.st.unfolded = None;
                 self.st.reading_id = None;
-                self.st.now = util::local_now();
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -3662,7 +3679,7 @@ impl App {
             notify::Event::Denied => self.st.notes_denied = true,
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
-                self.st.notes = v;
+                self.st.set_windows_notes(v);
                 if self.st.reading().is_none() {
                     self.st.reading_id = None;
                 }
@@ -4089,17 +4106,21 @@ impl App {
     }
 
     /// Tell about what will begin, for whoever wants that.
-    fn remind(&mut self, last: i64) {
-        let (st, before) = (&self.st, self.st.cfg.home.remind_minutes * 60);
-        if before == 0 || self.shared() {
+    pub fn check_reminders(&mut self) {
+        let utc = util::now();
+        self.remind(util::to_local(utc), utc);
+    }
+    fn remind(&mut self, now: i64, utc: i64) {
+        let Some(note) = self.st.file_reminders(now, utc) else { return };
+        self.dirty |= topic::NOTES;
+        if self.shared() {
             return;
         }
-        let events = st.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, e.place.as_str(), &e.link));
-        let own = st.own.iter().filter(|e| !e.is_all_day()).map(|e| (e.start, &e.title, "", &None));
-        let due = events.chain(own).filter(|e| smooth_core::date::soon(e.0, before, last, st.now)).min_by_key(|e| e.0);
-        let Some((title, link, when)) = due.map(|(start, title, place, link)| (title.clone(), link.clone(), [&st.clock(smooth_core::date::minutes(start)), place].join("  "))) else { return };
         let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
-        self.say_long(&title, when.trim_end(), To::Event(link));
+        self.say_long(&note.title, &note.body, To::Event(note.link.clone()));
+        if let Some(t) = &mut self.st.toast {
+            t.note = note;
+        }
     }
     /// Say something that somebody who has just left the desk should still find.
     fn say_long(&mut self, title: &str, body: &str, to: To) {
@@ -4285,10 +4306,14 @@ impl App {
             jobs::CALENDARS.next();
             self.later(Tick::Calendars, 0);
         }
+        if was.home.remind_minutes != now.home.remind_minutes && now.home.remind_minutes > 0 {
+            self.check_reminders();
+            self.after(Tick::Calendars, 10 * 60_000);
+        }
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes(notify::Cmd::Stop);
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
-            self.st.notes.clear();
+            self.st.set_windows_notes(vec![]);
             self.st.reading_id = None;
             self.st.notes_denied = false;
         }
@@ -4529,6 +4554,13 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minute_checks_do_not_drift_by_the_subsecond_remainder() {
+        assert_eq!(next_minute(3599, 999), 21);
+        assert_eq!(next_minute(3600, 20), 60_000);
+        assert_eq!(next_minute(3612, 700), 47_320);
+    }
 
     #[test]
     fn skipped_disk_scan_preserves_the_reading_but_an_empty_scan_clears_it() {
