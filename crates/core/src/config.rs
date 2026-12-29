@@ -1076,6 +1076,7 @@ impl Status {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PillCfg {
+    pub equal: bool,
     pub compact: bool,
     pub brief: bool,
     pub source: bool,
@@ -1432,6 +1433,7 @@ impl Default for PillCfg {
     fn default() -> Self {
         Self {
             playful: false,
+            equal: false,
             compact: false,
             brief: false,
             source: false,

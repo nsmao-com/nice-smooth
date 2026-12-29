@@ -3813,8 +3813,13 @@ impl App {
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
-        } else if was.pill.changes != now.pill.changes {
-            self.take_keys();
+        } else {
+            if was.pill.equal != now.pill.equal {
+                self.reserve();
+            }
+            if was.pill.changes != now.pill.changes {
+                self.take_keys();
+            }
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

@@ -26,7 +26,7 @@ fn anchor_zone(st: &State, ctx: Ctx, i: Island) -> Option<Zone> {
 const MARGIN: f32 = 8.0;
 /// How high the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.clearance() + bar::PILL_H + 4.0
+    st.cfg.bar.clearance() + bar::pill_rest(st) + 4.0
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -95,16 +95,17 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let gap = if whole { bar.strip_gap() } else { margin };
-    let line = if bottom { ctx.h - gap - bar::PILL_H / 2.0 } else { gap + bar::PILL_H / 2.0 };
+    let pill = bar::pill_rest(st);
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let rest = if p.kind == Island::Pill { pill } else { bar::H };
+        let inset = gap + (pill - rest) / 2.0;
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st, ctx.monitor),
             _ => bar::H,
         };
         // Panels grow away from the edge.
-        (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
+        (p.kind, rect(p.x, if bottom { ctx.h - inset - h } else { inset }, p.w, h))
     };
     placed.into_iter().map(place).collect()
 }
@@ -187,8 +188,8 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let pill = st.cfg.bar.clearance() + bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(ctx.h - pill + 3.0) - gap - s.1 } else { from.bottom().max(pill - 3.0) + gap };
+    let inside = st.cfg.bar.clearance() + (bar::pill_rest(st) + bar::H) / 2.0;
+    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(ctx.h - inside) - gap - s.1 } else { from.bottom().max(inside) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
@@ -257,6 +258,13 @@ mod tests {
         assert_eq!(width(&st), date);
         st.cfg.pill.at_rest = AtRest::Dot;
         assert_eq!(width(&st), bar::PILL_H);
+        st.cfg.pill.equal = true;
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Pill), (bar::H, bar::H));
+        st.track = Some(crate::state::tests::track("player", true));
+        assert_eq!(bar::size(&st, &sh, ctx, Island::Pill).1, bar::H);
+        assert_eq!(strip(&st), st.cfg.bar.clearance() + bar::H + 4.);
+        st.track = None;
+        st.cfg.pill.equal = false;
 
         st.cfg.pill.at_rest = AtRest::Nothing;
         let mut shown = |st: &State, grown| islands(st, &sh, &mut ctx, grown).iter().any(|i| i.0 == Island::Pill);

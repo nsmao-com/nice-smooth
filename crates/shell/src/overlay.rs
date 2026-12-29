@@ -460,7 +460,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((st.cfg.bar.clearance() + views::bar::PILL_H) * self.scale).round() as i32);
+        let (m, h) = (&self.m, ((st.cfg.bar.clearance() + views::bar::pill_rest(st)) * self.scale).round() as i32);
         match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
@@ -530,7 +530,7 @@ impl Overlay {
         if self.side != Side::Gone {
             for (i, s) in &self.bar {
                 // A panel, a message that is higher than the strip and what hangs on the pointer have glass of their own.
-                let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::PILL_H && held != Some(*i);
+                let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::pill_rest(st) && held != Some(*i);
                 let shadow = if matches!(s.what, What::Island(_)) { st.cfg.bar.shadow as f32 / 100.0 } else { 1.0 };
                 s.glass.bare_with_shadow(whole && flat, shadow, time)?;
             }

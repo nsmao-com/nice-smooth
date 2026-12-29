@@ -407,6 +407,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard_pill",
             "pill.at_rest",
             "pill.playful",
+            "pill.equal",
             "pill.compact",
             "pill.brief",
             "pill.source",
@@ -1003,6 +1004,7 @@ fn pill(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Pill"));
     l.toggle(tr("Playful pill"), "", cfg.pill.playful, |c| c.pill.playful ^= true);
+    l.toggle(tr("Match island height"), tr("Use the same height for the pill and other islands"), cfg.pill.equal, |c| c.pill.equal ^= true);
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
