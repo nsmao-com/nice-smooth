@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.17
+
+### Nice Smooth
+
+- When Windows loses a live thumbnail, Smooth asks for that picture again without blinking the previews beside it (upstream #418).
+- Paused music and apps with several windows no longer cover minimized window previews with the same album art (upstream #1685).
+- Drag Settings to another display, even one with a different scale (upstream #1829).
+- Keep Settings open while you use Start, the bar or window previews to check your changes (upstream #1834, #1838).
+- In Quick Settings → Bluetooth, choose Forget and confirm to remove a paired device (upstream #1839).
+- Turn off Show the pill to hide it. Notifications then appear in a corner (upstream #1881).
+- In Settings → Islands, enable Memory and choose Show memory only on alert. It appears after 10 seconds above 85% and hides after 30 seconds below 75%, once you finish reading it (upstream #1780).
+- The Start icon keeps spinning around its center when you change its size or artwork (upstream #1856).
+- On laptops in discrete graphics mode, Smooth can now find the brightness slider for a built-in display reported as external when Windows identifies its backlight (upstream #1802).
+- Pins keep their app ID when Windows supplies no shortcut path. Smooth also repairs capitalization changes when there is only one match, keeping browser profiles separate (related to upstream #1868).
+
 ## 0.6.16
 
 ### Nice Smooth
