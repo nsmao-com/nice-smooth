@@ -264,14 +264,10 @@ pub fn uninstall(r: &Remove) -> std::result::Result<bool, String> {
         Remove::Steam(n) => (format!("steam://uninstall/{n}"), String::new()),
         Remove::Entry(e) => removal::split(&e.command, |p| Path::new(p).is_file()),
     };
-    if crate::util::run(&program, &args, false) {
-        return Ok(true);
-    }
-    let e = Error::from_thread();
-    if e.code() == ERROR_CANCELLED.to_hresult() {
-        Ok(false)
-    } else {
-        Err(e.message())
+    match crate::util::run_with_error(&program, &args, false) {
+        Ok(()) => Ok(true),
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(false),
+        Err(e) => Err(e.message()),
     }
 }
 

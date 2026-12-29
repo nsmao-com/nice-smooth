@@ -897,7 +897,7 @@ impl App {
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
                 if taskbar::explorer_bars().is_empty() {
-                    util::run(&util::explorer(), "", false);
+                    util::restore_explorer();
                 }
             }),
         }
@@ -974,12 +974,16 @@ impl App {
         self.close(false);
         self.starts(&id);
         let profile = self.st.profile(&id).cloned();
+        let (link, name) = (self.link.clone(), self.st.app_name(&id));
         util::thread("launch", move || {
-            if let Some(p) = profile {
+            let opened = if let Some(p) = profile {
                 let (program, args) = p.start();
-                util::run(&program, &args, admin);
+                util::run(&program, &args, admin)
             } else {
-                apps::launch(&id, admin);
+                apps::launch(&id, admin)
+            };
+            if !opened && !admin {
+                link.send(jobs::Msg::NotOpened(name));
             }
         });
     }

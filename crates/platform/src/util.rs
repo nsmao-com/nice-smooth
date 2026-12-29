@@ -400,19 +400,64 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
+
+// Get the running desktop's automation object. Creating Shell.Application ourselves would run it
+// under our own token, which may belong to an administrator rather than the desktop user.
+fn desktop_shell() -> Result<IShellDispatch2> {
+    use windows::Win32::System::Variant::VARIANT;
+    unsafe {
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+        let empty = VARIANT::default();
+        let desktop = windows.FindWindowSW(&empty, &empty, SWC_DESKTOP, &mut 0, SWFO_NEEDDISPATCH)?;
+        let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
+        let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+        background.cast::<IShellFolderViewDual>()?.Application()?.cast()
+    }
+}
+
+fn as_desktop(target: &str, args: &str, dir: &str, verb: &str) -> Result<()> {
+    use windows::Win32::System::Variant::VARIANT;
+    let shell = desktop_shell()?;
+    unsafe { shell.ShellExecute(&BSTR::from(target), &VARIANT::from(args), &VARIANT::from(dir), &VARIANT::from(verb), &VARIANT::from(SW_SHOWNORMAL.0)) }
+}
+
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
+    run_with_error(target, args, admin).is_ok()
+}
+pub(crate) fn run_with_error(target: &str, args: &str, admin: bool) -> Result<()> {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    // Never retry a failed desktop request with our elevated token.
+    if !admin && crate::wins::elevated(std::process::id()) {
+        return as_desktop(target, args, &dir, "open");
+    }
     unsafe {
         // Asked without a window of ours in front, Windows takes it for something in the background, and its question
         // waits minimized on the taskbar that is out of sight.
         let owner = admin.then(|| GetForegroundWindow()).filter(|w| crate::wins::pid(*w) == GetCurrentProcessId());
         let r = ShellExecuteW(owner, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
-        r.0 as isize > 32
+        if r.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err(Error::from_thread())
+        }
     }
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
+    if crate::wins::elevated(std::process::id()) {
+        return as_desktop(path, "", "", "edit").is_ok();
+    }
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+}
+/// Only for recovery after Restart Explorer: the desktop may not exist to handle an open request.
+pub fn restore_explorer() {
+    unsafe {
+        if GetShellWindow().is_invalid() {
+            ShellExecuteW(None, w!("open"), &HSTRING::from(explorer()), None, None, SW_SHOWNORMAL);
+        } else {
+            open(&explorer());
+        }
+    }
 }
 /// The full path of a program that comes with Windows. By its name alone Windows would look next to our own file first,
 /// and that may still be in the folder for downloads.
@@ -683,6 +728,18 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "requires an interactive Explorer desktop"]
+    fn the_desktop_exposes_its_launch_interface() {
+        use super::*;
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            let result = desktop_shell().map(drop);
+            CoUninitialize();
+            result.unwrap();
+        }
+    }
+
     #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
         assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));
