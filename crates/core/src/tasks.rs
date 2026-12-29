@@ -364,14 +364,33 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)], shar
 }
 
 pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> String {
-    let known = apps.iter().any(|a| a.0 == p);
-    let shortcut = shortcuts.iter().find(|s| s.id == p);
+    if apps.is_empty() || p.is_empty() || apps.iter().any(|a| a.0 == p) {
+        return p.to_string();
+    }
+    // Keep exact identities, especially browser profiles. Only repair the
+    // spelling of a stale id if both Windows lists agree on one spelling.
+    let mut id = p;
+    if !shortcuts.iter().any(|s| s.id == p) {
+        let mut candidates = apps.iter().map(|a| a.0).chain(shortcuts.iter().map(|s| s.id.as_str())).filter(|s| s.eq_ignore_ascii_case(p));
+        if let Some(first) = candidates.next() {
+            if !candidates.all(|other| other == first) {
+                return p.to_string();
+            }
+            if apps.iter().any(|a| a.0 == first) {
+                return first.to_string();
+            }
+            id = first;
+        }
+    }
+    let mut links = shortcuts.iter().filter(|s| s.id == id);
+    let shortcut = links.next();
+    if links.any(|other| Some(other) != shortcut) {
+        return p.to_string();
+    }
     let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
-    let app = if known { None } else { match_window("", exe, "", "", apps, shared) };
-    match app {
+    match match_window("", exe, "", "", apps, shared) {
         Some(i) => apps[i].0,
-        None if known || apps.is_empty() => p,
-        None if exe.is_empty() => shortcut.map_or(p, |s| &s.file),
+        None if exe.is_empty() => shortcut.filter(|s| !s.file.is_empty()).map_or(id, |s| &s.file),
         None => exe,
     }
     .to_string()
@@ -382,7 +401,14 @@ pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: 
 pub fn stands_for(s: &Shortcut, apps: &[(&str, &str)], shared: &[&str]) -> String {
     let known = |id: &str| apps.iter().position(|a| !id.is_empty() && a.0.eq_ignore_ascii_case(id));
     let app = known(&s.id).or_else(|| known(&s.file)).or_else(|| match_window("", &s.program, "", "", apps, shared));
-    app.map_or(if s.program.is_empty() { &*s.file } else { &s.program }, |i| apps[i].0).to_string()
+    let fallback = if !s.program.is_empty() {
+        &s.program
+    } else if !s.file.is_empty() {
+        &s.file
+    } else {
+        &s.id
+    };
+    app.map_or(fallback.as_str(), |i| apps[i].0).to_string()
 }
 
 /// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
@@ -660,6 +686,27 @@ mod tests {
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
         assert_eq!(mend(&good, &shortcuts, &apps, &[]), good);
         assert_eq!(mend(&pins, &shortcuts, &[], &[]), pins, "before the apps are known");
+    }
+    #[test]
+    fn a_pin_keeps_its_identity_when_windows_omits_the_shortcut_path() {
+        let apps = [("Notes", r"C:\Notes.exe")];
+        let pins = s(&["Chrome", "Browser.Work"]);
+        let links = pins.iter().map(|id| Shortcut { id: id.clone(), ..Default::default() }).collect::<Vec<_>>();
+        assert_eq!(mend(&pins, &links, &apps, &[]), pins);
+        assert_eq!(stands_for(&links[0], &apps, &[]), "Chrome");
+    }
+    #[test]
+    fn old_pins_recover_only_unambiguous_app_and_profile_ids() {
+        let apps = [("Chrome", r"C:\Chrome\chrome.exe"), ("Mail", ""), ("MAIL", "")];
+        let link = |id: &str, file: &str| Shortcut { id: id.into(), file: file.into(), ..Default::default() };
+        let links = [link("Chrome.Work", r"C:\Work.lnk"), link("Chrome.Lab", r"C:\Lab.lnk"), link("Chrome.LAB", r"C:\Other.lnk")];
+        let pins = s(&["chrome", "Chrome", "CHROME.WORK", "Chrome.LAB", "chrome.lab", "mail", "MAIL", r"D:\Other\chrome.exe"]);
+        let fixed = s(&["Chrome", r"C:\Work.lnk", r"C:\Other.lnk", "chrome.lab", "mail", "MAIL", r"D:\Other\chrome.exe"]);
+        assert_eq!(mend(&pins, &links, &apps, &[]), fixed);
+        assert_eq!(mend(&fixed, &links, &apps, &[]), fixed);
+        assert_eq!(mend(&pins, &links, &[], &[]), pins);
+        let duplicate = [link("Chrome.Work", r"C:\One.lnk"), link("Chrome.Work", r"C:\Two.lnk")];
+        assert_eq!(mend_pin("Chrome.Work", &duplicate, &apps, &[]), "Chrome.Work");
     }
     #[test]
     fn profiles_of_a_browser_stay_apart() {
