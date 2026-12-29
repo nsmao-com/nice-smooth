@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.18
+
+### Nice Smooth
+
+- Clicking a window preview still works if its title changes mid-click. If another window or control takes its place, the click is cancelled.
+- When Windows declines to bring an app forward, Smooth tries again if you have not already switched windows. Hidden dialogs no longer take the place of the main window (related to upstream #1844).
+- Save named presets in Quick Settings → Sound. Choose an output, optionally set a volume and mute microphones. Disconnected outputs stay unavailable until reconnected, and presets never unmute a microphone (upstream #1782).
+- Turn on Reveal the bar in full screen and pause at the screen edge for 400 ms to reach the bar without leaving a video. Games are excluded (upstream #1890).
+- Use Follow the active window to keep a single bar on the screen where you are working (upstream #1833).
+- Keep the pill centred while its neighbours stay attached. When there is not enough room, the whole group centres instead (upstream #1830).
+- Choose Ring overview for the meters to see several readings together. Click through to inspect an individual meter (upstream #1854).
+- The glass behind magnified app icons now grows with them and moves nearby islands aside without moving the preview targets (upstream #1804).
+- Pick a colour for each subscribed calendar, including existing subscriptions. The month and day views use the same colours (upstream #1807).
+- Panels ease back into the pill or fade away more smoothly, including when you reopen one before it finishes closing (upstream #1880).
+
 ## 0.6.17
 
 ### Nice Smooth
