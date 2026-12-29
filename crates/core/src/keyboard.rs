@@ -31,6 +31,26 @@ impl Layout {
     pub fn choice(&self) -> Choice {
         Choice { id: self.id, profile: self.profile }
     }
+
+    /// Keep region and profile labels distinguishable. A missing IME reply does
+    /// not imply Latin input, and a native conversion mode is not a letter.
+    pub fn indicator<'a>(&'a self, sign: Option<&'a str>, caps: Option<bool>) -> std::borrow::Cow<'a, str> {
+        let label = sign.unwrap_or(&self.short);
+        if let Some(on) = caps {
+            let letter = if on { "A" } else { "a" };
+            match sign {
+                Some("A") => return letter.into(),
+                Some("英") => return format!("{label} {letter}").into(),
+                None if self.language.eq_ignore_ascii_case("en") => return format!("{label} {letter}").into(),
+                _ => {}
+            }
+        }
+        label.into()
+    }
+}
+
+pub fn show_single(id: isize, case: bool) -> bool {
+    writes_two_ways(id) || case && id & 0x3ff == 0x09
 }
 
 /// Give each a short label. The language says it all until there are two of one language. Then their regions do, `US` and
@@ -105,6 +125,19 @@ mod tests {
         assert_eq!(labels(&[("sr", ""), ("sr", "RS")]), ["SR", "SR²"]);
         assert_eq!(labels(&[("fil", "PH")]), ["FIL"]);
     }
+    #[test]
+    fn letter_case_keeps_the_region_and_only_changes_latin_input() {
+        let en = Layout { language: "en".into(), short: "UK".into(), ..Default::default() };
+        assert_eq!(en.indicator(None, None), "UK");
+        assert_eq!(en.indicator(None, Some(false)), "UK a");
+        assert_eq!(en.indicator(None, Some(true)), "UK A");
+        let zh = Layout { language: "zh".into(), short: "ZH²".into(), ..Default::default() };
+        assert_eq!(zh.indicator(Some("中"), Some(true)), "中");
+        assert_eq!(zh.indicator(Some("英"), Some(false)), "英 a");
+        assert_eq!(zh.indicator(None, Some(true)), "ZH²");
+        assert_eq!(zh.indicator(Some("A"), Some(false)), "a");
+    }
+
     #[test]
     fn what_an_input_method_writes() {
         let (zh, ja, ko, pl) = (0x0804_0804, 0x0411_0411, 0x0412_0412, 0x0415_0415);

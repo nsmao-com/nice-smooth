@@ -773,6 +773,7 @@ pub struct State {
     pub in_use: os::privacy::InUse,
     /// What the keyboard types; without any layouts while nobody wants to know.
     pub keyboard: os::keyboard::Now,
+    pub caps_lock: bool,
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
@@ -1030,6 +1031,7 @@ impl State {
             plans: vec![],
             in_use: Default::default(),
             keyboard: Default::default(),
+            caps_lock: false,
             keyboard_until: None,
             stats: Default::default(),
             bin: None,

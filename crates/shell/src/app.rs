@@ -1538,7 +1538,11 @@ impl App {
         if seen {
             // Our menu has the keyboard only for a moment, and is about the window behind it.
             let window = if self.shown.menu.is_some() && self.before != 0 { self.before } else { wins::foreground() };
-            self.ask_keyboard(keyboard::Ask::Look(window, self.st.cfg.status.keyboard == Shows::Auto));
+            let case = self.st.cfg.status.keyboard_case;
+            if case && std::mem::replace(&mut self.st.caps_lock, win::caps_lock()) != self.st.caps_lock {
+                self.dirty |= topic::KEYBOARD;
+            }
+            self.ask_keyboard(keyboard::Ask::Look { window, automatic: self.st.cfg.status.keyboard == Shows::Auto, case });
         }
     }
     fn ask_keyboard(&mut self, a: keyboard::Ask) {
@@ -3863,7 +3867,7 @@ impl App {
             self.to.badges = now.bar.badges.then(|| badges::start(self.link.post(Msg::Numbers)));
             self.st.numbers.clear();
         }
-        if was.status.keyboard != now.status.keyboard {
+        if was.status.keyboard != now.status.keyboard || was.status.keyboard_case != now.status.keyboard_case {
             self.look_at_keyboard();
         }
         if (was.search.folders, was.search.apps_as) != (now.search.folders, now.search.apps_as) {

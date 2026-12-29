@@ -658,6 +658,9 @@ pub fn keyboard(h: isize, on: bool) -> Result<bool> {
 pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }
+pub fn caps_lock() -> bool {
+    unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 }
+}
 unsafe fn ime_string(c: HIMC, kind: IME_COMPOSITION_STRING) -> Option<String> {
     unsafe {
         let bytes = ImmGetCompositionStringW(c, kind, None, 0);

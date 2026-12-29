@@ -1046,6 +1046,7 @@ pub struct Status {
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
     pub keyboard: Shows,
+    pub keyboard_case: bool,
     /// The pill names the new language when it changes.
     pub keyboard_pill: bool,
 }
@@ -1065,7 +1066,7 @@ impl Status {
     /// enough.
     pub fn names_keyboard(&self, layouts: &[isize]) -> bool {
         match self.keyboard {
-            Shows::Auto => layouts.len() > 1 || layouts.iter().any(|l| crate::keyboard::writes_two_ways(*l)),
+            Shows::Auto => layouts.len() > 1 || layouts.iter().any(|l| crate::keyboard::show_single(*l, self.keyboard_case)),
             Shows::Always => true,
             Shows::Never => false,
         }
@@ -1418,6 +1419,7 @@ impl Default for Status {
             battery_percent: Percentage::Always,
             devices: false,
             keyboard: Shows::Auto,
+            keyboard_case: false,
             keyboard_pill: true,
         }
     }
@@ -2197,6 +2199,8 @@ mod tests {
         let (pl, en, zh) = (0x0415_0415, 0x0409_0409, 0x0804_0804);
         let auto = status("");
         assert_eq!([auto.names_keyboard(&[pl]), auto.names_keyboard(&[pl, en]), auto.names_keyboard(&[zh])], [false, true, true]);
+        let case = status("[status]\nkeyboard_case = true");
+        assert!(case.names_keyboard(&[en]) && !case.names_keyboard(&[pl]) && !auto.names_keyboard(&[en]));
         assert!(status("[status]\nkeyboard = \"always\"").names_keyboard(&[pl]));
         let never = status("[status]\nkeyboard = \"never\"\nkeyboard_pill = 7");
         assert!(!never.names_keyboard(&[pl, en]) && never.keyboard_pill);

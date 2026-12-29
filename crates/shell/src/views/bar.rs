@@ -695,10 +695,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     });
                 }
                 if let Some(l) = st.keyboard.layout() {
-                    chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                    let case = st.cfg.status.keyboard_case;
+                    let label = l.indicator(st.keyboard.sign, case.then_some(st.caps_lock));
+                    let detail = if label == l.short { l.name.clone() } else { format!("{} · {label}", l.name) };
+                    chunk(f, tr("Keyboard language"), detail.clone(), Some(detail), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
                         // As wide as the widest of them, so that the clock stays where it is.
-                        let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                        f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                        let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600))).unwrap_or("");
+                        let widest = if case { std::borrow::Cow::Owned(format!("{widest} A")) } else { std::borrow::Cow::Borrowed(widest) };
+                        f.sized(&label, &widest, 12.5, 600, c.dim);
                     });
                 }
                 let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
@@ -1705,6 +1709,24 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn english_case_keeps_the_clock_and_switch_menu_in_place() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        st.keyboard.layouts.push(smooth_core::keyboard::Layout { id: 0x409, language: "en".into(), name: "English".into(), short: "EN".into(), ..Default::default() });
+        st.keyboard.current = st.keyboard.layouts[0].choice();
+        st.cfg.status.keyboard_case = true;
+        let initial = size(&st, &sh, ctx, Island::Status);
+        for on in [true, false] {
+            st.caps_lock = on;
+            assert_eq!(size(&st, &sh, ctx, Island::Status), initial);
+            let panel = e.draw(&st, ctx, initial, |ui| draw(ui, Island::Status));
+            let key = panel.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))).unwrap();
+            assert_eq!(key.detail, if on { "English · EN A" } else { "English · EN a" });
         }
     }
     #[test]

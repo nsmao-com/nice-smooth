@@ -282,7 +282,11 @@ fn choose(h: isize, to: Choice, services: Option<&Services>) -> bool {
 
 pub enum Ask {
     /// See what this window is typed into with, once it had time to change.
-    Look(isize, bool),
+    Look {
+        window: isize,
+        automatic: bool,
+        case: bool,
+    },
     Refresh,
     Choose(isize, Choice),
     /// The layout so many places further.
@@ -299,7 +303,7 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
         let mut known = vec![];
         let mut rows: Vec<Layout> = vec![];
         let mut refresh = Instant::now();
-        let mut auto = false;
+        let (mut auto, mut show_case) = (false, false);
         let active = |rows: &[Layout], id| {
             let service = services.as_ref().filter(|_| rows.iter().any(|l| l.profile.is_some() && l.id as u16 == id as u16));
             current(rows, id, service.and_then(|s| s.active(id)))
@@ -315,8 +319,9 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Ok(ask) => {
                     let (h, to) = match ask {
-                        Ask::Look(h, automatic) => {
+                        Ask::Look { window: h, automatic, case } => {
                             auto = automatic;
+                            show_case = case;
                             (h, None)
                         }
                         Ask::Refresh => {
@@ -353,7 +358,7 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                             }
                             refresh = Instant::now() + Duration::from_secs(30);
                         }
-                        if auto && rows.len() == 1 && !writes_two_ways(k) {
+                        if auto && rows.len() == 1 && !smooth_core::keyboard::show_single(k, show_case) {
                             new = Now::default();
                         } else {
                             let mode = if writes_two_ways(k) { mode(part) } else { None };

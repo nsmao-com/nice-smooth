@@ -409,7 +409,7 @@ fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
         VK_SPACE => !down && (h.win || modes && (h.ctrl || h.shift)),
         // The key above Tab does it in Thailand.
         VK_OEM_3 => !down,
-        VK_CAPITAL => !down && modes,
+        VK_CAPITAL => !down,
         // Keys for input methods. Some of them are never let go, as far as Windows says.
         VIRTUAL_KEY(0x15..=0x1A | 0x1C..=0x1F | 0xF0..=0xF6) => down && modes,
         _ => false,
@@ -724,6 +724,7 @@ mod tests {
         }
         // Capital letters are written all the time. Only an input method takes Shift for more.
         assert_eq!([says(VK_LSHIFT, false, shift, false), says(VK_LSHIFT, false, shift, true)], [false, true]);
+        assert_eq!([says(VK_CAPITAL, true, none, false), says(VK_CAPITAL, false, none, false)], [false, true]);
         assert_eq!([says(VK_KANJI, true, none, false), says(VK_KANJI, true, none, true)], [false, true]);
         assert!(!says(VK_ESCAPE, true, none, true) && !says(VK_A, false, shift, true) && !says(VK_SPACE, false, none, true));
     }
