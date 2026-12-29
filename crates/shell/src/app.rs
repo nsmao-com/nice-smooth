@@ -278,6 +278,31 @@ pub struct Run {
     pub screens: u32,
 }
 
+#[derive(Clone, Copy)]
+pub struct SettingsPlace {
+    page: Page,
+    monitor: isize,
+    scroll: f32,
+    turn: u64,
+}
+
+impl SettingsPlace {
+    fn still_current(&self, turn: u64, shown: &Shown) -> bool {
+        self.turn == turn && shown.panel.is_none() && shown.menu.is_none()
+    }
+
+    fn destination(&self, bars: &[isize], game: bool, covered: &[isize]) -> Option<isize> {
+        if game {
+            return None;
+        }
+        if bars.contains(&self.monitor) {
+            (!covered.contains(&self.monitor)).then_some(self.monitor)
+        } else {
+            bars.iter().find(|m| !covered.contains(m)).copied()
+        }
+    }
+}
+
 pub struct App {
     pub gfx: Rc<Gfx>,
     pub st: State,
@@ -289,6 +314,8 @@ pub struct App {
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
+    /// Don't resurrect settings over a panel the user opened while choosing a file.
+    panel_turn: u64,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
@@ -510,6 +537,7 @@ impl App {
             to,
             screens: vec![],
             shown: Shown::default(),
+            panel_turn: 0,
             dirty: topic::ALL,
             switched: 0,
             microphones: false,
@@ -754,6 +782,7 @@ impl App {
             }
         }
         if !failed {
+            self.st.settings_scroll = None;
             // Others may have been painted while the one that failed was not asked.
             if whole {
                 self.unpainted = 0;
@@ -2095,6 +2124,11 @@ impl App {
                 st.wallpapers = v;
                 self.dirty |= topic::WALL;
             }
+            Msg::FileClosed(place) => {
+                if place.still_current(self.panel_turn, &self.shown) {
+                    self.resume_settings(place, false);
+                }
+            }
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
                 if id == crate::views::bar::START {
@@ -2254,7 +2288,9 @@ impl App {
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
     }
-    pub fn start_over(&mut self) {
+    fn start_over(&mut self) {
+        let settings = self.settings_place();
+        let focused = settings.is_some_and(|p| self.screen(p.monitor).is_some_and(|s| wins::foreground() == s.input));
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
@@ -2283,6 +2319,9 @@ impl App {
         }
         self.wallpaper();
         self.look_around();
+        if let Some(place) = settings.filter(|_| self.failed == 0) {
+            self.resume_settings(place, focused);
+        }
     }
 
     /// The words that go with what is playing, as far as they are known. Who skips through a list wants none of them, so
@@ -2876,8 +2915,39 @@ impl App {
         self.screens.iter().find(|s| s.m.id == id)
     }
 
+    fn settings_place(&self) -> Option<SettingsPlace> {
+        let Panel { what: What::Settings(page), monitor, .. } = self.shown.panel.as_ref()? else { return None };
+        let scroll = self.st.settings_scroll.unwrap_or_else(|| self.screen(*monitor).and_then(|s| s.surface(Slot::Sheet)).map_or(0.0, |s| s.page.body_scroll()));
+        Some(SettingsPlace { page: *page, monitor: *monitor, scroll, turn: self.panel_turn })
+    }
+
+    // File pickers run on another thread, below the topmost overlay. Leave room for
+    // them and return even on Cancel. An app's context menu has no settings to resume.
+    pub fn file_dialog(&mut self) -> jobs::FileDialog {
+        let back = self.settings_place();
+        self.close(false);
+        jobs::FileDialog { link: self.link.clone(), back }
+    }
+
+    fn resume_settings(&mut self, place: SettingsPlace, focus: bool) {
+        let Some(monitor) = place.destination(&self.st.bars, self.game, &self.covered) else { return };
+        // Refresh fields from the possibly imported configuration, not the search query.
+        let find = self.st.drafts.remove(&Field::Find);
+        self.open_panel(What::Settings(place.page), Some(monitor), None, focus);
+        if let Some(query) = find {
+            self.st.drafts.insert(Field::Find, query);
+        }
+        self.st.settings_scroll = Some(place.scroll);
+    }
+
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.open_panel(what, monitor, from, true);
+    }
+
+    fn open_panel(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>, focus: bool) {
+        self.panel_turn += 1;
+        self.st.settings_scroll = None;
         self.st.qr = None;
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -2946,7 +3016,7 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
-        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+        if focus && !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
@@ -3164,6 +3234,7 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.panel_turn += 1;
         if self.font_menu() {
             self.close_menu();
         }
@@ -3725,9 +3796,9 @@ impl App {
         }
         let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
         if was.general.size != now.general.size || scales(&was) != scales(&now) || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
-            let open = self.shown.panel.clone();
+            let open = self.shown.panel.clone().filter(|p| !matches!(p.what, What::Settings(_)));
             self.start_over();
-            // Stay in the settings while trying things out.
+            // Settings already resumed at the old scroll offset.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
@@ -4012,6 +4083,37 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_resume_only_on_an_available_bar_without_replacing_newer_panels() {
+        let back = SettingsPlace { page: Page::Look, monitor: 2, scroll: 320.0, turn: 8 };
+        assert_eq!(back.destination(&[1, 2], false, &[]), Some(2));
+        assert_eq!(back.destination(&[1, 3], false, &[1]), Some(3));
+        assert_eq!(back.destination(&[], false, &[]), None);
+        assert_eq!(back.destination(&[1, 2], false, &[2]), None);
+        assert_eq!(back.destination(&[1, 2], true, &[]), None);
+        let mut shown = Shown::default();
+        assert!(back.still_current(8, &shown));
+        assert!(!back.still_current(9, &shown));
+        shown.panel = Some(Panel { what: What::Start, monitor: 1, from: Rect::default() });
+        assert!(!back.still_current(8, &shown));
+        shown.menu = shown.panel.take();
+        assert!(!back.still_current(8, &shown));
+    }
+
+    #[test]
+    fn settings_file_dialog_returns_on_cancel_and_after_the_result() {
+        let (link, rx) = Link::new(0);
+        let place = SettingsPlace { page: Page::General, monitor: 1, scroll: 128.0, turn: 3 };
+        let dialog = |back| jobs::FileDialog { link: link.clone(), back };
+        dialog(Some(place)).finish(None);
+        assert!(matches!(rx.try_recv(), Ok(Msg::FileClosed(p)) if p.page == place.page && p.scroll == place.scroll));
+        dialog(Some(place)).finish(Some(Msg::Loaded(None)));
+        assert!(matches!(rx.try_recv(), Ok(Msg::Loaded(None))));
+        assert!(matches!(rx.try_recv(), Ok(Msg::FileClosed(_))));
+        dialog(None).finish(None);
+        assert!(rx.try_recv().is_err());
+    }
 
     #[test]
     fn adjacent_screens_do_not_share_a_corner() {

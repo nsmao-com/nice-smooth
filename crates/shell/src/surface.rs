@@ -526,6 +526,10 @@ impl Page {
             Place::Day(_) => self.day.as_ref(),
         }
     }
+    pub fn body_scroll(&self) -> f32 {
+        self.body.as_ref().map_or(0.0, |b| b.scroll)
+    }
+
     /// Put a scrolled part where the chrome has left room for it. It stays where it was scrolled to,
     /// unless it shows something else now.
     fn lay(&mut self, cx: &Cx, w: &What, was: Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: bool) -> Result<Option<Body>> {
@@ -557,6 +561,9 @@ impl Page {
                 } else if let Some(old) = was {
                     self.drop_part(&old.clip);
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
+                    glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
+                } else if let Some(y) = cx.st.settings_scroll.filter(|_| matches!(w, What::Settings(_))) {
+                    b.scroll = y.clamp(0.0, b.limit());
                     glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
                 }
                 // It must be in its place before it is seen for the first time.
@@ -1345,6 +1352,28 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_rebuild_restores_logical_scroll_before_paint_and_clamps_it() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx).unwrap();
+        let ctx = screen(650.0);
+        let what = What::Settings(crate::state::Page::Bar);
+        let paint = |st: &State, scale| {
+            let cx = Cx { gfx, st, motion: Motion::default(), ctx, scale, lens: &lens };
+            let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, scale, (0., 0.), false).unwrap();
+            let (w, h) = views::size(st, &gfx.shared, ctx, &what);
+            let s = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &what, rect(0., 0., w, h), (0.5, 0.5)).unwrap();
+            (s.page.body_scroll(), s.page.body.as_ref().unwrap().limit())
+        };
+        assert_eq!(paint(&st, 1.).0, 0.);
+        st.settings_scroll = Some(136.);
+        assert_eq!(paint(&st, 1.25).0, 136.);
+        st.settings_scroll = Some(1e5);
+        let (offset, limit) = paint(&st, 1.5);
+        assert!(limit > 136. && offset == limit);
+    }
     #[test]
     fn tray_hover_slides_in_both_directions_at_110_dpi() {
         let [a, b, c] = [5.0, 37.0, 69.0].map(|x| px(rect(x, 0.0, 32.0, 32.0), 110.0 / 96.0));

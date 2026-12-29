@@ -125,6 +125,7 @@ pub enum Msg {
     /// The wallpaper may have changed.
     DesktopChanged,
     Wallpapers(Vec<String>),
+    FileClosed(crate::app::SettingsPlace),
     ChosenIcon(String, String),
     /// What is in the recycle bin now.
     Recycled(String),
@@ -759,52 +760,50 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
     });
 }
 
-/// Let the user choose a picture for an app.
-pub fn choose_icon(link: &Link, id: String) {
-    let link = link.clone();
-    thread("icon", move || {
-        if let Some(p) = crate::pick::picture() {
-            link.send(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)));
-        }
-    });
+pub struct FileDialog {
+    pub link: Link,
+    pub back: Option<crate::app::SettingsPlace>,
 }
 
-pub fn choose_timer_sound(link: &Link) {
-    let link = link.clone();
-    thread("timer sound", move || {
-        if let Some(path) = crate::pick::timer_sound() {
-            link.send(Msg::ChosenTimerSound(path));
-        }
-    });
-}
+impl FileDialog {
+    fn run(self, name: &str, pick: impl FnOnce() -> Option<Msg> + Send + 'static) {
+        thread(name, move || self.finish(pick()));
+    }
 
-/// Let the user choose a program that stands in for one of Windows.
-pub fn choose_tool(link: &Link, t: Tool) {
-    let link = link.clone();
-    thread("tool", move || {
-        if let Some(p) = crate::pick::program() {
-            link.send(Msg::ChosenTool(t, p));
+    pub(crate) fn finish(self, result: Option<Msg>) {
+        // Apply the change before restoring the page, including changes to display layout.
+        if let Some(m) = result {
+            self.link.send(m);
         }
-    });
-}
+        if let Some(back) = self.back {
+            self.link.send(Msg::FileClosed(back));
+        }
+    }
 
-/// Write the settings into a file the user chooses.
-pub fn keep_settings(link: &Link, cfg: Config) {
-    let link = link.clone();
-    thread("settings", move || {
-        if let Some(p) = crate::pick::settings(true) {
-            link.send(Msg::Kept(cfg.save(Path::new(&p)).map_err(|e| e.to_string())));
-        }
-    });
-}
-/// Read them from such a file.
-pub fn load_settings(link: &Link) {
-    let link = link.clone();
-    thread("settings", move || {
-        if let Some(p) = crate::pick::settings(false) {
-            link.send(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)));
-        }
-    });
+    pub fn choose_icon(self, id: String) {
+        self.run("icon", move || {
+            let p = crate::pick::picture()?;
+            Some(os::image::load(&p, 16).map_or_else(|e| Msg::Kept(Err(e.message())), |_| Msg::ChosenIcon(id, p)))
+        });
+    }
+    pub fn choose_timer_sound(self) {
+        self.run("timer sound", || crate::pick::timer_sound().map(Msg::ChosenTimerSound));
+    }
+    pub fn choose_tool(self, t: Tool) {
+        self.run("tool", move || crate::pick::program().map(|p| Msg::ChosenTool(t, p)));
+    }
+    pub fn keep_settings(self, cfg: Config) {
+        self.run("settings", move || {
+            let p = crate::pick::settings(true)?;
+            Some(Msg::Kept(cfg.save(Path::new(&p)).map_err(|e| e.to_string())))
+        });
+    }
+    pub fn load_settings(self) {
+        self.run("settings", || {
+            let p = crate::pick::settings(false)?;
+            Some(Msg::Loaded(std::fs::read_to_string(p).ok().and_then(|t| Config::given(&t)).map(Box::new)))
+        });
+    }
 }
 
 #[cfg(test)]

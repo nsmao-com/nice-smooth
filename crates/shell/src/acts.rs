@@ -286,10 +286,7 @@ impl App {
                     c.bar.profiles.extend(profile.map(|p| (id, p)));
                 });
             }
-            Act::ChooseIcon(id) => {
-                self.close(false);
-                jobs::choose_icon(&self.link, id);
-            }
+            Act::ChooseIcon(id) => self.file_dialog().choose_icon(id),
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),
@@ -790,10 +787,7 @@ impl App {
                     self.say(tr("That did not work"), &e.message());
                 }
             }
-            Act::ChooseTimerSound => {
-                self.close(false);
-                jobs::choose_timer_sound(&self.link);
-            }
+            Act::ChooseTimerSound => self.file_dialog().choose_timer_sound(),
             Act::PreviewTimerSound => {
                 if audio::ring(&self.st.cfg.home.timer_sound) {
                     self.later(Tick::StopRing, 3000);
@@ -801,18 +795,9 @@ impl App {
                     self.say(tr("Timer sound"), tr("That did not work"));
                 }
             }
-            Act::ChooseTool(t) => {
-                self.close(false);
-                jobs::choose_tool(&self.link, t);
-            }
-            Act::KeepSettings => {
-                self.close(false);
-                jobs::keep_settings(&self.link, self.st.cfg.clone());
-            }
-            Act::LoadSettings => {
-                self.close(false);
-                jobs::load_settings(&self.link);
-            }
+            Act::ChooseTool(t) => self.file_dialog().choose_tool(t),
+            Act::KeepSettings => self.file_dialog().keep_settings(self.st.cfg.clone()),
+            Act::LoadSettings => self.file_dialog().load_settings(),
             Act::RefreshLimits => self.refresh_magpie(),
             Act::StyleIsland(island) => {
                 self.st.style_island = island;
