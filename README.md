@@ -201,7 +201,8 @@ For Claude Code, Codex or your own tools, [local AI sessions](#local-ai-sessions
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
 The tiles can be chosen and put in order under *Settings → Quick settings*, where more of them wait: dark mode, airplane mode,
-hotspot, VPN, battery saver and muting the microphones.
+hotspot, VPN, battery saver, muting the microphones, and what a second screen shows, as with <kbd>Win</kbd>+<kbd>P</kbd>.
+While a USB stick, a card or an external disk is plugged in, it has a line there to open or eject it.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
 goes to the next. Input methods sharing a layout appear under their Windows names. The check mark follows the active method

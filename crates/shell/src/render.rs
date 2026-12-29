@@ -716,6 +716,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.battery.as_mut()?.saver = true;
             What::Quick(Quick::Power)
         }
+        "quick-drives" => {
+            let disk = |letter, label: &str, free: u64| os::stats::Disk { letter, label: label.into(), free: free << 30, total: 256 << 30, busy: 0.0 };
+            st.drives = vec![os::drives::Drive { number: 2, disks: vec![disk('E', "Holiday", 28)] }, os::drives::Drive { number: 3, disks: vec![disk('F', "Backup", 81), disk('G', "Photos", 40)] }];
+            st.ejecting = vec![3];
+            What::Quick(Quick::Main)
+        }
         "quick-all" => {
             st.cfg.quick.tiles = smooth_core::config::Tile::ALL.to_vec();
             st.cfg.quick.percent = true;

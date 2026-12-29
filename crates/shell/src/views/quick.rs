@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_core::config::{Island, SoundPreset, Theme, Tile, TrayDrop};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::drives::Drive;
 use smooth_platform::net::{AccessIssue, Bluetooth, Wifi};
 use smooth_platform::power::Mode;
 use smooth_platform::vpn;
@@ -290,6 +291,14 @@ fn small_height(st: &State) -> f32 {
     tiles_height(tiles(st, false).len(), SMALL)
 }
 
+/// The drives that can be pulled out. With more of them there would be no room for the rest.
+fn drives(st: &State) -> &[Drive] {
+    let n = if st.cfg.quick.drives { st.drives.len().min(4) } else { 0 };
+    &st.drives[..n]
+}
+fn drives_height(st: &State) -> f32 {
+    drives(st).len() as f32 * 54.0
+}
 /// The icons in the background, and the last row.
 fn foot_height(st: &State) -> f32 {
     match tray(st).len().div_ceil(TRAY_COLS) {
@@ -303,7 +312,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main if st.mixer => (PAD * 2. + 48. + 28. + session_height(st).min(6. * 56.) + 12. + foot_height(st)).min(620.),
         Quick::Main => {
             let sliders = if st.screens.is_empty() { 1.0 } else { 2.0 };
-            let base = PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
+            let base = PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
             if base + PRIVACY_ROW <= ctx.h - 24.0 && st.displays.iter().any(|d| d.monitor == ctx.monitor) {
                 base + PRIVACY_ROW
             } else {
@@ -862,7 +871,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     let all = small_height(st) + if together { tiles_height(tiles(st, true).len(), WIDE) } else { 0.0 };
     let privacy = privacy(st, ui.ctx.monitor);
-    let room = a.h - foot_height(st);
+    let room = a.h - foot_height(st) - if scroll_tray { 0.0 } else { drives_height(st) };
     // Don't push an otherwise complete row of shortcuts below the fold.
     let full = !st.mixer && privacy.is_some() && room >= all + PRIVACY_ROW;
     let available = if scroll_tray {
@@ -888,6 +897,10 @@ fn main(ui: &mut Ui, mut a: Rect) {
         small_tiles(ui, area);
     }
     if !scroll_tray {
+        for d in drives(st) {
+            drive(ui, a.cut_top(46.0), d);
+            a.cut_top(8.0);
+        }
         tray_section(ui, &mut a);
     }
     let mut foot = a.cut_bottom(36.0);
@@ -928,6 +941,30 @@ fn main(ui: &mut Ui, mut a: Rect) {
         let whole = tr("{} is listening").replace("{}", &name);
         // Next to the battery there is often only room for the name.
         ui.text(if ui.p.measure(&whole, 12.5, 400) <= foot.w { &whole } else { &name }, foot, 12.5, 400, c.dim);
+    }
+}
+
+/// A click opens it, the button lets go of it.
+fn drive(ui: &mut Ui, r: Rect, d: &Drive) {
+    let c = ui.c;
+    let (name, going) = (d.name(), ui.st.ejecting.contains(&d.number));
+    let free = || d.free().map(|n| tr("{} free").replace("{}", &bytes(n))).unwrap_or_default();
+    let sub = if going { tr("Ejecting…").into() } else { free() };
+    ui.card(r);
+    let mut q = r.inset(14.0, 0.0);
+    ui.p.icon(g::USB, q.cut_left(20.0), 16.0, c.text);
+    q.cut_left(12.0);
+    let label = tr("Eject");
+    let b = q.cut_right(ui.p.measure(label, 12.0, 600) + 24.0);
+    let b = b.center(b.w, 28.0);
+    q.cut_right(8.0);
+    ui.text(&name, if sub.is_empty() { q } else { rect(q.x, q.y + 5.0, q.w, 19.0) }, 13.0, 600, c.text);
+    ui.text(&sub, rect(q.x, q.y + 23.0, q.w, 16.0), 11.5, 400, c.dim);
+    if let Some(first) = d.disks.first().filter(|_| !going) {
+        ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", first.letter))).detail = sub;
+        ui.plate(b, 10.0, c.track);
+        ui.center(label, b, 12.0, 600, c.text);
+        ui.spot(b, &format!("{label}: {name}"), 10.0, Act::Eject(d.number));
     }
 }
 

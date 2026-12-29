@@ -654,7 +654,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.pause_on_exit",
             "home.timer_history",
         ],
-        Page::Quick => &["quick.hover", "quick.at_pill", "quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Quick => &["quick.hover", "quick.at_pill", "quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -1928,6 +1928,7 @@ fn quick(l: &mut List) {
         }
     }
     l.group(tr("Sliders"));
+    l.toggle(tr("Sticks and disks to eject"), tr("A line for each one, only while it is plugged in"), st.cfg.quick.drives, |c| c.quick.drives ^= true);
     l.section(tr("Sliders"));
     l.toggle(tr("Show percentages"), "", st.cfg.quick.percent, |c| c.quick.percent ^= true);
     l.toggle(tr("One brightness slider for all screens"), "", st.cfg.quick.all_screens, |c| c.quick.all_screens ^= true);

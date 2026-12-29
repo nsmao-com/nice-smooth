@@ -732,6 +732,13 @@ impl App {
                     link.send(jobs::Msg::BinChanged);
                 });
             }
+            Act::Eject(n) => {
+                if let Some(d) = self.st.drives.iter().find(|d| d.number == n && !self.st.ejecting.contains(&n)).cloned() {
+                    self.st.ejecting.push(n);
+                    self.dirty |= topic::POWER;
+                    jobs::eject(&self.link, d);
+                }
+            }
             Act::CloseWindow(h) => self.close_window(h),
             Act::Minimize(h, pid) => {
                 self.end_peek();

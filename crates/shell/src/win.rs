@@ -94,6 +94,8 @@ pub enum Ev {
     TimeChange,
     Display,
     Suspend,
+    /// A drive was plugged in or pulled out.
+    Plugged,
     /// Woke up from sleep.
     Resumed,
     /// A display can wake up while the session is still locked.
@@ -441,6 +443,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_SYSCOLORCHANGE => push(Ev::Settings(0)),
             WM_TIMECHANGE => push(Ev::TimeChange),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
+            // Windows tells every window about a letter that comes or goes, and about much else.
+            WM_DEVICECHANGE if matches!(w.0 as u32, DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE) => push(Ev::Plugged),
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMSUSPEND => {
                     push(Ev::Suspend);

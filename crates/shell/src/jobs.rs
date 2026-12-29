@@ -173,6 +173,10 @@ pub enum Msg {
     WallpaperApplied(u64, String, bool),
     FileClosed(crate::app::SettingsPlace),
     ChosenIcon(String, String),
+    /// The drives that can be pulled out.
+    Drives(Vec<os::drives::Drive>),
+    /// Whether that one may be pulled out now.
+    Ejected(os::drives::Drive, bool),
     /// What is in the recycle bin now.
     Recycled(String),
     BinChanged,
@@ -442,6 +446,17 @@ pub fn apps(link: &Link, folders: bool) {
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
         }
+    });
+}
+pub fn drives(link: &Link) {
+    let link = link.clone();
+    thread("drives", move || link.send(Msg::Drives(os::drives::list())));
+}
+pub fn eject(link: &Link, d: os::drives::Drive) {
+    let link = link.clone();
+    thread("eject", move || {
+        let done = os::drives::eject(&d);
+        link.send(Msg::Ejected(d, done));
     });
 }
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the

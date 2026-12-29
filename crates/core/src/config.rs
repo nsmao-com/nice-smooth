@@ -1838,6 +1838,8 @@ pub struct QuickCfg {
     pub all_screens: bool,
     /// Play the sound of Windows when the volume slider is let go.
     pub chime: bool,
+    /// What can be pulled out, while there is something.
+    pub drives: bool,
 }
 
 impl QuickCfg {
@@ -2291,6 +2293,7 @@ impl Default for QuickCfg {
             percent: false,
             all_screens: false,
             chime: false,
+            drives: true,
         }
     }
 }

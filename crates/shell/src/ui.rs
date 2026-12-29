@@ -60,6 +60,7 @@ pub mod g {
     pub const CPU: char = '\u{E950}';
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
+    pub const USB: char = '\u{E88E}';
     pub const NETWORK: char = '\u{E968}';
     pub const HOTSPOT: char = '\u{E88A}';
     pub const VPN: char = '\u{E705}';

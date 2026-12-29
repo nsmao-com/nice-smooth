@@ -534,17 +534,21 @@ fn busy(was: (i64, i64), now: (i64, i64)) -> f32 {
     (1.0 - idle as f64 / time as f64).clamp(0.0, 1.0) as f32
 }
 /// Ask a drive something that needs no rights and does not wake it up.
-fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
+pub(crate) fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
+    ask_with::<(), T>(path, code, None)
+}
+pub(crate) fn ask_with<Q, T: Default>(path: &str, code: u32, question: Option<&Q>) -> Option<T> {
     unsafe {
         let h = CreateFileW(&HSTRING::from(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
         let (mut out, mut n) = (T::default(), 0u32);
-        let done = DeviceIoControl(h, code, None, 0, Some(&mut out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
+        let done =
+            DeviceIoControl(h, code, question.map(|q| q as *const Q as _), question.map_or(0, |_| size_of::<Q>() as u32), Some(&mut out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
         let _ = CloseHandle(h);
         done.ok().filter(|_| n as usize >= size_of::<T>()).map(|_| out)
     }
 }
 /// The number of the drive a letter is on. A volume over several drives has none.
-fn drive(letter: char) -> Option<u32> {
+pub(crate) fn drive(letter: char) -> Option<u32> {
     let d = ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER)?;
     (d.DeviceType == FILE_DEVICE_DISK.0 && d.DeviceNumber != u32::MAX).then_some(d.DeviceNumber)
 }
@@ -694,7 +698,7 @@ impl RemoteSpace {
     }
 }
 
-const FIXED: u32 = 3;
+pub(crate) const FIXED: u32 = 3;
 const REMOTE: u32 = 4;
 
 fn drive_type(letter: char) -> u32 {
@@ -730,6 +734,16 @@ fn drive_types() -> impl Iterator<Item = (char, u32)> {
 pub(crate) fn fixed() -> Vec<char> {
     drive_types().filter_map(|(l, kind)| (kind == FIXED).then_some(l)).collect()
 }
+/// All logical letters and their raw Windows drive types. Eject detection needs
+/// the raw removable/fixed classification before it checks the bus.
+pub(crate) fn letters() -> Vec<(char, u32)> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u32)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| (b'A' + i as u8) as char)
+        .map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) }))
+        .collect()
+}
 fn space(letter: char) -> Option<(u64, u64)> {
     let root = HSTRING::from(format!("{letter}:\\"));
     let (mut free, mut total) = (0u64, 0u64);
@@ -752,6 +766,14 @@ pub fn disks() -> Vec<Disk> {
     // A mapped A: must not replace the default local drive.
     list.sort_by_key(|d| d.network);
     list
+}
+pub(crate) fn disk(letter: char) -> Option<Disk> {
+    let root = HSTRING::from(format!("{letter}:\\"));
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?; }
+    let mut b = [0u16; 64];
+    let _ = unsafe { GetVolumeInformationW(&root, Some(&mut b), None, None, None, None) };
+    (total > 0).then(|| Disk { letter, label: text(&b), free, total, ..Default::default() })
 }
 
 #[cfg(test)]
