@@ -331,8 +331,11 @@ pub fn activate(h: isize) {
 }
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
-    // Bring its open dialog, if there is one.
-    crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
+    // The last dialog may already be hidden even though it still exists.
+    let main = hwnd(h);
+    let popup = unsafe { GetLastActivePopup(main) };
+    let target = if popup != main && unsafe { IsWindowVisible(popup).as_bool() } { popup } else { main };
+    crate::util::foreground(target);
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.

@@ -541,15 +541,27 @@ fn for_dialogs() {
     }
 }
 
+/// Even when Windows accepted the input, it can decline the foreground
+/// request. Never retry on top of a newer selection or an already active app.
+fn retry_switch(target: HWND, before: HWND, after: HWND, granted: bool) -> bool {
+    !granted && target != HWND::default() && after != target && before == after
+}
+
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
+        if !IsWindow(Some(w)).as_bool() {
+            return;
+        }
+        let before = GetForegroundWindow();
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
+        let sent = SendInput(&nothing, size_of::<INPUT>() as i32) == 1;
+        let granted = SetForegroundWindow(w).as_bool();
+        // Keep the fallback for blocked input. Only extend it to ordinary
+        // app windows, not our own non-activating bars and overlays.
+        if retry_switch(w, before, GetForegroundWindow(), granted) && (!sent || crate::wins::pid(w) != GetCurrentProcessId()) && IsWindowVisible(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
     }
@@ -753,6 +765,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn retry_a_denied_switch_only_while_the_same_window_still_has_focus() {
+        let [browser, app, other] = [1, 2, 3].map(super::hwnd);
+        assert!(super::retry_switch(app, browser, browser, false));
+        assert!(!super::retry_switch(app, browser, browser, true));
+        assert!(!super::retry_switch(app, browser, app, false));
+        assert!(!super::retry_switch(app, browser, other, false));
+        assert!(!super::retry_switch(super::hwnd(0), browser, browser, false));
+        assert!(!super::retry_switch(app, app, app, false));
+    }
     #[test]
     fn no_whole_drive_goes_to_the_recycle_bin() {
         assert!([r"C:\a.txt", r"D:\Old things\", r"\\server\share\a.txt"].iter().all(|f| super::can_go(f)));
