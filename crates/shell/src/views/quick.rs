@@ -577,8 +577,8 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, lit: bool) {
     let name = rect(r.x + 2.0, r.bottom() - 25.0, r.w - 4.0, 16.0);
     // The same name as in the settings, or a shorter one where a language has no room for it.
     let short = if label == tr("Do not disturb") && ui.p.measure(label, 10.8, 400) > name.w { tr("Quiet") } else { label };
-    // Some languages need a little more room.
-    let size = (10.8 * name.w / ui.p.measure(short, 10.8, 400)).clamp(9.6, 10.8);
+    // Some languages need a little more room. Smaller letters are a little wider in proportion.
+    let size = (10.8 * (name.w - 1.0) / ui.p.measure(short, 10.8, 400)).clamp(9.6, 10.8);
     ui.center(short, name, size, 400, if lit { c.on_accent } else { c.dim });
 }
 

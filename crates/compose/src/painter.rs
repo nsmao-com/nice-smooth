@@ -442,7 +442,7 @@ impl<'a> Painter<'a> {
     fn draw_text(&self, s: &str, a: Rect, t: TextStyle, sample: bool) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
             let (w, h) = self.gfx.shared.measure(s, t.size, t.weight, t.wrap.then_some(a.w));
-            if a.w > 0.0 && if t.wrap { h > a.h + 0.5 } else { w > a.w + 0.5 } {
+            if a.w > 0.0 && if t.wrap { h > a.h + 0.5 } else { w > a.w + 0.05 } {
                 cut.insert(s.to_string());
             }
         }
