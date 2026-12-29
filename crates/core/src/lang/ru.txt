@@ -543,6 +543,7 @@ Hide app icons on the bar = Скрыть значки приложений на 
 Order in this area = Порядок в этой области
 Only selected players = Только выбранные проигрыватели
 Compact music pill = Компактная музыкальная капсула
+Only the cover = Только обложка
 Show music briefly = Показывать медиа кратковременно
 Hide on pause or after the notification timeout = Скрывать на паузе или по истечении времени уведомления
 Open the source app on click = Открывать приложение-источник по нажатию

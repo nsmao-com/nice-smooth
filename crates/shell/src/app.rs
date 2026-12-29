@@ -1047,7 +1047,7 @@ impl App {
         }
         // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
         // the music are there, the wave is only away for a moment.
-        let wave = self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave());
+        let wave = !self.st.cfg.pill.cover_only && (self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave()));
         let dance = self.visible && playing && !self.motion.reduced && !self.st.saving() && wave;
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
@@ -2592,7 +2592,7 @@ impl App {
     }
     /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Media)
+        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Media && !self.st.folded_cover(s.m.id))
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
@@ -2603,7 +2603,8 @@ impl App {
         let (win, slot @ Slot::Bar(Island::Pill), _) = self.hover? else { return None };
         let s = self.screens.iter().find(|s| s.input == win)?;
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
-        (self.st.cfg.pill.keys && !self.st.cfg.pill.compact && self.st.pill(s.m.id) == Pill::Media).then_some((s.m.id, f.rect.w))
+        let pill = &self.st.cfg.pill;
+        ((pill.cover_only || pill.keys && !pill.compact) && self.st.pill(s.m.id) == Pill::Media).then_some((s.m.id, f.rect.w))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {

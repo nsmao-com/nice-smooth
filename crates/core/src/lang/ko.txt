@@ -544,6 +544,7 @@ Hide app icons on the bar = 작업 표시줄의 앱 아이콘 숨기기
 Order in this area = 이 영역의 순서
 Only selected players = 선택한 플레이어만 표시
 Compact music pill = 작은 음악 캡슐
+Only the cover = 표지만 표시
 Show music briefly = 미디어 잠시 표시
 Hide on pause or after the notification timeout = 일시정지 시 또는 알림 시간 종료 후 숨기기
 Open the source app on click = 클릭 시 재생 앱 열기

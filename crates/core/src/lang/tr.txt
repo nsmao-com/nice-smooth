@@ -547,6 +547,7 @@ Hide app icons on the bar = Çubukta uygulama simgelerini gizle
 Order in this area = Bu alandaki sıralama
 Only selected players = Yalnızca seçilen oynatıcılar
 Compact music pill = Kompakt müzik kapsülü
+Only the cover = Yalnızca kapak
 Show music briefly = Medyayı kısa süreli göster
 Hide on pause or after the notification timeout = Duraklatıldığında veya bildirim süresi dolduğunda gizle
 Open the source app on click = Tıklandığında kaynak uygulamayı aç

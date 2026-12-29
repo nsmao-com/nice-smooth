@@ -1839,6 +1839,9 @@ impl State {
             self.pill_below(monitor)
         }
     }
+    pub fn folded_cover(&self, monitor: isize) -> bool {
+        self.cfg.pill.cover_only && self.keys.is_none_or(|k| k.monitor != monitor) && self.song_until.is_none_or(|end| end <= Instant::now())
+    }
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();

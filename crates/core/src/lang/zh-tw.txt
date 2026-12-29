@@ -545,6 +545,7 @@ Hide app icons on the bar = 在工作列隱藏常用應用程式圖示
 Order in this area = 調整元件順序
 Only selected players = 只顯示選取的播放器
 Compact music pill = 精簡音樂膠囊
+Only the cover = 僅顯示封面
 Show music briefly = 短暫顯示媒體
 Hide on pause or after the notification timeout = 暫停或通知計時結束後隱藏
 Open the source app on click = 點擊開啟播放應用程式

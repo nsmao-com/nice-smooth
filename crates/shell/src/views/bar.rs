@@ -1539,7 +1539,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
-            if st.cfg.pill.progress && t.duration > 0.0 {
+            let folded = st.folded_cover(ctx.monitor);
+            if !folded && st.cfg.pill.progress && t.duration > 0.0 {
                 f.add(0.0, |ui, _| {
                     // Along the straight part of the edge.
                     let a = ui.p.area();
@@ -1548,7 +1549,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     ui.p.fill(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), 1.0, music_color(st));
                 });
             }
-            f.gap(8.0);
+            let pad = (f.h - 30.0) * 0.5;
+            f.gap(if folded { pad } else { 8.0 });
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
@@ -1556,8 +1558,13 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
+            if folded {
+                f.gap(pad);
+                return;
+            }
             f.gap(10.0);
-            if st.cfg.pill.compact {
+            let cover = st.cfg.pill.cover_only;
+            if st.cfg.pill.compact && !cover {
                 let (glyph, label) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
                 f.add(30., |ui, r| {
                     ui.icon_button(r.center(30., 30.), glyph, label, Act::Media(Cmd::Toggle));
@@ -1568,7 +1575,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let w = if t.duration > 0.0 { f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0 } else { 210.0 };
             let shown = w.clamp(60.0, 210.0);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor) else {
-                if singing(st) {
+                if cover {
+                    f.add(shown, |ui, r| song(ui, st, t, r));
+                    f.gap(16.);
+                    return;
+                } else if singing(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
@@ -1579,10 +1590,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
+            // A folded cover has no title space to borrow. Reserve it once, before lyrics arrive.
+            let width = if cover { COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. } } else { keys.width };
+            let room = width - COVER;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
-                f.add(left, |ui, r| song(ui, st, t, r));
+                f.add(left, |ui, r| if cover && singing(st) { sung(ui, st, t, r) } else { song(ui, st, t, r) });
                 f.gap(6.0);
                 KEY
             } else {
@@ -1603,7 +1616,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     }
                 });
             }
-            f.x = keys.width;
+            f.x = width;
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -2022,6 +2035,22 @@ mod tests {
         assert!(mini.iter().any(|s| matches!(s.act, Act::Media(Cmd::Toggle))));
         st.cfg.pill.compact = false;
         assert!(paint(&st, Island::Pill).iter().any(|s| matches!(s.act, Act::MusicSource)));
+        st.cfg.pill.cover_only = true;
+        st.cfg.pill.lyrics = true;
+        let width = |st: &State| size(st, &sh, ctx, Island::Pill).0;
+        assert_eq!(width(&st), pill_rest(&st));
+        st.keys = Some(crate::state::Keys { monitor: ctx.monitor, width: width(&st), hold: false });
+        assert!(st.folded_cover(ctx.monitor + 1));
+        let open = width(&st);
+        assert!(open >= COVER + 3. * KEY + 84.);
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0., text: "First line".into() }].into());
+        assert_eq!(width(&st), open);
+        assert_eq!(paint(&st, Island::Pill).iter().filter(|s| matches!(s.act, Act::Media(_))).count(), 3);
+        st.keys = None;
+        st.song_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+        assert!(width(&st) > pill_rest(&st));
+        st.song_until = None;
+        assert_eq!(width(&st), pill_rest(&st));
     }
     #[test]
     fn icon_visibility_does_not_change_screen_time_or_history() {

@@ -428,6 +428,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.playful",
             "pill.equal",
             "pill.compact",
+            "pill.cover_only",
             "pill.brief",
             "pill.source",
             "pill.only_selected",
@@ -1094,8 +1095,15 @@ fn pill(l: &mut List) {
         if !cfg.pill.brief {
             l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
         }
-        l.toggle(tr("Compact music pill"), "", cfg.pill.compact, |c| c.pill.compact ^= true);
-        if !cfg.pill.compact {
+        l.toggle(tr("Compact music pill"), "", cfg.pill.compact, |c| {
+            c.pill.compact ^= true;
+            c.pill.cover_only = false;
+        });
+        l.toggle(tr("Only the cover"), tr("Previous, pause and next while you point at the pill"), cfg.pill.cover_only, |c| {
+            c.pill.cover_only ^= true;
+            c.pill.compact = false;
+        });
+        if !cfg.pill.compact && !cfg.pill.cover_only {
             l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
         }
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);

@@ -542,6 +542,7 @@ Hide app icons on the bar = App-Symbole auf der Leiste ausblenden
 Order in this area = Reihenfolge im Bereich
 Only selected players = Nur ausgewählte Player
 Compact music pill = Kompakte Musikkapsel
+Only the cover = Nur das Cover
 Show music briefly = Medien kurz anzeigen
 Hide on pause or after the notification timeout = Bei Pause oder nach Ablauf der Anzeigezeit ausblenden
 Open the source app on click = Quell-App beim Klicken öffnen
