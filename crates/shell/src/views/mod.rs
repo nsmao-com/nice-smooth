@@ -212,6 +212,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}:{:?}", st.tab, st.reading().map(|n| n.id))),
+        What::Quick(Quick::Sound) => ("sound".into(), st.preset_draft.is_some().to_string()),
         What::Widget(I::Notifications) => ("notifications".into(), format!("{:?}", st.reading().map(|n| n.id))),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Clips | What::Shot if st.qr.is_some() => ("read-qr".into(), String::new()),

@@ -1129,6 +1129,17 @@ pub struct PillCfg {
     pub lyrics: bool,
 }
 
+/// A deliberate switch, not a rule to run when an endpoint reconnects.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundPreset {
+    pub name: String,
+    pub output: String,
+    pub output_name: String,
+    pub volume: Option<u8>,
+    #[serde(default)]
+    pub mute_mic: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickCfg {
@@ -1136,6 +1147,8 @@ pub struct QuickCfg {
     #[serde(deserialize_with = "known")]
     pub tiles: Vec<Tile>,
     pub shortcuts: Vec<String>,
+    #[serde(deserialize_with = "known")]
+    pub sound_presets: Vec<SoundPreset>,
     /// Write on the sliders how far they are.
     pub percent: bool,
     /// The brightness slider sets every screen, and not only the one it is on.
@@ -1145,6 +1158,10 @@ pub struct QuickCfg {
 }
 
 impl QuickCfg {
+    pub fn sound_preset(&self, name: &str) -> Option<&SoundPreset> {
+        self.sound_presets.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    }
+
     pub fn toggle(&mut self, t: Tile) {
         if self.tiles.contains(&t) {
             self.tiles.retain(|x| *x != t);
@@ -1438,6 +1455,7 @@ impl Default for QuickCfg {
         use Tile::*;
         Self {
             shortcuts: vec![],
+            sound_presets: vec![],
             tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
             percent: false,
             all_screens: false,
@@ -1717,6 +1735,15 @@ impl Config {
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
+        let mut names = std::collections::HashSet::new();
+        self.quick.sound_presets.retain(|p| {
+            !p.name.trim().is_empty()
+                && p.name.trim() == p.name
+                && !p.output.trim().is_empty()
+                && !p.output.contains('\0')
+                && p.volume.is_none_or(|v| v <= 100)
+                && names.insert(p.name.to_ascii_lowercase())
+        });
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
@@ -1794,6 +1821,19 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sound_presets_keep_the_endpoint_and_never_coerce_bad_volume() {
+        let mut c = Config::parse("[quick]\npercent = true");
+        assert!(c.quick.sound_presets.is_empty());
+        let desk = SoundPreset { name: "Desk".into(), output: "usb-1".into(), output_name: "Speakers".into(), ..Default::default() };
+        let call = SoundPreset { name: "会议".into(), output: "usb-2".into(), volume: Some(25), mute_mic: true, ..desk.clone() };
+        c.quick.sound_presets = vec![desk.clone(), call.clone(), SoundPreset { name: "desk".into(), ..call.clone() }, SoundPreset { name: "bad".into(), volume: Some(120), ..desk.clone() }];
+        let saved = Config::parse(&c.text().unwrap());
+        assert!(saved.quick.percent);
+        assert_eq!(saved.quick.sound_presets, [desk, call]);
+        assert_eq!(saved.quick.sound_preset(" DESK ").unwrap().volume, None);
+        assert_eq!(saved.quick.sound_preset("会议").unwrap().output, "usb-2");
+    }
     #[test]
     fn calendar_colours_follow_subscriptions_not_their_position() {
         let mut c = Config::parse("[feeds]\ncalendars=['https://example.org/one?token=private']");

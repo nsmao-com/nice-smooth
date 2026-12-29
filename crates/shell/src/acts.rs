@@ -708,9 +708,55 @@ impl App {
             }
             Act::Output(id) => {
                 self.st.cancel_restore();
-                self.st.sound.device.clone_from(&id);
+                self.st.preset_error = None;
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
+            }
+            Act::NewPreset => {
+                if self.st.begin_preset() {
+                    self.show_focus(None);
+                    self.set_field(Some(Field::PresetName));
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::CancelPreset => {
+                self.show_focus(None);
+                self.set_field(None);
+                self.st.cancel_preset();
+                self.dirty |= topic::VIEW;
+            }
+            Act::PresetMute => {
+                if let Some(p) = &mut self.st.preset_draft {
+                    p.mute_mic ^= true;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::AskPresetRemoval(name) => {
+                self.st.remove_preset = name;
+                self.dirty |= topic::VIEW;
+            }
+            Act::RemovePreset(name) => {
+                if self.st.remove_preset.take().as_ref() == Some(&name) {
+                    self.set(|c| c.quick.sound_presets.retain(|p| p.name != name));
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::UsePreset(name) => {
+                let Some(p) = self.st.cfg.quick.sound_preset(&name).cloned() else { return };
+                self.st.remove_preset = None;
+                self.st.preset_error = None;
+                if self.st.sound.output(&p.output).is_none() {
+                    self.st.preset_error = Some(tr("Not available"));
+                } else {
+                    self.st.cancel_restore();
+                    if self.to.audio.send(audio::Cmd::Preset(p)).is_err() {
+                        self.st.preset_error = Some(tr("That did not work"));
+                    }
+                }
+                if let Some(error) = self.st.preset_error {
+                    self.say(&name, error);
+                }
+                self.dirty |= topic::VIEW;
             }
             Act::RestoreOutput(until) => {
                 if let Some(back) = self.st.take_restore(until, std::time::Instant::now()) {
@@ -1146,6 +1192,21 @@ impl App {
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Font => {}
             Field::FolderName => self.set_field(None),
+            Field::PresetName | Field::PresetVolume => {
+                if self.composing() || self.st.preset_draft.is_none() {
+                    return;
+                }
+                match self.st.preset_from_draft() {
+                    Err(message) => self.st.preset_error = Some(message),
+                    Ok(p) => {
+                        self.show_focus(None);
+                        self.set_field(None);
+                        self.st.cancel_preset();
+                        self.set(|c| c.quick.sound_presets.push(p));
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

@@ -2,7 +2,7 @@
 use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Theme, Tile};
+use smooth_core::config::{SoundPreset, Theme, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::net::{Bluetooth, Wifi};
@@ -239,7 +239,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Displays => (PAD * 2.0 + 48.0 + 44.0 + st.screens.len() as f32 * 74.0).min(520.0),
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
         Quick::Tray => (PAD * 2.0 + 48.0 + every_tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + sound_height(st)).min(620.0),
         Quick::Power => {
             let above = if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 };
             let saver = if st.saver_status().is_some() { 48.0 } else { 0.0 };
@@ -281,9 +281,9 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         }
         Quick::Sound => {
             let mut a = a;
-            head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
-            ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
+            sound_head(ui, &mut a, st.preset_draft.is_some(), st.sound.output(&st.sound.device).is_some());
+            ui.out.body = Some((a, sound_height(st)));
         }
         Quick::Power => power(ui, a),
         Quick::Displays => {
@@ -298,6 +298,172 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             ui.out.body = Some((a, ui.st.screens.len() as f32 * 74.));
         }
     }
+}
+
+fn sound_height(st: &State) -> f32 {
+    if st.preset_draft.is_some() {
+        return 224.;
+    }
+    let error = if st.preset_error.is_some() { 28. } else { 0. };
+    error + st.cfg.quick.sound_presets.len() as f32 * 56. + 28. + st.sound.devices.len() as f32 * 44. + 44. + session_height(st)
+}
+
+fn preset_detail<'a>(st: &'a State, p: &'a SoundPreset) -> &'a str {
+    st.sound.output(&p.output).map_or(&p.output_name, |d| &d.name)
+}
+
+fn sound_head(ui: &mut Ui, a: &mut Rect, adding: bool, available: bool) {
+    let label = tr("New preset");
+    let w = (ui.p.measure(label, 13., 600) + 48.).min(170.);
+    let mut top = *a;
+    let btn = top.cut_top(36.).cut_right(w);
+    head(ui, a, tr("Sound"), None);
+    if available && !adding {
+        ui.button(btn, Some(g::ADD), label, Kind::Normal, Act::NewPreset);
+    }
+}
+
+fn preset_card(ui: &mut Ui, mut r: Rect, p: &SoundPreset, available: bool, confirming: bool) {
+    let c = ui.c;
+    let detail = preset_detail(ui.st, p);
+    ui.plate(r, 12., c.card);
+
+    if confirming {
+        let mut row = r.inset(12., 10.);
+        let remove_label = tr("Remove");
+        let cancel_label = tr("Cancel");
+        let remove_w = (ui.p.measure(remove_label, 13., 600) + 24.).clamp(68., 112.);
+        let cancel_w = (ui.p.measure(cancel_label, 13., 600) + 24.).clamp(64., 108.);
+
+        let remove_r = row.cut_right(remove_w);
+        row.cut_right(6.);
+        let cancel_r = row.cut_right(cancel_w);
+        row.cut_right(8.);
+
+        ui.text(&p.name, row, 13., 600, c.text);
+        ui.button(cancel_r, None, cancel_label, Kind::Normal, Act::AskPresetRemoval(None));
+        ui.button(remove_r, None, remove_label, Kind::Primary, Act::RemovePreset(p.name.clone()));
+        return;
+    }
+
+    let del_zone = r.cut_right(44.);
+
+    if available {
+        let spot = ui.spot(r, &p.name, 12., Act::UsePreset(p.name.clone()));
+        let mut tip = detail.to_owned();
+        if let Some(v) = p.volume {
+            tip.push_str(&format!(" · {}", smooth_core::i18n::percent(v)));
+        }
+        if p.mute_mic {
+            tip.push_str(&format!(" · {}", tr("Mute microphones")));
+        }
+        spot.detail = tip.clone();
+        spot.tip = Some(tip);
+    }
+
+    let mut body = r.inset(12., 7.);
+    let play_r = body.cut_left(18.);
+    ui.p.icon(g::PLAY, play_r, 14., if available { c.accent } else { c.dim });
+    body.cut_left(10.);
+
+    let vol_text = p.volume.map(smooth_core::i18n::percent);
+    let badge_w = vol_text.as_deref().map_or(0., |s| ui.p.measure(s, 12., 600) + 4.)
+        + if p.mute_mic {
+            if vol_text.is_some() {
+                22.
+            } else {
+                16.
+            }
+        } else {
+            0.
+        };
+
+    let draw_badges = |ui: &mut Ui, mut area: Rect| {
+        if p.mute_mic {
+            let mic_r = area.cut_right(16.);
+            ui.p.icon(g::MIC_OFF, mic_r, 14., c.dim);
+            if vol_text.is_some() {
+                area.cut_right(6.);
+            }
+        }
+        if let Some(ref s) = vol_text {
+            ui.right(s, area, 12., 600, c.dim);
+        }
+    };
+
+    if available && badge_w > 0. {
+        let badges = body.cut_right(badge_w);
+        body.cut_right(8.);
+        draw_badges(ui, badges);
+    }
+
+    let mut top = body.cut_top(20.);
+    let mut bot = body;
+
+    if !available {
+        let na = tr("Not available");
+        let na_w = (ui.p.measure(na, 12., 500) + 4.).min(116.);
+        let na_r = top.cut_right(na_w);
+        top.cut_right(8.);
+        ui.right(na, na_r, 12., 500, c.dim);
+
+        if badge_w > 0. {
+            let badges = bot.cut_right(badge_w);
+            bot.cut_right(8.);
+            draw_badges(ui, badges);
+        }
+    }
+
+    ui.text(&p.name, top, 13., 600, if available { c.text } else { c.dim });
+    ui.text(detail, bot, 12., 400, c.dim);
+
+    ui.icon_button(del_zone.center(32., 32.), g::DELETE, tr("Remove"), Act::AskPresetRemoval(Some(p.name.clone())));
+}
+
+fn preset_editor(ui: &mut Ui, mut a: Rect, p: &SoundPreset, error: Option<&str>) {
+    let c = ui.c;
+    ui.plate(a, 12., c.card);
+    a = a.inset(14., 14.);
+
+    let mut actions = a.cut_bottom(36.);
+
+    let mut dev = a.cut_top(24.);
+    let spk_r = dev.cut_left(18.);
+    ui.p.icon(g::SPEAKER, spk_r, 15., c.dim);
+    dev.cut_left(8.);
+    ui.text(&p.output_name, dev, 13., 600, c.text);
+
+    a.cut_top(10.);
+    let mut fields = a.cut_top(36.);
+    let unit_r = fields.cut_right(16.);
+    fields.cut_right(4.);
+    let vol_r = fields.cut_right(100.);
+    fields.cut_right(8.);
+    ui.field(fields, Field::PresetName, tr("Preset name"), None, 13.);
+    ui.field(vol_r, Field::PresetVolume, "0–100", None, 13.);
+    ui.right("%", unit_r, 13., 500, c.dim);
+
+    a.cut_top(8.);
+    let hint_r = a.cut_top(18.);
+    if let Some(err) = error {
+        ui.text(err, hint_r, 12., 500, c.warn);
+    } else {
+        ui.text(tr("Leave volume blank to keep it"), hint_r, 12., 400, c.dim);
+    }
+
+    a.cut_top(10.);
+    let toggle_r = a.cut_top(38.);
+    let mute_label = tr("Mute microphones");
+    ui.toggle(toggle_r, 8., 10., p.mute_mic, mute_label, Act::PresetMute);
+    let mut mute_text_r = toggle_r.inset(10., 0.);
+    mute_text_r.cut_right(52.);
+    ui.text(mute_label, mute_text_r, 13., 400, c.text);
+
+    let cancel_r = actions.cut_left(158.);
+    actions.cut_left(8.);
+    let save_r = actions;
+    ui.button(cancel_r, None, tr("Cancel"), Kind::Normal, Act::CancelPreset);
+    ui.button(save_r, None, tr("Save"), Kind::Primary, Act::Submit(Field::PresetName));
 }
 
 fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
@@ -911,6 +1077,16 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Sound => {
+            if let Some(p) = &st.preset_draft {
+                let error = if st.sound.output(&p.output).is_none() { Some(tr("Not available")) } else { st.preset_error };
+                return preset_editor(ui, a, p, error);
+            }
+            if let Some(message) = st.preset_error {
+                ui.text(message, a.cut_top(28.), 13., 500, c.warn);
+            }
+            for p in &st.cfg.quick.sound_presets {
+                preset_card(ui, a.cut_top(56.).inset(0., 2.), p, st.sound.output(&p.output).is_some(), st.remove_preset.as_ref() == Some(&p.name));
+            }
             // Windows also has spatial sound, and an output of its own for each app.
             part(ui, a.cut_top(28.0), tr("Play through"), "ms-settings:sound");
             for d in &st.sound.devices {
@@ -1020,6 +1196,57 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn presets_follow_endpoint_ids_across_screens_and_do_nothing_on_reconnect() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::edit::TextBox;
+        use smooth_platform::audio::Device;
+        let mut st = state();
+        let easel = Easel::new();
+        let spots = |st: &State, monitor| {
+            let ctx = Ctx { monitor, ..screen(460.) };
+            let mut panel = easel.draw(st, ctx, size(st, ctx, Quick::Sound), |ui| draw(ui, Quick::Sound));
+            let (area, h) = panel.body.unwrap();
+            let page = easel.draw(st, ctx, (area.w, h), |ui| body(ui, Quick::Sound));
+            assert!(page.spots.iter().all(|s| s.r.bottom() <= h && s.r.right() <= area.w));
+            panel.spots.extend(page.spots);
+            panel.spots
+        };
+        st.sound.devices = ["usb", "hdmi"].map(|id| Device { id: id.into(), name: "Audio".into(), ..Default::default() }).into();
+        st.sound.device = "usb".into();
+        assert!(spots(&st, 1).iter().any(|s| matches!(s.act, Act::NewPreset)));
+        assert!(st.begin_preset());
+        st.sound.device = "hdmi".into();
+        let editor = spots(&st, 1);
+        for f in [Field::PresetName, Field::PresetVolume] {
+            assert!(editor.iter().any(|s| matches!(s.act, Act::Field(field) if field == f)));
+        }
+        assert!(editor.iter().any(|s| matches!(s.act, Act::Submit(Field::PresetName))));
+        assert!(st.preset_from_draft().is_err());
+        st.drafts.insert(Field::PresetName, TextBox::new("  Desk  "));
+        let p = st.preset_from_draft().unwrap();
+        assert_eq!((&*p.name, &*p.output, p.volume, p.mute_mic), ("Desk", "usb", None, false));
+        for (v, expected) in [("0", Some(0)), ("100", Some(100)), ("101", None), ("-1", None), ("1.5", None)] {
+            st.drafts.insert(Field::PresetVolume, TextBox::new(v));
+            assert_eq!(st.preset_from_draft().ok().and_then(|p| p.volume), expected);
+        }
+        st.drafts.remove(&Field::PresetVolume);
+        let disconnected = st.sound.devices.remove(0);
+        assert!(st.preset_from_draft().is_err());
+        st.sound.devices.push(disconnected.clone());
+        st.cfg.quick.sound_presets.push(p);
+        assert!(st.preset_from_draft().is_err());
+        st.cancel_preset();
+        st.sound.devices.pop();
+        let can_use = |st: &State, monitor| spots(st, monitor).iter().any(|s| matches!(&s.act,Act::UsePreset(name) if name=="Desk"));
+        assert!(!can_use(&st, 1) && !can_use(&st, 2));
+        st.sound.devices.push(disconnected);
+        assert!(can_use(&st, 1) && can_use(&st, 2));
+        assert_eq!(st.sound.device, "hdmi");
+        st.remove_preset = Some("Desk".into());
+        assert!(!can_use(&st, 2));
+        assert!(spots(&st, 2).iter().any(|s| matches!(&s.act,Act::RemovePreset(name) if name=="Desk")));
+    }
     #[test]
     fn privacy_toggle_targets_the_panel_and_keeps_layout_and_quiet_rules() {
         use crate::ui::tests::{screen, state, Easel};

@@ -1785,6 +1785,7 @@ mod tests {
             "weather.town",
             "feeds.github",
             "feeds.calendars",
+            "quick.sound_presets",
             "feeds.calendar_colours",
             "ai.sources",
             "ai.accounts",

@@ -2,6 +2,7 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
+use smooth_core::config::SoundPreset;
 use smooth_core::hush::{out, Hush};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -52,6 +53,40 @@ pub struct Sound {
     pub sessions: Vec<Session>,
     /// The program that `SessionStep` was just for, and how loud it is now.
     pub stepped: Option<(String, f32)>,
+    /// Delivered once, alongside the actual endpoint and levels.
+    pub preset: Option<(String, PresetResult)>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetResult {
+    Applied,
+    Unavailable,
+    Output,
+    Volume,
+    Microphone,
+}
+impl Sound {
+    pub fn output(&self, id: &str) -> Option<&Device> {
+        self.devices.iter().find(|d| !id.is_empty() && d.id == id)
+    }
+
+    fn confirm_preset(&self, p: &SoundPreset, result: PresetResult) -> PresetResult {
+        if result == PresetResult::Unavailable {
+            return result;
+        }
+        if p.mute_mic && self.quiet != Some(true) {
+            return PresetResult::Microphone;
+        }
+        if result != PresetResult::Applied {
+            return result;
+        }
+        if self.device != p.output || self.output(&p.output).is_none() {
+            return PresetResult::Output;
+        }
+        if p.volume.is_some_and(|v| (self.volume * 100.).round() != f32::from(v)) {
+            return PresetResult::Volume;
+        }
+        PresetResult::Applied
+    }
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -63,6 +98,7 @@ pub enum Cmd {
     Chime,
     ToggleMute,
     Device(String),
+    Preset(SoundPreset),
     Restore(Restore),
     Session(String, f32),
     /// Change the volume of one app by hundredths.
@@ -303,6 +339,84 @@ pub fn silence_ring() {
     let _ = unsafe { PlaySoundW(None, None, Default::default()) };
 }
 
+/// The volume writer receives a handle to the verified output, never a
+/// request to change whatever happens to be the default later on.
+fn apply_preset<T>(p: &SoundPreset, active: &[Device], mute: impl FnOnce() -> bool, select: impl FnOnce(&str) -> Option<(String, T)>, level: impl FnOnce(T, u8) -> bool) -> PresetResult {
+    if p.output.is_empty() || !active.iter().any(|d| d.id == p.output) {
+        return PresetResult::Unavailable;
+    }
+    if p.mute_mic && !mute() {
+        return PresetResult::Microphone;
+    }
+    let Some((id, device)) = select(&p.output) else { return PresetResult::Output };
+    if id != p.output {
+        return PresetResult::Output;
+    }
+    if let Some(v) = p.volume {
+        if v > 100 || !level(device, v) {
+            return PresetResult::Volume;
+        }
+    }
+    PresetResult::Applied
+}
+
+/// As with the microphone tile, a partial snapshot is not confirmation.
+/// Only microphones previously open are added to Hush's restore list.
+fn mute_for_call(e: &IMMDeviceEnumerator, hush: &mut Hush) -> Result<bool> {
+    let devices = microphones(e)?;
+    if devices.is_empty() {
+        return Ok(false);
+    }
+    unsafe {
+        let mut before = vec![];
+        let mut endpoints = vec![];
+        for (id, device) in devices {
+            let v = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)?;
+            before.push((id, v.GetMute()?.as_bool()));
+            endpoints.push(v);
+        }
+        for (mic, v) in before.iter().zip(&endpoints) {
+            if !mic.1 {
+                v.SetMute(true, std::ptr::null())?;
+                if !v.GetMute()?.as_bool() {
+                    return Ok(false);
+                }
+                hush.set(std::slice::from_ref(mic), true);
+            }
+        }
+        Ok(endpoints.iter().all(|v| v.GetMute().is_ok_and(|m| m.as_bool())))
+    }
+}
+
+fn route_output(id: &str) -> Result<()> {
+    unsafe {
+        let policy = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL)?;
+        let target = HSTRING::from(id);
+        let mut result = Ok(());
+        for role in [eConsole, eMultimedia, eCommunications] {
+            result = result.and(policy.SetDefaultEndpoint(PCWSTR(target.as_ptr()), role).ok());
+        }
+        result
+    }
+}
+
+fn select_output(e: &IMMDeviceEnumerator, id: &str) -> Result<(String, IMMDevice)> {
+    route_output(id)?;
+    unsafe {
+        let endpoint = e.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+        Ok((take(endpoint.GetId()?), endpoint))
+    }
+}
+
+fn set_preset_volume(device: IMMDevice, percent: u8) -> bool {
+    unsafe {
+        let Ok(v) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else { return false };
+        let level = f32::from(percent) / 100.;
+        // A preset never changes a mute switch to unmuted, including on the speakers.
+        v.SetMasterVolumeLevelScalar(level, std::ptr::null()).is_ok() && v.GetMasterVolumeLevelScalar().is_ok_and(|actual| (actual - level).abs() <= 0.0051)
+    }
+}
+
 /// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -326,6 +440,16 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
         loop {
+            // Check again on the worker. Endpoints may disappear between
+            // drawing the button and handling its click.
+            let preset = match &next {
+                Cmd::Device(id) => {
+                    let _ = route_output(id);
+                    None
+                }
+                Cmd::Preset(p) => Some((p, apply_preset(p, &devices(&e).unwrap_or_default(), || mute_for_call(&e, &mut hush).unwrap_or(false), |id| select_output(&e, id).ok(), set_preset_volume))),
+                _ => None,
+            };
             let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok();
             let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
             if open.as_ref().map_or("", |o| o.2.as_str()) != id {
@@ -385,17 +509,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             match &next {
-                Cmd::Device(_) | Cmd::Restore(_) => {
+                Cmd::Restore(back) => {
                     if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
                         let set = |id: &str, role| {
                             let id = HSTRING::from(id);
                             let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
                         };
-                        if let Cmd::Device(id) = &next {
-                            for role in [eConsole, eMultimedia, eCommunications] {
-                                set(id, role);
-                            }
-                        } else if let Cmd::Restore(back) = &next {
+                        {
                             // A disconnect or a newer manual selection may have beaten the click
                             // to the audio thread. Leave distinct console and call routes alone.
                             let current_id = |role| e.GetDefaultAudioEndpoint(eRender, role).and_then(|d| d.GetId()).map(take).unwrap_or_default();
@@ -415,7 +535,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 Cmd::WatchMicrophones(w) => listen = *w,
                 _ => {}
             }
-            let there = if listen { microphones(&e).unwrap_or_default() } else { vec![] };
+            let confirm_mute = preset.is_some_and(|(p, result)| p.mute_mic && result != PresetResult::Unavailable);
+            let there = if listen || confirm_mute { microphones(&e).unwrap_or_default() } else { vec![] };
             let expected = there.len();
             if !there.iter().map(|m| &m.0).eq(inputs.iter().map(|m| &m.0)) {
                 for (_, v) in inputs.drain(..) {
@@ -452,8 +573,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     now.sessions = sessions(d);
                 }
             }
+            if let Some((p, result)) = preset {
+                now.preset = Some((p.name.clone(), now.confirm_preset(p, result)));
+            }
             if now != last {
                 last = now.clone();
+                last.preset = None;
                 // Each wheel step needs a reply, even at 0% or 100% on another screen.
                 last.stepped = None;
                 post(now);
@@ -700,6 +825,46 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn presets_require_an_active_and_verified_output_before_writing_volume() {
+        let p = SoundPreset { name: "Call".into(), output: "usb".into(), output_name: "Headset".into(), volume: Some(25), mute_mic: true };
+        let active = ["hdmi", "usb"].map(|id| Device { id: id.into(), name: "Headset".into(), ..Default::default() });
+        let no_level = |_: u8, _| panic!("must not write a volume");
+        let no_route = |_: &str| -> Option<(String, u8)> { panic!("must not switch") };
+        assert_eq!(apply_preset(&p, &active[..1], || panic!("must not mute"), no_route, no_level), PresetResult::Unavailable);
+        assert_eq!(apply_preset(&p, &active, || false, no_route, no_level), PresetResult::Microphone);
+        for route in [None, Some(("hdmi".into(), 1))] {
+            assert_eq!(apply_preset(&p, &active, || true, |_| route, no_level), PresetResult::Output);
+        }
+        let route = |id: &str| Some((id.to_string(), 2));
+        let mut written = None;
+        assert_eq!(
+            apply_preset(
+                &p,
+                &active,
+                || true,
+                route,
+                |endpoint, level| {
+                    written = Some((endpoint, level));
+                    true
+                }
+            ),
+            PresetResult::Applied
+        );
+        assert_eq!(written, Some((2, 25)));
+        assert_eq!(apply_preset(&p, &active, || true, route, |_, _| false), PresetResult::Volume);
+        let output_only = SoundPreset { mute_mic: false, volume: None, ..p.clone() };
+        assert_eq!(apply_preset(&output_only, &active, || panic!("leave microphones alone"), route, no_level), PresetResult::Applied);
+        let mut sound = Sound { device: "usb".into(), devices: active.into(), volume: 0.25, ..Default::default() };
+        for quiet in [None, Some(false), Some(true)] {
+            sound.quiet = quiet;
+            assert_eq!(sound.confirm_preset(&p, PresetResult::Applied), if quiet == Some(true) { PresetResult::Applied } else { PresetResult::Microphone });
+        }
+        sound.volume = 0.8;
+        assert_eq!(sound.confirm_preset(&p, PresetResult::Applied), PresetResult::Volume);
+        sound.device = "hdmi".into();
+        assert_eq!(sound.confirm_preset(&p, PresetResult::Applied), PresetResult::Output);
+    }
     #[test]
     fn restore_requires_the_same_live_output_and_an_unexpired_offer() {
         let now = Instant::now();

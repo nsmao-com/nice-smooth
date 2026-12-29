@@ -1795,6 +1795,7 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
+                let preset = s.preset.take();
                 if let Some((exe, value)) = s.stepped.take() {
                     if let Some(target) = self.shown.level.as_mut().filter(|v| v.exe == exe) {
                         target.level = Some(value);
@@ -1803,7 +1804,7 @@ impl App {
                 }
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
-                if mine && st.sound.device == s.device {
+                if preset.is_none() && mine && st.sound.device == s.device {
                     if st.sound.quiet != s.quiet {
                         st.sound.quiet = s.quiet;
                         self.dirty |= topic::SOUND;
@@ -1827,6 +1828,21 @@ impl App {
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
+                }
+                if let Some((name, result)) = preset {
+                    use smooth_platform::audio::PresetResult::*;
+                    let error = match result {
+                        Applied => None,
+                        Unavailable => Some(tr("Not available")),
+                        Output => Some(tr("Could not confirm audio output")),
+                        Volume => Some(tr("Could not confirm volume")),
+                        Microphone => Some(tr("Microphone mute not confirmed")),
+                    };
+                    if self.panel() == Some(&What::Quick(Quick::Sound)) && self.st.preset_draft.is_none() {
+                        self.st.preset_error = error;
+                        self.dirty |= topic::VIEW;
+                    }
+                    self.say(&name, error.unwrap_or(tr("Preset applied")));
                 }
             }
             // One connection is reported many times.
@@ -3301,6 +3317,7 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.st.cancel_preset();
         self.st.forget_device = None;
         self.watch(Some(w));
         self.st.mixer = false;
@@ -3411,6 +3428,7 @@ impl App {
         self.st.start_folder = None;
         self.forget_password();
         self.st.forget_device = None;
+        self.st.cancel_preset();
         if self.shown.parked.is_none() {
             self.st.only = None;
         }

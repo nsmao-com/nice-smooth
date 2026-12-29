@@ -3,6 +3,7 @@ use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Contrast, Palette};
+use smooth_core::config::SoundPreset;
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Config, Corner, DateShows, Hide, Island, PreviewOrder, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
@@ -166,6 +167,8 @@ pub enum Tab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
+    PresetName,
+    PresetVolume,
     Search,
     FolderName,
     Todo,
@@ -393,6 +396,12 @@ pub enum Act {
     AskForget(Option<String>),
     Forget(String),
     Output(String),
+    NewPreset,
+    CancelPreset,
+    PresetMute,
+    UsePreset(String),
+    AskPresetRemoval(Option<String>),
+    RemovePreset(String),
     RestoreOutput(Instant),
     Mixer,
     Mute,
@@ -797,6 +806,9 @@ pub struct State {
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
+    pub preset_draft: Option<SoundPreset>,
+    pub remove_preset: Option<String>,
+    pub preset_error: Option<&'static str>,
     pub mixer: bool,
     pub net: os::net::Net,
     pub device_request: u32,
@@ -1064,6 +1076,9 @@ impl State {
             cover: None,
             levels: Default::default(),
             sound: Default::default(),
+            preset_draft: None,
+            remove_preset: None,
+            preset_error: None,
             mixer: false,
             net: Default::default(),
             device_request: 0,
@@ -1277,6 +1292,38 @@ impl State {
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
+    }
+    pub fn cancel_preset(&mut self) {
+        self.preset_draft = None;
+        self.remove_preset = None;
+        self.preset_error = None;
+        self.drafts.remove(&Field::PresetName);
+        self.drafts.remove(&Field::PresetVolume);
+    }
+    pub fn begin_preset(&mut self) -> bool {
+        self.cancel_preset();
+        let Some(d) = self.sound.output(&self.sound.device) else { return false };
+        self.preset_draft = Some(SoundPreset { output: d.id.clone(), output_name: d.name.clone(), ..Default::default() });
+        true
+    }
+    pub fn preset_from_draft(&self) -> Result<SoundPreset, &'static str> {
+        let mut p = self.preset_draft.clone().ok_or(tr("No output"))?;
+        if self.sound.output(&p.output).is_none() {
+            return Err(tr("Not available"));
+        }
+        p.name = self.draft(Field::PresetName).trim().to_owned();
+        if p.name.is_empty() {
+            return Err(tr("Preset name"));
+        }
+        if self.cfg.quick.sound_preset(&p.name).is_some() {
+            return Err(tr("Name already in use"));
+        }
+        let volume = self.draft(Field::PresetVolume).trim();
+        if !volume.is_empty() {
+            let v = volume.parse::<u8>().ok().filter(|v| *v <= 100 && volume.bytes().all(|b| b.is_ascii_digit()));
+            p.volume = Some(v.ok_or(tr("Enter a number from 0 to 100"))?);
+        }
+        Ok(p)
     }
     pub fn sync_accent(&mut self) {
         let hex = Color::parse(&self.cfg.look.accent).map(Color::hex).unwrap_or_default();

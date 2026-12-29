@@ -1605,6 +1605,7 @@ impl App {
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
         match f {
+            Field::PresetName | Field::PresetVolume => self.st.preset_error = None,
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.reveal = true;
@@ -1676,6 +1677,7 @@ impl App {
                 return;
             }
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if self.st.preset_draft.is_some() || self.st.remove_preset.is_some() => return self.act(Act::CancelPreset, self.keyboard()),
             VK_RETURN if fonts && self.focus.is_none() => {
                 if let Some(act) = crate::views::menu::first_font(&self.st) {
                     self.close_menu();
