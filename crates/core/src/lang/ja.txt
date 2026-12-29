@@ -230,6 +230,7 @@ Battery saver = バッテリー節約
 Hotspot = ホットスポット
 Mute microphones = マイクをミュート
 Microphone = マイク
+Show microphone status text = マイクの状態テキストを表示
 Dark mode = ダーク モード
 Of Windows and the apps = Windows とアプリ
 Cast = キャスト

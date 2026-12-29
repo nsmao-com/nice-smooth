@@ -226,6 +226,7 @@ Battery saver = Tryb oszczędny
 Hotspot = Hotspot
 Mute microphones = Wycisz mikrofony
 Microphone = Mikrofon
+Show microphone status text = Pokaż tekst stanu mikrofonu
 Dark mode = Tryb ciemny
 Of Windows and the apps = Systemu Windows i aplikacji
 Cast = Rzutuj

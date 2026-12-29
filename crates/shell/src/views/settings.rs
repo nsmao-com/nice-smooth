@@ -297,6 +297,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Todos => tr("To do"),
         Island::Music => tr("Music"),
         Island::Brightness => tr("Brightness"),
+        Island::Microphone => tr("Microphone"),
         Island::Batteries => tr("Batteries of devices"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
@@ -378,6 +379,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.alternate",
             "bar.desktop_by_apps",
             "bar.desktop_on_hover",
+            "bar.mic_label",
             "bar.meters",
             "bar.combine",
             "bar.screen_session",
@@ -839,6 +841,9 @@ fn islands(l: &mut List) {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
             }
+        }
+        if i == Island::Microphone && now.is_some() {
+            l.toggle(tr("Show microphone status text"), "", cfg.bar.mic_label, |c| c.bar.mic_label ^= true);
         }
         if i == Island::ShowDesktop && now.is_some() {
             l.toggle(tr("Show desktop button only on hover"), "", cfg.bar.desktop_on_hover, |c| c.bar.desktop_on_hover ^= true);

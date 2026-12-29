@@ -240,6 +240,7 @@ pub enum Island {
     Desktops,
     ShowDesktop,
     RecycleBin,
+    Microphone,
 }
 
 impl Island {
@@ -247,6 +248,7 @@ impl Island {
         Island::Status,
         Island::Clock,
         Island::Brightness,
+        Island::Microphone,
         Island::Clipboard,
         Island::Notifications,
         Island::Todos,
@@ -514,6 +516,7 @@ pub struct Bar {
     pub desktop_by_apps: bool,
     /// Keep the hit target even when the button is transparent.
     pub desktop_on_hover: bool,
+    pub mic_label: bool,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -1321,6 +1324,7 @@ impl Default for Bar {
             alternate: None,
             desktop_by_apps: false,
             desktop_on_hover: false,
+            mic_label: false,
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),

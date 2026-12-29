@@ -232,6 +232,7 @@ Battery saver = Pil tasarrufu
 Hotspot = Etkin nokta
 Mute microphones = Mikrofonları kapat
 Microphone = Mikrofon
+Show microphone status text = Mikrofon durum metnini göster
 Dark mode = Koyu mod
 Of Windows and the apps = Windows ve uygulamalar için
 Cast = Yansıt

@@ -232,6 +232,7 @@ Battery saver = Tiết kiệm pin
 Hotspot = Điểm truy cập
 Mute microphones = Tắt tiếng micrô
 Microphone = Micrô
+Show microphone status text = Hiển thị văn bản trạng thái micro
 Dark mode = Chế độ tối
 Of Windows and the apps = Của Windows và các ứng dụng
 Cast = Truyền

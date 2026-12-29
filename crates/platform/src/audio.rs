@@ -384,6 +384,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 _ => {}
             }
             let there = if listen { microphones(&e).unwrap_or_default() } else { vec![] };
+            let expected = there.len();
             if !there.iter().map(|m| &m.0).eq(inputs.iter().map(|m| &m.0)) {
                 for (_, v) in inputs.drain(..) {
                     let _ = v.UnregisterControlChangeNotify(&on_volume);
@@ -395,14 +396,22 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
             }
-            let muted = || -> Vec<(String, bool)> { inputs.iter().map(|(id, v)| (id.clone(), v.GetMute().is_ok_and(|m| m.as_bool()))).collect() };
-            if let Cmd::MuteMicrophones(mute) = &next {
-                let list = hush.set(&muted(), *mute);
+            // A partial snapshot must never claim that every microphone is muted.
+            let muted = || -> Option<Vec<(String, bool)>> {
+                if inputs.len() != expected || inputs.is_empty() {
+                    return None;
+                }
+                inputs.iter().map(|(id, v)| Some((id.clone(), v.GetMute().ok()?.as_bool()))).collect()
+            };
+            let mut states = muted();
+            if let (Cmd::MuteMicrophones(mute), Some(before)) = (&next, &states) {
+                let list = hush.set(before, *mute);
                 for (_, v) in inputs.iter().filter(|m| list.contains(&m.0)) {
                     let _ = v.SetMute(*mute, std::ptr::null());
                 }
+                states = muted();
             }
-            let quiet = if listen { out(&muted()) } else { last.quiet };
+            let quiet = states.as_deref().and_then(out);
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, stepped, ..Default::default() };
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);

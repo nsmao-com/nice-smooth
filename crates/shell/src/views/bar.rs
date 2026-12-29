@@ -98,7 +98,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Microphone => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             Island::Pill if st.cfg.pill.compact && st.pill(ctx.monitor) == Pill::Media => Some(s.label.clone()),
@@ -205,6 +205,14 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
     }
 }
 
+fn mic_state_text(quiet: Option<bool>) -> &'static str {
+    match quiet {
+        Some(false) => tr("On"),
+        Some(true) => tr("Muted"),
+        None => tr("Not available"),
+    }
+}
+
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     if i.meter() && st.cfg.bar.combine {
@@ -237,6 +245,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Notifications => w("Notifications"),
         Island::Todos => w("To do"),
         Island::Brightness => Some((tr("Brightness").into(), Act::Toggle(What::Quick(Quick::Main)))),
+        Island::Microphone => Some((format!("{} · {}", tr("Microphone"), mic_state_text(st.sound.quiet)), st.sound.quiet.map_or(Act::None, |on| Act::Quiet(!on)))),
         Island::Clipboard => Some((tr("Clipboard").into(), if st.cfg.feeds.clipboard { Act::Toggle(What::Clips) } else { Act::Open(What::Settings(Page::Privacy)) })),
         Island::Music => Some((tr("Music").into(), if st.track.is_some() { Act::Toggle(What::Player) } else { Act::Toggle(What::Home) })),
         Island::Batteries => Some((tr("Batteries of devices").into(), Act::Toggle(What::Quick(Quick::Bluetooth)))),
@@ -608,6 +617,31 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Microphone => {
+            let quiet = st.sound.quiet;
+            let (glyph, col) = match quiet {
+                Some(true) => (g::MIC_OFF, c.warn),
+                Some(false) => (g::MIC, c.text),
+                None => (g::MIC_OFF, c.dim),
+            };
+            let label = st.cfg.bar.mic_label;
+            if label {
+                f.gap(12.0);
+            }
+            f.add(if label { 18.0 } else { H }, |ui, r| {
+                ui.p.icon(glyph, r, 18.0, col);
+                if quiet.is_none() {
+                    ui.p.fill(rect(r.cx() - 4.0, r.bottom() - 5.0, 8.0, 2.0), 1.0, c.dim);
+                }
+            });
+            if label {
+                let width = [Some(false), Some(true), None].into_iter().map(|s| f.wide(mic_state_text(s), 12.5, 500)).fold(0.0_f32, f32::max).ceil() + 4.0;
+                f.gap(8.0);
+                f.add(width, |ui, r| ui.text(mic_state_text(quiet), r, 12.5, 500, c.text));
+                f.gap(12.0);
+            }
+            return;
+        }
         Island::RecycleBin => return f.add(H, |ui, r| bin_icon(ui, r)),
         Island::Status | Island::Clock => {
             f.gap(6.0);
@@ -1611,6 +1645,37 @@ mod tests {
         let song = pill(&st);
         st.track.as_mut().unwrap().title = "Next".into();
         assert_eq!(change(&song, &pill(&st)), Change::Page);
+    }
+    #[test]
+    fn microphone_shares_confirmed_state_on_both_screens_without_changing_width() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mic = Island::Microphone;
+        assert_eq!(st.cfg.bar.zone(mic), None);
+        st.cfg.bar.put(mic, Some(smooth_core::config::Zone::Right));
+        for label in [false, true] {
+            st.cfg.bar.mic_label = label;
+            let dimensions = size(&st, &sh, screen(1280.), mic);
+            assert_eq!(dimensions.0 > H, label);
+            for quiet in [None, Some(false), Some(true), None] {
+                st.sound.quiet = quiet;
+                for monitor in [1, 2] {
+                    let ctx = Ctx { monitor, ..screen(1280.) };
+                    assert!(st.islands_on(monitor).any(|i| i == mic));
+                    assert_eq!(size(&st, &sh, ctx, mic), dimensions);
+                    let out = e.draw(&st, ctx, dimensions, |ui| draw(ui, mic));
+                    let spot = &out.spots[0];
+                    assert!(spot.tip.as_ref().unwrap().contains(mic_state_text(quiet)));
+                    match quiet {
+                        Some(q) => assert!(matches!(spot.act, Act::Quiet(on) if on != q)),
+                        None => assert!(matches!(spot.act, Act::None)),
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn independent_controls_keep_their_actions() {

@@ -227,6 +227,7 @@ Battery saver = Stromsparmodus
 Hotspot = Hotspot
 Mute microphones = Mikrofone stummschalten
 Microphone = Mikrofon
+Show microphone status text = Mikrofon-Statustext anzeigen
 Dark mode = Dunkler Modus
 Of Windows and the apps = Für Windows und die Apps
 Cast = Übertragen

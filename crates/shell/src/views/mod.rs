@@ -93,7 +93,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Clock) => CLOCK | SECOND,
-        What::Island(I::Brightness) => SOUND,
+        What::Island(I::Brightness | I::Microphone) => SOUND,
         What::Island(I::Music) => MEDIA | PLAYERS,
         What::Island(I::Clipboard) => VIEW,
         What::Island(I::Notifications) | What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,

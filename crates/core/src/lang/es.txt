@@ -234,6 +234,7 @@ Battery saver = Modo ahorro
 Hotspot = Punto de acceso
 Mute microphones = Silenciar los micrófonos
 Microphone = Micrófono
+Show microphone status text = Mostrar texto de estado del micrófono
 Dark mode = Modo oscuro
 Of Windows and the apps = De Windows y las aplicaciones
 Cast = Proyectar

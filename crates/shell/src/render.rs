@@ -188,6 +188,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.backing = Backing::Always;
             return Some(vec![]);
         }
+        "bar-mic" | "bar-mic-muted" | "bar-mic-missing" => {
+            st.cfg.bar.put(Island::Microphone, Some(smooth_core::config::Zone::Right));
+            st.sound.quiet = (name != "bar-mic-missing").then_some(name == "bar-mic-muted");
+            return Some(vec![]);
+        }
         "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
             let b = st.battery.as_mut()?;
             match name {

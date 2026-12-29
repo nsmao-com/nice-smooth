@@ -229,6 +229,7 @@ Battery saver = Akkukímélő
 Hotspot = Hotspot
 Mute microphones = Mikrofonok némítása
 Microphone = Mikrofon
+Show microphone status text = Mikrofonállapot szövegének megjelenítése
 Dark mode = Sötét mód
 Of Windows and the apps = A Windowsé és az alkalmazásoké
 Cast = Kivetítés

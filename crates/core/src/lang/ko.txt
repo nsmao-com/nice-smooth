@@ -229,6 +229,7 @@ Battery saver = 배터리 절약
 Hotspot = 핫스팟
 Mute microphones = 마이크 음소거
 Microphone = 마이크
+Show microphone status text = 마이크 상태 텍스트 표시
 Dark mode = 다크 모드
 Of Windows and the apps = Windows 및 앱
 Cast = 캐스트

@@ -852,6 +852,10 @@ impl App {
             self.after(Tick::Clock, 0);
         }
         self.look_at_devices();
+        let microphones = self.shows(|i| i == Island::Microphone) || matches!(self.panel(), Some(What::Quick(Quick::Main))) && self.st.cfg.quick.tiles.contains(&Tile::Microphones);
+        if std::mem::replace(&mut self.microphones, microphones) != microphones {
+            let _ = self.to.audio.send(audio::Cmd::WatchMicrophones(microphones));
+        }
         let mixing = match self.panel() {
             Some(What::Quick(Quick::Sound)) => true,
             Some(What::Quick(Quick::Main)) => self.st.mixer,
@@ -1695,6 +1699,10 @@ impl App {
                 }
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
+                if mine && st.sound.quiet != s.quiet {
+                    st.sound.quiet = s.quiet;
+                    self.dirty |= topic::SOUND;
+                }
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);
@@ -2968,11 +2976,7 @@ impl App {
     fn watch(&mut self, panel: Option<&What>) {
         let main = matches!(panel, Some(What::Quick(Quick::Main)));
         let has = |t| main && self.st.cfg.quick.tiles.contains(&t);
-        let microphones = has(Tile::Microphones);
         let net = net::Watch { hotspot: has(Tile::Hotspot), vpn: has(Tile::Vpn) || matches!(panel, Some(What::Quick(Quick::Vpn))) };
-        if std::mem::replace(&mut self.microphones, microphones) != microphones {
-            let _ = self.to.audio.send(audio::Cmd::WatchMicrophones(microphones));
-        }
         if std::mem::replace(&mut self.watched, net) != net {
             let _ = self.to.net.send(net::Cmd::Watch(net));
         }

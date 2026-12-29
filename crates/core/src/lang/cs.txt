@@ -227,6 +227,7 @@ Battery saver = Spořič baterie
 Hotspot = Hotspot
 Mute microphones = Ztlumit mikrofony
 Microphone = Mikrofon
+Show microphone status text = Zobrazit text stavu mikrofonu
 Dark mode = Tmavý režim
 Of Windows and the apps = Pro Windows a aplikace
 Cast = Vysílat
