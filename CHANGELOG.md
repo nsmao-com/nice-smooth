@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.14
+
+### Nice Smooth
+
+- When you scroll over an app to adjust its volume, the percentage floats above the icon or its window previews. The app stays under the pointer (upstream #1767).
+- With separate windows and titles on the bar, each title moves with its icon when another window closes (upstream #1756).
+- Live calls with changing titles update in place. The pill no longer fades or changes width every time a call timer advances (upstream #1757).
+- In Settings → Islands, add Microphone to see the Windows mute state on each screen. Click to mute or restore microphones, and optionally show the status in words (upstream #1769).
+- Keep Show desktop clickable but invisible until you point at it or focus it with the keyboard. Turn this on in Settings → Islands (upstream #1762).
+- In Settings → Bar, move the middle group next to the left or right group without rearranging its islands (upstream #1755).
+- Turning on the background no longer nudges the bar away from the screen edge. You can set a separate edge distance for the background in Settings → Bar (upstream #1748).
+- Quick settings also finds personal Windows VPN connections missing from the usual list and lets you connect or disconnect them (upstream #1745).
+- Resource totals and End task now keep terminal workloads and independently installed programs separate from the launcher that started them (upstream #1744).
+- When Smooth runs as administrator, it asks the Windows desktop to launch ordinary apps with your usual permissions. Run as administrator remains available (upstream #1350).
+
 ## 0.6.13
 
 ### Nice Smooth
