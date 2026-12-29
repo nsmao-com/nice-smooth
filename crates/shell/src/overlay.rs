@@ -237,6 +237,7 @@ pub struct Overlay {
     strip_at: Option<Instant>,
     strip_tries: u8,
     pub bar: Vec<(Island, Surface)>,
+    desktop_hidden: bool,
     /// What takes each of them over the edge and back.
     carriers: Vec<(Island, Carrier)>,
     pop: Option<Surface>,
@@ -332,6 +333,7 @@ impl Overlay {
             strip_at: None,
             strip_tries: 0,
             bar: vec![],
+            desktop_hidden: false,
             carriers: vec![],
             pop: None,
             sheet: None,
@@ -682,6 +684,12 @@ impl Overlay {
                     match make() {
                         Ok((s, c)) => {
                             note(enter(&s, &c));
+                            if *i == Island::ShowDesktop {
+                                self.desktop_hidden = st.cfg.bar.desktop_on_hover;
+                                if self.desktop_hidden {
+                                    note(smooth_compose::glass::fade(&s.glass.root, None, 0.0, Duration::ZERO, Duration::ZERO));
+                                }
+                            }
                             self.carriers.push((*i, c));
                             self.bar.push((*i, s));
                         }
@@ -1332,6 +1340,18 @@ impl Overlay {
             self.hide_at = Some(Instant::now() + time);
         }
         let _ = self.touch.at(x * self.scale, if st.cfg.bar.edge == Edge::Bottom { self.m.h as f32 } else { 0.0 }, time);
+    }
+    /// Only fade the visual: the region, hover peek and keyboard actions stay live.
+    pub fn desktop_button(&mut self, reveal: bool, motion: Motion) {
+        let hidden = !reveal;
+        if self.desktop_hidden == hidden {
+            return;
+        }
+        let Some(s) = self.surface(Slot::Bar(Island::ShowDesktop)) else { return };
+        let opacity = if reveal { 1.0 } else { 0.0 };
+        if smooth_compose::glass::fade(&s.glass.root, None, opacity, motion.content_in(), Duration::ZERO).is_ok() {
+            self.desktop_hidden = hidden;
+        }
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, st: &State, i: Island, up: bool, motion: Motion) {

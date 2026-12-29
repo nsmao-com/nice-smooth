@@ -781,6 +781,7 @@ impl App {
             }
         }
         self.check_focus(preview);
+        self.desktop_buttons();
         self.demand();
         self.aim();
         crate::uia::publish(self);

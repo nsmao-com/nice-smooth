@@ -901,6 +901,9 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
                 for (i, r) in all {
+                    if i == Island::ShowDesktop && st.cfg.bar.desktop_on_hover {
+                        continue;
+                    }
                     let r = r.offset(0.0, if bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
                     if !whole {

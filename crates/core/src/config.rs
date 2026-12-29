@@ -512,6 +512,8 @@ pub struct Bar {
     pub alternate: Option<SavedLayout>,
     /// Keep Show desktop immediately after the apps, including when the layout changes.
     pub desktop_by_apps: bool,
+    /// Keep the hit target even when the button is transparent.
+    pub desktop_on_hover: bool,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -1318,6 +1320,7 @@ impl Default for Bar {
             middle_align: Zone::Middle,
             alternate: None,
             desktop_by_apps: false,
+            desktop_on_hover: false,
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -1984,7 +1987,9 @@ mod tests {
     #[test]
     fn desktop_follows_apps_until_placed_by_hand() {
         use Island::*;
+        assert!(!Bar::default().desktop_on_hover);
         let mut c = Config::parse("[bar]\ndesktop_by_apps = true\nshadow = 0\npreview_order = 'oldest'\nright = ['show-desktop']");
+        c.bar.desktop_on_hover = true;
         assert!(c.bar.order.windows(2).any(|pair| pair == [Apps, ShowDesktop]));
         assert!(c.bar.right.is_empty());
         assert_eq!((c.bar.shadow, c.bar.preview_order), (0, PreviewOrder::Oldest));
@@ -2002,6 +2007,7 @@ mod tests {
         c.bar.move_to(ShowDesktop, Zone::Right, None);
         c.repair();
         assert!(!c.bar.desktop_by_apps);
+        assert!(c.bar.desktop_on_hover);
         assert_eq!(c.bar.right[0], ShowDesktop);
         let b = Config::parse("[bar]\nshadow = 130\npreview_order = 'unknown'").bar;
         assert_eq!((b.shadow, b.preview_order, b.desktop_by_apps), (100, PreviewOrder::Front, false));

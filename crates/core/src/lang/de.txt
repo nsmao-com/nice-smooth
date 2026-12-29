@@ -399,6 +399,7 @@ Disks = Laufwerke
 Screen time = Bildschirmzeit
 Wallpaper = Hintergrundbild
 Show desktop = Desktop anzeigen
+Show desktop button only on hover = Desktop-Schaltfläche nur beim Daraufzeigen anzeigen
 By apps = Bei Apps
 Taskbar shadow = Taskleistenschatten
 Window preview order = Reihenfolge der Vorschauen

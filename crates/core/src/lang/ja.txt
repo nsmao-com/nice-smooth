@@ -402,6 +402,7 @@ Disks = ディスク
 Screen time = 使用時間
 Wallpaper = 壁紙
 Show desktop = デスクトップを表示
+Show desktop button only on hover = ホバー時のみデスクトップ表示ボタンを表示
 By apps = アプリの隣
 Taskbar shadow = タスクバーの影
 Window preview order = ウィンドウのプレビュー順

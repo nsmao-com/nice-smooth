@@ -404,6 +404,7 @@ Disks = Diskler
 Screen time = Ekran süresi
 Wallpaper = Duvar kâğıdı
 Show desktop = Masaüstünü göster
+Show desktop button only on hover = Masaüstü düğmesini yalnızca üzerine gelindiğinde göster
 By apps = Yanında
 Taskbar shadow = Görev çubuğu gölgesi
 Window preview order = Pencere önizleme sırası

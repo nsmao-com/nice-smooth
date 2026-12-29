@@ -400,6 +400,7 @@ Disks = Диски
 Screen time = Экранное время
 Wallpaper = Обои
 Show desktop = Показать рабочий стол
+Show desktop button only on hover = Показывать кнопку рабочего стола только при наведении
 By apps = У прилож.
 Taskbar shadow = Тень панели задач
 Window preview order = Порядок эскизов окон

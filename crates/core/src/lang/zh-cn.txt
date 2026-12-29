@@ -402,6 +402,7 @@ Disks = 磁盘
 Screen time = 屏幕使用时间
 Wallpaper = 壁纸
 Show desktop = 显示桌面
+Show desktop button only on hover = 仅在悬停时显示桌面按钮
 By apps = 紧跟应用
 Taskbar shadow = 任务栏阴影
 Window preview order = 窗口预览顺序

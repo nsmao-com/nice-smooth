@@ -399,6 +399,7 @@ Disks = Disky
 Screen time = Čas u obrazovky
 Wallpaper = Tapeta
 Show desktop = Zobrazit plochu
+Show desktop button only on hover = Tlačítko plochy zobrazit jen při najetí
 By apps = U aplikací
 Taskbar shadow = Stín panelu
 Window preview order = Pořadí náhledů oken

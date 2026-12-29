@@ -406,6 +406,7 @@ Disks = Discos
 Screen time = Tiempo de pantalla
 Wallpaper = Fondo de pantalla
 Show desktop = Mostrar escritorio
+Show desktop button only on hover = Mostrar botón de escritorio solo al pasar el cursor
 By apps = Con apps
 Taskbar shadow = Sombra de la barra
 Window preview order = Orden de las vistas previas

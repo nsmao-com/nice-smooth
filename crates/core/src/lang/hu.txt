@@ -401,6 +401,7 @@ Disks = Lemezek
 Screen time = Képernyőidő
 Wallpaper = Háttérkép
 Show desktop = Asztal megjelenítése
+Show desktop button only on hover = Asztal gomb megjelenítése csak rámutatáskor
 By apps = Appoknál
 Taskbar shadow = A tálca árnyéka
 Window preview order = Ablakelőnézetek sorrendje

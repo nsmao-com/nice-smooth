@@ -398,6 +398,7 @@ Disks = Dyski
 Screen time = Czas przed ekranem
 Wallpaper = Tapeta
 Show desktop = Pokaż pulpit
+Show desktop button only on hover = Pokaż przycisk pulpitu tylko po najechaniu
 By apps = Przy apl.
 Taskbar shadow = Cień paska zadań
 Window preview order = Kolejność podglądów okien

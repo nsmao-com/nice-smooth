@@ -404,6 +404,7 @@ Disks = Ổ đĩa
 Screen time = Thời gian sử dụng màn hình
 Wallpaper = Hình nền
 Show desktop = Hiện màn hình nền
+Show desktop button only on hover = Chỉ hiện nút màn hình nền khi di chuột qua
 By apps = Cạnh app
 Taskbar shadow = Bóng thanh tác vụ
 Window preview order = Thứ tự xem trước cửa sổ

@@ -398,6 +398,7 @@ Disks = Dischi
 Screen time = Tempo di utilizzo
 Wallpaper = Sfondo
 Show desktop = Mostra desktop
+Show desktop button only on hover = Mostra pulsante desktop solo al passaggio del mouse
 By apps = Con app
 Taskbar shadow = Ombra della barra
 Window preview order = Ordine delle anteprime
