@@ -68,6 +68,8 @@ pub fn run(args: &[String]) -> Result<()> {
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "menu-fonts" {
             st.fonts = gfx.shared.families();
+            st.field = Some(Field::Font);
+            st.drafts.insert(Field::Font, TextBox::new(val("query").unwrap_or("")));
         }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

@@ -44,6 +44,67 @@ pub fn ending(st: &State, p: &Process) -> String {
 pub fn program(p: &Process) -> Option<Act> {
     p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
 }
+fn font_items(st: &State) -> Vec<Option<Item>> {
+    let now = st.cfg.look.font.as_str();
+    let query = st.draft(Field::Font).trim().to_lowercase();
+    let line = |name: &str, label: &str, selected: bool| {
+        let chosen = name.to_string();
+        let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.font = chosen.clone()));
+        Some(Item { glyph: if selected { g::CHECK } else { NONE }, label: label.into(), act, bad: false })
+    };
+    let mut rows = vec![];
+    if query.is_empty() {
+        rows.push(line("", tr("Like Windows"), now.is_empty()));
+        // Keep the configured font visible even when it was uninstalled.
+        if !now.is_empty() {
+            rows.push(line(now, now, true));
+        }
+        if !st.fonts.is_empty() {
+            rows.push(None);
+        }
+    }
+    let words: Vec<_> = query.split_whitespace().collect();
+    let mut matches = vec![];
+    for f in &st.fonts {
+        let selected = !now.is_empty() && f.names().any(|name| name.eq_ignore_ascii_case(now));
+        if query.is_empty() {
+            if !selected {
+                rows.push(line(&f.name, &f.name, false));
+            }
+            continue;
+        }
+        // Prefer the exact family even when the query used a different language.
+        let rank = f
+            .names()
+            .filter_map(|name| {
+                let name = name.to_lowercase();
+                if name == query {
+                    Some(0)
+                } else if name.starts_with(&query) {
+                    Some(1)
+                } else if words.iter().all(|word| name.contains(word)) {
+                    Some(2)
+                } else {
+                    None
+                }
+            })
+            .min();
+        if let Some(rank) = rank {
+            matches.push((rank, line(&f.name, &f.name, selected)));
+        }
+    }
+    matches.sort_by_key(|m| m.0);
+    rows.extend(matches.into_iter().map(|m| m.1));
+    rows
+}
+
+pub fn first_font(st: &State) -> Option<Act> {
+    if st.draft(Field::Font).trim().is_empty() {
+        return None;
+    }
+    font_items(st).into_iter().flatten().next().map(|i| i.act)
+}
+
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
@@ -191,18 +252,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
-        Menu::Fonts => {
-            let now = st.cfg.look.font.as_str();
-            let line = |font: &str, label: &str| {
-                let chosen = font.to_string();
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.font = chosen.clone()));
-                i(if now.eq_ignore_ascii_case(font) { g::CHECK } else { NONE }, label, act)
-            };
-            // The one in use comes first, even if it is not installed any more.
-            let used = Some(now).filter(|n| !n.is_empty()).map(|n| line(n, n));
-            let others = st.fonts.iter().filter(|f| !f.eq_ignore_ascii_case(now)).map(|f| line(f, f));
-            [line("", tr("Like Windows"))].into_iter().chain(used).chain([None]).chain(others).collect()
-        }
+        Menu::Fonts => font_items(st),
         Menu::Engine => {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));
@@ -365,6 +415,10 @@ fn letters(ui: &mut Ui) {
 
 /// So much of a list without end is seen at once. The half row says that there is more.
 const SEEN: f32 = 10.5 * ROW;
+const FONT_HEAD: f32 = 64.0;
+pub fn font_height(ctx: Ctx) -> f32 {
+    14.0 + FONT_HEAD + SEEN.min((ctx.h - 140.0).max(2.0 * ROW))
+}
 fn scrolls(m: &Menu) -> bool {
     *m == Menu::Fonts
 }
@@ -391,13 +445,16 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);
+    if scrolls(m) {
+        return (344.0, (14.0 + FONT_HEAD + height(&v, ROW).max(2.0 * ROW)).min(font_height(ctx)));
+    }
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
     let w = w.fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
-    let h = if scrolls(m) { height(&v, ROW).min(SEEN) } else { height(&v, row_height(ctx, &v)) };
+    let h = height(&v, row_height(ctx, &v));
     (w.ceil() + 68.0, h + 14.0)
 }
 
@@ -405,10 +462,23 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     if *m == Menu::Letters {
         return letters(ui);
     }
-    let a = ui.p.area().inset(7.0, 7.0);
+    let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
     if scrolls(m) {
-        ui.out.body = Some((a, height(&items, ROW)));
+        let mut head = a.cut_top(FONT_HEAD);
+        let mut top = head.cut_top(36.0);
+        let refresh = top.cut_right(36.0);
+        top.cut_right(6.0);
+        ui.field(top, Field::Font, tr("Search fonts"), Some(g::SEARCH), 13.0);
+        ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshFonts);
+        let total = ui.st.fonts.len();
+        let label = if ui.st.draft(Field::Font).trim().is_empty() { format!("{} · {total}", tr("Local fonts")) } else { format!("{} · {}/{total}", tr("Local fonts"), items.len()) };
+        ui.text(&label, head.inset(6.0, 4.0), 12.0, 400, ui.c.dim);
+        if items.is_empty() {
+            ui.center(tr("Nothing found"), a, 13.0, 400, ui.c.dim);
+        } else {
+            ui.out.body = Some((a, height(&items, ROW)));
+        }
         return;
     }
     let row = row_height(ui.ctx, &items);
@@ -452,7 +522,7 @@ mod tests {
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();
-        st.fonts = ["Arial", "Consolas", "Georgia"].map(String::from).into();
+        st.fonts = ["Arial", "Consolas", "Georgia"].map(|name| smooth_compose::painter::FontFamily { name: name.into(), aliases: vec![] }).into();
         let mut list = |font: &str| {
             st.cfg.look.font = font.into();
             let all = items(&st, crate::ui::tests::screen(1080.0), &Menu::Fonts);
@@ -462,5 +532,31 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+    #[test]
+    fn font_search_uses_aliases_without_duplicate_rows() {
+        use smooth_compose::painter::FontFamily;
+        use smooth_core::edit::TextBox;
+        let mut st = crate::ui::tests::state();
+        st.fonts = vec![
+            FontFamily { name: "Family Sans".into(), aliases: vec![] },
+            FontFamily { name: "微软雅黑".into(), aliases: vec!["Microsoft YaHei".into()] },
+            FontFamily { name: "Sans".into(), aliases: vec![] },
+        ];
+        st.cfg.look.font = "Microsoft YaHei".into();
+        assert_eq!(font_items(&st).iter().flatten().count(), 4);
+        for q in [" 微软 ", "yaHEI", "microsoft  hei"] {
+            st.drafts.insert(Field::Font, TextBox::new(q));
+            let results = font_items(&st);
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].as_ref().unwrap().glyph, g::CHECK);
+            let Some(Act::Set(select)) = first_font(&st) else { panic!() };
+            select(&mut st.cfg);
+            assert_eq!(st.cfg.look.font, "微软雅黑");
+        }
+        st.drafts.insert(Field::Font, TextBox::new("sans"));
+        assert_eq!(font_items(&st)[0].as_ref().unwrap().label, "Sans");
+        st.drafts.insert(Field::Font, TextBox::new("absent"));
+        assert!(font_items(&st).is_empty() && first_font(&st).is_none());
     }
 }

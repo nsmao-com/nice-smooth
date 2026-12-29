@@ -37,6 +37,18 @@ pub struct TextStyle {
 
 type Key = (u32, u16, Align, bool, bool);
 
+/// One row per installed family. DirectWrite may give it different names in different locales.
+pub struct FontFamily {
+    pub name: String,
+    pub aliases: Vec<String>,
+}
+
+impl FontFamily {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.name.as_str()).chain(self.aliases.iter().map(String::as_str))
+    }
+}
+
 /// Fonts; the same for every device.
 pub struct Shared {
     dwrite: IDWriteFactory,
@@ -99,8 +111,8 @@ impl Shared {
     }
     /// The typefaces there are, by the names they have in the language of the texts. Those made of signs are left out, since
     /// nobody could read anything in them.
-    pub fn families(&self) -> Vec<String> {
-        let name = |c: &IDWriteFontCollection, i: u32| -> Result<Option<String>> {
+    pub fn families(&self) -> Vec<FontFamily> {
+        let name = |c: &IDWriteFontCollection, i: u32| -> Result<Option<FontFamily>> {
             unsafe {
                 let f = c.GetFontFamily(i)?;
                 if f.GetFont(0)?.IsSymbolFont().as_bool() {
@@ -114,16 +126,23 @@ impl Shared {
                     }
                 }
                 let at = if ok.as_bool() { at } else { 0 };
-                let mut text = vec![0; names.GetStringLength(at)? as usize + 1];
-                names.GetString(at, &mut text)?;
-                Ok(Some(String::from_utf16_lossy(&text[..text.len() - 1])))
+                let read = |index| -> Result<String> {
+                    let mut text = vec![0; names.GetStringLength(index)? as usize + 1];
+                    names.GetString(index, &mut text)?;
+                    Ok(String::from_utf16_lossy(&text[..text.len() - 1]))
+                };
+                let name = read(at)?;
+                let mut aliases: Vec<_> = (0..names.GetCount()).filter(|i| *i != at).filter_map(|i| read(i).ok()).filter(|s| !s.is_empty() && *s != name).collect();
+                aliases.sort();
+                aliases.dedup();
+                Ok(Some(FontFamily { name, aliases }))
             }
         };
         let mut c = None;
         let count = unsafe { self.dwrite.GetSystemFontCollection(&mut c, true).ok().and(c.as_ref()).map_or(0, |c| c.GetFontFamilyCount()) };
-        let mut all: Vec<String> = c.iter().flat_map(|c| (0..count).filter_map(|i| name(c, i).ok().flatten())).collect();
-        all.sort_by_cached_key(|n| n.to_lowercase());
-        all.dedup();
+        let mut all: Vec<_> = c.iter().flat_map(|c| (0..count).filter_map(|i| name(c, i).ok().flatten())).collect();
+        all.sort_by_cached_key(|f| f.name.to_lowercase());
+        all.dedup_by(|a, b| a.name == b.name);
         all
     }
     pub fn has_family(&self, name: &str) -> bool {

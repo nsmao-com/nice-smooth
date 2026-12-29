@@ -1267,6 +1267,9 @@ impl App {
 
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
+        if self.font_menu() {
+            return Some(Field::Font);
+        }
         match self.panel()? {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start => Some(Field::Search),
@@ -1351,7 +1354,7 @@ impl App {
         self.st.drafts[&f].text != before
     }
     pub fn ime(&mut self, ime: win::Ime) {
-        if self.shown.menu.is_some() {
+        if self.shown.menu.is_some() && !self.font_menu() {
             return;
         }
         if self.st.field.is_none() {
@@ -1385,7 +1388,7 @@ impl App {
         if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
-        if let Some(m) = &self.shown.menu {
+        if let Some(m) = self.shown.menu.as_ref().filter(|m| m.what != What::Menu(Menu::Fonts)) {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
             let l = c.to_uppercase().next().unwrap_or(c);
             if letters && crate::views::start::letters(&self.st).iter().any(|x| x.0 == l) {
@@ -1441,11 +1444,32 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
+            VK_ESCAPE if fonts && !self.st.draft(Field::Font).is_empty() => {
+                self.show_focus(None);
+                self.st.drafts.insert(Field::Font, TextBox::default());
+                self.dirty |= topic::EDIT;
+                return;
+            }
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_RETURN if fonts && self.focus.is_none() => {
+                if let Some(act) = crate::views::menu::first_font(&self.st) {
+                    self.close_menu();
+                    self.act(act, self.keyboard());
+                }
+                return;
+            }
+            VK_BACK | VK_DELETE | VK_V | VK_A | VK_X if fonts && (ctrl || k == VK_BACK || k == VK_DELETE) => {
+                self.show_focus(None);
+                if self.edit_key(Field::Font, k, ctrl, shift) {
+                    self.edited(Field::Font);
+                }
+                return;
+            }
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -1479,6 +1503,7 @@ impl App {
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
             // The letters stand in rows, other menus are one column.
+            VK_UP | VK_DOWN if fonts => return self.step_font(k == VK_DOWN),
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
@@ -1583,6 +1608,18 @@ impl App {
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what).map(Slot::Bar))?))
+    }
+    /// Up and Down stay in the results; Tab also reaches the refresh button.
+    fn step_font(&mut self, down: bool) {
+        let Some((n, Slot::Menu)) = self.front() else { return };
+        let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
+        let rows: Vec<_> = s.page.order().into_iter().filter(|p| matches!(p, Place::Body(_))).collect();
+        if rows.is_empty() {
+            return;
+        }
+        let current = self.focus.and_then(|(_, _, p)| rows.iter().position(|row| *row == p));
+        let index = if down { current.map_or(0, |i| (i + 1) % rows.len()) } else { (current.unwrap_or(0) + rows.len() - 1) % rows.len() };
+        self.focus_on(n, Slot::Menu, rows[index]);
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {

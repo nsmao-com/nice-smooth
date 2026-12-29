@@ -178,6 +178,8 @@ pub enum Field {
     Clips,
     /// The search in the settings.
     Find,
+    /// An independent query in the typeface menu.
+    Font,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -384,6 +386,7 @@ pub enum Act {
     LoadSettings,
     Claude(Claude),
     RefreshLimits,
+    RefreshFonts,
     MagpiePanel,
     MagpieRoutes,
     /// Ask for a new version now.
@@ -599,7 +602,7 @@ pub struct State {
     pub now: i64,
     pub user: String,
     /// The typefaces there are, as of when the list was opened.
-    pub fonts: Vec<String>,
+    pub fonts: Vec<smooth_compose::painter::FontFamily>,
     /// The file of the picture of the account.
     pub user_picture: Option<String>,
 

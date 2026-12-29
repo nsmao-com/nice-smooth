@@ -2795,6 +2795,10 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        if self.font_menu() {
+            self.set_field(None);
+            self.st.drafts.remove(&Field::Font);
+        }
         if self.shown.menu.take().is_some() {
             self.show_focus(None);
             self.dirty |= topic::VIEW;
@@ -2808,18 +2812,28 @@ impl App {
             self.hand_back();
         }
     }
+    pub fn font_menu(&self) -> bool {
+        self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Fonts))
+    }
+    pub fn reload_fonts(&mut self) {
+        self.st.fonts = self.gfx.shared.families();
+        self.show_focus(None);
+        self.set_field(Some(Field::Font));
+        self.dirty |= topic::VIEW;
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        if self.font_menu() {
+            self.close_menu();
+        }
         self.clear_tray_menu();
         if let What::Menu(Menu::App(id)) = &what {
             self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
-        }
-        if what == What::Menu(Menu::Fonts) {
-            self.st.fonts = self.gfx.shared.families();
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.show_focus(None);
         match what {
+            What::Menu(Menu::Fonts) => self.reload_fonts(),
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}

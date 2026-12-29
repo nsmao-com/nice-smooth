@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.7
+
+### Nice Smooth
+
+- In Settings → Appearance → Typeface, search installed Windows text fonts using their local or English names. The menu shows the number of families found. Use the refresh button after installing a font, without leaving the menu.
+- Type to filter, use ↑ and ↓ to choose and Enter to apply. Esc clears the query first. The settings search stays separate.
+
 ## 0.6.6
 
 ### Nice Smooth

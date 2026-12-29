@@ -681,6 +681,12 @@ impl Overlay {
                 w if is_centred(w) => views::start::middle(st, cx.ctx, s),
                 What::StartFolder(_) => p.from.center(s.0, s.1),
                 What::Note => p.from,
+                // The search box stays put when a shorter list would otherwise flip below the pointer.
+                What::Menu(Menu::Fonts) => {
+                    let mut r = layout::at(st, cx.ctx, p.from.x, p.from.y, (s.0, views::menu::font_height(cx.ctx)));
+                    r.h = s.1;
+                    r
+                }
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),

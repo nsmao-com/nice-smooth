@@ -96,7 +96,7 @@ impl App {
     }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu;
+        let chosen = at.slot == Slot::Menu && !matches!(a, Act::RefreshFonts | Act::Field(Field::Font));
         if chosen {
             self.close_menu();
         }
@@ -702,6 +702,10 @@ impl App {
                 jobs::load_settings(&self.link);
             }
             Act::RefreshLimits => self.refresh_magpie(),
+            Act::RefreshFonts => {
+                self.reload_fonts();
+                self.gfx.shared.set_family(&self.st.cfg.look.font);
+            }
             Act::MagpiePanel => {
                 if self.st.cfg.ai.magpie {
                     self.close(false);
@@ -937,7 +941,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Font => {}
             Field::FolderName => self.set_field(None),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
