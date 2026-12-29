@@ -544,6 +544,7 @@ Bottom = Alul
 Top = Felül
 Distance from the edge = Távolság a széltől
 Background behind the bar = Háttér a sáv mögött
+Edge distance with background = Széltávolság háttérrel
 One strip of glass from side to side = Egyetlen üvegsáv széltől szélig
 When maximised = Teljes méretnél
 On every screen = Minden képernyőn

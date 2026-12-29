@@ -534,6 +534,8 @@ pub struct Bar {
     pub reserve_space: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
+    /// Vertical gap with the background visible. Until adjusted, follow the normal gap.
+    pub strip_distance: Option<f32>,
     pub backing: Backing,
     /// Percentage of the theme's normal island shadow.
     pub shadow: u8,
@@ -954,6 +956,7 @@ impl Bar {
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
+        self.strip_distance = self.strip_distance.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, Self::DISTANCE_MAX).round());
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
@@ -995,6 +998,17 @@ impl Profile {
 }
 
 impl Bar {
+    pub fn strip_gap(&self) -> f32 {
+        self.strip_distance.unwrap_or(self.distance)
+    }
+    /// Keep the Windows work area stable when maximising a window changes the background.
+    pub fn clearance(&self) -> f32 {
+        match self.backing {
+            Backing::Off => self.distance,
+            Backing::Always => self.strip_gap(),
+            Backing::Filled => self.distance.max(self.strip_gap()),
+        }
+    }
     pub const DISTANCE_MAX: f32 = 24.0;
     pub const PREVIEW_DELAY_MAX: u16 = 1000;
     pub const ICON_SIZE_MIN: f32 = 16.0;
@@ -1317,6 +1331,7 @@ impl Default for Bar {
             line: false,
             reserve_space: true,
             distance: 8.0,
+            strip_distance: None,
             backing: Backing::Off,
             shadow: 100,
             preview_order: PreviewOrder::Front,
@@ -2127,6 +2142,27 @@ mod tests {
         }
         assert_eq!([0.0, 0.374, 0.38, 1.0].map(General::size_at), [70.0, 100.0, 100.0, 150.0]);
     }
+    #[test]
+    fn the_background_follows_the_normal_gap_until_adjusted() {
+        let mut c = Config::parse("[bar]\ndistance = 0\nbacking = 'always'");
+        assert_eq!(c.bar.strip_gap(), 0.);
+        c.bar.distance = 17.;
+        assert_eq!(c.bar.strip_gap(), 17.);
+        c.bar.strip_distance = Some(2.);
+        let mut saved = Config::parse(&c.text().unwrap());
+        assert_eq!((saved.bar.distance, saved.bar.strip_gap(), saved.bar.clearance()), (17., 2., 2.));
+        saved.bar.backing = Backing::Off;
+        assert_eq!(saved.bar.clearance(), 17.);
+        saved.bar.backing = Backing::Filled;
+        assert_eq!(saved.bar.clearance(), 17.);
+        saved.bar.strip_distance = Some(23.);
+        assert_eq!(saved.bar.clearance(), 23.);
+        assert_eq!(saved.reset(&["bar.strip_distance"]).bar.strip_gap(), 17.);
+        for (raw, gap) in [("88", 24.), ("-3", 0.), ("nan", 7.), ("2.6", 3.)] {
+            assert_eq!(Config::parse(&format!("[bar]\ndistance = 7\nstrip_distance = {raw}")).bar.strip_gap(), gap);
+        }
+    }
+
     #[test]
     fn the_distance_stays_sane() {
         for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {

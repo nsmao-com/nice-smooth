@@ -544,6 +544,7 @@ Bottom = 아래쪽
 Top = 위쪽
 Distance from the edge = 화면 가장자리로부터의 거리
 Background behind the bar = 바 뒤의 배경
+Edge distance with background = 배경 사용 시 가장자리 거리
 One strip of glass from side to side = 화면 끝에서 끝까지 이어지는 하나의 유리 띠
 When maximised = 최대화할 때
 On every screen = 모든 화면에 표시

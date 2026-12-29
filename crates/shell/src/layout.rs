@@ -3,7 +3,7 @@ use crate::state::{State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Bar, Corner, Edge, Island, ScreenLayout, Zone};
+use smooth_core::config::{Backing, Bar, Corner, Edge, Island, ScreenLayout, Zone};
 use smooth_core::layout::{fit_apps, grow, make_room, Item, Placed, RowLayout};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -26,7 +26,7 @@ fn anchor_zone(st: &State, ctx: Ctx, i: Island) -> Option<Zone> {
 const MARGIN: f32 = 8.0;
 /// How high the strip is that is kept free for the bar.
 pub fn strip(st: &State) -> f32 {
-    st.cfg.bar.distance + bar::PILL_H + 4.0
+    st.cfg.bar.clearance() + bar::PILL_H + 4.0
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -34,14 +34,15 @@ pub fn more_apps(st: &State, sh: &Shared, mut ctx: Ctx) -> bool {
     islands(st, sh, &mut ctx, None);
     st.tasks_on(ctx.monitor).len() > ctx.apps
 }
-/// How far the islands move towards the edge to lie in the middle of the strip, when that is one piece of glass.
-pub fn sink(st: &State) -> f32 {
-    ((st.cfg.bar.distance - 4.0) / 2.0).round()
-}
 
 /// Places in units of the interface, on a screen of `w`×`h` such units, from left to right. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
+    islands_on(st, sh, ctx, grown, st.cfg.bar.backing == Backing::Always)
+}
+
+/// One screen can show the strip while the others have floating islands.
+pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, whole: bool) -> Vec<(Island, Rect)> {
     let bar = &st.cfg.bar;
     let margin = bar.distance;
     let order: Vec<_> = st.islands_on(ctx.monitor).collect();
@@ -92,7 +93,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, margin);
     }
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - margin - bar::PILL_H / 2.0 } else { margin + bar::PILL_H / 2.0 };
+    let gap = if whole { bar.strip_gap() } else { margin };
+    let line = if bottom { ctx.h - gap - bar::PILL_H / 2.0 } else { gap + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
@@ -121,7 +123,7 @@ pub fn hidden_clock(st: &State, sh: &Shared, ctx: Ctx, places: &mut Vec<(Island,
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
-    st.cfg.bar.distance + bar::pill_height(st, monitor) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+    st.cfg.bar.clearance() + bar::pill_height(st, monitor) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -184,7 +186,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let pill = st.cfg.bar.distance + bar::PILL_H;
+    let pill = st.cfg.bar.clearance() + bar::PILL_H;
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(ctx.h - pill + 3.0) - gap - s.1 } else { from.bottom().max(pill - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
@@ -640,6 +642,36 @@ mod tests {
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
         assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+    }
+    #[test]
+    fn changing_the_background_does_not_push_islands_or_panels_sideways() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        spread(&mut st);
+        st.cfg.bar.backing = Backing::Filled;
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            for gap in [0., 8., 24.] {
+                st.cfg.bar.distance = gap;
+                st.cfg.bar.strip_distance = None;
+                let normal = islands_on(&st, &sh, &mut ctx, None, false);
+                assert_eq!(normal, islands_on(&st, &sh, &mut ctx, None, true));
+                st.cfg.bar.strip_distance = Some(24. - gap);
+                for grown in [None, Some((Island::Pill, (456., 500.)))] {
+                    let floating = islands_on(&st, &sh, &mut ctx, grown, false);
+                    let backed = islands_on(&st, &sh, &mut ctx, grown, true);
+                    assert_eq!(floating.len(), backed.len());
+                    for ((i, a), (j, b)) in floating.iter().zip(&backed) {
+                        assert_eq!((i, a.x, a.w, a.h), (j, b.x, b.w, b.h));
+                        let distance = |r: &Rect| if edge == Edge::Bottom { ctx.h - r.bottom() } else { r.y };
+                        assert_eq!(distance(b) - distance(a), 24. - 2. * gap);
+                        if *i == Island::Pill {
+                            assert_eq!((distance(a), distance(b)), (gap, 24. - gap));
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn the_bar_keeps_its_distance() {

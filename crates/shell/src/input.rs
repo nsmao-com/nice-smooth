@@ -965,6 +965,7 @@ impl App {
                 }
             }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
+            Slide::StripGap => self.set(|c| c.bar.strip_distance = Some((Bar::DISTANCE_MAX * v).round())),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
                 self.st.size = Some(General::size_at(v));
@@ -988,7 +989,7 @@ impl App {
                 let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
             }
             // And so are the windows that end above the bar.
-            (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
+            (Slide::Size, _) => self.later(Tick::Settled, 300),
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
                 let _ = self.to.audio.send(audio::Cmd::Chime);
             }

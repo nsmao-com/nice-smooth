@@ -2807,7 +2807,7 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer().0) && !self.is_hot_corner(s)
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.distance) * s.scale)
+        self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.clearance()) * s.scale)
     }
 
     fn power(&mut self) -> bool {
@@ -3679,6 +3679,10 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        // Also update the work area after resetting the page or reloading a hand-edited gap.
+        if was.bar.backing == now.bar.backing && was.bar.clearance() != now.bar.clearance() {
+            self.later(Tick::Settled, 300);
+        }
         if was.bar.has_bin() != now.bar.has_bin() {
             self.refresh_bin();
         }

@@ -432,7 +432,7 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
+        let (m, h) = (&self.m, ((st.cfg.bar.clearance() + views::bar::PILL_H) * self.scale).round() as i32);
         match st.cfg.bar.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
@@ -552,7 +552,8 @@ impl Overlay {
         // On a screen where its island is left out, a panel floats.
         let owner = |w: &What| grows_from(st, w).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combine && o.meter() && i.meter()));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        let whole = self.whole(st);
+        let mut places = layout::islands_on(st, &sh, &mut self.ctx, grown, whole);
         if self.side == Side::Clock {
             layout::hidden_clock(st, &sh, self.ctx, &mut places);
         }
@@ -581,11 +582,6 @@ impl Overlay {
             pin(&self.desk, self.edge, self.m.h)?;
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;
-        if self.whole(st) {
-            for (_, r) in places.iter_mut().filter(|p| p.1.h <= views::bar::PILL_H) {
-                r.y += if bottom { layout::sink(st) } else { -layout::sink(st) };
-            }
-        }
         let edge = if bottom { (0.5, 1.0) } else { (0.5, 0.0) };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
@@ -1150,12 +1146,13 @@ impl Overlay {
     /// Where an island goes once no panel is open on the bar.
     pub fn resting_island(&self, st: &State, i: Island) -> Option<Rect> {
         let mut ctx = self.ctx;
-        layout::islands(st, &self.gfx.shared, &mut ctx, None).into_iter().find(|(k, _)| *k == i).map(|(_, r)| r)
+        layout::islands_on(st, &self.gfx.shared, &mut ctx, None, self.whole(st)).into_iter().find(|(k, _)| *k == i).map(|(_, r)| r)
     }
 
     /// The pill, or its place at the edge while it is not on the bar.
     pub fn anchor(&self, st: &State) -> Rect {
-        let y = if st.cfg.bar.edge == Edge::Bottom { self.ctx.h - st.cfg.bar.distance } else { st.cfg.bar.distance };
+        let gap = if self.whole(st) { st.cfg.bar.strip_gap() } else { st.cfg.bar.distance };
+        let y = if st.cfg.bar.edge == Edge::Bottom { self.ctx.h - gap } else { gap };
         self.island(Island::Pill).unwrap_or(rect(layout::alone(st, self.ctx, 0.0), y, 0.0, 0.0))
     }
 
@@ -1186,7 +1183,7 @@ impl Overlay {
 
     /// How far an island goes to be over the edge of the screen.
     fn below(&self, st: &State) -> f32 {
-        let far = (68.0 + st.cfg.bar.distance) * self.scale;
+        let far = (68.0 + st.cfg.bar.clearance()) * self.scale;
         if st.cfg.bar.edge == Edge::Bottom {
             far
         } else {

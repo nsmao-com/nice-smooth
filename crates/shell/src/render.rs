@@ -888,14 +888,15 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                let bottom = st.cfg.bar.edge == smooth_core::config::Edge::Bottom;
                 let whole = st.cfg.bar.backing == Backing::Always;
                 if whole {
-                    let r = rect(-4.0, h - layout::strip(st), w + 8.0, layout::strip(st) + 4.0);
+                    let r = rect(-4.0, if bottom { h - layout::strip(st) } else { -4.0 }, w + 8.0, layout::strip(st) + 4.0);
                     p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
                     p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h + if whole { layout::sink(st) } else { 0.0 });
+                    let r = r.offset(0.0, if bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
                     if !whole {
                         glass(p, st, r, views::radius(st, &what, r.h), &what);

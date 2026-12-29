@@ -361,6 +361,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.line",
             "bar.reserve_space",
             "bar.distance",
+            "bar.strip_distance",
             "bar.middle_align",
             "bar.backing",
             "bar.shadow",
@@ -772,6 +773,10 @@ fn bar(l: &mut List) {
         tr("One strip of glass from side to side"),
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
+    if cfg.bar.backing != Backing::Off {
+        let gap = cfg.bar.strip_gap();
+        l.amount(tr("Edge distance with background"), &format!("{} px", gap as u32), gap / Bar::DISTANCE_MAX, Slide::StripGap);
+    }
     l.amount(tr("Taskbar shadow"), &percent(cfg.bar.shadow), cfg.bar.shadow as f32 / 100.0, Slide::BarShadow);
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));

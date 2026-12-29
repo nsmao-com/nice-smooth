@@ -207,6 +207,7 @@ pub enum Slide {
     Growth,
     Recent,
     Distance,
+    StripGap,
     Size,
 }
 
