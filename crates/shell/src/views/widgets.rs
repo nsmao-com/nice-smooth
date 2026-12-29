@@ -520,7 +520,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
-    let list = st.windows_on(id, ui.ctx.monitor);
+    let list = st.previews_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
     let player = preview_player(st, id);
     if let Some(p) = player {

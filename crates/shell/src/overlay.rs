@@ -473,7 +473,8 @@ impl Overlay {
             for (i, s) in &self.bar {
                 // A panel, a message that is higher than the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::PILL_H && held != Some(*i);
-                s.glass.bare(whole && flat, time)?;
+                let shadow = if matches!(s.what, What::Island(_)) { st.cfg.bar.shadow as f32 / 100.0 } else { 1.0 };
+                s.glass.bare_with_shadow(whole && flat, shadow, time)?;
             }
         }
         Ok(())

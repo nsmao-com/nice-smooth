@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.2
+
+### Nice Smooth
+
+- Under Settings → Bar, adjust the taskbar shadow. At 0% it disappears; 100% keeps the original look. Panels keep their own shadows.
+- Under Settings → Apps and windows, order an app’s window previews by stacking order, oldest first or newest first. Smooth remembers when it first sees each window. For windows already open at startup, it estimates their order from back to front.
+- Under Settings → Islands, choose “By apps” for Show desktop to keep it next to the apps even when you change layouts. Drag it elsewhere to place it independently.
+
 ## 0.7.0
 
 Not released yet. This is what is in so far; more is on its way.

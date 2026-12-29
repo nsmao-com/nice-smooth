@@ -463,6 +463,7 @@ fn bar(l: &mut List) {
         tr("One strip of glass from side to side"),
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
+    l.amount(tr("Taskbar shadow"), &percent(cfg.bar.shadow), cfg.bar.shadow as f32 / 100.0, Slide::BarShadow);
     l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
@@ -499,14 +500,18 @@ fn islands(l: &mut List) {
         let places = [(tr("Off"), None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let places: Vec<_> = places
+        let by_apps = i == Island::ShowDesktop && cfg.bar.desktop_by_apps;
+        let mut places: Vec<_> = places
             .map(|(name, z)| {
-                (*name, now == *z, {
+                (*name, !by_apps && now == *z, {
                     let z = *z;
                     Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
                 })
             })
             .collect();
+        if i == Island::ShowDesktop {
+            places.push((tr("By apps"), by_apps, Rc::new(|c: &mut Config| c.bar.desktop_by_apps = true)));
+        }
         match i {
             Island::Tray if cfg.bar.tray_pins.is_empty() => {}
             _ => {
@@ -618,6 +623,11 @@ fn apps(l: &mut List) {
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
     l.toggle(tr("Peek at windows"), tr("Shows a window whole while pointing at its preview"), cfg.bar.peek, |c| c.bar.peek ^= true);
+    l.pick(
+        tr("Window preview order"),
+        "",
+        picks!(cfg.bar.preview_order, bar.preview_order; tr("Front first") => PreviewOrder::Front, tr("Oldest first") => PreviewOrder::Oldest, tr("Newest first") => PreviewOrder::Newest),
+    );
     for id in &cfg.bar.hidden_apps {
         let k = id.clone();
         l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));

@@ -19,6 +19,10 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Previews only. The app button itself always uses the frontmost window first.
+    PreviewOrder { Front, Oldest, Newest }
+);
+choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
@@ -376,6 +380,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Keep Show desktop immediately after the apps, including when the layout changes.
+    pub desktop_by_apps: bool,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
     pub all_screens: bool,
@@ -395,6 +401,9 @@ pub struct Bar {
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     pub backing: Backing,
+    /// Percentage of the theme's normal island shadow.
+    pub shadow: u8,
+    pub preview_order: PreviewOrder,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -494,8 +503,12 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if self.zone(i) == to {
+        let detach = i == Island::ShowDesktop && self.desktop_by_apps;
+        if !detach && self.zone(i) == to {
             return;
+        }
+        if detach {
+            self.desktop_by_apps = false;
         }
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
@@ -506,6 +519,12 @@ impl Bar {
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        if i == Island::ShowDesktop {
+            self.desktop_by_apps = false;
+        }
+        self.place_after(i, to, after);
+    }
+    fn place_after(&mut self, i: Island, to: Zone, after: Option<Island>) {
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
@@ -542,6 +561,7 @@ impl Bar {
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
+        self.desktop_by_apps = false;
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         self.place_tray();
         for s in self.screens.values_mut() {
@@ -580,6 +600,11 @@ impl Bar {
             s.without.retain(|i| *i != Island::Pill);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
+        if self.desktop_by_apps {
+            let zone = self.zone(Island::Apps).unwrap_or(Zone::Middle);
+            self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
+        }
+        self.shadow = self.shadow.min(100);
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
@@ -861,6 +886,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            desktop_by_apps: false,
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
@@ -872,6 +898,8 @@ impl Default for Bar {
             reserve_space: true,
             distance: 8.0,
             backing: Backing::Off,
+            shadow: 100,
+            preview_order: PreviewOrder::Front,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -1050,7 +1078,7 @@ impl Config {
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
-        if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
+        if !c.bar.desktop_by_apps && t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
             c.bar.put(Island::ShowDesktop, Some(Zone::Right));
         }
         c.repair();
@@ -1300,6 +1328,31 @@ mod tests {
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
         assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+    }
+    #[test]
+    fn desktop_follows_apps_until_placed_by_hand() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\ndesktop_by_apps = true\nshadow = 0\npreview_order = 'oldest'\nright = ['show-desktop']");
+        assert!(c.bar.order.windows(2).any(|pair| pair == [Apps, ShowDesktop]));
+        assert!(c.bar.right.is_empty());
+        assert_eq!((c.bar.shadow, c.bar.preview_order), (0, PreviewOrder::Oldest));
+        c.bar.arrange(Layout::Windows);
+        c.repair();
+        assert_eq!(c.bar.left, [Apps, ShowDesktop]);
+        assert_eq!(c.bar.islands().filter(|i| *i == ShowDesktop).count(), 1);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.put(ShowDesktop, Some(Zone::Left));
+        c.bar.put(Apps, Some(Zone::Middle));
+        c.repair();
+        assert_eq!(c.bar.left, [ShowDesktop]);
+        c.bar.desktop_by_apps = true;
+        c.repair();
+        c.bar.move_to(ShowDesktop, Zone::Right, None);
+        c.repair();
+        assert!(!c.bar.desktop_by_apps);
+        assert_eq!(c.bar.right[0], ShowDesktop);
+        let b = Config::parse("[bar]\nshadow = 130\npreview_order = 'unknown'").bar;
+        assert_eq!((b.shadow, b.preview_order, b.desktop_by_apps), (100, PreviewOrder::Front, false));
     }
     #[test]
     fn a_ready_made_layout_moves_what_is_there() {

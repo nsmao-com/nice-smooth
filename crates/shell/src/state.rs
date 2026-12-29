@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, AtRest, Config, Corner, DateShows, Hide, Island, Tool};
+use smooth_core::config::{Agents, AppsOn, AtRest, Config, Corner, DateShows, Hide, Island, PreviewOrder, Tool};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -168,6 +168,7 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    BarShadow,
     IconSize,
     Distance,
     Size,
@@ -535,6 +536,7 @@ pub struct State {
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
+    pub opening_order: Vec<(isize, u32)>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
@@ -729,6 +731,7 @@ impl State {
             user_picture: None,
             apps: vec![],
             wins: vec![],
+            opening_order: vec![],
             owner: Default::default(),
             left_out: vec![],
             names: Default::default(),
@@ -994,6 +997,18 @@ impl State {
             own
         }
     }
+    /// Only the preview cards change order, not the window chosen by a click or by Alt+Tab.
+    pub fn previews_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
+        let mut windows = self.windows_on(id, monitor);
+        let order = self.cfg.bar.preview_order;
+        if order != PreviewOrder::Front {
+            windows.sort_by_key(|w| self.opening_order.iter().position(|key| *key == (w.hwnd, w.pid)));
+            if order == PreviewOrder::Newest {
+                windows.reverse();
+            }
+        }
+        windows
+    }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
@@ -1198,6 +1213,33 @@ pub mod tests {
         let balloon = note(0, "Mail", "there", 100);
         let filed = [note(1, "Mail", "there", 101), note(2, "Some.Program", "there", 100), note(3, "Chat", "there", 100), note(4, "Mail", "you", 100), note(5, "Mail", "there", 90)];
         assert_eq!(filed.map(|n| st.same_message(&balloon, &n)), [true, true, false, false, false]);
+    }
+    #[test]
+    fn preview_order_does_not_change_the_click_target() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let update = |st: &mut State, stacked: &[(isize, u32)]| {
+            smooth_core::tasks::track_opening(&mut st.opening_order, stacked);
+            st.wins.clear();
+            for &(hwnd, pid) in stacked {
+                st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: "a".into(), exe: String::new(), pid, minimized: false, monitor: if hwnd == 2 { 2 } else { 1 } });
+                st.owner.insert(hwnd, "a".into());
+            }
+        };
+        let previews = |st: &State| st.previews_on("a", 1).iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        update(&mut st, &[(2, 1), (1, 1)]);
+        update(&mut st, &[(3, 1), (2, 1), (1, 1)]);
+        update(&mut st, &[(2, 1), (3, 1), (1, 1)]);
+        assert_eq!(previews(&st), [2, 3, 1]);
+        st.cfg.bar.preview_order = PreviewOrder::Oldest;
+        assert_eq!(previews(&st), [1, 2, 3]);
+        st.cfg.bar.preview_order = PreviewOrder::Newest;
+        assert_eq!(previews(&st), [3, 2, 1]);
+        assert_eq!(st.windows_on("a", 1)[0].hwnd, 2);
+        (st.main, st.bars, st.cfg.bar.apps_on) = (1, vec![1, 2], AppsOn::Own);
+        assert_eq!(previews(&st), [3, 1]);
+        update(&mut st, &[(1, 4), (3, 1)]);
+        assert_eq!(previews(&st), [1, 3]);
+        assert_eq!(st.opening_order.len(), 2);
     }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {

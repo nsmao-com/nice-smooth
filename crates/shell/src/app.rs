@@ -2155,6 +2155,8 @@ impl App {
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
         if tasks != st.tasks || list != st.wins {
+            let stacked: Vec<_> = list.iter().map(|w| (w.hwnd, w.pid)).collect();
+            smooth_core::tasks::track_opening(&mut st.opening_order, &stacked);
             self.dirty |= topic::APPS;
         }
         if left_out != st.left_out {

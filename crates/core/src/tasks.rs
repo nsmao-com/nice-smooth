@@ -85,6 +85,17 @@ pub fn used(recent: &mut Vec<isize>, h: isize) {
     }
 }
 
+/// First appearance of each (window, process), independent of later focus changes. For a batch of
+/// windows already open when Smooth starts, the back of the stack is our best estimate of the oldest.
+pub fn track_opening(order: &mut Vec<(isize, u32)>, stacked: &[(isize, u32)]) {
+    order.retain(|w| stacked.contains(w));
+    for &w in stacked.iter().rev() {
+        if !order.contains(&w) {
+            order.push(w);
+        }
+    }
+}
+
 /// The windows for Alt+Tab, the last used first. Stacking alone does not tell: a window that stays on top, such as a
 /// video in a small window, is in front of the ones in use. `windows` are front to back, and those that were never used
 /// keep that order at the end.
