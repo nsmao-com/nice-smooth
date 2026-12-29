@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.19
+
+### Nice Smooth
+
+- If a window takes a while to open, its missing preview can now appear when Windows reports a change. You can keep hovering, and the other previews stay in place (related to upstream #418).
+- See separate marks for multiple windows of an app and hover for the exact count (upstream #1906).
+- Choose Two fixed bars to put apps at the bottom and information at the top (upstream #1885).
+- After waking up, Smooth checks that the bar and its click targets are still in the right place, even if the screen changed resolution only briefly (upstream #1928).
+- Organise pinned apps in Start into named groups. Drag between groups or remove a group without losing its apps or folders (upstream #1845).
+- Choose small, standard or large icons in Start without changing the grid (upstream #1927).
+- Right-click a bar component and choose Configure to jump to its highlighted setting (upstream #1927).
+- Use a pen to hover, tap or right-click with the barrel button. An interrupted stroke no longer leaves the bar pressed (upstream #1912).
+- Hide previews on this screen now also hides clipboard entries, screenshots, notifications and verification codes in Smooth (upstream #1781).
+- Smooth can start while Windows looks up your display name, even if a domain server is unreachable. Start no longer waits for the account picture either (related to upstream #1923).
+
 ## 0.6.18
 
 ### Nice Smooth
