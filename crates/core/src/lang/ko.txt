@@ -108,6 +108,7 @@ Video memory = GPU 메모리
 Temperature = 온도
 This card does not tell its temperature = 이 카드는 온도를 알려 주지 않습니다
 Meters = 측정값
+Ring overview = 링 모아보기
 Keep the pill centred = 캡슐을 가운데 고정
 Centre the group instead when space is tight = 공간이 부족하면 그룹 전체를 가운데 정렬
 Follow the active window = 활성 창 따라가기

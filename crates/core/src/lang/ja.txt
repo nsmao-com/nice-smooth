@@ -109,6 +109,7 @@ Video memory = GPUメモリ
 Temperature = 温度
 This card does not tell its temperature = このカードは温度を通知しません
 Meters = メーター
+Ring overview = リング一覧
 Keep the pill centred = ピルを中央に固定
 Centre the group instead when space is tight = スペースが足りない場合はグループ全体を中央に配置
 Follow the active window = アクティブなウィンドウに追従

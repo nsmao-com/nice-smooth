@@ -880,7 +880,7 @@ impl App {
             && self
                 .screens
                 .iter()
-                .any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0) || self.st.cfg.bar.combine && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i))))
+                .any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0) || self.st.cfg.bar.combined() && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i))))
     }
     fn watch_memory(&self) -> bool {
         let bar = &self.st.cfg.bar;
@@ -888,8 +888,8 @@ impl App {
     }
 
     fn memory_sample(&mut self, used: u64, total: u64) {
-        let relevant = |i: Island| i == Island::Memory || self.st.cfg.bar.combine && i.meter();
-        let held = matches!(self.hover, Some((_, Slot::Bar(i), _)) if relevant(i)) || matches!(self.panel(), Some(What::Widget(i)) if relevant(*i));
+        let relevant = |i: Island| i == Island::Memory || self.st.cfg.bar.combined() && i.meter();
+        let held = self.panel() == Some(&What::Meters) || matches!(self.hover, Some((_, Slot::Bar(i), _)) if relevant(i)) || matches!(self.panel(), Some(What::Widget(i)) if relevant(*i));
         if self.st.memory_alert.observe(used, total, held, Instant::now()) {
             self.dirty |= topic::VIEW | topic::STATS;
         }
@@ -915,7 +915,8 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+        let reading = self.panel() == Some(&What::Meters) || widget.is_some_and(Island::meter);
+        if let Some(ms) = measure_every(self.shows(Island::meter), reading, self.game, self.looks) {
             self.cancel(Tick::Memory);
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
@@ -1968,7 +1969,7 @@ impl App {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if st.cfg.bar.combine || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
+                self.dirty |= if st.cfg.bar.combined() || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_) | What::Meters)) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -3210,6 +3211,7 @@ impl App {
             None => self.here(),
         });
         let island = match &what {
+            What::Meters => self.st.islands_on(monitor).find(|i| i.meter()).unwrap_or(Island::Status),
             What::Widget(i) => *i,
             What::Calendar if self.st.islands_on(monitor).any(|i| i == Island::Clock) => Island::Clock,
             What::Clips if self.st.islands_on(monitor).any(|i| i == Island::Clipboard) => Island::Clipboard,
@@ -3358,6 +3360,7 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Meters => self.later(Tick::Stats, 0),
             What::Widget(Island::Notifications | Island::Todos) => {
                 self.st.reading_id = None;
                 self.st.unfolded = None;

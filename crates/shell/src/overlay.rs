@@ -72,7 +72,7 @@ pub fn grows_from(st: &State, w: &What, monitor: isize) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floating_panels || *w == What::Start && matches!(st.cfg.search.start_at, StartAt::Middle | StartAt::Button))
+    *w == What::Meters || panel_owner(w).is_some() && (st.cfg.bar.floating_panels || *w == What::Start && matches!(st.cfg.search.start_at, StartAt::Middle | StartAt::Button))
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -624,7 +624,7 @@ impl Overlay {
         let flyout = menu.as_ref().filter(|m| m.what == What::Menu(Menu::System)).and_then(|_| mine(&shown.flyout));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
-        let owner = |w: &What| grows_from(st, w, self.m.id).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combine && o.meter() && i.meter()));
+        let owner = |w: &What| grows_from(st, w, self.m.id).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combined() && o.meter() && i.meter()));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let whole = self.whole(st);
         let mut places = layout::islands_on(st, &sh, &mut self.ctx, grown, whole);

@@ -276,6 +276,17 @@ pub fn date_name(st: &State, d: DateShows) -> String {
     }
 }
 
+pub fn meter_modes() -> [(Option<Meters>, &'static str); 6] {
+    [
+        (Some(Meters::Full), tr("Full")),
+        (Some(Meters::Compact), tr("Compact")),
+        (Some(Meters::Number), tr("Only the number")),
+        (Some(Meters::Icons), tr("Icons")),
+        (None, tr("Combine meters")),
+        (Some(Meters::Together), tr("Ring overview")),
+    ]
+}
+
 /// The ways of the pill to rest, with their names.
 pub fn at_rest() -> [(AtRest, &'static str); 6] {
     [
@@ -954,14 +965,10 @@ fn islands(l: &mut List) {
         &[(tr("Automatic"), None), ("0%", Some(0)), ("50%", Some(50)), ("100%", Some(100))]
             .map(|(n, v)| (n, style.corners == v, Rc::new(move |c: &mut Config| c.bar.styles.entry(island).or_default().corners = v) as Change)),
     );
-    l.toggle(tr("Combine meters"), "", cfg.bar.combine, |c| c.bar.combine ^= true);
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.combine {
-        l.pick(
-            tr("Meters"),
-            tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number, tr("Icons") => Meters::Icons),
-        );
-    }
+    let modes = meter_modes();
+    let label = modes.iter().find(|(mode, _)| *mode == cfg.bar.meter_mode()).unwrap().1;
+    let widest = modes.iter().map(|(_, name)| l.ui.p.measure(name, 13., 600)).fold(0., f32::max);
+    l.select(tr("Meters"), tr("Memory, processor and the like"), label, widest, Menu::Meters);
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;

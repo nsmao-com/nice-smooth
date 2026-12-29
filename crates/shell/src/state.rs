@@ -47,6 +47,7 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
+    Meters,
     Weather,
     /// The windows of one app.
     Windows(String),
@@ -112,6 +113,7 @@ pub enum Menu {
     Adapter,
     GraphicsCard,
     StyleIsland,
+    Meters,
     AiDetail,
     Route(String),
     ConfirmRoute(String, String),
@@ -1480,7 +1482,7 @@ impl State {
     }
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let mut seen = false;
-        self.visible_islands(monitor).filter(move |i| !self.cfg.bar.combine || !i.meter() || !std::mem::replace(&mut seen, true))
+        self.visible_islands(monitor).filter(move |i| !self.cfg.bar.combined() || !i.meter() || !std::mem::replace(&mut seen, true))
     }
     pub fn glass_palette(&self, w: &What) -> Palette {
         let mut p = self.pal;

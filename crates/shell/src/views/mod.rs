@@ -78,6 +78,7 @@ pub fn title(st: &State, w: &What, monitor: isize) -> String {
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
+        What::Meters => tr("Meters").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| st.window_label(monitor, x).into_owned()),
         What::Settings(_) => tr("Settings").into(),
@@ -134,6 +135,7 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | PRIVACY | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER | VIEW,
+        What::Meters => STATS | VIEW,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
@@ -240,7 +242,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Meters | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
@@ -266,7 +268,7 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
+        What::Widget(_) | What::Meters | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         _ => 28.0,
     };
     let percent = match w {
@@ -293,7 +295,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
+        What::Widget(_) | What::Meters | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
         What::Tip(t) => {
@@ -330,7 +332,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Menu(m) => menu::body(ui, m),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Widget(_) | What::Meters | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }
 }

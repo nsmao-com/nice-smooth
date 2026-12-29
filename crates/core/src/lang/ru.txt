@@ -107,6 +107,7 @@ Video memory = Видеопамять
 Temperature = Температура
 This card does not tell its temperature = Эта видеокарта не сообщает температуру
 Meters = Показатели
+Ring overview = Обзор с кольцами
 Keep the pill centred = Держать капсулу по центру
 Centre the group instead when space is tight = Если места мало, центрировать всю группу
 Follow the active window = Следовать за активным окном

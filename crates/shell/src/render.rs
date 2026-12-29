@@ -155,6 +155,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "meters" => What::Meters,
+        "menu-meters" => What::Menu(Menu::Meters),
         "hidden-clock" => What::Island(Island::Clock),
         "menu-hot-corner" => What::Menu(Menu::HotCorner(None, 3)),
         "bar-squares" => {

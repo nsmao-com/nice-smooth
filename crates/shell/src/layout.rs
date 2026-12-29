@@ -148,7 +148,14 @@ fn inset(st: &State, monitor: isize) -> f32 {
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
-    ctx.h - if st.cfg.bar.floating_panels { inset(st, ctx.monitor) + MARGIN } else { 24.0 }
+    if st.cfg.bar.floating_panels {
+        popover_room(st, ctx)
+    } else {
+        ctx.h - 24.0
+    }
+}
+pub fn popover_room(st: &State, ctx: Ctx) -> f32 {
+    ctx.h - inset(st, ctx.monitor) - MARGIN
 }
 /// The same island expands in place or anchors the floating widget.
 pub fn widget_owner(what: &What) -> Option<Island> {
@@ -161,6 +168,9 @@ pub fn widget_owner(what: &What) -> Option<Island> {
 }
 /// Opening one panel closes the one before, which can move its island.
 pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
+    if *what == What::Meters {
+        return places.iter().find(|(i, _)| i.meter()).map_or(from, |p| p.1);
+    }
     if matches!(what, What::Calendar | What::Clips) {
         let owner = if *what == What::Calendar { Island::Clock } else { Island::Clipboard };
         if let Some((_, r)) = places.iter().find(|(i, _)| *i == owner) {
@@ -198,7 +208,7 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let inset = inset(st, ctx.monitor);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
-    let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
+    let h = size.1.min(popover_room(st, ctx).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
     let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
     rect(x, y, w, h)

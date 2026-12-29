@@ -107,6 +107,7 @@ Video memory = Mémoire graphique
 Temperature = Température
 This card does not tell its temperature = Cette carte ne donne pas sa température
 Meters = Mesures
+Ring overview = Aperçu en anneaux
 Keep the pill centred = Garder la capsule centrée
 Centre the group instead when space is tight = Centrer le groupe si l’espace manque
 Follow the active window = Suivre la fenêtre active

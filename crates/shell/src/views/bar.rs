@@ -223,7 +223,7 @@ fn mic_state_text(quiet: Option<bool>) -> &'static str {
 
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
-    if i.meter() && st.cfg.bar.combine {
+    if i.meter() && st.cfg.bar.combined() {
         return None;
     }
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
@@ -617,8 +617,104 @@ fn shield(f: &mut Flow) {
     });
 }
 
+pub(super) fn gpu_memory(st: &State) -> bool {
+    st.cfg.bar.gpu == GpuShows::Memory
+}
+
+/// Temperatures have no defined 100% value. The GPU ring represents
+/// utilisation unless the user specifically selected video memory.
+pub(super) fn meter_gauge(st: &State, i: Island) -> (char, Option<f32>) {
+    let s = &st.stats;
+    match i {
+        Island::Cpu => (g::CPU, Some(s.cpu)),
+        Island::Memory => (g::MEMORY, (s.mem_total > 0).then(|| part(s.mem_used, s.mem_total))),
+        Island::Gpu => (CARD, s.gpus.first().and_then(|gpu| if gpu_memory(st) { (gpu.total > 0).then(|| part(gpu.used, gpu.total)) } else { Some(gpu.load) })),
+        Island::Disk => (
+            g::DISK,
+            disk(st).and_then(|d| match st.cfg.bar.disk {
+                DiskShows::Free => (d.total > 0).then(|| 1. - part(d.free, d.total)),
+                DiskShows::Activity => Some(d.busy),
+            }),
+        ),
+        _ => (g::NETWORK, None),
+    }
+}
+
+pub(super) fn meter_text(st: &State, i: Island) -> (String, String) {
+    let s = &st.stats;
+    if i == Island::Network {
+        return (format!("↓ {}", speed(&st.cfg.bar, s.down)), format!("↑ {}", speed(&st.cfg.bar, s.up)));
+    }
+    let Some(v) = meter_gauge(st, i).1 else { return ("–".into(), tr("Not available").into()) };
+    let capacity = |used, total| format!("{} / {}", bytes(used), bytes(total));
+    let note = match i {
+        Island::Memory => capacity(s.mem_used, s.mem_total),
+        Island::Cpu if s.uptime > 0 => tr("Up for {}").replace("{}", &span(s.uptime)),
+        Island::Gpu => s.gpus.first().map(|g| if gpu_memory(st) { capacity(g.used, g.total) } else { g.celsius.map_or_else(|| g.name.clone(), |t| temperature(st, t)) }).unwrap_or_default(),
+        Island::Disk => disk(st)
+            .map(|d| {
+                let free = tr("{} free").replace("{}", &bytes(d.free));
+                if d.letter == ALL {
+                    free
+                } else {
+                    format!("{}: {free}", d.letter)
+                }
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    (percent(v), note)
+}
+
+fn compact_network(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(&st.cfg.bar, v), y));
+    let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400), f32::max).ceil() + 1.0;
+    f.add(13.0 + w, |ui, r| {
+        for (way, v, y) in &lines {
+            let l = rect(r.x, r.cy() + y, r.w, 14.0);
+            ui.text(way, l, 11.5, 600, c.accent);
+            ui.text(v, rect(l.x + 13.0, l.y, w, l.h), 11.5, 400, c.text);
+        }
+    });
+}
+
+fn rings_on_bar(f: &mut Flow, st: &State, ctx: Ctx) {
+    let mut iter = st.visible_islands(ctx.monitor).filter(|m| m.meter()).peekable();
+    let mut first = true;
+
+    while let Some(m) = iter.next() {
+        let from = f.x;
+        f.gap(if first { 10. } else { 4. });
+        first = false;
+
+        if m == Island::Network {
+            compact_network(f, st);
+        } else {
+            let (glyph, load) = meter_gauge(st, m);
+            if let Some(v) = load {
+                gauge(f, v, glyph);
+            } else {
+                f.add(24., |ui, r| sign(ui, glyph, r, 14., ui.c.faint));
+            }
+        }
+
+        f.gap(if iter.peek().is_none() { 10. } else { 4. });
+
+        if let Some(ui) = &mut f.ui {
+            let label = super::settings::island_name(m);
+            let s = ui.spot(rect(from, 0., f.x - from, f.h), label, 14., Act::Toggle(What::Meters));
+            let info = detail(st, m, ctx.monitor);
+            s.tip = Some(format!("{label} · {}", if info.is_empty() { tr("Not available") } else { &info }));
+        }
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
+    if i.meter() && st.cfg.bar.meter_mode() == Some(Meters::Together) {
+        return rings_on_bar(f, st, ctx);
+    }
     if i.meter() && st.cfg.bar.combine {
         f.gap(5.0);
         for m in st.visible_islands(ctx.monitor).filter(|m| m.meter()) {
@@ -950,17 +1046,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         // One above the other, and the one that comes in at the bottom.
-        Island::Network if form != Meters::Full => {
-            let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(&st.cfg.bar, v), y));
-            let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400), f32::max).ceil() + 1.0;
-            f.add(13.0 + w, |ui, r| {
-                for (way, v, y) in &lines {
-                    let l = rect(r.x, r.cy() + y, r.w, 14.0);
-                    ui.text(way, l, 11.5, 600, c.accent);
-                    ui.text(v, rect(l.x + 13.0, l.y, w, l.h), 11.5, 400, c.text);
-                }
-            });
-        }
+        Island::Network if form != Meters::Full => compact_network(f, st),
         Island::Network => {
             for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
                 f.text(&glyph.to_string(), 13.0, 600, c.accent);

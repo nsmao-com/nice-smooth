@@ -105,6 +105,7 @@ Video memory = Pamięć karty
 Temperature = Temperatura
 This card does not tell its temperature = Ta karta nie podaje temperatury
 Meters = Wskaźniki
+Ring overview = Przegląd pierścieni
 Keep the pill centred = Wyśrodkuj kapsułkę
 Centre the group instead when space is tight = Gdy brakuje miejsca, wyśrodkuj całą grupę
 Follow the active window = Podążaj za aktywnym oknem

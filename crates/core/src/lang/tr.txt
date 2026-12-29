@@ -111,6 +111,7 @@ Video memory = GPU belleği
 Temperature = Sıcaklık
 This card does not tell its temperature = Bu kart sıcaklığını bildirmiyor
 Meters = Göstergeler
+Ring overview = Halka görünümü
 Keep the pill centred = Kapsülü ortada tut
 Centre the group instead when space is tight = Yer daraldığında grubu ortala
 Follow the active window = Etkin pencereyi takip et

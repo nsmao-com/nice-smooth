@@ -111,6 +111,7 @@ Video memory = Bộ nhớ GPU
 Temperature = Nhiệt độ
 This card does not tell its temperature = Card này không cho biết nhiệt độ
 Meters = Chỉ số
+Ring overview = Tổng quan dạng vòng
 Keep the pill centred = Giữ viên nang ở giữa
 Centre the group instead when space is tight = Căn giữa cả nhóm khi thiếu chỗ
 Follow the active window = Theo cửa sổ đang hoạt động

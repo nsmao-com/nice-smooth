@@ -319,6 +319,20 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
             [line(None, tr("All screens"))].into_iter().chain(st.choice().iter().map(|d| line(Some(&d.key), &d.name))).collect()
         }
+        Menu::Meters => {
+            let current = st.cfg.bar.meter_mode();
+            super::settings::meter_modes()
+                .map(|(mode, label)| {
+                    let act = Act::Set(std::rc::Rc::new(move |c| {
+                        c.bar.combine = mode.is_none();
+                        if let Some(m) = mode {
+                            c.bar.meters = m;
+                        }
+                    }));
+                    i(if current == mode { g::CHECK } else { NONE }, label, act)
+                })
+                .into()
+        }
         Menu::Date => {
             let line = |d: DateShows| {
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.status.date = d));
@@ -678,6 +692,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn choosing_a_meter_mode_replaces_the_legacy_override() {
+        let mut st = crate::ui::tests::state();
+        st.cfg = Config::parse("[bar]\ncombine = true\nmeters = 'compact'");
+        assert_eq!(st.cfg.bar.meter_mode(), None);
+        for (target, label) in super::super::settings::meter_modes().into_iter().rev() {
+            let rows = items(&st, crate::ui::tests::screen(768.), &Menu::Meters);
+            assert_eq!(rows.iter().flatten().filter(|i| i.glyph == g::CHECK).count(), 1);
+            let Act::Set(change) = &rows.iter().flatten().find(|i| i.label == label).unwrap().act else { panic!() };
+            change(&mut st.cfg);
+            st.cfg = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(st.cfg.bar.meter_mode(), target);
+        }
+    }
     #[test]
     fn keyboard_checks_the_service_not_just_the_layout() {
         use smooth_core::keyboard::{Layout, Profile};

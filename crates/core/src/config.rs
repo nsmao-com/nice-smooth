@@ -114,8 +114,8 @@ choice!(
     GpuShows { Load, Memory, Temperature, All }
 );
 choice!(
-    /// How much the meters say: all, a ring with one number, only the number or just an icon.
-    Meters { Full, Compact, Number, Icons }
+    /// Together puts the visible meters on one island with a shared overview.
+    Meters { Full, Compact, Number, Icons, Together }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
@@ -664,6 +664,14 @@ pub struct OnScreen {
 
 impl Bar {
     pub const ALL_DRIVES: &'static str = "all";
+    /// The original combined text strip has separate click targets. Its
+    /// saved setting takes precedence, leaving the individual style intact.
+    pub fn meter_mode(&self) -> Option<Meters> {
+        (!self.combine).then_some(self.meters)
+    }
+    pub fn combined(&self) -> bool {
+        self.combine || self.meters == Meters::Together
+    }
     pub fn corner_setting(&self, screen: Option<&str>, n: usize) -> Option<HotAction> {
         match screen {
             None => Some(self.hot_corners[n]),

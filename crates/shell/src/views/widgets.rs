@@ -42,9 +42,25 @@ pub fn preview_range(st: &State, ctx: Ctx, id: &str) -> (usize, usize, usize) {
     page_grid(ctx, st.previews_on(id, ctx.monitor).len(), keys, st.preview_page)
 }
 
+const METER_H: f32 = 182.;
+fn meter_grid(st: &State, ctx: Ctx) -> (usize, f32) {
+    let n = st.visible_islands(ctx.monitor).filter(|i| i.meter()).count().max(1);
+    let room = (ctx.w - 32. - 2. * PAD + 10.).max(1.);
+    let cols = n.min(((room / 172.).floor() as usize).max(1));
+    let rows = n.div_ceil(cols) as f32;
+    let available = crate::layout::popover_room(st, ctx).min(ctx.h - 90.) - 30. - 2. * PAD;
+    let row_h = (available / rows).floor().clamp(152., METER_H);
+    (cols, rows * row_h)
+}
+
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
+        What::Meters => {
+            let (cols, height) = meter_grid(st, ctx);
+            let width = (cols as f32 * 210. - 10. + 2. * PAD).min(ctx.w - 32.);
+            (width, (height + 30. + 2. * PAD).min(crate::layout::popover_room(st, ctx)).min(max))
+        }
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
         What::Windows(id) => {
             let n = st.previews_on(id, ctx.monitor).len().max(1);
@@ -91,10 +107,94 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     *a = rect(a.x, t.y, a.w, t.h);
 }
 
+fn traffic_chart(ui: &Ui, r: Rect) -> f32 {
+    let (st, c) = (ui.st, ui.c);
+    let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
+    for (k, col) in [(0, c.accent), (1, c.good)] {
+        let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
+        while h.len() < 60 {
+            h.insert(0, 0.0);
+        }
+        ui.p.chart(r, &h, 2.0, col, k == 0);
+    }
+    peak
+}
+
+fn meter_plot(ui: &Ui, m: Island, r: Rect) {
+    let st = ui.st;
+    match m {
+        Island::Cpu => curve(ui, r, &st.cpu, 60, 2.0),
+        Island::Gpu if meter_gauge(st, m).1.is_some() && !gpu_memory(st) => {
+            curve(ui, r, &st.gpu, 60, 2.0);
+        }
+        Island::Network => {
+            traffic_chart(ui, r);
+        }
+        _ => {
+            let (_, load) = meter_gauge(st, m);
+            if let Some(v) = load {
+                level(ui, r.center(r.w, 7.), v);
+            }
+        }
+    }
+}
+
+fn overview(ui: &mut Ui, mut a: Rect) {
+    meter_title(ui, &mut a, tr("Meters"), "");
+    let (_, height) = meter_grid(ui.st, ui.ctx);
+    ui.out.body = Some((a, height));
+}
+
+fn overview_body(ui: &mut Ui) {
+    let meters = ui.st.visible_islands(ui.ctx.monitor).filter(|m| m.meter()).collect::<Vec<_>>();
+    let (cols, height) = meter_grid(ui.st, ui.ctx);
+    if meters.is_empty() {
+        return;
+    }
+    let row_h = height / meters.len().div_ceil(cols) as f32;
+
+    let c = ui.c;
+    let mut a = ui.p.area();
+
+    for row in meters.chunks(cols) {
+        let slots = a.cut_top(row_h).columns(cols, 10.);
+        for (&m, slot) in row.iter().zip(slots) {
+            let mut r = slot;
+            let card = r.cut_top(row_h - 10.);
+
+            let label = super::settings::island_name(m);
+            let (value, note) = meter_text(ui.st, m);
+
+            ui.card(card);
+            ui.spot(card, label, 16., Act::Open(What::Widget(m)));
+
+            let mut inner = card.inset(14., 16.);
+
+            let mut head = inner.cut_top(18.);
+            let arrow = head.cut_right(14.);
+            head.cut_right(6.);
+            ui.text(label, head, 13., 500, c.dim);
+            ui.p.icon(g::RIGHT, arrow, 12., c.dim);
+
+            inner.cut_top(6.);
+            let val_r = inner.cut_top(28.);
+            ui.text(&value, val_r, 22., 600, c.text);
+
+            inner.cut_top(12.);
+            let plot_r = inner.cut_top(44. - (METER_H - row_h));
+            meter_plot(ui, m, plot_r);
+
+            inner.cut_top(12.);
+            ui.text(&note, inner, 12., 400, c.dim);
+        }
+    }
+}
+
 pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
+        What::Meters => return overview(ui, a),
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
@@ -147,14 +247,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let r = a.cut_top(138.0);
             a.cut_top(12.0);
             ui.card(r);
-            let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
-            for (k, col) in [(0, c.accent), (1, c.good)] {
-                let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-                while h.len() < 60 {
-                    h.insert(0, 0.0);
-                }
-                ui.p.chart(r.inset(12.0, 16.0), &h, 2.0, col, k == 0);
-            }
+            let peak = traffic_chart(ui, r.inset(12., 16.));
             ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
             for (r, (l, v, col)) in a.cut_top(66.).columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
@@ -805,6 +898,9 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Meters {
+        return overview_body(ui);
+    }
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
@@ -848,6 +944,48 @@ mod tests {
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
 
+    #[test]
+    fn rings_open_one_overview_with_only_this_displays_meters() {
+        use crate::views::bar;
+        use smooth_core::config::Meters;
+        let easel = Easel::new();
+        let mut st = example();
+        let meters = [Island::Gpu, Island::Cpu, Island::Memory, Island::Disk, Island::Network];
+        st.cfg.bar.order = meters.into();
+        st.cfg.bar.all_screens = true;
+        st.displays = [(1, "one"), (2, "two")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("two", |s| s.without.push(Island::Gpu));
+        let count = |st: &State| st.islands_on(1).filter(|m| m.meter()).count();
+        st.cfg.bar.meters = Meters::Full;
+        assert_eq!(count(&st), 5);
+        st.cfg.bar.meters = Meters::Together;
+        assert_eq!(count(&st), 1);
+        assert_eq!(meter_text(&st, Island::Gpu).0, "–");
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
+        let strip = |st: &State, ctx: Ctx| {
+            let first = st.islands_on(ctx.monitor).find(|m| m.meter()).unwrap();
+            easel.draw(st, ctx, bar::size(st, &easel.gfx.shared, ctx, first), |ui| bar::draw(ui, first)).spots
+        };
+        st.cfg.bar.combine = true;
+        assert!(strip(&st, ctx).iter().all(|s| matches!(s.act, Act::Toggle(What::Widget(_)))));
+        st.cfg.bar.combine = false;
+        for ctx in [ctx, Ctx { w: 610., h: 480., ..ctx }, Ctx { monitor: 2, ..ctx }] {
+            let visible = if ctx.monitor == 1 { &meters[..] } else { &meters[1..] };
+            let spots = strip(&st, ctx);
+            assert_eq!(spots.len(), visible.len());
+            assert!(spots.iter().all(|s| matches!(s.act, Act::Toggle(What::Meters)) && s.tip.is_some()));
+            let (a, h) = easel.draw(&st, ctx, size(&st, ctx, &What::Meters), |ui| draw(ui, &What::Meters)).body.unwrap();
+            assert!(h <= a.h);
+            let cards = easel.draw(&st, ctx, (a.w, h), |ui| body(ui, &What::Meters)).spots;
+            assert_eq!(cards.len(), visible.len());
+            for (card, &m) in cards.iter().zip(visible) {
+                assert!(matches!(card.act, Act::Open(What::Widget(i)) if i==m));
+                assert!(card.r.right() <= a.w + 1. && card.r.bottom() <= h);
+            }
+        }
+        st.cfg.bar.memory_alert = true;
+        assert_eq!(strip(&st, ctx).len(), 4);
+    }
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
         let mut st = example();
