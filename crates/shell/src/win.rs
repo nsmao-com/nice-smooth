@@ -574,6 +574,12 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// Physical desktop coordinates and size of a borderless overlay.
+pub fn bounds(h: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd(h), &mut r) }.ok()?;
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {

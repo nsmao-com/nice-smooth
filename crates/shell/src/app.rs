@@ -202,6 +202,8 @@ pub enum Tick {
     /// The sliders for the place and the size of the bar are at rest.
     Settled,
     Display,
+    /// A separate trailing check, not swallowed by the first DPI or settings event.
+    WakeDisplay,
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
@@ -1357,7 +1359,7 @@ impl App {
                 self.reserve();
                 self.look_around();
             }
-            Tick::Display => self.rebuild(),
+            Tick::Display | Tick::WakeDisplay => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -1442,6 +1444,7 @@ impl App {
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
+                self.later(Tick::WakeDisplay, 5000);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
                     self.later(t, 8000);
@@ -1458,6 +1461,7 @@ impl App {
                 self.dirty |= topic::CLOCK;
                 if on {
                     self.after(Tick::Display, 1500);
+                    self.later(Tick::WakeDisplay, 5000);
                     self.after(Tick::Look, 0);
                     if self.st.cfg.alerts.agents != Agents::Off {
                         self.after(Tick::Agents, 0);
@@ -2453,6 +2457,11 @@ impl App {
             now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
+            for s in &self.screens {
+                if s.restore_geometry() {
+                    self.dirty = topic::ALL;
+                }
+            }
             if self.gfx.recover() {
                 for s in &mut self.screens {
                     s.recover_thumbs();

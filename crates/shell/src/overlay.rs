@@ -1572,11 +1572,31 @@ impl Overlay {
         win::visible(self.input, !gone);
     }
 
+    fn show_y(&self) -> i32 {
+        self.m.y + if self.edge == Edge::Bottom { self.m.h - self.show_h } else { 0 }
+    }
+    /// Windows can move both HWNDs to a temporary desktop during sleep and restore
+    /// the original monitor before we sample it. The cached layout still looks correct.
+    pub fn restore_geometry(&self) -> bool {
+        let m = &self.m;
+        let show = (m.x, self.show_y(), m.w, self.show_h);
+        let (x, y, w, h) = self.input_bounds;
+        let input = (m.x + x, m.y + y, w, h);
+        let moved = win::bounds(self.show) != Some(show);
+        let shifted = win::bounds(self.input) != Some(input);
+        if moved {
+            win::place(self.show, show.0, show.1, show.2, show.3);
+        }
+        if shifted {
+            win::place(self.input, input.0, input.1, w, h);
+            win::region(self.input, (x, y), &self.region);
+        }
+        moved || shifted
+    }
     fn span(&mut self, h: i32) {
         if h != self.show_h {
             self.show_h = h;
-            let y = if self.edge == Edge::Bottom { self.m.h - h } else { 0 };
-            win::place(self.show, self.m.x, self.m.y + y, self.m.w, h);
+            win::place(self.show, self.m.x, self.show_y(), self.m.w, h);
         }
     }
     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
@@ -1796,6 +1816,31 @@ mod tests {
             s.refresh(&st, motion, &shown, views::topic::ALL)?;
             assert_eq!(s.surface(slot).unwrap().bounds(), before);
             st.cfg.bar.magnify = true;
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn wake_repairs_displaced_windows_even_when_the_monitor_is_unchanged() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: -200, w: 1440, h: 900, scale: 1.5, primary: false };
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+            s.side = Side::Here;
+            s.refresh(&st, Motion::default(), &Shown::default(), views::topic::ALL)?;
+            s.span(170);
+            let before = (win::bounds(s.show), win::bounds(s.input));
+            assert_eq!(before.0, Some((m.x, if edge == Edge::Top { m.y } else { m.y + 730 }, m.w, 170)));
+            win::place(s.show, m.x + 230, m.y, 640, 100);
+            win::place(s.input, m.x, m.y + 20, 400, 25);
+            assert!(s.restore_geometry());
+            assert_eq!((win::bounds(s.show), win::bounds(s.input)), before);
+            assert!(!s.restore_geometry());
         }
         Ok(())
     }
