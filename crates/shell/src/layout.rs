@@ -93,6 +93,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// Keep a separately positioned clock where it was. Otherwise borrow the clock end of Status
+/// without reserving another slot on the expanded bar.
+pub fn hidden_clock(st: &State, sh: &Shared, ctx: Ctx, places: &mut Vec<(Island, Rect)>) {
+    if places.iter().any(|(i, _)| matches!(i, Island::Clock)) {
+        return;
+    }
+    let Some((_, status)) = places.iter().find(|(i, _)| matches!(i, Island::Status)) else { return };
+    let (w, h) = bar::size(st, sh, ctx, Island::Clock);
+    let x = if status.cx() < ctx.w * 0.5 { status.x } else { status.right() - w }.clamp(0.0, (ctx.w - w).max(0.0));
+    let y = status.cy() - h * 0.5;
+    places.push((Island::Clock, rect(x, y, w, h)));
+}
+
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
     st.cfg.bar.distance + bar::pill_height(st, monitor) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
@@ -344,6 +357,29 @@ mod tests {
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+        }
+    }
+    #[test]
+    fn hidden_clock_keeps_its_place_without_moving_apps() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366., 768.);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for zone in [None, Some(Zone::Left), Some(Zone::Right)] {
+                st.cfg.bar.put(Island::Clock, zone);
+                let original = islands(&st, &sh, &mut ctx, None);
+                let mut hidden = original.clone();
+                hidden_clock(&st, &sh, ctx, &mut hidden);
+                assert_eq!(hidden[..original.len()], original);
+                let mut clocks = hidden.iter().filter(|(i, _)| *i == Island::Clock);
+                let (_, r) = clocks.next().unwrap();
+                assert!(r.x >= 0. && r.right() <= ctx.w && r.y >= 0. && r.bottom() <= ctx.h);
+                assert!(clocks.next().is_none());
+                if zone.is_none() {
+                    let status = original.iter().find(|(i, _)| *i == Island::Status).unwrap().1;
+                    assert_eq!(r.cy(), status.cy());
+                }
+            }
         }
     }
     #[test]

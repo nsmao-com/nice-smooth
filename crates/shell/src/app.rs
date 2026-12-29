@@ -311,6 +311,8 @@ pub struct App {
     pub edge: Option<(isize, Slot)>,
     /// The window that is shown whole while pointing at its preview, or 0 for the desktop.
     pub peeked: Option<isize>,
+    /// The monitor and corner currently holding a temporary desktop preview.
+    pub corner_peek: Option<(isize, usize)>,
     /// Where it is, on which input window.
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
@@ -511,6 +513,7 @@ impl App {
             edge: None,
             dropping: false,
             peeked: None,
+            corner_peek: None,
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
@@ -813,7 +816,10 @@ impl App {
             }
         }
         let playful = self.st.cfg.pill.playful && !self.game && self.st.moves() && !self.st.saving() && self.shows(|i| i == Island::Pill);
-        if !(playful || self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| matches!(i, Island::Status | Island::Clock))) {
+        let seconds = self.st.cfg.status.seconds
+            && self.st.cfg.status.shows(Symbol::Clock)
+            && (self.shows(|i| matches!(i, Island::Status | Island::Clock)) || self.visible && self.screens.iter().any(|s| s.side == Side::Clock));
+        if !(playful || seconds) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -2395,8 +2401,11 @@ impl App {
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
-        let all = self.lister.list(on_bar || in_switcher);
+        let system_all = on_bar || in_switcher;
+        let switcher_all = self.st.cfg.general.alt_tab && self.st.cfg.switcher.desktops.includes_other_desktops(in_switcher);
+        let all = self.lister.list(system_all || switcher_all);
         let st = &mut self.st;
+        st.switcher_only = !system_all && switcher_all;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
         let pins = st.pins().to_vec();
@@ -2598,6 +2607,7 @@ impl App {
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
+                clock: !full && !self.game && self.st.cfg.bar.keep_clock && self.st.cfg.status.shows(Symbol::Clock) && self.st.cfg.bar.is_on(Island::Clock, self.st.key(id)),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -2624,21 +2634,8 @@ impl App {
         let told = st.tells(monitor) && (code || toast);
         level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
-    fn hot_corner(&mut self) {
-        let Some(pos) = util::try_cursor() else {
-            self.corner = None;
-            return;
-        };
-        // Leave a wider margin after firing, so slight mouse jitter cannot undo Show Desktop.
-        if self.corner.is_some_and(|v| v.spent && self.screen(v.target.0).is_some_and(|s| corner_at(&s.m, pos, 12) == Some(v.target.1))) {
-            return;
-        }
-        let Some((id, n)) = self.screens.iter().find_map(|s| corner_at(&s.m, pos, 4).map(|n| (s.m.id, n))) else {
-            self.corner = None;
-            return;
-        };
-        let action = self.st.cfg.bar.corners_on(self.st.key(id))[n];
-        let blocked = action == HotAction::Off
+    fn corner_blocked(&self, id: isize) -> bool {
+        !self.visible
             || self.game
             || self.xbox
             || self.covered.contains(&id)
@@ -2650,7 +2647,29 @@ impl App {
             || self.finger.is_some()
             || self.touched.is_some_and(|(_, at)| at.elapsed() < crate::input::RESTS)
             || keys::mouse_down()
-            || keys::modifiers_held();
+            || keys::modifiers_held()
+    }
+    /// A corner preview follows the real cursor, even outside the bar's input window.
+    pub fn corner_preview(&self) -> Option<(isize, isize)> {
+        let (id, n) = self.corner_peek?;
+        let s = self.screen(id)?;
+        (corner_at(&s.m, util::try_cursor()?, 4) == Some(n) && self.st.cfg.bar.corners_on(self.st.key(id))[n] == HotAction::Peek && !self.corner_blocked(id)).then_some((0, s.show))
+    }
+    fn hot_corner(&mut self) {
+        let Some(pos) = util::try_cursor() else {
+            self.corner = None;
+            return;
+        };
+        // Leave a wider margin after firing, so slight mouse jitter cannot undo Show Desktop.
+        if self.corner.is_some_and(|v| v.spent && self.screen(v.target.0).is_some_and(|s| corner_at(&s.m, pos, if v.target.2 == HotAction::Peek { 4 } else { 12 }) == Some(v.target.1))) {
+            return;
+        }
+        let Some((id, n)) = self.screens.iter().find_map(|s| corner_at(&s.m, pos, 4).map(|n| (s.m.id, n))) else {
+            self.corner = None;
+            return;
+        };
+        let action = self.st.cfg.bar.corners_on(self.st.key(id))[n];
+        let blocked = action == HotAction::Off || self.corner_blocked(id);
         if !CornerVisit::fire(&mut self.corner, (id, n, action), Instant::now(), self.st.cfg.bar.corner_delay, blocked) {
             return;
         }
@@ -2662,6 +2681,10 @@ impl App {
         match action {
             HotAction::Off => {}
             HotAction::Desktop => self.show_desktop(),
+            HotAction::Peek => {
+                self.corner_peek = Some((id, n));
+                self.peek_now();
+            }
             HotAction::Start => self.key(keys::Key::Search),
             HotAction::Notes => self.key(keys::Key::Notifications),
             HotAction::Quick => self.key(keys::Key::Quick),
@@ -3650,7 +3673,13 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.always_show != now.bar.always_show || was.bar.recent != now.bar.recent {
+        if was.bar.pins != now.bar.pins
+            || was.bar.hidden_apps != now.bar.hidden_apps
+            || was.bar.always_show != now.bar.always_show
+            || was.bar.recent != now.bar.recent
+            || was.switcher.desktops != now.switcher.desktops
+            || was.general.alt_tab != now.general.alt_tab
+        {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {

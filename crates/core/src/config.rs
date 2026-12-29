@@ -18,7 +18,17 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
-choice!(HotAction { Off, Desktop, Start, Notes, Quick, TaskView, Previous, Next });
+choice!(HotAction { Off, Desktop, Peek, Start, Notes, Quick, TaskView, Previous, Next });
+choice!(DeskScope { System, Current, All });
+impl DeskScope {
+    pub fn includes_other_desktops(self, system: bool) -> bool {
+        match self {
+            Self::System => system,
+            Self::Current => false,
+            Self::All => true,
+        }
+    }
+}
 
 const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
@@ -445,6 +455,8 @@ pub struct General {
 #[serde(default)]
 pub struct Switcher {
     pub place: SwitcherAt,
+    /// Independent of which desktops the taskbar shows.
+    pub desktops: DeskScope,
     /// Pointing at a window does not choose it.
     pub by_click: bool,
     /// Leave out the windows on other screens.
@@ -501,6 +513,9 @@ pub struct Bar {
     pub reveal_alerts: bool,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
+    /// Require a click rather than incidental mouse travel. Touch and drag keep their gestures.
+    pub click_edge: bool,
+    pub keep_clock: bool,
     /// A thin line stays at the edge while the bar is hidden.
     pub line: bool,
     /// Only while the bar never hides.
@@ -1219,6 +1234,8 @@ impl Default for Bar {
             hide: Hide::Never,
             reveal_alerts: false,
             edge_glow: true,
+            click_edge: false,
+            keep_clock: false,
             line: false,
             reserve_space: true,
             distance: 8.0,
@@ -1906,6 +1923,20 @@ mod tests {
         b.all_screens = false;
         assert_eq!(b.bars(&all), [0]);
         assert!(b.bars(&[]).is_empty());
+    }
+    #[test]
+    fn desktop_scope_is_local_to_the_switcher_and_follows_windows_by_default() {
+        let original = Config::parse("");
+        assert!(!original.bar.click_edge && !original.bar.keep_clock);
+        for system in [true, false] {
+            assert_eq!(original.switcher.desktops.includes_other_desktops(system), system);
+            assert!(!DeskScope::Current.includes_other_desktops(system));
+            assert!(DeskScope::All.includes_other_desktops(system));
+        }
+        let cfg = Config::parse("[switcher]\ndesktops = 'all'\n[bar]\nkeep_clock = true\nclick_edge = true\nhot_corners = ['off','off','desktop','peek']");
+        assert!(cfg.bar.click_edge && cfg.bar.keep_clock);
+        assert_eq!(cfg.bar.hot_corners[3], HotAction::Peek);
+        assert_eq!(cfg.switcher.desktops, DeskScope::All);
     }
     #[test]
     fn hot_corner_overrides_survive_saving() {

@@ -222,7 +222,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
-    for w in &st.wins {
+    for w in st.wins.iter().filter(|w| !st.switcher_only || !st.away.contains(&w.hwnd)) {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
@@ -268,6 +268,21 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn only_alt_tab_gets_the_extra_windows_it_requested() {
+        let mut st = state();
+        st.wins.push(smooth_platform::wins::Win { hwnd: 1, title: "Orchard".into(), aumid: String::new(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+        st.owner.insert(1, "notepad".into());
+        st.away.push(1);
+        let shown = |st: &State| results(st, "orchard").iter().any(|r| r.title == "Orchard");
+        assert!(shown(&st));
+        st.switcher_only = true;
+        assert!(!shown(&st));
+        assert!(st.previews_on("notepad", 1).is_empty());
+        st.away.clear();
+        assert!(shown(&st));
+        assert_eq!(st.previews_on("notepad", 1).len(), 1);
     }
     #[test]
     fn the_obvious_answer_comes_first() {

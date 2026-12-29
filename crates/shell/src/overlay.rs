@@ -102,6 +102,8 @@ pub enum Side {
     Here,
     /// Only the pill, because it has something to say.
     Pill,
+    /// Only the clock, while the rest of the bar is hidden.
+    Clock,
     /// Nothing of it, but there is a panel in the middle of the screen.
     Panel,
     /// Nothing at all, and the window is gone too.
@@ -119,12 +121,14 @@ pub struct Scene {
     pub used: bool,
     pub middle: bool,
     pub news: bool,
+    pub clock: bool,
 }
 impl Side {
     pub fn of(s: Scene) -> Side {
         match s {
             _ if !s.away || s.revealed || s.used => Side::Here,
             _ if s.news => Side::Pill,
+            _ if s.clock => Side::Clock,
             _ if s.middle => Side::Panel,
             _ => Side::Gone,
         }
@@ -133,6 +137,7 @@ impl Side {
         match self {
             Side::Here => true,
             Side::Pill => i == Island::Pill,
+            Side::Clock => i == Island::Clock,
             Side::Panel | Side::Gone => false,
         }
     }
@@ -545,6 +550,9 @@ impl Overlay {
         let owner = |w: &What| grows_from(st, w).and_then(|o| st.islands_on(self.m.id).find(|i| *i == o || st.cfg.bar.combine && o.meter() && i.meter()));
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
+        if self.side == Side::Clock {
+            layout::hidden_clock(st, &sh, self.ctx, &mut places);
+        }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
             if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
@@ -1591,5 +1599,10 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+        let clock = Scene { clock: true, ..away };
+        assert_eq!(Side::of(clock), Side::Clock);
+        assert!(Side::Clock.shows(Island::Clock) && !Side::Clock.shows(Island::Status));
+        assert_eq!(Side::of(Scene { news: true, ..clock }), Side::Pill);
+        assert_eq!(Side::of(Scene { revealed: true, ..clock }), Side::Here);
     }
 }

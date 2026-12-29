@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.10
+
+### Nice Smooth
+
+- When an app has too many windows for readable previews, use the wheel or the arrows to page through them. Closing the last window on a page takes you back to a valid page.
+- Hover over a preview with a shortened title to read the full window name.
+- Pin a window above other apps with the pin beside its preview title. Click again to unpin it (#421).
+- In Settings → Bar, assign actions to screen corners, including Show desktop, Task view, notifications and switching desktops. Each display can override the defaults. Choose a delay from 300 to 1200 ms (#421, #508, #1655).
+- Choose Peek at desktop for a temporary look. Move away from the corner to bring the windows back without minimizing them (#977).
+- Enable Ctrl+Win+1–9 in Shortcuts to jump to a numbered virtual desktop. Win+1–9 still opens apps (#1533).
+- Optionally wrap around from the last desktop to the first, or the first to the last, using the wheel or hot corners (#1533).
+- In Apps and windows → Alt+Tab, choose the current desktop, all desktops or the Windows setting. This does not change which windows appear on the bar (#1324).
+- Keep the clock visible while the bar hides. It makes way for alerts and stays out of full-screen apps (#190).
+- Set the hidden bar to wait for a click at the screen edge instead of appearing when the mouse passes over it. Touch and file dragging still work (#1629).
+
 ## 0.6.9
 
 ### Nice Smooth

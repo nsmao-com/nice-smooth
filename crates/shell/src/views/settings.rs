@@ -355,6 +355,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.hide",
             "bar.reveal_alerts",
             "bar.edge_glow",
+            "bar.click_edge",
+            "bar.keep_clock",
             "bar.line",
             "bar.reserve_space",
             "bar.distance",
@@ -432,6 +434,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.place",
             "switcher.by_click",
             "switcher.this_screen",
+            "switcher.desktops",
         ],
         Page::Home => &[
             "home.media",
@@ -638,7 +641,8 @@ fn has_bar(l: &mut List, key: &str) -> bool {
 }
 fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
     let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
-    l.pick(tr("Hide by itself"), tr("Touch the screen edge to bring it back"), &items.map(|(name, h)| (name, now == h, set(h))));
+    let hint = if l.ui.st.cfg.bar.click_edge { tr("Click the edge to show the bar") } else { tr("Touch the screen edge to bring it back") };
+    l.pick(tr("Hide by itself"), hint, &items.map(|(name, h)| (name, now == h, set(h))));
 }
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
@@ -652,6 +656,7 @@ pub fn hot_name(action: HotAction) -> &'static str {
     match action {
         HotAction::Off => tr("Off"),
         HotAction::Desktop => tr("Show desktop"),
+        HotAction::Peek => tr("Peek at desktop"),
         HotAction::Start => tr("Start and search"),
         HotAction::Notes => tr("Notifications"),
         HotAction::Quick => tr("Quick settings"),
@@ -742,6 +747,10 @@ fn bar(l: &mut List) {
     }
     hiding_note(l, cfg.bar.hide);
     if cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never) {
+        l.toggle(tr("Click the edge to show the bar"), "", cfg.bar.click_edge, |c| c.bar.click_edge ^= true);
+        if cfg.status.shows(Symbol::Clock) {
+            l.toggle(tr("Keep the clock visible"), tr("Except over full-screen apps"), cfg.bar.keep_clock, |c| c.bar.keep_clock ^= true);
+        }
         l.toggle(tr("Glow at the screen edge"), "", cfg.bar.edge_glow, |c| c.bar.edge_glow ^= true);
         l.toggle(tr("Reveal the bar for alerts"), "", cfg.bar.reveal_alerts, |c| c.bar.reveal_alerts ^= true);
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
@@ -1088,6 +1097,11 @@ fn switcher(l: &mut List) {
         return;
     }
     l.section("Alt+Tab");
+    l.pick(
+        tr("Virtual desktops"),
+        "",
+        picks!(cfg.switcher.desktops, switcher.desktops; tr("Like Windows") => DeskScope::System, tr("Current desktop") => DeskScope::Current, tr("All") => DeskScope::All),
+    );
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
     l.toggle(tr("Only windows of this screen"), tr("The one the pointer is on"), cfg.switcher.this_screen, |c| c.switcher.this_screen ^= true);
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);

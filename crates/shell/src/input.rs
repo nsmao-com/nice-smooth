@@ -190,7 +190,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
-        self.at_the_edge(n);
+        if !self.st.cfg.bar.click_edge {
+            self.at_the_edge(n);
+        }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
             Grab::None => {
@@ -477,6 +479,9 @@ impl App {
     }
 
     fn peek_target(&self) -> Option<(isize, isize)> {
+        if self.corner_peek.is_some() {
+            return self.corner_preview();
+        }
         let (input, slot, Some(place)) = self.hover.filter(|_| self.may_peek())? else { return None };
         let screen = &self.screens[self.index(input)?];
         match (slot, &screen.spot(slot, place)?.0.act) {
@@ -499,6 +504,7 @@ impl App {
     }
     pub fn end_peek(&mut self) {
         self.cancel(Tick::Peek);
+        self.corner_peek = None;
         if self.peeked.take().is_some() {
             wins::peek(None);
         }
@@ -686,6 +692,10 @@ impl App {
             return self.show_folder(None);
         }
         let Some((slot, place)) = hit else {
+            // The edge click only reveals the bar. Never pass it on to the button that appears.
+            if self.st.cfg.bar.click_edge && button == Button::Left && self.panel().is_none() {
+                self.at_the_edge(n);
+            }
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
             if self.screens[n].on_band(&self.st, x, y) {
                 if button == Button::Right {
@@ -1955,7 +1965,7 @@ impl App {
         self.windows();
         self.switch_on = self.here();
         let st = &mut self.st;
-        let everywhere = wins::all_desktops().1;
+        let everywhere = st.cfg.switcher.desktops.includes_other_desktops(wins::all_desktops().1);
         let stacked: Vec<isize> = st.wins.iter().map(|w| w.hwnd).filter(|h| everywhere || !wins::elsewhere(*h)).collect();
         let mut list = by_use(&stacked, &self.recent);
         if same {

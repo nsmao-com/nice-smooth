@@ -625,8 +625,10 @@ pub struct State {
     pub preview_one: Option<isize>,
     pub preview_page: usize,
     pub style_island: Island,
-    /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
+    /// Windows on other virtual desktops not shown on this taskbar.
     pub away: Vec<isize>,
+    /// When both Windows lists are local, extra titles requested by Alt+Tab stay out of Start.
+    pub switcher_only: bool,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
@@ -887,6 +889,7 @@ impl State {
             preview_page: 0,
             style_island: Island::Apps,
             away: vec![],
+            switcher_only: false,
             owner: Default::default(),
             left_out: vec![],
             names: Default::default(),
