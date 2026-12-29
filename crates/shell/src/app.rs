@@ -50,6 +50,18 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
     }
 }
 
+/// A sample for another meter says nothing about drives. A completed scan with
+/// no drives, on the other hand, must forget a drive that has been removed.
+fn apply_sample(last: &mut stats::Stats, mut next: stats::Stats, disks_scanned: bool) {
+    if !disks_scanned {
+        next.disks = std::mem::take(&mut last.disks);
+    }
+    if next.mem_total == 0 {
+        (next.mem_used, next.mem_total) = (last.mem_used, last.mem_total);
+    }
+    *last = next;
+}
+
 /// Corner coordinates are physical desktop pixels. Do not clamp a gap between monitors
 /// onto the nearest screen. The right and bottom edges are exclusive.
 fn corner_at(m: &util::Monitor, (x, y): (i32, i32), radius: i32) -> Option<usize> {
@@ -1959,14 +1971,11 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Stats(mut s, top) => {
+            Msg::Stats { sample: s, disks_scanned, top } => {
                 if self.watch_memory() {
                     self.memory_sample(s.mem_used, s.mem_total);
                 }
                 let st = &mut self.st;
-                if s.mem_total == 0 {
-                    (s.mem_used, s.mem_total) = (st.stats.mem_used, st.stats.mem_total);
-                }
                 let was = views::bar::meters(st);
                 let changed = st.cfg.bar.data_usage && st.cfg.bar.zone(Island::Network).is_some() && self.looks > 0 && st.usage.observe(st.today(), s.counters);
                 st.cpu.push_back(s.cpu);
@@ -1989,7 +1998,7 @@ impl App {
                 while st.traffic.len() > 60 {
                     st.traffic.pop_front();
                 }
-                st.stats = s;
+                apply_sample(&mut st.stats, s, disks_scanned);
                 if let Some(t) = top {
                     st.top = t;
                 }
@@ -4443,6 +4452,18 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skipped_disk_scan_preserves_the_reading_but_an_empty_scan_clears_it() {
+        let mut last = stats::Stats::default();
+        let disk = stats::Disk { letter: 'D', total: 500 << 30, free: 60 << 30, ..Default::default() };
+        apply_sample(&mut last, stats::Stats { disks: vec![disk.clone()], ..Default::default() }, true);
+        apply_sample(&mut last, stats::Stats { cpu: 0.5, ..Default::default() }, false);
+        assert_eq!(last.disks, [disk]);
+        assert_eq!(last.cpu, 0.5);
+        apply_sample(&mut last, stats::Stats::default(), true);
+        assert!(last.disks.is_empty());
+    }
 
     #[test]
     fn settings_resume_only_on_an_available_bar_without_replacing_newer_panels() {

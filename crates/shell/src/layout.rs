@@ -879,6 +879,25 @@ mod tests {
         }
     }
     #[test]
+    fn first_disk_reading_does_not_move_the_neighbours() {
+        use smooth_core::config::Meters;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.order = vec![Island::Disk, Island::Cpu, Island::Pill];
+        st.cfg.bar.disk = DiskShows::Free;
+        for (mode, combine) in [(Meters::Full, false), (Meters::Compact, false), (Meters::Number, false), (Meters::Full, true)] {
+            st.cfg.bar.meters = mode;
+            st.cfg.bar.combine = combine;
+            st.stats.disks.clear();
+            let waiting = islands(&st, &sh, &mut ctx, None);
+            assert!(waiting.iter().any(|(i, _)| *i == Island::Disk));
+            for free in [0, 296 << 30, (88 << 30) + (1 << 29)] {
+                st.stats.disks = vec![Disk { letter: 'C', free, total: 500 << 30, ..Default::default() }];
+                assert_eq!(islands(&st, &sh, &mut ctx, None), waiting, "{mode:?}, combined: {combine}, free: {free}");
+            }
+        }
+    }
+    #[test]
     fn a_full_load_moves_nothing() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920.0, 1080.0);

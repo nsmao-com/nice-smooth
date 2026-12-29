@@ -142,6 +142,20 @@ fn disk(st: &State) -> Option<Disk> {
     let one = all.next()?;
     Some(all.fold(one, |a, d| Disk { letter: ALL, free: a.free + d.free, total: a.total + d.total, busy: a.busy.max(d.busy), ..a }))
 }
+fn disk_reading(st: &State) -> (f32, String) {
+    let Some(d) = disk(st) else { return (0., "–".into()) };
+    match st.cfg.bar.disk {
+        DiskShows::Free => (if d.total > 0 { 1. - part(d.free, d.total) } else { 0. }, bytes(d.free)),
+        DiskShows::Activity => (d.busy, percent(d.busy)),
+    }
+}
+fn disk_width(st: &State) -> String {
+    match st.cfg.bar.disk {
+        // Leave room for the fractional digit even before the first scan.
+        DiskShows::Free => bytes(88 * (1 << 30) + (1 << 29)),
+        DiskShows::Activity => percent(1.),
+    }
+}
 /// The graphics card, and what there is to tell about it. Not every one knows its temperature.
 fn gpu(st: &State) -> (Option<&Gpu>, GpuShows) {
     let g = st.stats.gpus.first();
@@ -181,14 +195,17 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 fields.join(" · ")
             }
         },
-        Island::Disk => disk(st).map_or(String::new(), |d| {
-            let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
-            which
-                + &match st.cfg.bar.disk {
-                    DiskShows::Free => tr("{} free").replace("{}", &bytes(d.free)),
-                    DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
-                }
-        }),
+        Island::Disk => disk(st).map_or_else(
+            || tr("Not available").into(),
+            |d| {
+                let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
+                which
+                    + &match st.cfg.bar.disk {
+                        DiskShows::Free => tr("{} free").replace("{}", &bytes(d.free)),
+                        DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
+                    }
+            },
+        ),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(&st.cfg.bar, s.down), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Ai => {
             let all: Vec<_> = on_bar(st)
@@ -724,13 +741,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 Island::Cpu => (g::CPU, percent(st.stats.cpu)),
                 Island::Memory => (g::MEMORY, percent(part(st.stats.mem_used, st.stats.mem_total))),
                 Island::Gpu => (CARD, detail(st, m, ctx.monitor).split(", ").next().unwrap_or("").to_string()),
-                Island::Disk => (g::DISK, disk(st).map_or_else(|| "–".into(), |d| if st.cfg.bar.disk == DiskShows::Free { bytes(d.free) } else { percent(d.busy) })),
+                Island::Disk => (g::DISK, disk_reading(st).1),
                 Island::Network => (g::WIFI[4], format!("↓{} ↑{}", speed(&st.cfg.bar, st.stats.down), speed(&st.cfg.bar, st.stats.up))),
                 _ => continue,
             };
             f.add(16.0, |ui, r| sign(ui, glyph, r, 14.0, c.dim));
             f.gap(4.0);
-            f.sized(if value.is_empty() { "–" } else { &value }, &percent(1.0), 12.5, 600, c.text);
+            let like = if m == Island::Disk { disk_width(st) } else { percent(1.0) };
+            f.sized(if value.is_empty() { "–" } else { &value }, &like, 12.5, 600, c.text);
             f.gap(7.0);
             if let Some(ui) = &mut f.ui {
                 let label = super::settings::island_name(m);
@@ -1026,22 +1044,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             (g, _) => busy(f, form, CARD, g.map(|g| g.load), &st.gpu),
         },
         Island::Disk => {
-            let d = disk(st).unwrap_or_default();
-            let v = if d.total > 0 { 1.0 - part(d.free, d.total) } else { 0.0 };
-            match st.cfg.bar.disk {
-                DiskShows::Free if form != Meters::Full => short(f, form, g::DISK, v, &bytes(d.free), ""),
-                DiskShows::Activity if form != Meters::Full => short(f, form, g::DISK, d.busy, &percent(d.busy), &percent(1.0)),
-                DiskShows::Free => {
-                    gauge(f, v, g::DISK);
-                    f.gap(8.0);
-                    f.text(&bytes(d.free), 13.0, 600, c.text);
+            let (v, says) = disk_reading(st);
+            let like = disk_width(st);
+            if form != Meters::Full {
+                short(f, form, g::DISK, v, &says, &like);
+            } else {
+                gauge(f, v, g::DISK);
+                f.gap(8.0);
+                f.sized(&says, &like, 13.0, 600, c.text);
+                if st.cfg.bar.disk == DiskShows::Free {
                     f.gap(5.0);
                     f.text(tr("free"), 12.5, 400, c.dim);
-                }
-                DiskShows::Activity => {
-                    gauge(f, d.busy, g::DISK);
-                    f.gap(8.0);
-                    f.sized(&percent(d.busy), &percent(1.0), 13.0, 600, c.text);
                 }
             }
         }
@@ -2091,6 +2104,17 @@ mod tests {
         let now = meters(&st);
         assert_ne!(now[0], was[0]);
         assert_eq!(now[1..], was[1..]);
+    }
+
+    #[test]
+    fn unknown_space_is_not_a_full_drive() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.disk = DiskShows::Free;
+        assert_eq!(disk_reading(&st).1, "–");
+        st.stats.disks.push(Disk { letter: 'C', total: 1 << 30, ..Default::default() });
+        assert_eq!(disk_reading(&st), (1., "0 KB".into()));
+        assert_eq!(detail(&st, Island::Disk, 0), "C: 0 KB free");
     }
 
     #[test]

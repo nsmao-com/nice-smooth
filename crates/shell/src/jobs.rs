@@ -73,7 +73,11 @@ pub enum Msg {
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats {
+        sample: os::stats::Stats,
+        disks_scanned: bool,
+        top: Option<Vec<os::stats::Process>>,
+    },
     Copied(Copied),
     Downloaded(os::downloads::Download),
     /// Can Windows read words in pictures?
@@ -321,7 +325,7 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
                     None
                 }
             };
-            link.send(Msg::Stats(now, list));
+            link.send(Msg::Stats { sample: now, disks_scanned: ask.disks, top: list });
         }
     });
     tx
