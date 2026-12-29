@@ -109,6 +109,13 @@ fn i(glyph: char, label: &str, act: Act) -> Option<Item> {
     Some(Item { glyph, label: label.into(), act, bad: false })
 }
 
+fn icon_options(v: &mut Vec<Option<Item>>, st: &State, id: &str) {
+    v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.into())));
+    if st.cfg.bar.icons.contains_key(id) {
+        v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.into())));
+    }
+}
+
 fn configure(island: Island) -> Option<Item> {
     let label = tr("Configure {}").replace("{}", super::settings::island_name(island));
     i(g::SLIDERS, &label, Act::Configure(island))
@@ -177,10 +184,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
-            v.push(i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())));
-            if st.cfg.bar.icons.contains_key(id) {
-                v.push(i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())));
-            }
+            icon_options(&mut v, st, id);
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -223,6 +227,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if st.cfg.search.aliases.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original name"), Act::ResetName(id.clone())));
             }
+            icon_options(&mut v, st, id);
             if st.cfg.search.hidden.contains(id) {
                 v.push(i(g::APPS, tr("Show again"), visibility(id, true)));
             } else if st.cfg.search.all_apps && st.app(id).is_some() {
@@ -610,7 +615,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
     let w = w.fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
-    let h = height(&v, row_height(ctx, &v));
+    let h = if matches!(m, Menu::StartApp(_)) { height(&v, ROW).min(ctx.h - 104.) } else { height(&v, row_height(ctx, &v)) };
     (w.ceil() + 68.0, h + 14.0)
 }
 
@@ -620,7 +625,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
-    if matches!(m, Menu::StyleIsland | Menu::StartSections(_) | Menu::HiddenApps) {
+    if matches!(m, Menu::StyleIsland | Menu::StartSections(_) | Menu::HiddenApps | Menu::StartApp(_)) {
         ui.out.body = Some((a, height(&items, ROW)));
         return;
     }
@@ -802,6 +807,20 @@ mod tests {
         assert!(rows[2].is_none());
         assert!(matches!(rows[3].as_ref().unwrap().act, Act::ClearTimers));
     }
+    #[test]
+    fn start_icon_options_use_the_same_shortcut_as_the_bar() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(600.);
+        for menu in [Menu::StartApp("one".into()), Menu::App("one".into())] {
+            st.cfg.bar.icons.clear();
+            let before = items(&st, ctx, &menu);
+            assert!(before.iter().flatten().any(|i| matches!(&i.act, Act::ChooseIcon(id) if id == "one")));
+            assert!(!before.iter().flatten().any(|i| matches!(i.act, Act::ResetIcon(_))));
+            st.cfg.bar.icons.insert("one".into(), "icon.png".into());
+            assert!(items(&st, ctx, &menu).iter().flatten().any(|i| matches!(&i.act, Act::ResetIcon(id) if id == "one")));
+        }
+    }
+
     #[test]
     fn hiding_a_pinned_app_is_reversible_and_never_uninstalls_it() {
         let mut st = crate::ui::tests::state();
