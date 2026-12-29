@@ -115,11 +115,16 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
     out
 }
 
-/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
-pub fn sort_into_folders(apps: &mut [App]) {
+struct StartLink {
+    name: String,
+    folder: Option<String>,
+    path: PathBuf,
+}
+
+fn start_links() -> Vec<StartLink> {
     // As Windows shows it, which can be in another language than on the disk.
     let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<StartLink>) {
         for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let p = f.path();
             if f.file_type().is_ok_and(|t| t.is_dir()) {
@@ -129,7 +134,7 @@ pub fn sort_into_folders(apps: &mut [App]) {
                     walk(&p, name.as_deref(), depth + 1, shown, skip, out);
                 }
             } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
+                out.extend(shown(&p).map(|name| StartLink { name, folder: folder.map(str::to_string), path: p }));
             }
         }
     }
@@ -139,10 +144,58 @@ pub fn sort_into_folders(apps: &mut [App]) {
     for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
         walk(&root, None, 0, &shown, &skip, &mut out);
     }
-    let homes = smooth_core::applist::homes(out);
+    out
+}
+
+/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+pub fn sort_into_folders(apps: &mut [App]) {
+    let homes = smooth_core::applist::homes(start_links().into_iter().map(|l| (l.name, l.folder)).collect());
     for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
         a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
     }
+}
+
+fn link_path(path: &Path) -> bool {
+    path.is_absolute() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"))
+}
+
+impl App {
+    pub fn can_edit_shortcut(&self) -> bool {
+        let path = Path::new(&self.id);
+        if path.is_absolute() {
+            return link_path(path);
+        }
+        !self.id.contains('!') && !self.id.starts_with(STEAM) && !self.target.is_empty()
+    }
+
+    /// Run on demand, off the input thread. AppsFolder gives us a virtual id,
+    /// not the file to edit. Never open the executable or pick a duplicate by name.
+    pub fn shortcut_file(&self) -> Option<PathBuf> {
+        if !self.can_edit_shortcut() {
+            return None;
+        }
+        let path = Path::new(&self.id);
+        if link_path(path) {
+            return path.is_file().then(|| path.to_owned());
+        }
+        let (target, args) = behind(&self.id);
+        if target.is_empty() || !target.eq_ignore_ascii_case(&self.target) {
+            return None;
+        }
+        matching_link(&self.name, &target, &args, start_links(), behind)
+    }
+}
+
+fn matching_link(name: &str, target: &str, args: &str, links: Vec<StartLink>, read: impl Fn(&str) -> (String, String)) -> Option<PathBuf> {
+    let mut matches = links.into_iter().filter(|l| {
+        if !link_path(&l.path) || !l.name.eq_ignore_ascii_case(name) {
+            return false;
+        }
+        let (program, parameters) = read(&l.path.to_string_lossy());
+        program.eq_ignore_ascii_case(target) && parameters == args
+    });
+    let one = matches.next()?;
+    matches.next().is_none().then_some(one.path)
 }
 
 /// Everything in the Start menu's app list, and the programs on the desktop.
@@ -863,6 +916,18 @@ pub fn watch(post: Post<()>) {
 mod tests {
     use super::*;
     #[test]
+    fn shortcut_properties_require_one_matching_target_and_argument_list() {
+        let link = |file: &str| StartLink { path: PathBuf::from(r"C:\Programs").join(file), folder: None, name: "Game".into() };
+        let target = r"C:\Games\Launcher.exe";
+        let read = |file: &str| (target.to_lowercase(), if file.ends_with("Other.lnk") { "two".into() } else { "one".into() });
+        let find = |v| matching_link("Game", target, "one", v, read);
+        assert_eq!(find(vec![link("Other.lnk"), link("Play.lnk")]), Some(link("Play.lnk").path));
+        assert_eq!(find(vec![link("Play.lnk"), link("Copy.lnk")]), None);
+        assert_eq!(find(vec![link("Other.lnk"), link("Play.exe")]), None);
+        assert_eq!(matching_link("Game", "Other.exe", "one", vec![link("Play.lnk")], read), None);
+        assert!(!App { id: "Package!Main".into(), target: target.into(), ..Default::default() }.can_edit_shortcut());
+    }
+    #[test]
     fn a_shortcut_with_arguments_does_not_own_the_program() {
         let a = |n: &str, t: &str| App { id: n.into(), name: n.into(), target: t.into(), ..Default::default() };
         let cmd = format!("{}\\system32\\cmd.exe", std::env::var("SystemRoot").unwrap());
@@ -1053,7 +1118,10 @@ mod tests {
         let at = std::env::temp_dir().join(format!("smooth-arguments-{}.lnk", std::process::id()));
         write_link(&at, &format!(r"{windows}\System32\cmd.exe"), r#"/k dir "%SystemRoot%\Fonts""#, "").unwrap();
         let (target, args) = behind(&at.to_string_lossy());
+        let app = App { id: at.to_string_lossy().into_owned(), ..Default::default() };
+        assert_eq!(app.shortcut_file().as_ref(), Some(&at));
         let _ = std::fs::remove_file(&at);
+        assert!(app.shortcut_file().is_none());
         assert_eq!(target.to_lowercase(), format!(r"{windows}\System32\cmd.exe").to_lowercase());
         assert_eq!(args, format!(r#"/k dir "{windows}\Fonts""#));
     }

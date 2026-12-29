@@ -350,6 +350,22 @@ impl App {
                 });
             }
             Act::ChooseIcon(id) => self.file_dialog().choose_icon(id),
+            Act::ShortcutProperties(id) => {
+                let Some(app) = self.st.app(&id).cloned() else { return };
+                self.expect();
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("shortcut-properties", move || {
+                    let Some(path) = app.shortcut_file() else {
+                        return link.send(jobs::Msg::NotOpened(tr("No unique matching shortcut").into()));
+                    };
+                    if util::show_properties(&path) {
+                        link.send(jobs::Msg::AppsChanged);
+                    } else {
+                        link.send(jobs::Msg::NotOpened(app.name));
+                    }
+                });
+            }
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
             }),

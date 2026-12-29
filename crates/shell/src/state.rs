@@ -293,6 +293,7 @@ pub enum Act {
     RenameApp(String),
     CancelAppName,
     ResetName(String),
+    ShortcutProperties(String),
     EditSection(u32),
     CancelSection,
     ShiftSection(u32, isize),

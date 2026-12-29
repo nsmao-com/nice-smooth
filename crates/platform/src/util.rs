@@ -501,6 +501,13 @@ pub fn reveal(path: &str) {
     run(&explorer(), &format!("/select,\"{path}\""), false);
 }
 
+/// Open Windows' own property sheet on a dialog worker. The user, not Smooth,
+/// decides whether to change the shortcut.
+pub fn show_properties(path: &Path) -> bool {
+    for_dialogs();
+    unsafe { SHObjectProperties(None, SHOP_FILEPATH, &HSTRING::from(path.as_os_str()), None).as_bool() }
+}
+
 /// Aggregate shell totals only. A failed query is not an empty bin.
 pub fn bin_totals() -> Option<(u64, u64)> {
     let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };

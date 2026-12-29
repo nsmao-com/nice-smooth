@@ -228,6 +228,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::RESTART, tr("Original name"), Act::ResetName(id.clone())));
             }
             icon_options(&mut v, st, id);
+            if st.app(id).is_some_and(|a| a.can_edit_shortcut()) {
+                v.push(i(g::SETTINGS, tr("Shortcut properties…"), Act::ShortcutProperties(id.clone())));
+            }
             if st.cfg.search.hidden.contains(id) {
                 v.push(i(g::APPS, tr("Show again"), visibility(id, true)));
             } else if st.cfg.search.all_apps && st.app(id).is_some() {
