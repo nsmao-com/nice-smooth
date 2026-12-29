@@ -1186,6 +1186,9 @@ pub struct QuickCfg {
     /// Those that are shown, in their order.
     #[serde(deserialize_with = "known")]
     pub tiles: Vec<Tile>,
+    /// Tiles whose size differs from the default. Retain this when hidden.
+    #[serde(deserialize_with = "known")]
+    pub resized: Vec<Tile>,
     pub shortcuts: Vec<String>,
     #[serde(deserialize_with = "known")]
     pub sound_presets: Vec<SoundPreset>,
@@ -1198,6 +1201,21 @@ pub struct QuickCfg {
 }
 
 impl QuickCfg {
+    pub fn wide(&self, t: Tile) -> bool {
+        t.wide() != self.resized.contains(&t)
+    }
+    /// Join the end of the destination group without disturbing either order.
+    pub fn resize(&mut self, t: Tile) {
+        if self.resized.contains(&t) {
+            self.resized.retain(|x| *x != t);
+        } else {
+            self.resized.push(t);
+        }
+        if self.tiles.contains(&t) {
+            self.tiles.retain(|x| *x != t);
+            self.tiles.push(t);
+        }
+    }
     pub fn sound_preset(&self, name: &str) -> Option<&SoundPreset> {
         self.sound_presets.iter().find(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
@@ -1211,7 +1229,10 @@ impl QuickCfg {
     }
     /// Change places with the one before or after it. Wide ones and small ones stand apart.
     pub fn step(&mut self, t: Tile, back: bool) {
-        let alike: Vec<usize> = (0..self.tiles.len()).filter(|i| self.tiles[*i].wide() == t.wide()).collect();
+        self.step_visible(t, back, |_| true);
+    }
+    pub fn step_visible(&mut self, t: Tile, back: bool, visible: impl Fn(Tile) -> bool) {
+        let alike: Vec<usize> = (0..self.tiles.len()).filter(|i| self.wide(self.tiles[*i]) == self.wide(t) && visible(self.tiles[*i])).collect();
         let Some(n) = alike.iter().position(|i| self.tiles[*i] == t) else { return };
         if let Some(to) = if back { n.checked_sub(1) } else { Some(n + 1) }.and_then(|m| alike.get(m)) {
             self.tiles.swap(alike[n], *to);
@@ -1501,6 +1522,7 @@ impl Default for QuickCfg {
             shortcuts: vec![],
             sound_presets: vec![],
             tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
+            resized: vec![],
             percent: false,
             all_screens: false,
             chime: false,
@@ -1781,6 +1803,8 @@ impl Config {
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
+        seen.clear();
+        self.quick.resized.retain(|t| seen.insert(*t));
         let mut names = std::collections::HashSet::new();
         self.quick.sound_presets.retain(|p| {
             !p.name.trim().is_empty()
@@ -1927,6 +1951,32 @@ mod tests {
         assert_eq!(Config::parse("[quick]\ntiles = []").quick.tiles, []);
         assert_eq!(Config::parse("[quick]\ntiles = 3").quick, QuickCfg::default());
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn resized_tiles_remember_their_group_order_even_when_hidden() {
+        use Tile::*;
+        let mut c = Config::parse(
+            r#"[quick]
+tiles = ["sound","quiet","network","hotspot"]
+resized = ["hotspot","unknown","hotspot"]"#,
+        );
+        assert_eq!(c.quick.resized, [Hotspot]);
+        assert!(c.quick.wide(Hotspot));
+        c.quick.step(Hotspot, true);
+        assert_eq!(c.quick.tiles, [Sound, Quiet, Hotspot, Network]);
+        c.quick.resize(Sound);
+        c.quick.resize(Bluetooth);
+        assert_eq!(c.quick.tiles, [Quiet, Hotspot, Network, Sound]);
+        c.quick.step(Sound, true);
+        assert_eq!(c.quick.tiles, [Sound, Hotspot, Network, Quiet]);
+        let mut loaded = Config::parse(&c.text().unwrap());
+        assert_eq!(loaded.quick, c.quick);
+        loaded.quick.toggle(Bluetooth);
+        assert!(!loaded.quick.wide(Bluetooth));
+        loaded.quick.resize(Hotspot);
+        assert!(!loaded.quick.wide(Hotspot));
+        assert_eq!(loaded.quick.tiles.last(), Some(&Hotspot));
+        assert_eq!(loaded.reset(&["quick.tiles", "quick.resized"]).quick, QuickCfg::default());
     }
     #[test]
     fn a_tile_changes_places_only_with_its_like() {

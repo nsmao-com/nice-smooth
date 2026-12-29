@@ -485,7 +485,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.pause_on_exit",
             "home.timer_history",
         ],
-        Page::Quick => &["quick.tiles", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Quick => &["quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -1244,7 +1244,7 @@ fn quick(l: &mut List) {
         let gone = path.clone();
         l.button(path, "", tr("Remove"), Act::Set(Rc::new(move |c| c.quick.shortcuts.retain(|p| *p != gone))));
     }
-    let there = |t: &Tile, wide| t.wide() == wide && super::quick::useful(st, *t);
+    let there = |t: &Tile, wide| st.cfg.quick.wide(*t) == wide && super::quick::useful(st, *t);
     for (wide, title) in [(true, tr("Wide tiles")), (false, tr("Small tiles"))] {
         l.section(title);
         let shown: Vec<Tile> = st.cfg.quick.tiles.iter().copied().filter(|t| there(t, wide)).collect();
@@ -1265,14 +1265,19 @@ fn quick(l: &mut List) {
 fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
     let name = super::quick::tile(t).1;
     let detail = if t == Tile::DarkMode { tr("Of Windows and the apps") } else { "" };
-    let Some(r) = l.card(name, detail, 120.0) else { return };
+    let Some(r) = l.card(name, detail, 162.0) else { return };
     l.ui.toggle(r, ROW_PAD, ROW_RADIUS, places.is_some(), name, Act::Set(Rc::new(move |c| c.quick.toggle(t))));
+    let size = rect(r.right() - ROW_PAD - 162.0, r.cy() - 16.0, 32.0, 32.0);
+    let (glyph, tip) = if l.ui.st.cfg.quick.wide(t) { ('\u{E73F}', tr("Small tiles")) } else { ('\u{E740}', tr("Wide tiles")) };
+    l.ui.icon_button(size, glyph, tip, Act::Set(Rc::new(move |c| c.quick.resize(t)))).detail = name.into();
     let Some((before, after)) = places else { return };
+    let saver = super::quick::useful(l.ui.st, Tile::BatterySaver);
     let mut a = rect(r.right() - ROW_PAD - 122.0, r.cy() - 16.0, 68.0, 32.0);
     for (there, back, glyph, label) in [(before, true, g::UP, tr("Move up")), (after, false, g::DOWN, tr("Move down"))] {
         let b = a.cut_left(34.0).center(32.0, 32.0);
         if there {
-            l.ui.icon_button(b, glyph, label, Act::Set(Rc::new(move |c| c.quick.step(t, back)))).detail = name.into();
+            let action = Act::Set(Rc::new(move |c| c.quick.step_visible(t, back, |x| x != Tile::BatterySaver || saver)));
+            l.ui.icon_button(b, glyph, label, action).detail = name.into();
         }
     }
 }
@@ -1794,6 +1799,29 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| s.label == title));
     }
 
+    #[test]
+    fn quick_settings_resize_buttons_move_both_visible_and_hidden_tiles() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1900.), |ui| body(ui, Page::Quick)).spots;
+        for (t, destination) in [(Tile::Hotspot, "Wide tiles"), (Tile::Sound, "Small tiles")] {
+            let name = crate::views::quick::tile(t).1;
+            let spots = paint(&st);
+            let button = spots.iter().find(|s| s.label == tr(destination) && s.detail == name).unwrap();
+            let Act::Set(resize) = &button.act else { panic!() };
+            let shown = st.cfg.quick.tiles.contains(&t);
+            resize(&mut st.cfg);
+            assert_eq!(st.cfg.quick.tiles.contains(&t), shown);
+            assert_ne!(st.cfg.quick.wide(t), t.wide());
+            assert!(!paint(&st).iter().any(|s| s.label == tr(destination) && s.detail == name));
+        }
+        st.cfg.quick.tiles = vec![Tile::Quiet, Tile::BatterySaver, Tile::Sound];
+        let spots = paint(&st);
+        let up = spots.iter().find(|s| s.detail == tr("Sound") && s.label == tr("Move up")).unwrap();
+        let Act::Set(move_up) = &up.act else { panic!() };
+        move_up(&mut st.cfg);
+        assert_eq!(st.cfg.quick.tiles, [Tile::Sound, Tile::BatterySaver, Tile::Quiet]);
+    }
     #[test]
     fn calendar_swatches_apply_to_one_source_without_exposing_private_links() {
         use crate::ui::tests::{screen, state, Easel};

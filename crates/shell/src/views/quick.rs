@@ -195,7 +195,7 @@ pub fn useful(st: &State, t: Tile) -> bool {
 }
 /// Those of one kind that are shown, in their order.
 fn tiles(st: &State, wide: bool) -> Vec<Tile> {
-    st.cfg.quick.tiles.iter().copied().filter(|t| t.wide() == wide && useful(st, *t)).collect()
+    st.cfg.quick.tiles.iter().copied().filter(|t| st.cfg.quick.wide(*t) == wide && useful(st, *t)).collect()
 }
 const WIDE: (usize, f32) = (2, 62.0);
 const SMALL: (usize, f32) = (4, 66.0);
@@ -477,18 +477,33 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
 
-/// A wide tile: the left part switches, the arrow leads further.
+/// Keep the primary action, the settings shortcut and the details action in either size.
 #[allow(clippy::too_many_arguments)]
-fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
+fn face(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, state: Option<bool>, act: Act, more: Option<Act>) {
+    let label = if sub.is_empty() { title.to_string() } else { format!("{title}: {sub}") };
+    let role = if matches!(act, Act::Open(_) | Act::Url(_)) { Role::Button } else { state.map_or(Role::Button, Role::Toggle) };
+    let on = state == Some(true);
     let c = ui.c;
+    if !ui.st.cfg.quick.wide(t) {
+        small(ui, r, glyph, title, on);
+        let s = ui.spot(r, &label, 15.0, act);
+        s.role = role;
+        s.alt = page(t);
+        s.tip = (!sub.is_empty()).then_some(label);
+        if let Some(m) = more {
+            let mr = rect(r.right() - 26.0, r.y, 26.0, 28.0);
+            let arrow = rect(r.right() - 20.0, r.y + 7.0, 14.0, 14.0);
+            ui.p.icon(g::RIGHT, arrow, 9.5, if on { c.on_accent } else { c.dim });
+            ui.spot(mr, &format!("{title}: {}", tr("more")), 10.0, m).alt = page(t);
+        }
+        return;
+    }
     if on {
         ui.chosen(r, 17.0, 0.24);
     } else {
         ui.plate(r, 17.0, c.card);
     }
-    // Some have nothing to switch and only lead further.
-    let role = if matches!(act, Act::Open(_) | Act::Url(_)) { Role::Button } else { Role::Toggle(on) };
-    let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
+    let s = ui.spot(r, &label, 17.0, act);
     s.role = role;
     s.alt = page(t);
     let mut a = r.inset(11.0, 0.0);
@@ -501,13 +516,16 @@ fn wide(ui: &mut Ui, r: Rect, t: Tile, glyph: char, title: &str, sub: &str, on: 
         ui.p.icon(g::RIGHT, b, 11.0, c.dim);
         ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 17.0, m);
     }
-    ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
-    ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+    if sub.is_empty() {
+        ui.text(title, rect(a.x, a.cy() - 9.0, a.w, 18.0), 13.0, 600, c.text);
+    } else {
+        ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
+        ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
+    }
 }
 
-fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<bool>, act: Act) {
+fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, lit: bool) {
     let c = ui.c;
-    let lit = on == Some(true);
     if lit {
         ui.p.fill(r, 15.0, c.accent);
     } else {
@@ -520,11 +538,6 @@ fn small(ui: &mut Ui, r: Rect, t: Tile, glyph: char, label: &str, on: Option<boo
     // Some languages need a little more room.
     let size = (10.8 * name.w / ui.p.measure(short, 10.8, 400)).clamp(9.6, 10.8);
     ui.center(short, name, size, 400, if lit { c.on_accent } else { c.dim });
-    let s = ui.spot(r, label, 15.0, act);
-    s.alt = page(t);
-    if let Some(v) = on {
-        s.role = Role::Toggle(v);
-    }
 }
 
 pub fn mode_name(m: Mode) -> &'static str {
@@ -535,7 +548,7 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
-fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
+fn draw_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let st = ui.st;
     let n = &st.net;
     let open = |q: Quick| Act::Open(What::Quick(q));
@@ -544,11 +557,11 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
             let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
             match n.wifi {
                 Some(on) if n.wireless || n.name.is_empty() => {
-                    wide(ui, r, t, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(open(Quick::Wifi)))
+                    face(ui, r, t, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, Some(on), Act::Wifi(!on), Some(open(Quick::Wifi)))
                 }
                 w => {
                     let act = if w.is_some() { open(Quick::Wifi) } else { page(t) };
-                    wide(ui, r, t, net_glyph(st), tr("Network"), name, n.online, act, w.map(|_| open(Quick::Wifi)))
+                    face(ui, r, t, net_glyph(st), tr("Network"), name, Some(n.online), act, w.map(|_| open(Quick::Wifi)))
                 }
             }
         }
@@ -563,18 +576,18 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
                 Some(d) => d,
                 None => tr("On"),
             };
-            wide(ui, r, t, g::BLUETOOTH, "Bluetooth", sub, on, Act::Bluetooth(!on), n.bluetooth.map(|_| open(Quick::Bluetooth)));
+            face(ui, r, t, g::BLUETOOTH, "Bluetooth", sub, Some(on), Act::Bluetooth(!on), n.bluetooth.map(|_| open(Quick::Bluetooth)));
         }
         Tile::Sound => {
             let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
             let glyph = if out.is_some_and(|d| d.headphones) { g::HEADPHONES } else { g::SPEAKER };
-            wide(ui, r, t, glyph, tr("Sound"), out.map_or(tr("No output"), |d| &d.name), !st.sound.muted && out.is_some(), Act::Mute, Some(open(Quick::Sound)));
+            face(ui, r, t, glyph, tr("Sound"), out.map_or(tr("No output"), |d| &d.name), Some(!st.sound.muted && out.is_some()), Act::Mute, Some(open(Quick::Sound)));
         }
         Tile::Power => {
             let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
             let saver = st.saver_status() == Some(true);
             let sub = if saver { tr("Battery saver") } else { plan };
-            wide(ui, r, t, if saver { g::LEAF } else { g::SPEED }, tr("Power"), sub, saver, open(Quick::Power), Some(open(Quick::Power)));
+            face(ui, r, t, if saver { g::LEAF } else { g::SPEED }, tr("Power"), sub, Some(saver), open(Quick::Power), Some(open(Quick::Power)));
         }
         Tile::Vpn => {
             let on = n.vpns.iter().find(|v| v.connected);
@@ -583,13 +596,13 @@ fn wide_tile(ui: &mut Ui, r: Rect, t: Tile) {
                 None if n.vpn_unavailable => tr("Not available"),
                 None => on.map_or(tr("Not connected"), |v| &v.name),
             };
-            wide(ui, r, t, g::VPN, "VPN", sub, on.is_some(), dial(st), Some(open(Quick::Vpn)));
+            face(ui, r, t, g::VPN, "VPN", sub, Some(on.is_some()), dial(st), Some(open(Quick::Vpn)));
         }
-        _ => {}
+        _ => simple_tile(ui, r, t),
     }
 }
 
-fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
+fn simple_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let (st, dark) = (ui.st, ui.c.dark);
     let (mut glyph, mut name) = tile(t);
     let (on, act) = match t {
@@ -621,13 +634,14 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Keyboard => (None, Act::Url(smooth_platform::util::system("osk.exe"))),
         _ => return,
     };
-    small(ui, r, t, glyph, name, on, act);
+    let sub = if ui.st.cfg.quick.wide(t) { on.map_or("", |v| if v { tr("On") } else { tr("Off") }) } else { "" };
+    face(ui, r, t, glyph, name, sub, on, act, None);
 }
 
 fn small_tiles(ui: &mut Ui, mut a: Rect) {
     for row in tiles(ui.st, false).chunks(SMALL.0) {
         for (t, r) in row.iter().zip(a.cut_top(SMALL.1).columns(SMALL.0, 8.0)) {
-            small_tile(ui, r, *t);
+            draw_tile(ui, r, *t);
         }
         a.cut_top(8.0);
     }
@@ -670,16 +684,32 @@ fn privacy_row(ui: &mut Ui, r: Rect, on: bool, act: Act) {
     ui.toggle(r, 10.0, 12.0, on, label, act);
 }
 
-fn main(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    let all = tiles(st, true);
+fn wide_tiles(ui: &mut Ui, a: &mut Rect) {
+    let all = tiles(ui.st, true);
     let mut area = a.cut_top(tiles_height(all.len(), WIDE));
     for row in all.chunks(WIDE.0) {
         // One without a neighbour has the row for itself.
         for (t, r) in row.iter().zip(area.cut_top(WIDE.1).columns(row.len(), 8.0)) {
-            wide_tile(ui, r, *t);
+            draw_tile(ui, r, *t);
         }
         area.cut_top(8.0);
+    }
+}
+
+/// Keep the sliders and the tray outside the scrollable area. If the wide
+/// group alone would crowd them out, let both groups scroll together.
+fn scroll_wide(st: &State, ctx: Ctx) -> bool {
+    let sliders = if st.screens.is_empty() { 48.0 } else { 96.0 };
+    let shortcuts = if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
+    let room = ctx.h - 24.0 - 2.0 * PAD - foot_height(st) - sliders - shortcuts;
+    tiles_height(tiles(st, true).len(), WIDE) + SMALL.1 > room
+}
+
+fn main(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let together = scroll_wide(st, ui.ctx);
+    if !together {
+        wide_tiles(ui, &mut a);
     }
     if !st.screens.is_empty() {
         let mut r = a.cut_top(38.);
@@ -718,20 +748,20 @@ fn main(ui: &mut Ui, mut a: Rect) {
         }
         a.cut_top(8.0);
     }
-    let all = small_height(st);
+    let all = small_height(st) + if together { tiles_height(tiles(st, true).len(), WIDE) } else { 0.0 };
     let privacy = privacy(st, ui.ctx.monitor);
     let room = a.h - foot_height(st);
     // Don't push an otherwise complete row of shortcuts below the fold.
     let full = privacy.is_some() && room >= all + PRIVACY_ROW;
-    let mut area = a.cut_top(all.min((room - if full { PRIVACY_ROW } else { 0.0 }).max(SMALL.1)));
+    let mut area = a.cut_top(all.min((room - if full { PRIVACY_ROW } else { 0.0 }).max(0.0)));
     if st.mixer {
         ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         area.cut_bottom(12.0);
         ui.out.body = Some((area, session_height(st)));
-    } else if area.h < all - 1.0 {
+    } else if together || area.h < all - 1.0 {
         // A low screen has no room for all of them at once.
         area.cut_bottom(8.0);
-        ui.out.body = Some((area, all - 12.0));
+        ui.out.body = Some((area, (all - 12.0).max(0.0)));
     } else {
         small_tiles(ui, area);
     }
@@ -1104,7 +1134,12 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Main if st.mixer => sessions(ui, a),
-        Quick::Main => small_tiles(ui, a),
+        Quick::Main => {
+            if scroll_wide(st, ui.ctx) {
+                wide_tiles(ui, &mut a);
+            }
+            small_tiles(ui, a);
+        }
     }
 }
 
@@ -1421,6 +1456,42 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+    #[test]
+    fn compact_sound_still_opens_details_and_wide_hotspot_keeps_its_switch() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.quick.tiles = vec![Tile::Sound, Tile::Hotspot];
+        st.cfg.quick.resize(Tile::Sound);
+        st.cfg.quick.resize(Tile::Hotspot);
+        st.net.hotspot = Some(false);
+        let ctx = screen(720.);
+        let out = easel.draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        let sound = out.spots.iter().find(|s| matches!(s.act, Act::Mute)).unwrap();
+        let arrow = out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Quick(Quick::Sound)))).unwrap();
+        assert_eq!(sound.r.h, SMALL.1);
+        assert!(arrow.r.x > sound.r.cx() && arrow.r.right() <= sound.r.right());
+        assert!(matches!(&sound.alt, Act::Url(u) if u == "ms-settings:sound"));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Hotspot(true)) && s.r.h == WIDE.1));
+    }
+    #[test]
+    fn every_tile_can_share_one_size_on_short_screens() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let ctx = screen(420.);
+        st.saver_sources = 2;
+        st.cfg.quick.tiles = Tile::ALL.to_vec();
+        for wide in [true, false] {
+            st.cfg.quick.resized = Tile::ALL.iter().copied().filter(|t| t.wide() != wide).collect();
+            let (w, h) = size(&st, ctx, Quick::Main);
+            let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, Quick::Main));
+            let (area, full) = out.body.unwrap();
+            assert!(area.h > 0. && area.h < full && area.bottom() < h - PAD);
+            let list = easel.draw(&st, ctx, (area.w, full), |ui| body(ui, Quick::Main));
+            let height = if wide { WIDE.1 } else { SMALL.1 };
+            assert_eq!(list.spots.iter().filter(|s| s.r.h == height && s.r.w > 60.).count(), Tile::ALL.len());
+            assert!(list.spots.iter().all(|s| s.r.y >= 0. && s.r.bottom() <= full));
+        }
     }
     #[test]
     fn every_tile_that_was_chosen_is_there_and_answers() {
