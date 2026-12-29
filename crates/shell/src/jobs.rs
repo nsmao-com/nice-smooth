@@ -38,6 +38,8 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static MAGPIE: Turn = Turn(AtomicU64::new(0));
+pub static ROUTES: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -95,6 +97,9 @@ pub enum Msg {
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
+    Magpie(u64, Option<usage::magpie::Reading>),
+    Routes(u64, Vec<usage::magpie::Route>),
+    PanelFailed,
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
@@ -514,6 +519,27 @@ pub fn agents(link: &Link) {
         link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
     });
 }
+
+/// Keep the local cache independent of potentially slow custom sources.
+pub fn magpie(link: &Link) {
+    let (link, turn) = (link.clone(), MAGPIE.next());
+    thread("magpie", move || link.send(Msg::Magpie(turn, os::agents::magpie_limits())));
+}
+
+pub fn routes(link: &Link) {
+    let (link, turn) = (link.clone(), ROUTES.next());
+    thread("magpie groups", move || link.send(Msg::Routes(turn, os::agents::magpie_routes().unwrap_or_default())));
+}
+
+pub fn magpie_panel(link: &Link) {
+    let link = link.clone();
+    thread("magpie panel", move || {
+        if !os::agents::magpie_panel() {
+            link.send(Msg::PanelFailed);
+        }
+    });
+}
+
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());

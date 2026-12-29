@@ -646,6 +646,22 @@ impl App {
                 self.close(false);
                 jobs::load_settings(&self.link);
             }
+            Act::RefreshLimits => self.refresh_magpie(),
+            Act::MagpiePanel => {
+                if self.st.cfg.ai.magpie {
+                    self.close(false);
+                    jobs::magpie_panel(&self.link);
+                }
+            }
+            Act::MagpieRoutes => {
+                if self.st.cfg.ai.magpie && !self.st.routing {
+                    if self.st.routes.take().is_none() {
+                        self.st.routing = true;
+                        jobs::routes(&self.link);
+                    }
+                    self.dirty |= topic::LIMITS;
+                }
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {

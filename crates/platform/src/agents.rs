@@ -1,7 +1,8 @@
-//! The threads of T3 Code, from the database it keeps on this computer, and the limits it knows. Nothing is written there.
+//! T3 Code's threads and limits, and the local Magpie gateway.
 use crate::sqlite::Db;
 use crate::util::{read as text, reg_text, system, utf16};
 use smooth_core::agents::Row;
+use smooth_core::usage::magpie;
 use std::ffi::CStr;
 use std::fs::File;
 use std::io::Read;
@@ -116,10 +117,14 @@ fn usual() -> Option<String> {
 }
 /// What `wsl.exe` answers, if it does so in time, not at too great length, and all went well.
 fn ask(args: &[&str]) -> Option<Vec<u8>> {
-    const MOST: u64 = 8 << 20;
     // With that variable its own words would not be UTF-16.
     let mut c = Command::new(system("wsl.exe"));
-    c.args(args).env_remove("WSL_UTF8").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    output(c.args(args).env_remove("WSL_UTF8"))
+}
+
+fn output(c: &mut Command) -> Option<Vec<u8>> {
+    const MOST: u64 = 8 << 20;
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut p = c.creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     let out = p.stdout.take()?;
     let (tx, rx) = channel();
@@ -135,9 +140,40 @@ fn ask(args: &[&str]) -> Option<Vec<u8>> {
     p.wait().ok()?.success().then_some(b?)
 }
 
+fn gateway() -> Option<(PathBuf, u16)> {
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    let (pid, port) = magpie::gateway(&text(home.join(".config/magpie/gateway.json"))?)?;
+    let exe = PathBuf::from(crate::util::process_path(pid)?);
+    (exe.is_absolute() && exe.file_name()?.eq_ignore_ascii_case("magpie.exe")).then_some((exe, port))
+}
+
+pub fn magpie_limits() -> Option<magpie::Reading> {
+    let (_, port) = gateway()?;
+    magpie::quotas(&crate::web::magpie_quotas(port).ok()?, crate::util::now())
+}
+
+pub fn magpie_routes() -> Option<Vec<magpie::Route>> {
+    let (exe, _) = gateway()?;
+    let bytes = output(Command::new(exe).arg("groups"))?;
+    Some(magpie::routes(std::str::from_utf8(&bytes).ok()?))
+}
+
+pub fn magpie_panel() -> bool {
+    gateway().is_some_and(|(exe, _)| output(Command::new(exe).arg("panel")).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "needs a running Magpie instance with cached quotas and routing groups"]
+    fn local_magpie() {
+        let reading = magpie_limits().expect("local gateway");
+        let routes = magpie_routes().expect("groups");
+        assert!(!reading.plans.is_empty() && !routes.is_empty());
+        assert!(reading.total >= reading.plans.len());
+    }
+
     #[test]
     #[ignore = "needs T3 Code in WSL, and that it runs"]
     fn limits_come_out_of_wsl() {

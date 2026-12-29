@@ -126,7 +126,12 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used))).collect();
+            let all: Vec<_> = on_bar(st)
+                .map(|(p, w)| match w {
+                    Some(w) => format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used)),
+                    None => format!("{}: {}", p.name, p.balance),
+                })
+                .collect();
             all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
@@ -168,9 +173,12 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, Option<smooth_core::usage::Window>)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| {
+        let main = p.main(st.cfg.ai.number, utc(st));
+        (main.is_some() || !p.balance.is_empty()).then_some((p, main))
+    })
 }
 
 pub fn percent(v: f32) -> String {
@@ -524,11 +532,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Ai => {
             let mut any = false;
             let cfg = &st.cfg.ai;
-            if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
+            if cfg.detail == Detail::Rings && on_bar(st).any(|(_, w)| w.is_some()) {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
                 f.x = (f.h - 24.0) / 2.0;
                 f.add(24.0, |ui, r| {
-                    for (i, (_, w)) in on_bar(st).take(3).enumerate() {
+                    for (i, w) in on_bar(st).filter_map(|(_, w)| w).take(3).enumerate() {
                         let v = w.used / 100.0;
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
@@ -537,10 +545,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 return;
             }
             for (p, w) in on_bar(st) {
-                let v = w.used / 100.0;
-                let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
+                let Some(w) = w else {
+                    if cfg.detail == Detail::Names {
+                        f.text(&p.name, 12.5, 400, c.dim);
+                        f.gap(5.0);
+                    }
+                    f.text(&p.balance, 13.0, 600, c.text);
+                    continue;
+                };
+                let v = w.used / 100.0;
+                let shown = cfg.shown(v);
                 f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {

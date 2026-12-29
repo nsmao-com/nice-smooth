@@ -40,7 +40,7 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -63,6 +63,26 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        receive(&r, limit, so_far)
+    }
+}
+
+/// Local IPC only. Neither a user URL nor a redirect can change the host or ask
+/// Magpie to contact a provider. Never send Windows credentials to a local port.
+pub fn magpie_quotas(port: u16) -> Result<String> {
+    unsafe {
+        let s = Handle::new(WinHttpOpen(w!("Smooth"), WINHTTP_ACCESS_TYPE_NO_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 1000, 1000, 1000, 2000)?;
+        let c = Handle::new(WinHttpConnect(s.0, w!("127.0.0.1"), port, 0))?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), w!("/v1/magpie/quotas?kept=1"), None, None, std::ptr::null(), WINHTTP_OPEN_REQUEST_FLAGS(0)))?;
+        let disabled = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES;
+        WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&disabled.to_ne_bytes()))?;
+        String::from_utf8(receive(&r, 1 << 20, |_| {})?).map_err(|_| E_INVALIDARG.into())
+    }
+}
+
+fn receive(r: &Handle, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    unsafe {
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);

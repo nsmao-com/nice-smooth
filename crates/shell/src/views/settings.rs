@@ -851,10 +851,65 @@ fn keys(l: &mut List) {
     l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
 }
 
+fn magpie_status(st: &State) -> String {
+    let label = tr("Read cached limits from this PC");
+    if !st.cfg.ai.magpie {
+        return label.into();
+    }
+    match st.magpie_total {
+        Some(total) => {
+            let n = st.accounts.iter().filter(|p| p.id.starts_with("magpie:")).count();
+            format!("{}: {n}/{total}", tr("Cached limits"))
+        }
+        None if st.refreshing_limits => tr("Refreshing…").into(),
+        None => tr("Magpie unavailable").into(),
+    }
+}
+
+fn last_provider(st: &State) -> String {
+    st.accounts
+        .iter()
+        .zip(seats(&st.cfg.ai, &st.accounts))
+        .find(|(p, s)| Some(&p.id) == st.last_provider.as_ref() && *s != Seat::Hidden)
+        .map(|(p, _)| format!("{}: {}", tr("Last served"), p.name))
+        .unwrap_or_default()
+}
+
+fn magpie(l: &mut List) {
+    let st = l.ui.st;
+    l.toggle("Magpie", &magpie_status(st), st.cfg.ai.magpie, |c| c.ai.magpie ^= true);
+    if !st.cfg.ai.magpie {
+        return;
+    }
+    l.button(tr("Magpie panel"), &last_provider(st), tr("Open"), Act::MagpiePanel);
+    if st.routing {
+        l.row(tr("Provider routing"), tr("Refreshing…"), 0.0);
+    } else {
+        let label = if st.routes.is_some() { tr("Close") } else { tr("Show everything") };
+        l.button(tr("Provider routing"), tr("Configured order, not live availability"), label, Act::MagpieRoutes);
+    }
+    if let Some(routes) = &st.routes {
+        if routes.is_empty() {
+            l.note(tr("No routing rules found"));
+        } else {
+            for r in routes {
+                let policy = match r.policy.as_str() {
+                    "order" => tr("In order"),
+                    "smart" => tr("Smart selection"),
+                    other => other,
+                };
+                l.row(&r.name, policy, 0.0);
+                l.note(&r.chain);
+            }
+        }
+    }
+}
+
 fn ai(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Where the numbers come from"));
+    magpie(l);
     match st.found.t3 {
         Some(n) => {
             let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits"));
@@ -889,7 +944,7 @@ fn ai(l: &mut List) {
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
-            let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
+            let used = p.main(cfg.ai.number, utc(st)).map_or_else(|| p.balance.clone(), |w| limit(&cfg.ai, w.used));
             let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
             let to = |s: Seat| -> Change {
                 let id = p.id.clone();

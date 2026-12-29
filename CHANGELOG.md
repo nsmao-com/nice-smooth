@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.4
+
+### Nice Smooth
+
+- Turn on Magpie under Settings → AI limits to see cached quotas and balances from the Magpie app running on this PC. No provider sign-in is needed. Failed readings are skipped rather than shown as empty accounts.
+- Open AI limits on the bar to see which provider last served a request. Use the link button to toggle Magpie’s quick panel, or refresh to reread its local cache without polling providers.
+- In Settings → AI limits → Provider routing, expand the list to inspect Magpie’s groups, strategies and provider order. A × marks a skipped provider. Close and reopen the list to reread the rules. Smooth never changes your routing.
+
 ## 0.6.3
 
 ### Nice Smooth

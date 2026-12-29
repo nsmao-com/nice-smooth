@@ -318,24 +318,32 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
-fn plan_height(p: &Plan, now: i64) -> f32 {
-    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8;
-    26.0 + HEAD + p.windows.len() as f32 * LIMIT + lines as f32 * LINE
+fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
+    let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + !p.balance.is_empty() as u8 + (st.last_provider.as_ref() == Some(&p.id)) as u8;
+    26.0 + HEAD + (p.windows.len() + p.extras.len()) as f32 * LIMIT + lines as f32 * LINE
 }
 fn plans_height(st: &State) -> f32 {
     // The scroll extent and the space reserved by size() must agree. A gap
     // belongs between cards, never after the last one.
     let now = utc(st);
-    plans(st).enumerate().map(|(i, p)| plan_height(p, now) + if i == 0 { 0.0 } else { GAP }).sum()
+    plans(st).enumerate().map(|(i, p)| plan_height(st, p, now) + if i == 0 { 0.0 } else { GAP }).sum()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let refresh = rect(gear.x - 30.0, gear.y, 30.0, 30.0);
+    let link = rect(refresh.x - 30.0, gear.y, 30.0, 30.0);
+    let edge = if st.cfg.ai.magpie { link.x } else { gear.x };
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
+    ui.text(what, rect(a.x + w, a.y + 1.0, (edge - a.x - w - 4.0).max(0.0), 24.0), 12.5, 400, ui.c.faint);
     title(ui, &mut a, tr("AI limits"), "");
+    if st.cfg.ai.magpie {
+        ui.icon_button(link, g::LINK, tr("Magpie panel"), Act::MagpiePanel);
+        let tip = if st.refreshing_limits { tr("Refreshing…") } else { tr("Refresh") };
+        ui.icon_button(refresh, g::REFRESH, &format!("Magpie · {tip}"), Act::RefreshLimits);
+    }
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
     if plans(st).next().is_none() {
@@ -370,8 +378,20 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     if p.name != p.maker {
         ui.text(&p.maker, h, 12.0, 400, c.faint);
     }
-    for w in &p.windows {
+    if st.last_provider.as_ref() == Some(&p.id) {
+        ui.text(tr("Last served"), q.cut_top(LINE), 13.0, 400, c.accent);
+    }
+    if !p.balance.is_empty() {
+        let mut line = q.cut_top(LINE);
+        ui.right(&p.balance, line.cut_right(150.0), 13.0, 600, c.text);
+        ui.text(tr("Balance"), line, 13.0, 400, c.dim);
+    }
+    for w in p.windows.iter().chain(&p.extras) {
         let mut l = q.cut_top(LIMIT);
+        if !p.available(w, now) {
+            ui.text(tr("No numbers yet"), l, 13.0, 400, c.faint);
+            continue;
+        }
         let w = w.current(now);
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
@@ -582,7 +602,7 @@ pub fn body(ui: &mut Ui, w: &What) {
             if i > 0 {
                 a.cut_top(GAP);
             }
-            plan(ui, a.cut_top(plan_height(p, now)), p);
+            plan(ui, a.cut_top(plan_height(st, p, now)), p);
         }
         return;
     }
