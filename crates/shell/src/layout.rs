@@ -3,12 +3,25 @@ use crate::state::{State, What};
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Bar, Corner, Edge, Island, Zone};
-use smooth_core::layout::{fit_apps, grow, make_room, rows, Item, Placed};
+use smooth_core::config::{Bar, Corner, Edge, Island, ScreenLayout, Zone};
+use smooth_core::layout::{fit_apps, grow, make_room, Item, Placed, RowLayout};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
+pub fn row_layout(st: &State, ctx: Ctx) -> RowLayout {
+    let bar = &st.cfg.bar;
+    let centered = bar.screens.get(st.key(ctx.monitor)).is_some_and(|s| s.layout == ScreenLayout::Center);
+    RowLayout { width: ctx.w, gap: GAP, margin: bar.distance, align: if centered { Zone::Middle } else { bar.middle_align } }
+}
+
+// A panel opens away from the end its group is attached to, without changing group membership.
+fn anchor_zone(st: &State, ctx: Ctx, i: Island) -> Option<Zone> {
+    match st.zone_on(ctx.monitor, i) {
+        Some(Zone::Middle) => Some(row_layout(st, ctx).align),
+        zone => zone,
+    }
+}
 /// How far panels stay from the edges of the screen at least.
 const MARGIN: f32 = 8.0;
 /// How high the strip is that is kept free for the bar.
@@ -63,10 +76,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| st.zone_on(ctx.monitor, i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = rows([&left, &middle, &right], ctx.w, GAP, margin);
+    let mut placed = row_layout(st, *ctx).place([&left, &middle, &right]);
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
-        let hold = match st.zone_on(ctx.monitor, i) {
+        let hold = match anchor_zone(st, *ctx, i) {
             Some(Zone::Left) => 0.0,
             Some(Zone::Right) => 1.0,
             _ if st.zone_on(ctx.monitor, Island::Pill) != Some(Zone::Middle) => 0.5,
@@ -143,7 +156,7 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
 }
 /// Where a pill of that width goes when it comes out without the others: into the middle, or to its end of the bar.
 pub fn alone(st: &State, ctx: Ctx, w: f32) -> f32 {
-    match st.zone_on(ctx.monitor, Island::Pill) {
+    match anchor_zone(st, ctx, Island::Pill) {
         Some(Zone::Left) => st.cfg.bar.distance,
         Some(Zone::Right) => (ctx.w - st.cfg.bar.distance - w).floor(),
         _ => ((ctx.w - w) / 2.0).round(),
@@ -410,6 +423,30 @@ mod tests {
         st.cfg.bar.right = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Status, Island::ShowDesktop];
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
     }
+    #[test]
+    fn packing_the_middle_respects_centered_screens_and_opens_towards_free_space() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560., 1440.);
+        spread(&mut st);
+        st.displays = (0..2).map(|monitor| crate::state::Display { monitor, key: monitor.to_string(), name: monitor.to_string() }).collect();
+        st.cfg.bar.on_screen("1", |s| s.layout = ScreenLayout::Center);
+        for align in [Zone::Left, Zone::Right] {
+            st.cfg.bar.middle_align = align;
+            ctx.monitor = 0;
+            let rest = islands(&st, &sh, &mut ctx, None);
+            let panel = islands(&st, &sh, &mut ctx, Some((Island::Pill, (456., 500.))));
+            for v in [&rest, &panel] {
+                let i = if align == Zone::Left { 0 } else { 1 };
+                assert_eq!(v[i].1.right() + GAP, v[i + 1].1.x);
+                assert_eq!(v.len(), rest.len());
+            }
+            ctx.monitor = 1;
+            let centered = islands(&st, &sh, &mut ctx, None);
+            assert!((centered[0].1.x - (ctx.w - centered.last().unwrap().1.right())).abs() <= 1.);
+            assert_eq!(alone(&st, ctx, 60.), 1250.);
+        }
+    }
+
     #[test]
     fn islands_keep_to_their_ends_on_every_screen() {
         let sh = shared();

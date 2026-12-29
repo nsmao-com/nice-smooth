@@ -578,6 +578,7 @@ Reset the layout = Réinitialiser la disposition
 The islands you see at the start come back to their places = Les îlots du début reviennent à leur place
 Reset = Réinitialiser
 Islands = Îlots
+Middle group alignment = Alignement du groupe central
 Drag islands along the bar to arrange them. = Faites glisser les îlots sur la barre pour les organiser.
 Left = Gauche
 Middle = Milieu

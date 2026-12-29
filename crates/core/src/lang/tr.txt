@@ -582,6 +582,7 @@ Reset the layout = Düzeni sıfırla
 The islands you see at the start come back to their places = Baştaki adalar yerlerine döner
 Reset = Sıfırla
 Islands = Adalar
+Middle group alignment = Orta grup hizalaması
 Drag islands along the bar to arrange them. = Adaları sıralamak için çubuk üzerinde sürükleyin.
 Left = Sol
 Middle = Orta

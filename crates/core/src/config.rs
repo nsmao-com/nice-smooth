@@ -507,6 +507,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    /// Where the middle group sits between the two ends. Does not move islands between groups.
+    pub middle_align: Zone,
     pub alternate: Option<SavedLayout>,
     /// Keep Show desktop immediately after the apps, including when the layout changes.
     pub desktop_by_apps: bool,
@@ -871,6 +873,7 @@ impl Bar {
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
+        self.middle_align = new.middle_align;
         self.alternate = None;
         self.desktop_by_apps = false;
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
@@ -1298,6 +1301,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            middle_align: Zone::Middle,
             alternate: None,
             desktop_by_apps: false,
             locked: false,
@@ -2009,6 +2013,17 @@ mod tests {
         b.reset_layout();
         assert!(b.alternate.is_none());
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn middle_alignment_is_saved_and_reset_independently_of_group_membership() {
+        assert_eq!(Config::default().bar.middle_align, Zone::Middle);
+        let mut c = Config::parse("[bar]\nmiddle_align = 'right'");
+        c.bar.arrange(Layout::Windows);
+        let mut saved = Config::parse(&c.text().unwrap());
+        assert_eq!(saved.bar.middle_align, Zone::Right);
+        assert_eq!(saved.bar.zone(Island::Pill), Some(Zone::Middle));
+        saved.bar.reset_layout();
+        assert_eq!(saved.bar.middle_align, Zone::Middle);
     }
     #[test]
     fn switching_presets_keeps_positions_but_shares_visibility_even_after_a_restart() {

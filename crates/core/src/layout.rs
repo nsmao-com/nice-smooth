@@ -1,6 +1,6 @@
 //! Where the islands go: side by side, a row in the middle of the screen and one at each end.
 
-use crate::{rect, Rect};
+use crate::{config::Zone, rect, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
@@ -18,41 +18,66 @@ pub struct Placed<K> {
 /// The three rows of a bar, from left to right: one at each end, and one in the middle of the screen, which steps aside
 /// only when one of the others needs the room. When nothing helps they are one long row, and never lie on each other.
 pub fn rows<K: Copy>(parts: [&[Item<K>]; 3], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
-    // Each with the gap behind it.
-    let [left, middle, right] = parts.map(|v| v.iter().map(|i| i.w + gap).sum::<f32>());
-    let centred = |w: f32| ((width - w + gap) / 2.0).round();
-    let (from, to) = (margin + left, (width - margin + gap - right).floor());
-    let starts = if from + middle <= to {
-        [margin, centred(middle).min(to - middle).max(from), to]
-    } else {
-        let x = centred(left + middle + right);
-        [x, x + left, x + left + middle]
-    };
-    let mut out = Vec::with_capacity(parts.iter().map(|p| p.len()).sum());
-    for (v, mut x) in parts.into_iter().zip(starts) {
-        for i in v {
-            out.push(Placed { kind: i.kind, x, w: i.w });
-            x += i.w + gap;
-        }
-    }
-    out
+    RowLayout { width, gap, margin, align: Zone::Middle }.place(parts)
 }
 
-/// Where a dragged island belongs, held with its middle at `x`: of all the places it could have, the one closest to
-/// that. `parts` are the rows without it, `now` is where it was, and so is the answer: which row, and which number in it.
-/// What the bar looks like in the meantime plays no part, so nothing can jump to and fro.
+/// Drag targets and the displayed row must agree about the available space and alignment.
+#[derive(Clone, Copy)]
+pub struct RowLayout {
+    pub width: f32,
+    pub gap: f32,
+    pub margin: f32,
+    pub align: Zone,
+}
+
+impl RowLayout {
+    pub fn place<K: Copy>(self, parts: [&[Item<K>]; 3]) -> Vec<Placed<K>> {
+        let Self { width, gap, margin, align } = self;
+        // Each with the gap behind it.
+        let [left, middle, right] = parts.map(|v| v.iter().map(|i| i.w + gap).sum::<f32>());
+        let centred = |w: f32| ((width - w + gap) / 2.0).round();
+        let (from, to) = (margin + left, (width - margin + gap - right).floor());
+        let starts = if from + middle <= to {
+            let x = match align {
+                Zone::Left => from,
+                Zone::Middle => centred(middle).min(to - middle).max(from),
+                Zone::Right => to - middle,
+            };
+            [margin, x, to]
+        } else {
+            let x = centred(left + middle + right);
+            [x, x + left, x + left + middle]
+        };
+        let mut out = Vec::with_capacity(parts.iter().map(|p| p.len()).sum());
+        for (v, mut x) in parts.into_iter().zip(starts) {
+            for i in v {
+                out.push(Placed { kind: i.kind, x, w: i.w });
+                x += i.w + gap;
+            }
+        }
+        out
+    }
+
+    /// Where a dragged island belongs, held with its middle at `x`: of all the places it could have, the one closest to
+    /// that. `parts` are the rows without it, `now` is where it was, and so is the answer: which row, and which number in it.
+    /// What the bar looks like in the meantime plays no part, so nothing can jump to and fro.
+    pub fn drop_at<K: Copy>(self, parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usize, usize)) -> (usize, usize) {
+        let away = |(z, n): (usize, usize)| {
+            let mut all = parts.map(<[_]>::to_vec);
+            all[z].insert(n, held);
+            let before: usize = all[..z].iter().map(Vec::len).sum();
+            let p = self.place([&all[0], &all[1], &all[2]])[before + n];
+            (p.x + p.w / 2.0 - x).abs()
+        };
+        let places = (0..3).flat_map(|z| (0..=parts[z].len()).map(move |n| (z, n)));
+        // On a full bar the end of one row and the beginning of the next are the same place.
+        let least = |p: &(usize, usize)| away(*p) - if *p == now { 1.0 } else { 0.0 };
+        places.min_by(|a, b| least(a).total_cmp(&least(b))).unwrap_or(now)
+    }
+}
+
 pub fn drop_at<K: Copy>(parts: [&[Item<K>]; 3], held: Item<K>, x: f32, now: (usize, usize), width: f32, gap: f32, margin: f32) -> (usize, usize) {
-    let away = |(z, n): (usize, usize)| {
-        let mut all = parts.map(<[_]>::to_vec);
-        all[z].insert(n, held);
-        let before: usize = all[..z].iter().map(Vec::len).sum();
-        let p = rows([&all[0], &all[1], &all[2]], width, gap, margin)[before + n];
-        (p.x + p.w / 2.0 - x).abs()
-    };
-    let places = (0..3).flat_map(|z| (0..=parts[z].len()).map(move |n| (z, n)));
-    // On a full bar the end of one row and the beginning of the next are the same place.
-    let least = |p: &(usize, usize)| away(*p) - if *p == now { 1.0 } else { 0.0 };
-    places.min_by(|a, b| least(a).total_cmp(&least(b))).unwrap_or(now)
+    RowLayout { width, gap, margin, align: Zone::Middle }.drop_at(parts, held, x, now)
 }
 
 /// One island of a bar takes a different width, and those it would touch make room. `hold` says which
@@ -258,6 +283,22 @@ mod tests {
                 let all: f32 = p.iter().map(|p| p.w + 8.0).sum::<f32>() + 8.0;
                 assert!(all > w as f32 || p[0].x >= 8.0 && p.iter().all(|p| p.x + p.w <= w as f32 - 8.0), "{p:?} on {w}");
             }
+        }
+    }
+    #[test]
+    fn packed_rows_keep_the_gap_and_the_drop_target() {
+        let (l, m, r) = ([it('a', 120.)], [it('b', 100.), it('c', 150.)], [it('d', 90.)]);
+        for align in [Zone::Left, Zone::Right] {
+            let layout = RowLayout { width: 2560., gap: 8., margin: 10., align };
+            let p = layout.place([&l, &m, &r]);
+            let at = if align == Zone::Left { 0 } else { 2 };
+            assert_eq!(p[at].x + p[at].w + 8., p[at + 1].x);
+            for (i, held) in m.into_iter().enumerate() {
+                let x = p[i + 1].x + held.w / 2.;
+                assert_eq!(layout.drop_at([&l, &[m[1 - i]], &r], held, x, (1, i)), (1, i));
+            }
+            let tight = RowLayout { width: 400., ..layout }.place([&l, &m, &r]);
+            assert_eq!(tight, rows([&l, &m, &r], 400., 8., 10.));
         }
     }
     #[test]

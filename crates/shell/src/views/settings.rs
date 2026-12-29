@@ -361,6 +361,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.line",
             "bar.reserve_space",
             "bar.distance",
+            "bar.middle_align",
             "bar.backing",
             "bar.shadow",
             "bar.locked",
@@ -765,6 +766,7 @@ fn bar(l: &mut List) {
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
+    l.pick(tr("Middle group alignment"), "", picks!(cfg.bar.middle_align, bar.middle_align; tr("Left") => Zone::Left, tr("Middle") => Zone::Middle, tr("Right") => Zone::Right));
     l.pick(
         tr("Background behind the bar"),
         tr("One strip of glass from side to side"),
