@@ -128,18 +128,16 @@ impl Thumbs {
     pub fn shows(&self, list: &[(isize, Rect)]) -> bool {
         self.retry.at.is_none() && settled(self.healthy(), &self.wanted, list)
     }
-    /// A resize changes the source crop and scale even when the destination card hasn't moved.
+    /// A source can resize or lose its DWM registration without moving the destination card.
     /// Check on window-list events, not every animation frame. Keep neighbouring pictures alive.
     pub fn invalidate_resized(&mut self) -> bool {
         let mut changed = false;
         for i in (0..self.shown.len()).rev() {
             let p = &self.shown[i];
-            if let Ok(size) = unsafe { DwmQueryThumbnailSourceSize(p.id) } {
-                if size.cx > 0 && size.cy > 0 && (size.cx, size.cy) != p.source_size {
-                    let old = self.shown.swap_remove(i);
-                    self.drop_pic(old);
-                    changed = true;
-                }
+            if !unsafe { DwmQueryThumbnailSourceSize(p.id) }.is_ok_and(|size| (size.cx, size.cy) == p.source_size) {
+                let old = self.shown.swap_remove(i);
+                self.drop_pic(old);
+                changed = true;
             }
         }
         if changed {
@@ -439,6 +437,15 @@ mod tests {
         assert_eq!(thumbs.show(&list, 9.), None);
         assert_eq!(thumbs.shown[0].fills.h, 50.);
         assert_eq!(thumbs.shown[1].id, first);
+        // One registration can go away even though the device and source window are alive.
+        unsafe { DwmUnregisterThumbnail(thumbs.shown[0].id)? };
+        assert!(thumbs.healthy());
+        assert!(thumbs.invalidate_resized(), "stale registration left under a live title");
+        assert!(!thumbs.shows(&list));
+        assert_eq!(thumbs.show(&list, 9.), None);
+        assert_eq!(thumbs.shown.len(), 2);
+        assert_eq!(thumbs.shown[1].id, first);
+        assert_eq!(unsafe { DwmQueryThumbnailSourceSize(thumbs.shown[0].id)? }.cx, size.cx);
         thumbs.recover();
         assert_eq!(thumbs.show(&list, 9.), None);
         assert_eq!(thumbs.shown.len(), 2);
