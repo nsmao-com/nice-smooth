@@ -31,11 +31,7 @@ pub enum Grab {
         win: isize,
         slot: Slot,
         place: Place,
-        label: String,
-        /// The window it is about. Two can have the same title.
-        window: Option<isize>,
-        /// A changing tooltip should not cancel a tray click, nor should a new icon inherit it.
-        tray: Option<smooth_platform::tray::IconId>,
+        target: PressTarget,
         button: Button,
         /// Whether Shift was held.
         shift: bool,
@@ -227,7 +223,7 @@ impl App {
                     self.drag_pin(n, x, y);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, window, .. } => {
+            Grab::Press { slot, place, x: px, y: py, drag, button, target, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
@@ -260,7 +256,7 @@ impl App {
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
-                        if *window != Some(win) {
+                        if *target != press_target(&self.st, &Act::Window(win), "") {
                             return;
                         }
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
@@ -891,8 +887,8 @@ impl App {
                     Act::StartTile(tile) => Some(tile.clone()),
                     _ => None,
                 };
-                let tray = tray_target(&self.st, &spot.act);
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), tray, button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                let target = press_target(&self.st, &spot.act, &spot.label);
+                Grab::Press { win: h, slot, place, target, button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -931,13 +927,13 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, window, tray, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, target, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || tray_target(&self.st, &spot.act) != tray || (tray.is_none() && spot.label != label) || window_of(&spot.act) != window {
+                if hit != Some((slot, Some(place))) || target != press_target(&self.st, &spot.act, &spot.label) {
                     return;
                 }
                 if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
@@ -2627,7 +2623,7 @@ fn switch_row(cards: impl Iterator<Item = (isize, Rect)> + Clone, current: isize
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum PreviewControl {
+pub(crate) enum PreviewControl {
     Window(isize),
     Close(isize),
     Pin(isize, u32, bool),
@@ -2730,9 +2726,30 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, Some(_))))
 }
 
-fn tray_target(st: &State, act: &Act) -> Option<smooth_platform::tray::IconId> {
-    let Act::Tray(i) = act else { return None };
-    Some(st.tray.get(*i)?.id())
+/// Window titles and tooltips can change between button down and up. Match the
+/// action as well as its owner: a close button must never inherit a card press.
+#[derive(PartialEq)]
+pub(crate) enum PressTarget {
+    Preview(PreviewControl, Option<u32>),
+    App(String, Option<isize>),
+    Tray(smooth_platform::tray::IconId),
+    Label(String),
+}
+
+fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
+    if let Some(control) = preview_control(act) {
+        let pid = window_of(act).and_then(|h| st.wins.iter().find(|w| w.hwnd == h).map(|w| w.pid));
+        return PressTarget::Preview(control, pid);
+    }
+    if let Some((id, h)) = preview_owner(act) {
+        return PressTarget::App(id, h);
+    }
+    if let Act::Tray(i) = act {
+        if let Some(icon) = st.tray.get(*i) {
+            return PressTarget::Tray(icon.id());
+        }
+    }
+    PressTarget::Label(label.to_owned())
 }
 
 /// The window a button is about.
@@ -2785,6 +2802,23 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_titles_keep_clicks_but_replacements_and_other_controls_do_not() {
+        let mut st = crate::ui::tests::state();
+        st.wins = vec![wins::Win { hwnd: 7, pid: 42, title: String::new(), aumid: String::new(), exe: String::new(), topmost: false, minimized: false, monitor: 1 }];
+        let held = press_target(&st, &Act::Window(7), "Video 0:01");
+        assert!(held == press_target(&st, &Act::Window(7), "Video 0:02"));
+        for action in [Act::Window(8), Act::CloseWindow(7), Act::Topmost(7, 42, true)] {
+            assert!(held != press_target(&st, &action, "Video 0:01"));
+        }
+        st.wins[0].pid = 43;
+        assert!(held != press_target(&st, &Act::Window(7), "Video 0:01"));
+        let app = press_target(&st, &Act::One("video".into(), 7), "Video");
+        assert!(app == press_target(&st, &Act::One("video".into(), 7), "Playing"));
+        assert!(app != press_target(&st, &Act::One("video".into(), 8), "Video"));
+        assert!(press_target(&st, &Act::None, "A") != press_target(&st, &Act::None, "B"));
+    }
 
     #[test]
     fn preview_focus_follows_the_action_not_its_position_or_title() {
