@@ -89,7 +89,7 @@ pub fn tray_panel(ui: &mut Ui) {
     let mut a = ui.p.area().inset(7.0, 7.0);
     tray_rows(ui, &mut a, &icons, across(icons.len()));
 }
-fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
+pub(crate) fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     let all = || st.screens.first().filter(|_| st.cfg.quick.all_screens);
     st.screens.iter().find(|s| s.monitor == ctx.monitor).or_else(all)
 }

@@ -33,6 +33,9 @@ jobs:
       - run: cargo test --workspace --locked
 
   release:
+    # Push "Release Nice Smooth v…" commits atomically with their v* tag.
+    # release.yml already builds both architectures for the same commit.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release Nice Smooth v')
     strategy:
       fail-fast: false
       matrix:

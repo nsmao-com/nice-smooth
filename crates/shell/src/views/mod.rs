@@ -92,6 +92,12 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
+        What::Island(I::Clock) => CLOCK | SECOND,
+        What::Island(I::Brightness) => SOUND,
+        What::Island(I::Music) => MEDIA | PLAYERS,
+        What::Island(I::Clipboard) => VIEW,
+        What::Island(I::Notifications) | What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,
+        What::Island(I::Todos) | What::Widget(I::Todos) => LISTS | EDIT | VIEW,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Batteries) => NET | POWER,
@@ -188,6 +194,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}:{:?}", st.tab, st.reading().map(|n| n.id))),
+        What::Widget(I::Notifications) => ("notifications".into(), format!("{:?}", st.reading().map(|n| n.id))),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -289,6 +296,8 @@ pub use home::{crowded_out, day, day_row};
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home | What::Player => home::body(ui),
+        What::Widget(smooth_core::config::Island::Todos) => home::list_body(ui, Tab::Todo),
+        What::Widget(smooth_core::config::Island::Notifications) => home::list_body(ui, Tab::Notes),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
         What::Clips => clips::body(ui),

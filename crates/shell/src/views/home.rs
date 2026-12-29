@@ -179,39 +179,53 @@ pub fn draw(ui: &mut Ui) {
             ui.segments(a.cut_top(36.0), &items);
             a.cut_top(10.0);
         }
-        let mut list = a.cut_top(height);
+        list(ui, a.cut_top(height), on);
         a.cut_top(10.0);
-        if on == Tab::Todo {
-            ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
-            list.cut_bottom(6.0);
-        }
-        let rows = rows(st, on);
-        let reading = st.reading();
-        if on == Tab::Notes && rows > 0 && reading.is_none() {
-            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
-            list.cut_bottom(6.0);
-        }
-        if let Some(n) = reading {
-            reader(ui, list, n);
-        } else if rows == 0 {
-            match on {
-                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
-                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
-                Tab::Notes if st.notes_denied => {
-                    ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
-                    let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
-                    ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
-                }
-                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
-                Tab::Lyrics => no_words(ui, list),
-            }
-        } else {
-            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
-        }
     }
     if st.cfg.home.calendar {
         calendar(ui, a, parts.events, None);
+    }
+}
+
+pub(super) fn list_height(st: &State, t: Tab) -> f32 {
+    if t == Tab::Notes && st.reading().is_some() {
+        return 460.;
+    }
+    let extra = if t == Tab::Todo { 42. } else { 34. };
+    let n = rows(st, t);
+    let height = if n == 0 { 150. } else { (n as f32 * row_height(t)).max(110.) };
+    (36. + 36. + extra + height).min(460.)
+}
+
+pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
+    let st = ui.st;
+    if on == Tab::Todo {
+        ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
+        list.cut_bottom(6.0);
+    }
+    let rows = rows(st, on);
+    let reading = st.reading().filter(|_| on == Tab::Notes);
+    if on == Tab::Notes && rows > 0 && reading.is_none() {
+        ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+        list.cut_bottom(6.0);
+    }
+    if let Some(n) = reading {
+        reader(ui, list, n);
+    } else if rows == 0 {
+        match on {
+            Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
+            Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+            Tab::Notes if st.notes_denied => {
+                ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
+                let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
+                ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+            }
+            Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+            Tab::Lyrics => no_words(ui, list),
+        }
+    } else {
+        let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
+        ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
     }
 }
 
@@ -506,8 +520,13 @@ fn reader_layout(ui: &Ui, n: &smooth_platform::notify::Note, width: f32, paint: 
 }
 
 pub fn body(ui: &mut Ui) {
+    if let Some(t) = tab(ui.st) {
+        list_body(ui, t);
+    }
+}
+
+pub(super) fn list_body(ui: &mut Ui, t: Tab) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
@@ -738,6 +757,32 @@ mod tests {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
     }
 
+    #[test]
+    fn dedicated_lists_work_with_the_home_tabs_turned_off() {
+        use smooth_core::config::{Island, Zone};
+        let easel = Easel::new();
+        let (ctx, mut st) = (screen(580.), state());
+        st.cfg.home.notifications = false;
+        st.cfg.home.todo = false;
+        st.cfg.bar.put(Island::Notifications, Some(Zone::Left));
+        st.notes = notes(2);
+        st.todos.push(smooth_core::store::Todo { text: "Task".into(), done: false, day: st.today() });
+        let paint = |st: &State, i| {
+            let w = What::Widget(i);
+            let panel = easel.draw(st, ctx, crate::views::widgets::size(st, ctx, &w), |ui| crate::views::widgets::draw(ui, &w));
+            let (r, h) = panel.body.unwrap();
+            let list = easel.draw(st, ctx, (r.w, h), |ui| crate::views::body(ui, &w));
+            (panel, list)
+        };
+        let (panel, list) = paint(&st, Island::Todos);
+        assert!(panel.spots.iter().any(|s| matches!(s.act, Act::Field(Field::Todo))));
+        assert!(list.spots.iter().any(|s| matches!(s.act, Act::TodoDone(0))));
+        let (_, list) = paint(&st, Island::Notifications);
+        assert!(list.spots.iter().any(|s| matches!(s.act, Act::ReadNote(Some(1)))));
+        st.tab = Tab::Notes;
+        st.reading_id = Some(1);
+        assert_eq!(st.reading().unwrap().id, 1);
+    }
     #[test]
     fn reading_a_notification_keeps_the_list_and_scrolls_the_whole_message() {
         let easel = Easel::new();

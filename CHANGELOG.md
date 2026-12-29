@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.9
+
+### Nice Smooth
+
+- Move the clock and date away from Quick settings. The separate clock keeps your time format and click action (#921).
+- Add Brightness and turn the wheel over it to adjust a supported display in 5% steps. It respects the all-screens setting (#740).
+- Pin Clipboard to open history without Win+V. With recording off, it takes you to Privacy instead (#92).
+- Pin Notifications to see the count, read full messages and dismiss them without opening Home (#92).
+- Add a To-do island to see outstanding tasks, add one or mark it done (#92).
+- Keep previous, play/pause and next buttons on the bar in a separate Music island (#92).
+- Choose a compact music pill with cover art and play/pause. Click the cover to expand the player (#1489).
+- Let only selected players appear in the pill. Apps that start later stay out until selected (#732).
+- Show active time since Smooth started, even across midnight, without changing daily history (#1384).
+- Hide app icons in the screen time island while keeping the breakdown in its panel (#1384).
+- In Settings → Islands, select an island and move it left or right within its area. A linked Show desktop button follows Apps (#1555, #1636).
+- Choose Baidu, Sogou or 360 Search for Start web searches alongside the existing providers and custom URLs (#1652).
+- Reuse unchanged tray pictures on updates and reorders instead of recreating every bitmap. A theme change still refreshes their contrast (#972).
+
 ## 0.6.8
 
 ### Nice Smooth

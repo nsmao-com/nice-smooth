@@ -542,7 +542,7 @@ impl Page {
             was => {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
                 if swap {
-                    if *w == What::Home {
+                    if matches!(w, What::Home | What::Widget(smooth_core::config::Island::Notifications)) {
                         if cx.st.reading().is_some() {
                             self.notes_scroll = was.as_ref().map(|old| old.scroll);
                         } else if let Some(y) = self.notes_scroll.take().filter(|_| cx.st.tab == crate::state::Tab::Notes) {

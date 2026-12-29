@@ -164,14 +164,17 @@ choice!(
     StartButton { Smooth, Squares, Picture, Hidden }
 );
 choice!(StartSize { Small, Normal, Large });
-choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Own });
+choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Baidu, Sogou, So, Own });
 
 impl Engine {
     /// Those with an address of their own.
-    pub const KNOWN: [(Engine, &str, &str); 8] = [
+    pub const KNOWN: [(Engine, &str, &str); 11] = [
         (Engine::Google, "Google", "https://www.google.com/search?q=%s"),
         (Engine::DuckDuckGo, "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
         (Engine::Bing, "Bing", "https://www.bing.com/search?q=%s"),
+        (Engine::Baidu, "百度", "https://www.baidu.com/s?wd=%s"),
+        (Engine::Sogou, "搜狗", "https://www.sogou.com/web?query=%s"),
+        (Engine::So, "360 搜索", "https://www.so.com/s?q=%s"),
         (Engine::Brave, "Brave", "https://search.brave.com/search?q=%s"),
         (Engine::Qwant, "Qwant", "https://www.qwant.com/?q=%s"),
         (Engine::Startpage, "Startpage", "https://www.startpage.com/do/search?q=%s"),
@@ -202,6 +205,12 @@ impl SearchCfg {
 #[serde(rename_all = "kebab-case")]
 pub enum Island {
     Status,
+    Clock,
+    Brightness,
+    Clipboard,
+    Notifications,
+    Todos,
+    Music,
     Batteries,
     Pill,
     Apps,
@@ -222,6 +231,12 @@ pub enum Island {
 impl Island {
     pub const ALL: &'static [Island] = &[
         Island::Status,
+        Island::Clock,
+        Island::Brightness,
+        Island::Clipboard,
+        Island::Notifications,
+        Island::Todos,
+        Island::Music,
         Island::Batteries,
         Island::Pill,
         Island::Apps,
@@ -519,6 +534,8 @@ pub struct Bar {
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     pub window_counts: bool,
+    pub screen_session: bool,
+    pub hide_screen_icons: bool,
     pub combine: bool,
     pub styles: BTreeMap<Island, IslandStyle>,
     pub previews: Previews,
@@ -674,6 +691,26 @@ impl Bar {
         let Some(z) = to else { return };
         let row = self.row_mut(z);
         row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+    }
+    // A desktop button coupled to Apps moves with it, not as a separate step.
+    fn neighbor(&self, i: Island, right: bool) -> Option<(Zone, usize, usize)> {
+        let z = self.zone(i)?;
+        let row = self.row(z);
+        let locked = |x: Island| self.desktop_by_apps && x == Island::ShowDesktop;
+        let from = row.iter().position(|&x| x == i && !locked(x))?;
+        let to = if right { (from + 1..row.len()).find(|&n| !locked(row[n])) } else { (0..from).rev().find(|&n| !locked(row[n])) }?;
+        Some((z, from, to))
+    }
+    pub fn can_shift(&self, i: Island, right: bool) -> bool {
+        self.neighbor(i, right).is_some()
+    }
+    pub fn shift(&mut self, i: Island, right: bool) {
+        if let Some((z, from, to)) = self.neighbor(i, right) {
+            self.row_mut(z).swap(from, to);
+            if self.desktop_by_apps && self.zone(Island::Apps) == Some(z) {
+                self.place_after(Island::ShowDesktop, z, Some(Island::Apps));
+            }
+        }
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -892,6 +929,9 @@ impl Status {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PillCfg {
+    pub compact: bool,
+    pub only_selected: bool,
+    pub selected: Vec<String>,
     pub playful: bool,
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
@@ -1163,6 +1203,8 @@ impl Default for Bar {
             jumps: true,
             badges: true,
             window_counts: false,
+            screen_session: false,
+            hide_screen_icons: false,
             combine: false,
             styles: BTreeMap::new(),
             previews: Previews::Always,
@@ -1222,6 +1264,9 @@ impl Default for PillCfg {
     fn default() -> Self {
         Self {
             playful: false,
+            compact: false,
+            only_selected: false,
+            selected: vec![],
             at_rest: AtRest::Greeting,
             words: String::new(),
             brightness: true,
@@ -1412,7 +1457,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.bar.zone(Island::Notifications).is_some() || self.alerts.in_pill || self.alerts.codes
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1688,6 +1733,27 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn moving_a_component_keeps_the_desktop_button_attached() {
+        use Island::*;
+        let mut b = Bar { order: vec![Status, Apps, ShowDesktop, Pill], left: vec![], right: vec![], desktop_by_apps: true, ..Bar::default() };
+        assert!(!b.can_shift(ShowDesktop, true));
+        b.shift(Apps, true);
+        assert_eq!(b.order, [Status, Pill, Apps, ShowDesktop]);
+        assert!(!b.can_shift(Apps, true));
+        b.shift(Pill, true);
+        assert_eq!(b.order, [Status, Apps, ShowDesktop, Pill]);
+        b.shift(Status, false);
+        assert_eq!(b.order[0], Status);
+    }
+    #[test]
+    fn selected_search_site_is_used_after_reloading_settings() {
+        for (id, base) in [("baidu", "https://www.baidu.com/s?wd="), ("sogou", "https://www.sogou.com/web?query="), ("so", "https://www.so.com/s?q=")] {
+            let c = Config::parse(&format!("[search]\nengine = '{id}'"));
+            let (_, url) = c.search.web("中文&");
+            assert_eq!(url, format!("{base}{}", crate::search::encode("中文&")));
+        }
     }
     #[test]
     fn an_island_is_in_one_row_only() {

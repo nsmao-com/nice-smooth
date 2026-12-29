@@ -42,7 +42,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
-            Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
+            Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + if st.cfg.bar.screen_session { 0. } else { 126. } + 6.0 * 38.0),
+            Island::Notifications | Island::Todos => (440f32.min(ctx.w - 32.), super::home::list_height(st, if *i == Island::Todos { Tab::Todo } else { Tab::Notes }).min(max)),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
@@ -84,6 +85,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
             return;
         }
         What::Widget(Island::Tray) => return super::quick::tray_panel(ui),
+        What::Widget(i @ (Island::Notifications | Island::Todos)) => {
+            ui.text(super::settings::island_name(*i), a.cut_top(32.), 15., 600, c.text);
+            a.cut_top(4.);
+            return super::home::list(ui, a, if *i == Island::Todos { Tab::Todo } else { Tab::Notes });
+        }
         What::Widget(i) => *i,
         _ => return,
     };
@@ -590,6 +596,15 @@ fn streak(st: &State, today: Date) -> u64 {
 
 fn screen(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    if st.cfg.bar.screen_session {
+        let (session, day) = st.screen_usage();
+        ui.text(tr("Screen time"), a.cut_top(34.), 15., 600, c.text);
+        a.cut_top(6.);
+        ui.text(&span(session.total(day)), a.cut_top(34.), 28., 600, c.text);
+        ui.text(tr("Since Smooth started"), a.cut_top(22.), 12.5, 400, c.dim);
+        a.cut_top(4.);
+        return screen_rows(ui, a, session.top(day, 6));
+    }
     let today = st.today();
     let day = today.add(st.screen_day);
     let mut h = a.cut_top(34.0);
@@ -633,9 +648,12 @@ fn screen(ui: &mut Ui, mut a: Rect) {
             ui.spot(r, &format!("{}: {}", weekday(d.weekday()), span(st.screen.total(d))), 9.0, Act::ScreenDay(d.days() - today.days())).role = Role::Radio(d == day);
         }
     }
-    let top = st.screen.top(day, 6);
+    screen_rows(ui, a, st.screen.top(day, 6));
+}
+fn screen_rows(ui: &mut Ui, mut a: Rect, top: Vec<(String, i64)>) {
+    let (st, c) = (ui.st, ui.c);
     if top.is_empty() {
-        ui.text(tr("Nothing recorded that day"), a.cut_top(38.0), 13.0, 400, c.faint);
+        ui.text(if st.cfg.bar.screen_session { tr("No numbers yet") } else { tr("Nothing recorded that day") }, a.cut_top(38.0), 13.0, 400, c.faint);
     }
     for (id, s) in top {
         let mut r = a.cut_top(38.0);

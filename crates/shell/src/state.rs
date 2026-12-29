@@ -723,6 +723,8 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    /// Kept in memory only. One bucket even when this run crosses midnight.
+    pub session: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
@@ -950,6 +952,7 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            session: Default::default(),
             habits: Default::default(),
             accounts: vec![],
             found: Default::default(),
@@ -1038,6 +1041,13 @@ impl State {
             Border::Off => Color::WHITE.alpha(0.0),
         };
         self.pal.rim = (line, line.alpha(line.a * 0.6));
+    }
+    pub fn screen_usage(&self) -> (&ScreenTime, Date) {
+        if self.cfg.bar.screen_session {
+            (&self.session, Date::of(0))
+        } else {
+            (&self.screen, self.today())
+        }
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -1263,6 +1273,28 @@ impl State {
             id.to_string()
         }
     }
+    /// Preserve GPU bitmaps across tooltip changes, blinks and reordering.
+    /// A palette change passes no old icons, forcing the contrast adjustment again.
+    pub fn tray_pictures(&self, old: &[os::tray::Icon]) {
+        let mut icons = self.icons.borrow_mut();
+        let mut cached = HashMap::new();
+        for (index, t) in old.iter().enumerate() {
+            if let (Some(p), Some(Some(bitmap))) = (&t.image, icons.remove(&format!("tray:{index}"))) {
+                cached.insert(std::sync::Arc::as_ptr(p), bitmap);
+            }
+        }
+        icons.retain(|k, _| !k.starts_with("tray:"));
+        for (i, t) in self.tray.iter().enumerate() {
+            let b = t.image.as_ref().map(|p| {
+                if let Some(b) = cached.get(&std::sync::Arc::as_ptr(p)) {
+                    return b.clone();
+                }
+                let lit = if self.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
+                Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
+            });
+            icons.insert(format!("tray:{i}"), b);
+        }
+    }
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {
         let mut bar = std::borrow::Cow::Borrowed(&self.cfg.bar);
@@ -1359,7 +1391,8 @@ impl State {
         self.track.as_ref().filter(|t| self.heard(t))
     }
     fn heard(&self, t: &os::media::Track) -> bool {
-        self.cfg.pill.music && !self.cfg.pill.quiet.contains(&t.app)
+        let pill = &self.cfg.pill;
+        pill.music && if pill.only_selected { pill.selected.contains(&t.app) } else { !pill.quiet.contains(&t.app) }
     }
     /// The number of the line that is being sung.
     pub fn line(&self) -> Option<usize> {
@@ -1519,7 +1552,7 @@ impl State {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
     pub fn reading(&self) -> Option<&os::notify::Note> {
-        let id = self.reading_id.filter(|_| self.tab == Tab::Notes && self.cfg.home.notifications)?;
+        let id = self.reading_id.filter(|_| self.tab == Tab::Notes && (self.cfg.home.notifications || self.cfg.bar.zone(Island::Notifications).is_some()))?;
         self.notes.iter().find(|n| n.id == id)
     }
     pub fn unread(&self) -> usize {
@@ -1548,6 +1581,26 @@ pub mod tests {
             assert_eq!(now(Animations::On, Saving::Always), (true, true));
             assert_eq!(now(Animations::Off, Saving::Never), (false, false));
         }
+    }
+    #[test]
+    fn tray_reuses_only_unchanged_bitmaps_and_invalidates_on_theme_change() {
+        let mut st = with(vec![]);
+        let mut icon = os::tray::Icon::default();
+        icon.image = Some(std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+        st.tray.push(icon);
+        st.tray_pictures(&[]);
+        let first = st.icon("tray:0").unwrap();
+        let old = st.tray.clone();
+        st.tray[0].tip = "Updated".into();
+        st.tray.insert(0, os::tray::Icon::default());
+        st.tray_pictures(&old);
+        assert!(Rc::ptr_eq(&first, &st.icon("tray:1").unwrap()));
+        assert!(st.icon("tray:0").is_none());
+        st.tray_pictures(&[]);
+        assert!(!Rc::ptr_eq(&first, &st.icon("tray:1").unwrap()));
+        let old = std::mem::take(&mut st.tray);
+        st.tray_pictures(&old);
+        assert!(!st.icons.borrow().contains_key("tray:1"));
     }
     #[test]
     fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {
@@ -1810,6 +1863,17 @@ pub mod tests {
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);
+    }
+    #[test]
+    fn a_selected_player_is_independent_of_the_exclusion_list() {
+        let mut st = with(vec![]);
+        st.cfg.pill.only_selected = true;
+        st.cfg.pill.selected.push("Music".into());
+        st.cfg.pill.quiet.push("Music".into());
+        assert!(st.heard(&track("Music", true)));
+        assert!(!st.heard(&track("Unknown", true)));
+        st.cfg.pill.only_selected = false;
+        assert!(!st.heard(&track("Music", true)));
     }
     #[test]
     fn music_that_is_left_out_is_not_in_the_pill() {

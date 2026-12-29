@@ -224,15 +224,15 @@ fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     }
 }
 
-static QUIET: Mutex<Vec<String>> = Mutex::new(vec![]);
-/// These players only come up when no other one plays. `Cmd::Sessions` makes it count at once.
-pub fn quiet(players: &[String]) {
-    *QUIET.lock().unwrap() = players.to_vec();
+static FILTER: Mutex<(bool, Vec<String>)> = Mutex::new((false, vec![]));
+/// Re-evaluate the preference when a previously unknown player starts.
+pub fn filter(pill: &smooth_core::config::PillCfg) {
+    *FILTER.lock().unwrap() = (pill.only_selected, if pill.only_selected { pill.selected.clone() } else { pill.quiet.clone() });
 }
 /// Whose music to follow. Windows says who is `current`; if that is a quiet one, whoever plays comes first, or the one `before`.
-fn follow<'a>(current: &'a str, before: &'a str, players: &'a [Player], quiet: &[String]) -> &'a str {
-    let loud = |p: &&Player| !quiet.contains(&p.app);
-    if !quiet.iter().any(|q| q == current) {
+fn follow<'a>(current: &'a str, before: &'a str, players: &'a [Player], list: &[String], only: bool) -> &'a str {
+    let loud = |p: &&Player| list.contains(&p.app) == only;
+    if list.iter().any(|q| q == current) == only {
         return current;
     }
     let plays = players.iter().filter(loud).find(|p| p.playing);
@@ -369,14 +369,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             };
             let turn = other.is_some();
             picked = other.or(picked);
-            let quiet = QUIET.lock().unwrap().clone();
-            if news.sessions || turn || watch.is_none() || news.players && !quiet.is_empty() {
+            let (only, list) = FILTER.lock().unwrap().clone();
+            if news.sessions || turn || watch.is_none() || news.players && !list.is_empty() {
                 let of = |app: &str| all.iter().find(|s| name(s) == app).cloned();
                 let before = watch.as_ref().map(|w| name(&w.session)).unwrap_or_default();
                 let chosen = picked.as_ref().and_then(|(s, app)| Some(all[place(&all, s, app, name)?].clone())).or_else(|| {
                     let current = m.GetCurrentSession().ok()?;
                     let id = name(&current);
-                    let app = follow(&id, &before, &players, &quiet);
+                    let app = follow(&id, &before, &players, &list, only);
                     if app == id {
                         Some(current)
                     } else {
@@ -440,13 +440,14 @@ mod tests {
         let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };
         let quiet = ["video".to_string()];
         let both = [player("video", true), player("songs", true)];
-        assert_eq!(follow("video", "", &both, &[]), "video");
-        assert_eq!(follow("video", "", &both, &quiet), "songs");
-        assert_eq!(follow("songs", "", &both, &quiet), "songs");
+        assert_eq!(follow("video", "", &both, &[], false), "video");
+        assert_eq!(follow("video", "", &both, &quiet, false), "songs");
+        assert_eq!(follow("songs", "", &both, &quiet, false), "songs");
+        assert_eq!(follow("new player", "", &both, &["songs".into()], true), "songs");
         // Paused, it stays until something else plays.
         let paused = [player("video", true), player("songs", false), player("radio", false)];
-        assert_eq!(follow("video", "songs", &paused, &quiet), "songs");
-        assert_eq!(follow("video", "", &paused, &quiet), "video");
+        assert_eq!(follow("video", "songs", &paused, &quiet, false), "songs");
+        assert_eq!(follow("video", "", &paused, &quiet, false), "video");
     }
     #[test]
     fn a_player_is_found_by_its_name_only_if_that_is_its_own() {

@@ -57,6 +57,16 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
+    if !st.cfg.bar.floating_panels {
+        let separate = match w {
+            What::Calendar => Some(Island::Clock),
+            What::Clips => Some(Island::Clipboard),
+            _ => None,
+        };
+        if let Some(i) = separate.filter(|&i| st.cfg.bar.zone(i).is_some()) {
+            return Some(i);
+        }
+    }
     panel_owner(w).filter(|_| !floats(st, w))
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.

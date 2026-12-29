@@ -1141,6 +1141,16 @@ impl App {
         }
         let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
         let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
+        if island == Some(Island::Brightness) {
+            if let Some(screen) = crate::views::quick::brightness(&self.st, self.screens[n].ctx) {
+                let (monitor, level) = (screen.monitor, screen.level);
+                let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
+                if steps != 0 {
+                    self.slide_to(&Slide::Brightness(monitor), (level + steps as f32 * 0.05).clamp(0., 1.));
+                }
+            }
+            return;
+        }
         if island == Some(Island::Desktops) || island.is_some() && !keyboard && self.st.cfg.bar.scrolling == Scrolling::Desktops {
             // Down is on to the next one, as in a list.
             let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
@@ -1482,7 +1492,7 @@ impl App {
                 return self.show_folder(None);
             }
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
-            VK_ESCAPE if self.panel() == Some(&What::Home) && self.st.reading().is_some() => {
+            VK_ESCAPE if matches!(self.panel(), Some(What::Home | What::Widget(Island::Notifications))) && self.st.reading().is_some() => {
                 self.st.reading_id = None;
                 self.dirty |= topic::NOTES;
                 return;

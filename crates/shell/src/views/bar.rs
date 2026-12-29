@@ -100,6 +100,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
+            Island::Pill if st.cfg.pill.compact && st.pill(ctx.monitor) == Pill::Media => Some(s.label.clone()),
+            Island::Brightness | Island::Clipboard | Island::Notifications | Island::Todos | Island::Music => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && st.cfg.bar.meters != Meters::Full => Some(format!("{} · {}", s.label, s.detail)),
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot && st.pill(ctx.monitor) == Pill::Idle => Some(s.label.clone()),
@@ -178,7 +180,12 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 .collect();
             all.join(", ")
         }
-        Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::ScreenTime => {
+            let (usage, day) = st.screen_usage();
+            span(usage.total(day))
+        }
+        Island::Notifications => st.unread().to_string(),
+        Island::Todos => st.todos.iter().filter(|t| !t.done).count().to_string(),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
             Some(w) if st.cfg.pill.at_rest == AtRest::Weather => format!("{}, {}", degrees(st, w.temp), super::widgets::sky_name(w.sky)),
             _ => resting(st),
@@ -204,7 +211,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player || st.cfg.pill.compact { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -215,6 +222,12 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Clock => None,
+        Island::Notifications => w("Notifications"),
+        Island::Todos => w("To do"),
+        Island::Brightness => Some((tr("Brightness").into(), Act::Toggle(What::Quick(Quick::Main)))),
+        Island::Clipboard => Some((tr("Clipboard").into(), if st.cfg.feeds.clipboard { Act::Toggle(What::Clips) } else { Act::Open(What::Settings(Page::Privacy)) })),
+        Island::Music => Some((tr("Music").into(), if st.track.is_some() { Act::Toggle(What::Player) } else { Act::Toggle(What::Home) })),
         Island::Batteries => Some((tr("Batteries of devices").into(), Act::Toggle(What::Quick(Quick::Bluetooth)))),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
@@ -574,7 +587,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        Island::Status => {
+        Island::Status | Island::Clock => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
@@ -590,66 +603,75 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.tip = tip;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
-                chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
-                    f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
-                });
-            }
-            if let Some(l) = st.keyboard.layout() {
-                chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
-                    // As wide as the widest of them, so that the clock stays where it is.
-                    let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
-                    f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
-                });
-            }
-            let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
-            if !rings.is_empty() {
-                let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                chunk(f, "Bluetooth", words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
-                    for (n, (d, v)) in rings.iter().enumerate() {
-                        f.gap(if n > 0 { 7.0 } else { 0.0 });
-                        f.add(20.0, |ui, r| {
-                            let col = device_color(*v, &c);
-                            ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                            ui.p.icon(device_glyph(d.kind), r, 9.0, col);
-                        });
-                    }
-                });
-            }
-            let shown = symbols(st);
-            if !shown.is_empty() {
-                let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
+            if i == Island::Status {
+                if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
+                    chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
+                        f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                        f.gap(5.0);
+                        f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                    });
+                }
+                if let Some(l) = st.keyboard.layout() {
+                    chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                        // As wide as the widest of them, so that the clock stays where it is.
+                        let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
+                        f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
+                    });
+                }
+                let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
+                if !rings.is_empty() {
+                    let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
+                    chunk(f, "Bluetooth", words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
+                        for (n, (d, v)) in rings.iter().enumerate() {
+                            f.gap(if n > 0 { 7.0 } else { 0.0 });
+                            f.add(20.0, |ui, r| {
+                                let col = device_color(*v, &c);
+                                ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
+                                ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                            });
                         }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.gap(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
-                                }
+                    });
+                }
+                let shown = symbols(st);
+                if !shown.is_empty() {
+                    let words = status(st);
+                    chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                        for (n, s) in shown.iter().enumerate() {
+                            if n > 0 {
+                                f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
                             }
-                            _ => {}
+                            match (s, &st.battery) {
+                                (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
+                                (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+                                // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+                                (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+                                (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+                                (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+                                (Symbol::Battery, Some(b)) => {
+                                    f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                    let low = b.percent <= Status::LOW && !b.plugged;
+                                    let number = match st.cfg.status.battery_percent {
+                                        Percentage::Always => true,
+                                        Percentage::Low => low,
+                                        Percentage::Never => false,
+                                    };
+                                    if number {
+                                        f.gap(3.0);
+                                        f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
+                                    }
+                                }
+                                _ => {}
+                            }
                         }
+                    });
+                }
+                if st.islands_on(ctx.monitor).any(|i| i == Island::Clock) {
+                    if f.x == 6. {
+                        chunk(f, tr("Quick settings"), String::new(), None, Act::Toggle(What::Quick(Quick::Main)), &mut |f| f.icon(g::SETTINGS, 15., c.text));
                     }
-                });
+                    f.gap(6.);
+                    return;
+                }
             }
             let date = st.bar_date(st.cfg.status.date);
             // With everything hidden there would be no island left to click on.
@@ -701,6 +723,45 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     };
     f.gap(before);
     match i {
+        Island::Clipboard => f.icon(g::STASH, 16., c.text),
+        Island::Notifications | Island::Todos => {
+            let (glyph, n) = if i == Island::Notifications { (g::BELL, st.unread()) } else { (g::TODO, st.todos.iter().filter(|t| !t.done).count()) };
+            f.icon(glyph, 16., if n > 0 { c.text } else { c.dim });
+            if n > 0 {
+                f.gap(5.);
+                let count = if n > 99 { "99+".into() } else { n.to_string() };
+                f.text(&count, 13., 600, c.text);
+            }
+        }
+        Island::Brightness => {
+            f.icon(g::SUN, 15., c.dim);
+            f.gap(5.);
+            if let Some(s) = super::quick::brightness(st, ctx) {
+                f.sized(&percent(s.level), &percent(1.), 13., 600, c.text);
+            } else {
+                f.text("–", 13., 600, c.dim);
+            }
+        }
+        Island::Music => {
+            if let Some(t) = &st.track {
+                let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+                for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
+                    f.add(32., |ui, r| {
+                        let b = r.center(30., 30.);
+                        if can {
+                            ui.icon_button(b, glyph, label, Act::Media(cmd));
+                        } else {
+                            ui.p.icon(glyph, b, 14., c.faint);
+                            ui.spot(b, label, 0., Act::None).glow = None;
+                        }
+                    });
+                }
+            } else {
+                f.icon(g::PLAY, 14., c.dim);
+                f.gap(5.);
+                f.text("–", 13., 600, c.dim);
+            }
+        }
         Island::Batteries => {
             let list = rings(&st.net.devices);
             if list.is_empty() {
@@ -831,12 +892,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::ScreenTime => {
-            for (id, _) in st.screen.top(day, 3) {
-                f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
-                f.gap(3.0);
+            let (usage, day) = st.screen_usage();
+            if !st.cfg.bar.hide_screen_icons {
+                for (id, _) in usage.top(day, 3) {
+                    f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
+                    f.gap(3.0);
+                }
+                f.gap(5.0);
             }
-            f.gap(5.0);
-            f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
+            f.text(&span(usage.total(day)), 13.0, 600, c.text);
         }
         Island::Wallpaper => {
             f.x = 5.0;
@@ -1190,6 +1254,14 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 }
             });
             f.gap(10.0);
+            if st.cfg.pill.compact {
+                let (glyph, label) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+                f.add(30., |ui, r| {
+                    ui.icon_button(r.center(30., 30.), glyph, label, Act::Media(Cmd::Toggle));
+                });
+                f.gap(8.);
+                return;
+            }
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
             let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor) else {
@@ -1453,6 +1525,53 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn independent_controls_keep_their_actions() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = screen(768.);
+        let paint = |st: &State, i| e.draw(st, ctx, size(st, &sh, ctx, i), |ui| draw(ui, i)).spots;
+        st.cfg.feeds.clipboard = false;
+        assert!(matches!(paint(&st, Island::Clipboard)[0].act, Act::Open(What::Settings(Page::Privacy))));
+        st.cfg.feeds.clipboard = true;
+        assert!(matches!(paint(&st, Island::Clipboard)[0].act, Act::Toggle(What::Clips)));
+        st.cfg.bar.put(Island::Clock, Some(smooth_core::config::Zone::Left));
+        st.cfg.status.calendar = true;
+        assert!(paint(&st, Island::Clock).iter().any(|s| matches!(s.act, Act::Toggle(What::Calendar))));
+        assert!(!paint(&st, Island::Status).iter().any(|s| matches!(s.act, Act::Toggle(What::Calendar))));
+        st.track = Some(crate::state::tests::track("music", true));
+        let controls = paint(&st, Island::Music);
+        for cmd in [Cmd::Prev, Cmd::Toggle, Cmd::Next] {
+            assert!(controls.iter().any(|s| matches!(&s.act,Act::Media(c) if *c==cmd)));
+        }
+        let normal = size(&st, &sh, ctx, Island::Pill).0;
+        st.cfg.pill.compact = true;
+        assert!(size(&st, &sh, ctx, Island::Pill).0 < normal);
+        let mini = paint(&st, Island::Pill);
+        assert!(mini.iter().any(|s| matches!(s.act, Act::Media(Cmd::Toggle))));
+        assert!(mini.iter().any(|s| matches!(s.act, Act::Toggle(What::Player))));
+    }
+    #[test]
+    fn icon_visibility_does_not_change_screen_time_or_history() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::tests::screen(768.);
+        let width = |st: &State| size(st, &sh, ctx, Island::ScreenTime).0;
+        st.screen.add(st.today(), "editor", 7200);
+        st.session.add(Date::of(0), "editor", 600);
+        let w = width(&st);
+        st.cfg.bar.hide_screen_icons = true;
+        assert!(width(&st) < w);
+        assert_eq!(detail(&st, Island::ScreenTime, 0), span(7200));
+        st.cfg.bar.screen_session = true;
+        st.now += 86400;
+        assert_eq!(detail(&st, Island::ScreenTime, 0), span(600));
+        assert_eq!(st.screen.total(st.today().add(-1)), 7200);
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

@@ -424,7 +424,7 @@ impl App {
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
-        media::quiet(&st.cfg.pill.quiet);
+        media::filter(&st.cfg.pill);
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
@@ -771,7 +771,7 @@ impl App {
             }
         }
         let playful = self.st.cfg.pill.playful && !self.game && self.st.moves() && !self.st.saving() && self.shows(|i| i == Island::Pill);
-        if !(playful || self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        if !(playful || self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| matches!(i, Island::Status | Island::Clock))) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -1250,7 +1250,7 @@ impl App {
                 let was = self.st.bright.replace(v);
                 smooth_platform::indicator::told(v, was.is_some_and(|b| b != v));
                 // The slider in the panel follows.
-                if matches!(self.panel(), Some(What::Quick(_))) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                if (matches!(self.panel(), Some(What::Quick(_))) || self.shows(|i| i == Island::Brightness)) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     let _ = self.to.light.send(power::Cmd::Refresh);
                 }
                 if was.is_none() {
@@ -1978,7 +1978,7 @@ impl App {
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
-        self.tray_pictures();
+        self.st.tray_pictures(&[]);
     }
     /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
     fn solid(&self) -> bool {
@@ -2164,7 +2164,7 @@ impl App {
         let (win, slot @ Slot::Bar(Island::Pill), _) = self.hover? else { return None };
         let s = self.screens.iter().find(|s| s.input == win)?;
         let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
-        (self.st.cfg.pill.keys && self.st.pill(s.m.id) == Pill::Media).then_some((s.m.id, f.rect.w))
+        (self.st.cfg.pill.keys && !self.st.cfg.pill.compact && self.st.pill(s.m.id) == Pill::Media).then_some((s.m.id, f.rect.w))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
@@ -2595,6 +2595,7 @@ impl App {
         if self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
             let id = self.used.0.clone();
             self.st.screen.add(self.st.today(), &id, secs);
+            self.st.session.add(smooth_core::date::Date::of(0), &id, secs);
             self.unsaved.screen = true;
             self.after(Tick::Save, 60_000);
             self.dirty |= topic::SCREEN;
@@ -2639,6 +2640,8 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
+            What::Calendar if self.st.islands_on(monitor).any(|i| i == Island::Clock) => Island::Clock,
+            What::Clips if self.st.islands_on(monitor).any(|i| i == Island::Clipboard) => Island::Clipboard,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Start if floats(&self.st, &what) => Island::Apps,
             What::Windows(_) => Island::Apps,
@@ -2774,6 +2777,10 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Notifications | Island::Todos) => {
+                self.st.reading_id = None;
+                self.st.unfolded = None;
+            }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -3137,18 +3144,6 @@ impl App {
         }
     }
 
-    /// Programs draw them for the taskbar of Windows, sometimes only in black or only in white.
-    fn tray_pictures(&self) {
-        let mut icons = self.st.icons.borrow_mut();
-        icons.retain(|k, _| !k.starts_with("tray:"));
-        for (i, t) in self.st.tray.iter().enumerate() {
-            let b = t.image.as_ref().map(|p| {
-                let lit = if self.st.pal.dark { os::image::for_dark(p) } else { os::image::for_light(p) };
-                Bitmap::new(p.w, p.h, lit.map_or_else(|| p.bgra.clone(), |l| l.bgra))
-            });
-            icons.insert(format!("tray:{i}"), b);
-        }
-    }
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(mut v) => {
@@ -3169,8 +3164,11 @@ impl App {
                     let id = self.st.app_of(util::process_path(tray::owner_pid(i)).unwrap_or_default());
                     i.tip = self.st.app_name(&id);
                 }
-                self.st.tray = v;
-                self.tray_pictures();
+                if self.st.tray == v {
+                    return;
+                }
+                let old = std::mem::replace(&mut self.st.tray, v);
+                self.st.tray_pictures(&old);
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Badges(all) => {
@@ -3442,8 +3440,8 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
-        if was.pill.quiet != now.pill.quiet {
-            media::quiet(&now.pill.quiet);
+        if was.pill.quiet != now.pill.quiet || was.pill.only_selected != now.pill.only_selected || was.pill.selected != now.pill.selected {
+            media::filter(&now.pill);
             let _ = self.to.media.send(media::Cmd::Sessions);
         }
         if was.alerts.downloads != now.alerts.downloads {

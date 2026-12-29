@@ -112,6 +112,12 @@ pub fn widget_owner(what: &What) -> Option<Island> {
 }
 /// Opening one panel closes the one before, which can move its island.
 pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
+    if matches!(what, What::Calendar | What::Clips) {
+        let owner = if *what == What::Calendar { Island::Clock } else { Island::Clipboard };
+        if let Some((_, r)) = places.iter().find(|(i, _)| *i == owner) {
+            return *r;
+        }
+    }
     let Some(island) = widget_owner(what) else { return from };
     places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
 }

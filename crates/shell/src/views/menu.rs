@@ -465,6 +465,9 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);
+    if *m == Menu::StyleIsland {
+        return (300., (14. + height(&v, ROW)).min(ctx.h - 90.));
+    }
     if scrolls(m) {
         return (344.0, (14.0 + FONT_HEAD + height(&v, ROW).max(2.0 * ROW)).min(font_height(ctx)));
     }
@@ -484,6 +487,10 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
+    if *m == Menu::StyleIsland {
+        ui.out.body = Some((a, height(&items, ROW)));
+        return;
+    }
     if scrolls(m) {
         let mut head = a.cut_top(FONT_HEAD);
         let mut top = head.cut_top(36.0);

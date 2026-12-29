@@ -291,6 +291,12 @@ pub fn at_rest() -> [(AtRest, &'static str); 6] {
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
+        Island::Clock => tr("Separate clock"),
+        Island::Notifications => tr("Notifications"),
+        Island::Clipboard => tr("Clipboard"),
+        Island::Todos => tr("To do"),
+        Island::Music => tr("Music"),
+        Island::Brightness => tr("Brightness"),
         Island::Batteries => tr("Batteries of devices"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
@@ -364,6 +370,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.desktop_by_apps",
             "bar.meters",
             "bar.combine",
+            "bar.screen_session",
+            "bar.hide_screen_icons",
             "bar.styles",
             "bar.disk",
             "bar.drive",
@@ -385,6 +393,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard_pill",
             "pill.at_rest",
             "pill.playful",
+            "pill.compact",
+            "pill.only_selected",
+            "pill.selected",
             "pill.brightness",
             "pill.changes",
             "pill.music",
@@ -753,6 +764,10 @@ fn islands(l: &mut List) {
                 l.pick(island_name(i), sub, &places)
             }
         }
+        if i == Island::ScreenTime && now.is_some() {
+            l.toggle(tr("Since Smooth started"), "", cfg.bar.screen_session, |c| c.bar.screen_session ^= true);
+            l.toggle(tr("Hide app icons on the bar"), "", cfg.bar.hide_screen_icons, |c| c.bar.hide_screen_icons ^= true);
+        }
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
@@ -803,6 +818,19 @@ fn islands(l: &mut List) {
     let island = st.style_island;
     let style = cfg.bar.styles.get(&island).copied().unwrap_or_default();
     l.select(tr("Island style"), "", island_name(island), 148.0, Menu::StyleIsland);
+    let row = cfg.bar.zone(island).map(|z| cfg.bar.row(z).iter().map(|&i| island_name(i)).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
+    if cfg.bar.can_shift(island, false) || cfg.bar.can_shift(island, true) {
+        if let Some(mut r) = l.row(tr("Order in this area"), &row, 72.) {
+            for (right, glyph, name) in [(true, g::RIGHT, tr("Right")), (false, g::LEFT, tr("Left"))] {
+                let b = r.cut_right(36.).center(30., 30.);
+                if cfg.bar.can_shift(island, right) {
+                    l.ui.icon_button(b, glyph, name, Act::Set(Rc::new(move |c| c.bar.shift(island, right))));
+                } else {
+                    l.ui.p.icon(glyph, b, 14., l.ui.c.faint);
+                }
+            }
+        }
+    }
     l.pick(
         tr("Tint"),
         "",
@@ -896,20 +924,40 @@ fn pill(l: &mut List) {
     }
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
-        let mut all: Vec<&String> = cfg.pill.quiet.iter().chain(st.players.iter().map(|p| &p.app)).collect();
+        l.toggle(tr("Only selected players"), "", cfg.pill.only_selected, |c| c.pill.only_selected ^= true);
+        let only = cfg.pill.only_selected;
+        let list = if only { &cfg.pill.selected } else { &cfg.pill.quiet };
+        let mut all: Vec<&String> = list.iter().chain(st.players.iter().map(|p| &p.app)).collect();
         all.sort();
         all.dedup();
         for app in all {
-            let (on, app) = (!cfg.pill.quiet.contains(app), app.clone());
+            let (on, app) = (list.contains(app) == only, app.clone());
             let title = tr("Music from {}").replace("{}", &super::home::player_name(st, &app));
-            l.switch(&title, "", on, Act::Set(Rc::new(move |c| if on { c.pill.quiet.push(app.clone()) } else { c.pill.quiet.retain(|q| *q != app) })));
+            l.switch(
+                &title,
+                "",
+                on,
+                Act::Set(Rc::new(move |c| {
+                    let list = if only { &mut c.pill.selected } else { &mut c.pill.quiet };
+                    if on == only {
+                        list.retain(|q| *q != app);
+                    } else {
+                        list.push(app.clone());
+                    }
+                })),
+            );
         }
         l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
     }
     if cfg.pill.music {
-        l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+        l.toggle(tr("Compact music pill"), "", cfg.pill.compact, |c| c.pill.compact ^= true);
+        if !cfg.pill.compact {
+            l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+        }
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
-        l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
+        if !cfg.pill.compact {
+            l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
+        }
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
     }
     if st.bright.is_some() {
