@@ -101,6 +101,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::ShowDesktop | Island::Microphone => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
+            Island::Pill if matches!(s.act, Act::RestoreOutput(_)) => Some(s.label.clone()),
             Island::Pill if st.cfg.pill.compact && st.pill(ctx.monitor) == Pill::Media => Some(s.label.clone()),
             Island::Brightness | Island::Clipboard | Island::Notifications | Island::Todos | Island::Music => Some(s.label.clone()),
             // What was left out, and which number it is.
@@ -227,7 +228,11 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
-            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
+            Pill::Hint => {
+                let h = st.hint.as_ref()?;
+                let act = if h.restore.is_some() { Act::RestoreOutput(h.until) } else { Act::Toggle(What::Home) };
+                (format!("{} {}", h.what, h.how).trim().into(), act)
+            }
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player || st.cfg.pill.compact { What::Player } else { What::Home })),
@@ -1548,8 +1553,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             hint(f, g::KEYBOARD, &l.name, mode, wide);
         }
         Pill::Hint => {
-            let Some(Hint { glyph, what, how, .. }) = &st.hint else { return };
-            hint(f, *glyph, what, how, wide);
+            let Some(Hint { glyph, what, how, restore, .. }) = &st.hint else { return };
+            if restore.is_some() {
+                switch_back(f, *glyph, what);
+            } else {
+                hint(f, *glyph, what, how, wide);
+            }
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
@@ -1572,6 +1581,17 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             }
         }
     }
+}
+
+fn switch_back(f: &mut Flow, glyph: char, label: &str) {
+    f.gap(16.0);
+    f.icon(glyph, 16.0, f.c.accent);
+    f.gap(10.0);
+    let w = f.wide(label, 13.0, 600).ceil().min(245.0);
+    f.add(w, |ui, r| ui.text(label, r, 13.0, 600, ui.c.text));
+    f.gap(8.0);
+    f.icon(g::BACK, 12.0, f.c.accent);
+    f.gap(16.0);
 }
 
 /// What has changed, in the middle of the pill.
@@ -1649,6 +1669,55 @@ mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
     }
+    #[test]
+    fn output_rule_offers_one_restore_across_screens_and_drops_obsolete_clicks() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let mut st = State::new(Default::default(), plain());
+        let now = Instant::now();
+        let devices = ["desk", "hdmi", "usb"].map(|id| smooth_platform::audio::Device { id: id.into(), name: id.into(), headphones: false });
+        st.sound.devices = devices.to_vec();
+        st.sound.device = "hdmi".into();
+        st.sound.quiet = Some(true);
+        st.output_changed("desk", now);
+        assert!(st.hint.is_none());
+        st.cfg.pill.changes = true;
+        st.output_changed("desk", now);
+        assert!(matches!(whole(&st, Island::Pill, 1), Some((name, Act::Toggle(What::Home))) if name == "hdmi"));
+        st.hush();
+        st.cfg.pill.changes = false;
+        st.cfg.pill.return_from = "hdmi".into();
+        st.output_changed("", now);
+        assert!(st.hint.is_none());
+        st.output_changed("desk", now);
+        let button = |st: &State, monitor| {
+            let (label, Act::RestoreOutput(until)) = whole(st, Island::Pill, monitor).unwrap() else { panic!() };
+            assert!(label.contains("desk"));
+            until
+        };
+        let first = button(&st, 1);
+        st.output_changed("hdmi", now + Duration::from_millis(500));
+        assert_eq!(button(&st, 2), first);
+        let restore = st.take_restore(first, now).unwrap();
+        assert_eq!((restore.from.as_str(), restore.to.as_str()), ("hdmi", "desk"));
+        assert!(st.take_restore(first, now).is_none());
+        st.sound.device = "desk".into();
+        st.output_changed("hdmi", now);
+        assert!(st.hint.is_none());
+        st.sound.device = "hdmi".into();
+        st.output_changed("desk", now);
+        assert!(st.take_restore(first, first).is_none());
+        st.output_changed("desk", now);
+        st.sound.devices.remove(0);
+        st.output_changed("hdmi", now);
+        assert!(st.hint.is_none());
+        st.sound.devices = devices.to_vec();
+        st.output_changed("desk", now);
+        st.sound.device = "usb".into();
+        assert!(st.take_restore(first, now).is_none());
+        assert_eq!(st.sound.quiet, Some(true));
+    }
+
     #[test]
     fn live_titles_update_without_moving_or_restarting_the_pill() {
         use super::*;

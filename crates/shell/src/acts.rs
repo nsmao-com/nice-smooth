@@ -670,9 +670,16 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::Forget(ssid));
             }
             Act::Output(id) => {
+                self.st.cancel_restore();
                 self.st.sound.device.clone_from(&id);
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
+            }
+            Act::RestoreOutput(until) => {
+                if let Some(back) = self.st.take_restore(until, std::time::Instant::now()) {
+                    let _ = self.to.audio.send(audio::Cmd::Restore(back));
+                }
+                self.dirty |= topic::PILL;
             }
             Act::Mixer => {
                 self.st.mixer ^= true;

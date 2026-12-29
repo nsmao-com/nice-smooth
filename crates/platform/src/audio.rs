@@ -5,7 +5,7 @@ use crate::Post;
 use smooth_core::hush::{out, Hush};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{E_ACCESSDENIED, PROPERTYKEY};
@@ -18,6 +18,19 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub headphones: bool,
+}
+
+/// One short-lived offer, tied to both endpoints rather than their display names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restore {
+    pub from: String,
+    pub to: String,
+    pub until: Instant,
+}
+impl Restore {
+    pub fn valid(&self, current: &str, active: &[Device], now: Instant) -> bool {
+        now < self.until && current == self.from && self.from != self.to && active.iter().any(|d| d.id == self.from) && active.iter().any(|d| d.id == self.to)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
@@ -50,6 +63,7 @@ pub enum Cmd {
     Chime,
     ToggleMute,
     Device(String),
+    Restore(Restore),
     Session(String, f32),
     /// Change the volume of one app by hundredths.
     SessionStep(String, i32),
@@ -371,11 +385,29 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
             }
             match &next {
-                Cmd::Device(id) => {
+                Cmd::Device(_) | Cmd::Restore(_) => {
                     if let Ok(p) = CoCreateInstance::<_, IPolicyConfig>(&POLICY, None, CLSCTX_ALL) {
-                        let id = HSTRING::from(id);
-                        for role in [eConsole, eMultimedia, eCommunications] {
+                        let set = |id: &str, role| {
+                            let id = HSTRING::from(id);
                             let _ = p.SetDefaultEndpoint(PCWSTR(id.as_ptr()), role).ok();
+                        };
+                        if let Cmd::Device(id) = &next {
+                            for role in [eConsole, eMultimedia, eCommunications] {
+                                set(id, role);
+                            }
+                        } else if let Cmd::Restore(back) = &next {
+                            // A disconnect or a newer manual selection may have beaten the click
+                            // to the audio thread. Leave distinct console and call routes alone.
+                            let current_id = |role| e.GetDefaultAudioEndpoint(eRender, role).and_then(|d| d.GetId()).map(take).unwrap_or_default();
+                            if let Ok(active) = devices(&e) {
+                                let console = current_id(eConsole);
+                                if back.valid(&current_id(eMultimedia), &active, Instant::now()) {
+                                    set(&back.to, eMultimedia);
+                                    if console == back.from {
+                                        set(&back.to, eConsole);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -668,6 +700,17 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restore_requires_the_same_live_output_and_an_unexpired_offer() {
+        let now = Instant::now();
+        let active = ["desk", "hdmi", "usb"].map(|id| Device { id: id.into(), name: "Audio".into(), ..Default::default() });
+        let back = Restore { from: "hdmi".into(), to: "desk".into(), until: now + Duration::from_secs(4) };
+        assert!(back.valid("hdmi", &active, now));
+        assert!(!back.valid("usb", &active, now));
+        assert!(!back.valid("hdmi", &active[1..], now));
+        assert!(!back.valid("hdmi", &active[..1], now));
+        assert!(!back.valid("hdmi", &active, back.until));
+    }
     #[test]
     fn timer_sounds_must_be_absolute_wave_files() {
         assert!(wav_path(r"D:\Music\闹钟.WAV"));

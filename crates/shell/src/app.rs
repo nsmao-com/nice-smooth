@@ -5,7 +5,6 @@ use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
-use crate::ui::g;
 use crate::update::Answer;
 use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
@@ -1726,21 +1725,27 @@ impl App {
                 }
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
-                if mine && st.sound.quiet != s.quiet {
-                    st.sound.quiet = s.quiet;
-                    self.dirty |= topic::SOUND;
-                }
-                if !mine && st.sound != s {
+                if mine && st.sound.device == s.device {
+                    if st.sound.quiet != s.quiet {
+                        st.sound.quiet = s.quiet;
+                        self.dirty |= topic::SOUND;
+                    }
+                    if st.sound.devices != s.devices || self.output != s.device {
+                        st.sound.devices = s.devices;
+                        st.output_changed(&self.output, Instant::now());
+                        self.output.clone_from(&st.sound.device);
+                        self.dirty |= topic::VIEW | topic::SOUND;
+                    }
+                } else if st.sound != s || self.output != s.device {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);
+                    if st.sound.devices != s.devices || st.sound.device != s.device {
+                        self.dirty |= topic::VIEW;
+                    }
                     st.sound = s;
                     self.dirty |= topic::SOUND;
-                    // The first news only says how things are.
-                    let there = std::mem::replace(&mut self.output, self.st.sound.device.clone());
-                    if let Some(d) = self.st.sound.devices.iter().find(|d| !there.is_empty() && d.id != there && d.id == self.st.sound.device) {
-                        let (glyph, name) = (if d.headphones { g::HEADPHONES } else { g::SPEAKER }, d.name.clone());
-                        self.hint(glyph, &name, "");
-                    }
+                    st.output_changed(&self.output, Instant::now());
+                    self.output.clone_from(&st.sound.device);
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
@@ -2401,7 +2406,7 @@ impl App {
     pub fn hint(&mut self, glyph: char, what: &str, how: &'static str) {
         if self.st.cfg.pill.changes {
             self.st.hush();
-            self.st.hint = Some(Hint { glyph, what: what.into(), how, until: Instant::now() + Duration::from_millis(1800) });
+            self.st.hint = Some(Hint { glyph, what: what.into(), how, until: Instant::now() + Duration::from_millis(1800), restore: None });
             self.dirty |= topic::PILL;
         }
     }
@@ -3815,6 +3820,9 @@ impl App {
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if was.pill.return_from != now.pill.return_from {
+            self.st.cancel_restore();
         }
         if was.pill.quiet != now.pill.quiet || was.pill.only_selected != now.pill.only_selected || was.pill.selected != now.pill.selected {
             media::filter(&now.pill);

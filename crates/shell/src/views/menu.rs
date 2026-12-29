@@ -254,6 +254,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Fonts => font_items(st),
+        Menu::OutputRule => {
+            let item = |id: &str, label: &str| {
+                let selected = st.cfg.pill.return_from == id;
+                let id = id.to_string();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.pill.return_from.clone_from(&id)));
+                i(if selected { g::CHECK } else { NONE }, label, act)
+            };
+            std::iter::once(item("", tr("Off"))).chain(st.sound.devices.iter().map(|d| item(&d.id, &d.name))).collect()
+        }
         Menu::StartAt => super::settings::start_places(&st.cfg)
             .map(|(label, to, selected)| {
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.start_at = to));
@@ -579,6 +588,21 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn output_rule_selection_never_switches_the_device() {
+        let mut st = crate::ui::tests::state();
+        st.sound.devices = ["desk", "screen"].map(|id| smooth_platform::audio::Device { id: id.into(), name: id.into(), headphones: false }).into();
+        st.sound.device = "desk".into();
+        let before = st.sound.clone();
+        for (index, id) in [(2, "screen"), (0, "")] {
+            let choices = items(&st, crate::ui::tests::screen(768.), &Menu::OutputRule);
+            let Act::Set(change) = &choices[index].as_ref().unwrap().act else { panic!() };
+            change(&mut st.cfg);
+            let saved = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(saved.pill.return_from, id);
+            assert_eq!(st.sound, before);
+        }
+    }
     #[test]
     fn start_place_menu_respects_the_floating_override_without_losing_the_choice() {
         use smooth_core::config::StartAt;

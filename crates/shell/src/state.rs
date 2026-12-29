@@ -105,6 +105,7 @@ pub enum Menu {
     /// What the web is searched with.
     Engine,
     StartAt,
+    OutputRule,
     /// The drives the disk island can be about.
     Drive,
     /// The network adapters to measure.
@@ -386,6 +387,7 @@ pub enum Act {
     AskForget(Option<String>),
     Forget(String),
     Output(String),
+    RestoreOutput(Instant),
     Mixer,
     Mute,
     MuteApp(String, bool),
@@ -648,6 +650,7 @@ pub struct Hint {
     pub what: String,
     pub how: &'static str,
     pub until: Instant,
+    pub restore: Option<os::audio::Restore>,
 }
 
 /// How long paused music stays in the pill, where one can go on with it.
@@ -1549,6 +1552,46 @@ impl State {
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
+    }
+
+    pub fn cancel_restore(&mut self) {
+        if self.hint.as_ref().is_some_and(|h| h.restore.is_some()) {
+            self.hint = None;
+        }
+    }
+
+    /// Only a change of the confirmed endpoint can start an offer. Repeated volume
+    /// and device notifications can invalidate it but must never extend its life.
+    pub fn output_changed(&mut self, previous: &str, now: Instant) {
+        use crate::ui::g;
+        if self.hint.as_ref().and_then(|h| h.restore.as_ref()).is_some_and(|r| !r.valid(&self.sound.device, &self.sound.devices, now)) {
+            self.cancel_restore();
+        }
+        if previous.is_empty() || previous == self.sound.device || self.sound.device.is_empty() {
+            return;
+        }
+        let Some(current) = self.sound.devices.iter().find(|d| d.id == self.sound.device) else { return };
+        let old = self.sound.devices.iter().find(|d| d.id == previous && current.id == self.cfg.pill.return_from);
+        let (device, what, until, restore) = if let Some(old) = old {
+            let until = now + Duration::from_secs(self.cfg.alerts.seconds.into());
+            let restore = os::audio::Restore { from: current.id.clone(), to: old.id.clone(), until };
+            (old, tr("Switch back to {}").replace("{}", &old.name), until, Some(restore))
+        } else if self.cfg.pill.changes {
+            (current, current.name.clone(), now + Duration::from_millis(1800), None)
+        } else {
+            return;
+        };
+        let glyph = if device.headphones { g::HEADPHONES } else { g::SPEAKER };
+        self.hush();
+        self.hint = Some(Hint { glyph, what, how: "", until, restore });
+    }
+
+    /// Two screens may still have the same button painted. Only the first click wins.
+    pub fn take_restore(&mut self, until: Instant, now: Instant) -> Option<os::audio::Restore> {
+        let hint = self.hint.as_ref().filter(|h| h.until == until)?;
+        let back = hint.restore.clone()?;
+        self.hint = None;
+        (back.from == self.cfg.pill.return_from && back.valid(&self.sound.device, &self.sound.devices, now)).then_some(back)
     }
     /// Switching 中/英 in a single input method leaves the layout and profile unchanged.
     /// A different foreground window, or recovering from a missing IME reply, isn't a switch.

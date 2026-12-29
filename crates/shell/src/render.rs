@@ -505,6 +505,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-engine" => What::Menu(Menu::Engine),
         "menu-start-at" => What::Menu(Menu::StartAt),
+        "menu-output-rule" => What::Menu(Menu::OutputRule),
         "menu-style" => What::Menu(Menu::StyleIsland),
         "search-settings" => {
             (st.cfg.search.engine, st.cfg.search.apps_as) = (Engine::Own, AppsAs::List);
@@ -602,8 +603,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "volume" => st.volume_until = Some(soon),
                     "louder" => return Some(vec![views::bar::volume_tip(0.4)]),
                     "keyboard" => st.keyboard_until = Some(soon),
-                    "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
-                    "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
+                    "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon, restore: None }),
+                    "output" if !st.cfg.pill.return_from.is_empty() => st.output_changed("b", Instant::now()),
+                    "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon, restore: None }),
                     "light" => st.light = Some((0.7, soon)),
                     "greeting" | "date" | "weather" | "words" | "dot" => {
                         quiet(st);

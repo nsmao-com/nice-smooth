@@ -1087,6 +1087,8 @@ pub struct PillCfg {
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
+    /// Playback endpoint on which to offer a return to the previous one. Empty disables the rule.
+    pub return_from: String,
     pub music: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
@@ -1435,6 +1437,7 @@ impl Default for PillCfg {
             words: String::new(),
             brightness: true,
             changes: false,
+            return_from: String::new(),
             music: true,
             quiet: vec![],
             keys: true,

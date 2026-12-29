@@ -412,6 +412,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.selected",
             "pill.brightness",
             "pill.changes",
+            "pill.return_from",
             "pill.music",
             "pill.keys",
             "pill.progress",
@@ -1052,6 +1053,17 @@ fn pill(l: &mut List) {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
     l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
+    let rule = &cfg.pill.return_from;
+    let selected = st.sound.devices.iter().find(|d| d.id == *rule);
+    let label = if rule.is_empty() { tr("Off") } else { selected.map_or(tr("Not connected"), |d| d.name.as_str()) };
+    let widest = st.sound.devices.iter().map(|d| d.name.as_str()).chain([label, tr("Off")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Offer to switch back"), tr("When audio switches to this output"), label, widest, Menu::OutputRule);
+    if let Some(target) = selected {
+        if let Some(old) = st.sound.devices.iter().find(|d| d.id == st.sound.device && d.id != target.id) {
+            let preview = tr("Switch back to {}").replace("{}", &old.name);
+            l.note(&format!("{} → {preview}", target.name));
+        }
+    }
 }
 
 fn apps(l: &mut List) {
