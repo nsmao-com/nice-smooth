@@ -235,6 +235,7 @@ Battery saver = 省電模式
 Hotspot = 熱點
 Mute microphones = 將麥克風靜音
 Microphone = 麥克風
+Touch keyboard = 觸控鍵盤
 Show microphone status text = 顯示麥克風狀態文字
 Dark mode = 深色模式
 Of Windows and the apps = 適用於 Windows 與應用程式

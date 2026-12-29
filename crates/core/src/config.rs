@@ -241,6 +241,7 @@ pub enum Island {
     ShowDesktop,
     RecycleBin,
     Microphone,
+    TouchKeyboard,
 }
 
 impl Island {
@@ -249,6 +250,7 @@ impl Island {
         Island::Clock,
         Island::Brightness,
         Island::Microphone,
+        Island::TouchKeyboard,
         Island::Clipboard,
         Island::Notifications,
         Island::Todos,

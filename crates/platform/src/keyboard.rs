@@ -16,6 +16,50 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const LAYOUTS: &str = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
 
+// InputPane.TryShow is for a focused text field inside Smooth. A taskbar tap
+// should leave focus with the program the user wants to type into.
+#[interface("37c994e7-432b-4834-a2f7-dce1f13b834b")]
+unsafe trait ITipInvocation: IUnknown {
+    fn toggle(&self, window: HWND) -> HRESULT;
+}
+
+fn touch_host() -> Result<ITipInvocation> {
+    const UI_HOST_NO_LAUNCH: GUID = GUID::from_u128(0x4ce576fa_83dc_4f88_951c_9d0782b4e376);
+    unsafe { CoCreateInstance(&UI_HOST_NO_LAUNCH, None, windows::Win32::System::Com::CLSCTX_ALL) }
+}
+
+fn tab_tip() -> Option<std::path::PathBuf> {
+    let dir = crate::apps::known_dir(&windows::Win32::UI::Shell::FOLDERID_ProgramFilesCommon)?;
+    let exe = dir.join(r"Microsoft Shared\ink\TabTip.exe");
+    exe.is_file().then_some(exe)
+}
+
+/// Runs on a COM worker. On first use the broker may not yet be running.
+pub fn toggle_touch() -> bool {
+    use windows::Win32::UI::Shell::{FrameworkInputPane, IFrameworkInputPane};
+    let toggle = |host: ITipInvocation| unsafe { host.toggle(GetDesktopWindow()).is_ok() };
+    if let Ok(host) = touch_host() {
+        return toggle(host);
+    }
+    if !tab_tip().and_then(|p| p.to_str().map(crate::util::open)).unwrap_or(false) {
+        return false;
+    }
+    // Some versions display the keyboard on launch. Do not toggle it closed.
+    let pane: Result<IFrameworkInputPane> = unsafe { CoCreateInstance(&FrameworkInputPane, None, CLSCTX_INPROC_SERVER) };
+    for _ in 0..15 {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(ref p) = pane {
+            if unsafe { p.Location() }.is_ok_and(|r| r.right > r.left && r.bottom > r.top) {
+                return true;
+            }
+        }
+        if let Ok(host) = touch_host() {
+            return toggle(host);
+        }
+    }
+    false
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Now {
     pub window: isize,
@@ -419,6 +463,15 @@ mod tests {
         expand(&mut ordinary, &[a, plain], |_| Some("拼音".into()));
         assert_eq!(ordinary.len(), 2);
         assert_eq!(current(&ordinary, id, None), ordinary[0].choice());
+    }
+    #[test]
+    #[ignore = "checks the touch keyboard installation without starting or toggling it"]
+    fn touch_keyboard_is_installed() {
+        let (tx, rx) = channel();
+        crate::util::thread("inspect touch keyboard", move || {
+            tx.send(touch_host().is_ok() || tab_tip().is_some()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap());
     }
     #[test]
     #[ignore = "reads the input services of an interactive Windows desktop"]

@@ -233,6 +233,7 @@ Battery saver = Économiseur
 Hotspot = Point d’accès
 Mute microphones = Désactiver les micros
 Microphone = Micro
+Touch keyboard = Clavier tactile
 Show microphone status text = Afficher le texte d'état du microphone
 Dark mode = Mode sombre
 Of Windows and the apps = De Windows et des applications

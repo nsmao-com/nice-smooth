@@ -105,7 +105,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop | Island::Microphone => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             Island::Pill if matches!(s.act, Act::RestoreOutput(_)) => Some(s.label.clone()),
@@ -261,6 +261,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Notifications => w("Notifications"),
         Island::Todos => w("To do"),
         Island::Brightness => Some((tr("Brightness").into(), Act::Toggle(What::Quick(Quick::Main)))),
+        Island::TouchKeyboard => Some((tr("Touch keyboard").into(), Act::TouchKeyboard)),
         Island::Microphone => Some((format!("{} · {}", tr("Microphone"), mic_state_text(st.sound.quiet)), st.sound.quiet.map_or(Act::None, |on| Act::Quiet(!on)))),
         Island::Clipboard => Some((tr("Clipboard").into(), if st.cfg.feeds.clipboard { Act::Toggle(What::Clips) } else { Act::Open(What::Settings(Page::Privacy)) })),
         Island::Music => Some((tr("Music").into(), if st.track.is_some() { Act::Toggle(What::Player) } else { Act::Toggle(What::Home) })),
@@ -657,6 +658,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::TouchKeyboard => return f.add(H, |ui, r| ui.p.icon(g::KEYBOARD, r, 18.0, c.text)),
         Island::Microphone => {
             let quiet = st.sound.quiet;
             let (glyph, col) = match quiet {
@@ -1760,6 +1762,24 @@ mod tests {
         let song = pill(&st);
         st.track.as_mut().unwrap().title = "Next".into();
         assert_eq!(change(&song, &pill(&st)), Change::Page);
+    }
+    #[test]
+    fn touch_keyboard_is_opt_in_and_the_whole_button_works() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let ctx = screen(1280.);
+        let i = Island::TouchKeyboard;
+        assert!(!st.islands_on(ctx.monitor).any(|item| item == i));
+        st.cfg.bar.put(i, Some(smooth_core::config::Zone::Right));
+        assert!(st.islands_on(ctx.monitor).any(|item| item == i));
+        let dims = size(&st, &smooth_compose::Gfx::fonts().unwrap(), ctx, i);
+        assert_eq!(dims, (H, H));
+        let out = Easel::new().draw(&st, ctx, dims, |ui| draw(ui, i));
+        assert!(matches!(out.spots[0].act, Act::TouchKeyboard));
+        assert_eq!(out.spots[0].tip.as_deref(), Some(tr("Touch keyboard")));
+        st.cfg.bar.put(i, None);
+        assert!(!st.islands_on(ctx.monitor).any(|item| item == i));
     }
     #[test]
     fn microphone_shares_confirmed_state_on_both_screens_without_changing_width() {

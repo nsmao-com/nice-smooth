@@ -235,6 +235,7 @@ Battery saver = 节电模式
 Hotspot = 热点
 Mute microphones = 将麦克风静音
 Microphone = 麦克风
+Touch keyboard = 触摸键盘
 Show microphone status text = 显示麦克风状态文字
 Dark mode = 深色模式
 Of Windows and the apps = 适用于 Windows 和应用

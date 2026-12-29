@@ -233,6 +233,7 @@ Battery saver = Экорежим
 Hotspot = Хот-спот
 Mute microphones = Отключить микрофоны
 Microphone = Микрофон
+Touch keyboard = Сенсорная клавиатура
 Show microphone status text = Показывать текст состояния микрофона
 Dark mode = Тёмный режим
 Of Windows and the apps = Для Windows и приложений

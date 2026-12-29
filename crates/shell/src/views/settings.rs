@@ -298,6 +298,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Music => tr("Music"),
         Island::Brightness => tr("Brightness"),
         Island::Microphone => tr("Microphone"),
+        Island::TouchKeyboard => tr("Touch keyboard"),
         Island::Batteries => tr("Batteries of devices"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),

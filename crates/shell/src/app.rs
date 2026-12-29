@@ -1794,6 +1794,7 @@ impl App {
             // It may still be on its way when nobody wants to know any more.
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
+            Msg::TouchKeyboardFailed => self.say(tr("Touch keyboard"), tr("Windows did not allow it")),
             Msg::Desks(d) => {
                 self.st.desks = d;
                 self.dirty |= topic::APPS;

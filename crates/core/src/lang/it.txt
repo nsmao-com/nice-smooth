@@ -231,6 +231,7 @@ Battery saver = Basso consumo
 Hotspot = Hotspot
 Mute microphones = Disattiva i microfoni
 Microphone = Microfono
+Touch keyboard = Tastiera touch
 Show microphone status text = Mostra testo dello stato del microfono
 Dark mode = Modalità scura
 Of Windows and the apps = Di Windows e delle app

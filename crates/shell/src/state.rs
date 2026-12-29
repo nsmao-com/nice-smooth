@@ -305,6 +305,7 @@ pub enum Act {
     NewDesktop,
     CloseDesktop,
     TaskView,
+    TouchKeyboard,
     EmptyRecycleBin,
     CloseWindow(isize),
     Topmost(isize, u32, bool),

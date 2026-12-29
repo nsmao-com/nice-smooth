@@ -188,6 +188,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.backing = Backing::Always;
             return Some(vec![]);
         }
+        "bar-touch" => {
+            st.cfg.bar.put(Island::TouchKeyboard, Some(smooth_core::config::Zone::Right));
+            return Some(vec![]);
+        }
         "bar-mic" | "bar-mic-muted" | "bar-mic-missing" => {
             st.cfg.bar.put(Island::Microphone, Some(smooth_core::config::Zone::Right));
             st.sound.quiet = (name != "bar-mic-missing").then_some(name == "bar-mic-muted");
