@@ -735,6 +735,7 @@ Calendar expands where you click the clock = 日曆會在時鐘所在區域展�
 In the middle = 螢幕中間
 At its button = 按鈕處
 Size of Start = 「開始」的大小
+Start icon size = 開始功能表圖示大小
 Small = 小
 Large = 大
 Show all apps = 顯示所有應用程式

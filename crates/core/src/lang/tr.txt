@@ -737,6 +737,7 @@ Calendar expands where you click the clock = Takvim, saate tıkladığınız yer
 In the middle = Ortada
 At its button = Düğmesinde
 Size of Start = Başlat boyutu
+Start icon size = Başlat simge boyutu
 Small = Küçük
 Large = Büyük
 Show all apps = Tüm uygulamaları göster

@@ -733,6 +733,7 @@ Calendar expands where you click the clock = Le calendrier s'étend là où vous
 In the middle = Au milieu
 At its button = À son bouton
 Size of Start = Taille de Démarrer
+Start icon size = Taille des icônes du menu Démarrer
 Small = Petite
 Large = Grande
 Show all apps = Afficher toutes les applications

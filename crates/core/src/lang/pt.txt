@@ -736,6 +736,7 @@ Calendar expands where you click the clock = O calendário se expande onde você
 In the middle = No meio
 At its button = No botão
 Size of Start = Tamanho do Iniciar
+Start icon size = Tamanho dos ícones no menu Iniciar
 Small = Pequeno
 Large = Grande
 Show all apps = Mostrar todos os aplicativos

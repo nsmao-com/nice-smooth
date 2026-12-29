@@ -734,6 +734,7 @@ Calendar expands where you click the clock = A naptár ott bontakozik ki, ahol a
 In the middle = Középen
 At its button = A gombjánál
 Size of Start = A Start mérete
+Start icon size = A Start menü ikonjainak mérete
 Small = Kicsi
 Large = Nagy
 Show all apps = Minden alkalmazás megjelenítése

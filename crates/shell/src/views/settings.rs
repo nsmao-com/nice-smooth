@@ -494,6 +494,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.windows_start",
             "search.start_at",
             "search.start_size",
+            "search.icon_size",
             "search.pinned",
             "search.recent",
             "search.places",
@@ -1310,6 +1311,16 @@ fn search(l: &mut List) {
     let label = start_places(cfg).find(|x| x.2).unwrap().0;
     l.select(tr("Where Start opens"), "", label, widest, Menu::StartAt);
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
+    l.pick(
+        tr("Start icon size"),
+        "",
+        picks!(
+            cfg.search.icon_size, search.icon_size;
+            tr("Small") => StartSize::Small,
+            tr("Normal") => StartSize::Normal,
+            tr("Large") => StartSize::Large
+        ),
+    );
     l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
     if cfg.search.pinned {
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);

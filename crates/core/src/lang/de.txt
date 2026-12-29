@@ -732,6 +732,7 @@ Calendar expands where you click the clock = Kalender erweitert sich dort, wo Si
 In the middle = In der Mitte
 At its button = An der Schaltfläche
 Size of Start = Größe von Start
+Start icon size = Symbolgröße im Startmenü
 Small = Klein
 Large = Groß
 Show all apps = Alle Apps anzeigen

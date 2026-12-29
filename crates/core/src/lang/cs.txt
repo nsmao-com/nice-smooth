@@ -732,6 +732,7 @@ Calendar expands where you click the clock = Kalendář se rozbalí v místě kl
 In the middle = Uprostřed
 At its button = U tlačítka
 Size of Start = Velikost nabídky Start
+Start icon size = Velikost ikon v nabídce Start
 Small = Malá
 Large = Velká
 Show all apps = Zobrazovat všechny aplikace

@@ -737,6 +737,7 @@ Calendar expands where you click the clock = Lịch mở rộng tại nơi bạn
 In the middle = Ở giữa
 At its button = Tại nút Start
 Size of Start = Kích thước Start
+Start icon size = Cỡ biểu tượng trong menu Bắt đầu
 Small = Nhỏ
 Large = Lớn
 Show all apps = Hiển thị tất cả ứng dụng

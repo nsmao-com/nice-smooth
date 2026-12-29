@@ -735,6 +735,7 @@ Calendar expands where you click the clock = カレンダーは時計をクリ�
 In the middle = 中央
 At its button = ボタンの位置
 Size of Start = スタートのサイズ
+Start icon size = スタートメニューのアイコンサイズ
 Small = 小
 Large = 大
 Show all apps = すべてのアプリを表示

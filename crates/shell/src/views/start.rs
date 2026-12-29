@@ -11,8 +11,6 @@ use smooth_core::{rect, Rect};
 const PAD: f32 = 18.0;
 const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
-pub const ICON_SIZE: f32 = 40.0;
-pub const FOLDER_RADIUS: f32 = 11.5;
 const HEADER: f32 = 38.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 7;
@@ -204,22 +202,45 @@ fn app_icon(ui: &Ui, r: Rect, id: &str) {
     ui.picture(&IconRef::App(id.into()), r);
 }
 
-/// Centre incomplete rows and let a single row use slightly larger icons.
+pub const MAX_ICON_SIZE: f32 = 48.;
+
+pub fn icon_size(size: StartSize) -> f32 {
+    match size {
+        StartSize::Small => 32.0,
+        StartSize::Normal => 40.0,
+        StartSize::Large => 48.0,
+    }
+}
+
+/// The icon inside the clickable area, also the origin of a folder opening.
+pub fn tile_icon(spot: Rect, size: StartSize) -> Rect {
+    let s = icon_size(size);
+    rect(spot.cx() - s * 0.5, spot.y + 32.0 - s * 0.5, s, s)
+}
+
+pub fn folder_radius(r: Rect) -> f32 {
+    (r.w / 40.0) * 11.5
+}
+
 fn miniature(r: Rect, count: usize, i: usize) -> Rect {
-    let size = if count <= 2 { 16.0 } else { 14.0 };
-    let x = match (count, i) {
-        (1, _) | (3, 2) => 0.0,
-        (_, 0 | 2) => -8.0,
-        _ => 8.0,
+    let scale = r.w / 40.0;
+    let s = if count <= 2 { 16.0 } else { 14.0 } * scale;
+    let d = 8.0 * scale;
+    let dx = if count == 1 || (count == 3 && i == 2) {
+        0.0
+    } else if i.is_multiple_of(2) {
+        -d
+    } else {
+        d
     };
-    let y = if count <= 2 {
+    let dy = if count <= 2 {
         0.0
     } else if i < 2 {
-        -8.0
+        -d
     } else {
-        8.0
+        d
     };
-    r.center(size, size).offset(x, y)
+    rect(r.cx() + dx - s * 0.5, r.cy() + dy - s * 0.5, s, s)
 }
 
 fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone) {
@@ -227,7 +248,7 @@ fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone
         return;
     }
     if ui.c.edge.is_some() {
-        ui.plate(r, FOLDER_RADIUS, ui.c.card);
+        ui.plate(r, folder_radius(r), ui.c.card);
     }
     let (shadow, top, bottom, rim) = if ui.c.edge.is_some() {
         (0.0, Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0), 0.0)
@@ -239,11 +260,11 @@ fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone
     for i in (0..5).rev() {
         let spread = i as f32 * 0.42;
         let shade = rgb(0x02091b).alpha(shadow * (5 - i) as f32 / 15.0);
-        ui.p.fill(r.inset(-spread, -spread).offset(0.0, 1.35), FOLDER_RADIUS + spread, shade);
+        ui.p.fill(r.inset(-spread, -spread).offset(0.0, 1.35), folder_radius(r) + spread, shade);
     }
-    ui.p.fill_gradient(r, FOLDER_RADIUS, &[(0.0, top), (1.0, bottom)], false);
-    ui.p.stroke(r, FOLDER_RADIUS, 0.9, Color::WHITE.alpha(rim));
-    ui.p.stroke(r.inset(1.0, 1.0), FOLDER_RADIUS - 1.0, 0.5, Color::WHITE.alpha(0.08));
+    ui.p.fill_gradient(r, folder_radius(r), &[(0.0, top), (1.0, bottom)], false);
+    ui.p.stroke(r, folder_radius(r), 0.9, Color::WHITE.alpha(rim));
+    ui.p.stroke(r.inset(1.0, 1.0), folder_radius(r) - 1.0, 0.5, Color::WHITE.alpha(0.08));
     let preview = apps.take(4);
     let count = preview.clone().count();
     for (i, id) in preview.enumerate() {
@@ -252,7 +273,8 @@ fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone
 }
 
 pub fn drag_icon(ui: &Ui, tile: &Tile) {
-    let r = ui.p.area().center(ICON_SIZE, ICON_SIZE);
+    let side = icon_size(ui.st.cfg.search.icon_size);
+    let r = ui.p.area().center(side, side);
     match tile {
         Tile::App(id) => app_icon(ui, r, id),
         Tile::Folder(id) => {
@@ -293,11 +315,6 @@ pub fn folder_body(ui: &mut Ui) {
     grid(ui, &mut a, Some(f.id));
 }
 
-/// The icon inside the shortcut's clickable area, also the origin of a folder opening.
-pub fn tile_icon(spot: Rect) -> Rect {
-    rect(spot.cx() - ICON_SIZE / 2.0, spot.y + 12.0, ICON_SIZE, ICON_SIZE)
-}
-
 fn tile_name(ui: &Ui, r: Rect, name: &str) {
     ui.center(name, rect(r.x + 5.0, r.bottom() - 31.0, r.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
@@ -305,7 +322,7 @@ fn tile_name(ui: &Ui, r: Rect, name: &str) {
 /// Draw both the static tiles and their individual layers during a drag.
 pub fn paint_tile(ui: &Ui, r: Rect, tile: &Tile, group: Option<&str>) {
     let q = r.inset(4.0, 3.0);
-    let icon = tile_icon(q);
+    let icon = tile_icon(q, ui.st.cfg.search.icon_size);
     let pins = ui.st.cfg.bar.start_pins.as_ref();
     match (tile, group) {
         (Tile::App(id), None) => {
@@ -554,7 +571,7 @@ pub fn body(ui: &mut Ui) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-            app_icon(ui, tile_icon(q), &app.id);
+            app_icon(ui, tile_icon(q, st.cfg.search.icon_size), &app.id);
             tile_name(ui, r, &app.name);
         }
     }
@@ -565,7 +582,14 @@ fn list(ui: &mut Ui, mut a: Rect) {
     let all = listed(st);
     for row in rows(st) {
         let r = a.cut_top(row_height(&row)).inset(2.0, 1.0);
-        let (pic, text) = (rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), rect(r.x + 48.0, r.y, r.w - 60.0, r.h));
+        let (pic, text) = {
+            let s = match st.cfg.search.icon_size {
+                StartSize::Small => 20.0,
+                StartSize::Normal => 26.0,
+                StartSize::Large => 32.0,
+            };
+            (rect(r.x + 23.0 - s * 0.5, r.cy() - s * 0.5, s, s), rect(r.x + 48.0, r.y, r.w - 60.0, r.h))
+        };
         match row {
             Row::Letter(l) => {
                 ui.spot(rect(r.x + 6.0, r.y, 36.0, r.h), &l.to_string(), 9.0, Act::Open(What::Menu(Menu::Letters))).detail = tr("Go to a letter").into();
@@ -833,8 +857,25 @@ mod tests {
     }
 
     #[test]
+    fn icon_sizes_keep_the_same_folder_anchor_and_leave_room_for_names() {
+        let tile = rect(20., 16., COLUMN, TILE);
+        let spot = tile.inset(4., 3.);
+        for (setting, side) in [(StartSize::Small, 32.), (StartSize::Normal, 40.), (StartSize::Large, 48.)] {
+            let icon = tile_icon(spot, setting);
+            assert_eq!((icon.cx(), icon.cy(), icon.w, icon.h), (tile.cx(), spot.y + 32., side, side));
+            assert!(icon.bottom() < tile.bottom() - 31.);
+            for count in 1..=4 {
+                for i in 0..count {
+                    let child = miniature(icon, count, i);
+                    assert!(child.x >= icon.x && child.y >= icon.y && child.right() <= icon.right() && child.bottom() <= icon.bottom());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn folder_previews_centre_each_row_inside_the_tile() {
-        let r = rect(31.5, 72.0, ICON_SIZE, ICON_SIZE);
+        let r = rect(31.5, 72.0, 40., 40.);
         for count in 1..=4 {
             let icons: Vec<_> = (0..count).map(|i| miniature(r, count, i)).collect();
             for row in icons.chunks(2) {

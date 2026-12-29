@@ -733,6 +733,7 @@ Calendar expands where you click the clock = Календарь разворач
 In the middle = По центру
 At its button = У кнопки
 Size of Start = Размер меню «Пуск»
+Start icon size = Размер значков меню «Пуск»
 Small = Маленький
 Large = Большой
 Show all apps = Показывать все приложения

@@ -864,7 +864,7 @@ impl Overlay {
             let change = sheet.as_ref().map(|p| &p.what).xor(self.sheet.as_ref().map(|s| &s.what));
             if let Some(What::StartFolder(id)) = change {
                 let parent = self.surface(grown.map_or(Slot::Pop, |(i, _)| Slot::Bar(i)));
-                folder_icon = parent.and_then(|s| s.folder_icon(*id, self.scale));
+                folder_icon = parent.and_then(|s| s.folder_icon(*id, self.scale, st.cfg.search.icon_size));
             }
         }
         let popover = floating(&panel, false);

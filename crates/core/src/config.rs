@@ -1258,6 +1258,8 @@ pub struct SearchCfg {
     pub windows_start: bool,
     pub start_at: StartAt,
     pub start_size: StartSize,
+    /// Scale shortcut art without changing the grid or the button on the taskbar.
+    pub icon_size: StartSize,
     pub pinned: bool,
     pub recent: bool,
     /// Buttons for the user's own folders at the bottom of Start.
@@ -1572,6 +1574,7 @@ impl Default for SearchCfg {
             windows_start: false,
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,
+            icon_size: StartSize::Normal,
             pinned: true,
             recent: true,
             places: false,

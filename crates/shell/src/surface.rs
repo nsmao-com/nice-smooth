@@ -62,7 +62,7 @@ pub enum Place {
 }
 
 /// Leave four units around the icon for the folder's shadow.
-const DRAG_SIZE: f32 = views::start::ICON_SIZE + 8.0;
+const DRAG_SIZE: f32 = views::start::MAX_ICON_SIZE + 8.0;
 
 /// One small layer follows the pointer without repainting the grid. Losing capture drops it too.
 pub struct DragIcon {
@@ -1250,12 +1250,12 @@ impl Surface {
         Shape { rect: px(bounds, cx.scale), radius: views::radius(cx.st, &self.what, bounds.h) * cx.scale }
     }
     /// Find the icon on the current page, including its scroll offset and monitor scale.
-    pub fn folder_icon(&self, id: u32, scale: f32) -> Option<Shape> {
+    pub fn folder_icon(&self, id: u32, scale: f32, size: smooth_core::config::StartSize) -> Option<Shape> {
         let body = self.page.body.as_ref()?;
         let index = body.out.spots.iter().position(|s| matches!(s.act, Act::StartTile(Tile::Folder(f)) if f == id))?;
         let at = Place::Body(index);
-        let icon = views::start::tile_icon(self.page.place(at)?);
-        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::FOLDER_RADIUS * scale })
+        let icon = views::start::tile_icon(self.page.place(at)?, size);
+        self.page.in_view(at, icon).then(|| Shape { rect: px(icon.offset(self.rect.x, self.rect.y), scale), radius: views::start::folder_radius(icon) * scale })
     }
     pub fn unfold(&self, cx: &Cx, icon: Option<Shape>) -> Result<()> {
         if self.glass.leaving() {
