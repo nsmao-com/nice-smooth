@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.20
+
+### Nice Smooth
+
+- Minimize a window right from its taskbar preview without bringing it forward. The button disappears once the window is minimized (upstream #1896).
+- In the Win+X menu, press the letter shown next to a command to run it. U only opens the power menu, even if you hold it down (upstream #1879).
+- Tray icons in Quick settings and In the background now give apps time to open their own menus on a single click or right-click. You can still double-click (upstream #1849).
+- Solid glass follows the Windows ClearType setting. Transparent backgrounds keep grayscale smoothing (upstream #1932).
+- Hide Windows notification banners now catches more pop-ups that used to slip through. Find the switch next to the notification position setting (upstream #1936).
+- Disk space keeps its place when the bar returns. A dash means there is no reading yet, not that the disk is full (upstream #1938).
+- Right-click an app in Start to rename it. Both the new name and the original still work in search (upstream #1935).
+- Hide duplicate entries in All apps without uninstalling anything. Restore them from Hidden in Start (upstream #1935).
+- Change or reset an app's icon in Start. The taskbar uses the same icon (upstream #1935).
+- Open Windows shortcut properties from Start when Smooth can identify the exact shortcut, without changing the program itself (upstream #1935).
+
 ## 0.6.19
 
 ### Nice Smooth
