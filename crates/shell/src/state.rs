@@ -863,6 +863,7 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    pub windows_settings: Vec<os::settings::Setting>,
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
@@ -1102,6 +1103,7 @@ impl State {
             drafts: Default::default(),
             field: None,
             results: vec![],
+            windows_settings: vec![],
             start_folder: None,
             open_folders: Default::default(),
             pin_drag: None,

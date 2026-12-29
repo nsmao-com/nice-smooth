@@ -38,6 +38,10 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Sign-in options", "password, PIN, fingerprint", "ms-settings:signinoptions", g::KEY),
     ("Privacy and security", "camera, location, permissions", "ms-settings:privacy", g::SHIELD),
     ("Windows Security", "antivirus, firewall, virus scan", "windowsdefender:", g::SHIELD),
+    ("Core isolation", "memory integrity", "windowsdefender://coreisolation/", g::SHIELD),
+    ("Clipboard settings", "clipboard history", "ms-settings:clipboard", g::STASH),
+    ("Multitasking", "Snap windows", "ms-settings:multitasking", g::WINDOW),
+    ("Game Mode", "", "ms-settings:gaming-gamemode", g::SETTINGS),
     ("Device encryption", "BitLocker", "ms-settings:deviceencryption", g::LOCK),
     ("Notifications", "do not disturb", "ms-settings:notifications", g::BELL),
     ("Accessibility", "text size, magnifier, animation effects, contrast", "ms-settings:easeofaccess", g::ACCESS),
@@ -58,6 +62,77 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Power options", "power plan", "shell:::{025A5937-A6BE-4686-A844-36FE4BEC8B6D}", g::BOLT),
     ("Credential Manager", "saved passwords", "shell:::{1206F5F1-0569-412C-8FEC-3204630DFB70}", g::KEY),
 ];
+
+// Prefer stable URIs for known pages, including when a localized keyword found them.
+// Page identifiers from fursonek/smooth #773 and Windows 11's Settings catalog.
+const LISTED: &[(&str, &str)] = &[
+    ("ms-settings:display", "PCSystemDisplay"),
+    ("ms-settings:sound", "Audio"),
+    ("ms-settings:bluetooth", "PCSystemDevices"),
+    ("ms-settings:network-wifi", "NetworkWiFi"),
+    ("ms-settings:network", "GroupNetwork"),
+    ("ms-settings:personalization-background", "Background"),
+    ("ms-settings:personalization-colors", "Colors"),
+    ("ms-settings:appsfeatures", "InstalledApps"),
+    ("ms-settings:defaultapps", "AppsDefaults"),
+    ("ms-settings:startupapps", "Startup"),
+    ("ms-settings:windowsupdate", "RestoreMusUpdate"),
+    ("ms-settings:powersleep", "PowerAndBattery"),
+    ("ms-settings:storagesense", "StorageSenseStorageOverview"),
+    ("ms-settings:mousetouchpad", "PCSystemDeviceSettings"),
+    ("ms-settings:easeofaccess-keyboard", "EaseOfAccessKeyboard"),
+    ("ms-settings:regionlanguage", "TimeRegionLanguage"),
+    ("ms-settings:dateandtime", "TimeRegionDateTime"),
+    ("ms-settings:printers", "DevicesPrinters"),
+    ("ms-settings:yourinfo", "AccountsPicture"),
+    ("ms-settings:privacy", "GroupPrivacy"),
+    ("windowsdefender:", "WindowsDefender"),
+    ("ms-settings:taskbar", "Taskbar"),
+    ("ms-settings:about", "About"),
+    ("ms-settings:network-vpn", "NetworkVPN"),
+    ("ms-settings:lockscreen", "LockScreen"),
+    ("ms-settings:fonts", "Fonts"),
+    ("ms-settings:optionalfeatures", "OptionalFeatures"),
+    ("ms-settings:devices-touchpad", "DevicesTouchpad"),
+    ("ms-settings:signinoptions", "SignInOptions"),
+    ("ms-settings:deviceencryption", "DeviceEncryption"),
+    ("ms-settings:notifications", "AppsNotifications"),
+    ("ms-settings:clipboard", "Clipboard"),
+    ("ms-settings:multitasking", "MultiTasking"),
+    ("ms-settings:gaming-gamemode", "GameMode"),
+];
+
+fn indexed(st: &State, query: &str, results: &mut Vec<Hit>) {
+    if !st.cfg.search.windows_settings || st.windows_settings.is_empty() {
+        return;
+    }
+    let q = search::plain(query);
+    if !q.chars().any(char::is_alphanumeric) {
+        return;
+    }
+    let mut found: Vec<_> = st.windows_settings.iter().filter_map(|x| Some((x.score(&q)?, x))).collect();
+    found.sort_by_key(|(score, x)| (-score, x.name.len()));
+    let mut shown = Vec::new();
+    for (score, item) in found {
+        if shown.contains(&item.page.as_str()) || results.iter().any(|h| h.title.eq_ignore_ascii_case(&item.name)) {
+            continue;
+        }
+        let page = item.page.trim_start_matches("SettingsPage");
+        let act = if let Some((url, _)) = LISTED.iter().find(|x| x.1 == page) {
+            if results.iter().any(|h| matches!(&h.act, Act::Url(u) if u == url)) {
+                continue;
+            }
+            Act::Url((*url).into())
+        } else {
+            Act::Jump(smooth_platform::settings::APP.into(), format!("page={}", item.page))
+        };
+        results.push(hit(&item.name, tr("Windows settings"), IconRef::Glyph(g::SETTINGS), tr("Settings"), act, score));
+        shown.push(item.page.as_str());
+        if shown.len() == 4 {
+            break;
+        }
+    }
+}
 
 /// One of them by its name, if this Windows has it.
 pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
@@ -222,6 +297,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
+    indexed(st, scoped.unwrap_or(q), &mut v);
     if !st.private_previews(st.monitor) && q.chars().count() >= 3 {
         for w in st.wins.iter().filter(|w| !st.switcher_only || !st.away.contains(&w.hwnd)) {
             if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
@@ -279,6 +355,40 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn windows_clipboard_does_not_replace_smooth_clipboard() {
+        let st = state();
+        assert!(!st.cfg.search.windows_settings);
+        let hits = results(&st, "clipboard");
+        assert!(matches!(hits[0].act, Act::Open(What::Clips)));
+        assert!(hits.iter().any(|h| habit(h) == Some("ms-settings:clipboard")));
+    }
+    #[test]
+    #[ignore = "uses the installed Windows settings catalog"]
+    fn localized_settings_are_opt_in_and_leave_room_for_other_hits() {
+        let mut st = state();
+        st.windows_settings = smooth_platform::settings::all();
+        let name = st.windows_settings.iter().find(|x| !LISTED.iter().any(|y| x.page.trim_start_matches("SettingsPage") == y.1)).unwrap().name.clone();
+        let catalog = |h: &&Hit| matches!(&h.act, Act::Jump(app, _) if app == smooth_platform::settings::APP);
+        assert_eq!(results(&st, &name).iter().filter(catalog).count(), 0);
+        st.cfg.search.windows_settings = true;
+        let hits = results(&st, &name);
+        assert!(hits.iter().filter(catalog).any(|h| h.title == name));
+        assert!(hits.iter().any(|h| h.kind == tr("Web")));
+        let mut sample = vec![];
+        indexed(&st, &name.chars().next().unwrap().to_string(), &mut sample);
+        assert!((1..=4).contains(&sample.len()));
+        for q in ["clipboard", "about", "game mode"] {
+            let urls: Vec<_> = results(&st, q)
+                .into_iter()
+                .filter_map(|h| match h.act {
+                    Act::Url(u) => Some(u),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(urls.len(), urls.iter().collect::<std::collections::HashSet<_>>().len());
+        }
     }
     #[test]
     fn only_alt_tab_gets_the_extra_windows_it_requested() {
@@ -364,6 +474,12 @@ mod tests {
         let st = state();
         for (q, name) in [
             ("dark mode", "Colours"),
+            ("core isolation", "Core isolation"),
+            ("Memory Integrity", "Core isolation"),
+            ("Windows clipboard", "Clipboard settings"),
+            ("clipboard history", "Clipboard settings"),
+            ("snap windows", "Multitasking"),
+            ("game mode", "Game Mode"),
             ("resolution", "Display"),
             ("add or remove", "Installed apps"),
             ("bitlocker", "Device encryption"),

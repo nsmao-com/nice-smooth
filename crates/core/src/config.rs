@@ -1184,6 +1184,8 @@ pub struct SearchCfg {
     /// The address of a search of one's own, with `%s` in it.
     pub own: String,
     pub files: bool,
+    /// Include localized pages from the installed Windows Settings catalog.
+    pub windows_settings: bool,
     /// Ask the program Everything for them while it is running.
     pub everything: bool,
     /// The Windows key and the button open the Start menu of Windows.
@@ -1490,6 +1492,7 @@ impl Default for SearchCfg {
             engine: Engine::Google,
             own: String::new(),
             files: true,
+            windows_settings: false,
             everything: false,
             windows_start: false,
             start_at: StartAt::Pill,

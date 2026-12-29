@@ -1965,6 +1965,13 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::WindowsSettings(items) => {
+                st.windows_settings = items;
+                if st.cfg.search.windows_settings {
+                    self.refresh_search();
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     let prior = st.results.get(st.selected).cloned();
@@ -3070,6 +3077,9 @@ impl App {
                 self.st.user_picture = util::account_picture();
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
+                if self.st.cfg.search.windows_settings {
+                    jobs::windows_settings(&self.link);
+                }
                 if self.st.cfg.search.recent && !self.st.private_previews(self.st.monitor) {
                     jobs::recent(&self.link);
                 }

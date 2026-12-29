@@ -103,6 +103,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    WindowsSettings(Vec<os::settings::Setting>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
     Events(u64, Vec<Event>),
@@ -397,6 +398,13 @@ pub fn describe(link: &Link, exe: String) {
 pub fn start_pins(link: &Link) {
     let link = link.clone();
     thread("start-pins", move || link.send(Msg::StartPins(os::apps::start_pins())));
+}
+pub fn windows_settings(link: &Link) {
+    static LOAD: std::sync::Once = std::sync::Once::new();
+    LOAD.call_once(|| {
+        let link = link.clone();
+        thread("Windows settings", move || link.send(Msg::WindowsSettings(os::settings::all())));
+    });
 }
 pub fn recent(link: &Link) {
     let link = link.clone();
