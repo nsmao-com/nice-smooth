@@ -53,7 +53,7 @@ struct Time {
 impl Time {
     fn read(say: Say, tok: &str) -> Option<Time> {
         let tok = without_ending(say, tok);
-        let tok = say.iter().flat_map(|w| &w.particles).filter_map(|p| tok.strip_suffix(p)).min_by_key(|t| t.len()).unwrap_or(tok);
+        let tok = without_particle(say, tok);
         let cut = |of: Of| say.iter().flat_map(|w| of(w)).find_map(|p| tok.strip_suffix(p).or_else(|| tok.strip_prefix(p)));
         let (body, pm) = match (cut(|w| &w.pm), cut(|w| &w.am)) {
             (Some(t), _) => (t.trim(), Some(true)),
@@ -93,8 +93,12 @@ fn without_ending<'a>(say: Say, tok: &'a str) -> &'a str {
     let ends = say.iter().flat_map(|w| &w.endings).filter_map(|e| tok.strip_suffix(e));
     ends.into_iter().find(|t| t.ends_with(|c: char| c.is_ascii_digit())).unwrap_or(tok)
 }
+fn without_particle<'a>(say: Say, tok: &'a str) -> &'a str {
+    say.iter().flat_map(|w| &w.particles).filter_map(|p| tok.strip_suffix(p)).min_by_key(|t| t.len()).unwrap_or(tok)
+}
 /// The part after the hour: `30`, `30分`, or half of it.
 fn minutes(say: Say, m: &str) -> Option<i64> {
+    let m = without_particle(say, m);
     if ["半", "반"].contains(&m) {
         return Some(30);
     }
@@ -532,11 +536,13 @@ fn narrow(text: &str) -> String {
 pub fn timer(text: &str) -> Option<i64> {
     let text = narrow(text.trim()).to_lowercase();
     locales().iter().map(Locale::words).find_map(|w| {
-        let long = w.timer.iter().find_map(|t| {
+        // A shorter word may also match the start or end of a longer
+        // one (计时 inside 计时器 or 倒计时). Accept only a complete duration.
+        w.timer.iter().find_map(|t| {
             let behind = text.strip_prefix(t).filter(|r| w.no_spaces || r.starts_with(char::is_whitespace));
-            behind.or_else(|| text.strip_suffix(t).filter(|_| w.no_spaces))
-        })?;
-        length(&[words(), vec![w]].concat(), long)
+            let long = behind.or_else(|| text.strip_suffix(t).filter(|_| w.no_spaces))?;
+            length(&[words(), vec![w]].concat(), long)
+        })
     })
 }
 /// `25`, `10m`, `1h 30`, `1h 30m 15s`, `90s`, `1:30`, `1:30:00` → seconds.
@@ -699,6 +705,9 @@ mod tests {
             ("de", "Zahnarzt morgen 10 am", "Zahnarzt", 1, Some(600)),
             ("ko", "치과 PM 3시", "치과", 0, Some(900)),
             ("ko", "치과 AM 12:00", "치과", 0, Some(0)),
+            ("ko", "토요일 12시 30분에 점심", "점심", 2, Some(750)),
+            ("ko", "내일 오후 3시 반에 치과", "치과", 1, Some(930)),
+            ("ko", "내일 오후 3시 30분부터 치과", "치과", 1, Some(930)),
             ("ja", "PM 3:00 歯医者", "歯医者", 0, Some(900)),
             ("de", "Kino Sa 20 Uhr", "Kino", 2, Some(1200)),
             ("de", "Was tun", "Was tun", 0, None),
@@ -1102,6 +1111,12 @@ mod tests {
             ("Timer 10 Minuten", 600),
             ("minuteur 1h 30min", 5400),
             ("计时10分钟", 600),
+            ("计时器 10", 600),
+            ("计时器10分钟", 600),
+            ("10分钟倒计时", 600),
+            ("計時器 10 分鐘", 600),
+            ("计时器 -10", 0),
+            ("计时器 10分钟开会", 0),
             ("10分タイマー", 600),
             ("タイマー １時間３０分", 5400),
             ("타이머 25", 1500),
