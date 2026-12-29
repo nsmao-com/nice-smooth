@@ -345,19 +345,26 @@ impl Asked {
         *n += more as u8;
         more
     }
-    /// `windows` are all there are; the others are forgotten.
+    #[cfg(test)]
     fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
+        self.unanswered(Owners { windows, messages: HashSet::new() }, icons, pid)
+    }
+    /// Normal windows hear the broadcast. A message-only window does not,
+    /// even when another window in the same process already registered.
+    fn unanswered(&mut self, Owners { windows, messages }: Owners, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
         let there: HashSet<isize> = windows.iter().copied().collect();
         self.0.retain(|w, _| there.contains(w));
         // Don't make healthy programs delete and re-add their icons. When only the image
         // failed, ask just the registered window, not every window in its process.
         let known: HashSet<_> = icons.iter().map(|i| pid(i.hwnd)).collect();
+        let registered: HashSet<_> = icons.iter().map(|i| i.hwnd).collect();
         let retry: HashSet<_> = icons.iter().filter(|i| i.missing_picture && !i.hidden && !i.of_windows()).map(|i| i.hwnd).collect();
         windows
             .into_iter()
             .filter(|w| {
                 let owner = pid(*w);
-                (!known.contains(&owner) || retry.contains(w)) && self.again(*w, owner)
+                let missed = messages.contains(w) && !registered.contains(w);
+                (!known.contains(&owner) || missed || retry.contains(w)) && self.again(*w, owner)
             })
             .collect()
     }
@@ -650,10 +657,18 @@ const CALLS: [u32; 3] = [3, 12, 40];
 
 /// Windows of other programs that may have an icon. Many keep it in a window that only takes messages, which no broadcast
 /// reaches. Explorer has none that we would miss.
-fn owners() -> Vec<isize> {
+struct Owners {
+    windows: Vec<isize>,
+    messages: HashSet<isize>,
+}
+fn owners() -> Owners {
     let mut all = crate::wins::all();
+    let mut messages = HashSet::new();
     let mut last = None;
     while let Ok(h) = unsafe { FindWindowExW(Some(HWND_MESSAGE), last, None, None) } {
+        if !messages.insert(id(h)) {
+            break;
+        }
         all.push(h);
         last = Some(h);
         // The order can change while we walk through it.
@@ -662,7 +677,8 @@ fn owners() -> Vec<isize> {
         }
     }
     let shell = explorer().map(crate::wins::pid);
-    all.into_iter().filter(|h| Some(crate::wins::pid(*h)) != shell).map(id).collect()
+    let windows = all.into_iter().filter(|h| Some(crate::wins::pid(*h)) != shell).map(id).collect();
+    Owners { windows, messages }
 }
 /// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
 fn call(owners: Vec<isize>) {
@@ -739,7 +755,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(s) => SetTimer(Some(h), CALL, s * 1000, None) != 0,
                         None => KillTimer(Some(h), CALL).is_ok(),
                     };
-                    Some(host.asked.missing(windows, &host.icons, window_pid))
+                    Some(host.asked.unanswered(windows, &host.icons, window_pid))
                 });
                 call(ask.unwrap_or_default());
                 LRESULT(0)
@@ -772,7 +788,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     if back {
-                        let more = host.asked.missing(owners(), &host.icons, window_pid);
+                        let more = host.asked.unanswered(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
@@ -1123,6 +1139,21 @@ mod tests {
         let mut asked = Asked::default();
         assert_eq!(asked.missing((1..=5).collect(), &[icon], owner), [3, 4]);
         assert_eq!(asked.missing((1..=5).collect(), &[], owner), [1, 2, 3, 4]);
+    }
+    #[test]
+    fn a_message_window_needs_its_own_invitation() {
+        let candidates = || Owners { windows: vec![1, 2, 3, 4], messages: HashSet::from([3, 4]) };
+        let mut icons = vec![Icon { hwnd: 1, ..Default::default() }, Icon { hwnd: 4, hidden: true, ..Default::default() }];
+        let mut asked = Asked::default();
+        let ask = |asked: &mut Asked, icons: &[Icon]| asked.unanswered(candidates(), icons, |_| 1_000_001);
+        assert_eq!(ask(&mut asked, &icons), [3]);
+        icons.push(Icon { hwnd: 3, ..Default::default() });
+        assert!(ask(&mut asked, &icons).is_empty());
+        icons.pop();
+        for _ in 1..TRIES {
+            assert_eq!(ask(&mut asked, &icons), [3]);
+        }
+        assert!(ask(&mut asked, &icons).is_empty());
     }
     #[test]
     fn retry_failed_picture_only_until_it_arrives() {
