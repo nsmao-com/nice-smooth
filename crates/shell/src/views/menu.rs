@@ -312,7 +312,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Keyboard => {
             let now = &st.keyboard;
-            let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.id == now.id { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.id))).collect();
+            let mut v: Vec<_> = now.layouts.iter().map(|l| i(if l.choice() == now.current { g::CHECK } else { NONE }, &l.name, Act::Keyboard(l.choice()))).collect();
             v.extend([None, i(g::SETTINGS, tr("Language settings"), Act::Url("ms-settings:regionlanguage".into()))]);
             v
         }
@@ -572,6 +572,24 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keyboard_checks_the_service_not_just_the_layout() {
+        use smooth_core::keyboard::{Layout, Profile};
+        let mut st = crate::ui::tests::state();
+        let method = |guid, name: &str| Layout { id: 0x0804_0804, name: name.into(), profile: Some(Profile { class: 5, guid }), ..Default::default() };
+        st.keyboard.layouts = vec![method(1, "拼音"), method(2, "五笔")];
+        for active in [0, 1] {
+            st.keyboard.current = st.keyboard.layouts[active].choice();
+            let rows = items(&st, crate::ui::tests::screen(768.), &Menu::Keyboard);
+            for (index, layout) in st.keyboard.layouts.iter().enumerate() {
+                let entry = rows[index].as_ref().unwrap();
+                assert_eq!(entry.label, layout.name);
+                assert_eq!(entry.glyph == g::CHECK, index == active);
+                assert!(matches!(entry.act, Act::Keyboard(choice) if choice == layout.choice()));
+            }
+        }
+    }
+
     #[test]
     fn timer_history_keeps_seconds_and_offers_clear_last() {
         let mut st = crate::ui::tests::state();

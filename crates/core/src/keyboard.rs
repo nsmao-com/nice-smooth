@@ -1,10 +1,24 @@
 //! The languages of the keyboard: what each is called in two letters, and which one comes next.
 
+/// Two text services can share the same keyboard and even the same typing mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub class: u128,
+    pub guid: u128,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+    pub id: isize,
+    pub profile: Option<Profile>,
+}
+
 /// One the user can choose, as Windows lists them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     /// The lower half says the language, the upper half which keyboard.
     pub id: isize,
+    pub profile: Option<Profile>,
     /// `en`, and `GB`.
     pub language: String,
     pub region: String,
@@ -12,6 +26,11 @@ pub struct Layout {
     pub name: String,
     /// What the bar shows; see `label`.
     pub short: String,
+}
+impl Layout {
+    pub fn choice(&self) -> Choice {
+        Choice { id: self.id, profile: self.profile }
+    }
 }
 
 /// Give each a short label. The language says it all until there are two of one language. Then their regions do, `US` and
@@ -63,7 +82,7 @@ pub fn sign(id: isize, on: bool, mode: u32) -> Option<&'static str> {
 }
 
 /// The one `by` places further, round and round. One that is not in the list counts as the first.
-pub fn next(ids: &[isize], now: isize, by: i32) -> Option<isize> {
+pub fn next<T: Copy + PartialEq>(ids: &[T], now: T, by: i32) -> Option<T> {
     let at = ids.iter().position(|i| *i == now).unwrap_or(0) as i32;
     let to = (at + by).rem_euclid(ids.len().max(1) as i32) as usize;
     ids.get(to).copied().filter(|i| *i != now)

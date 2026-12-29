@@ -1,15 +1,17 @@
 //! The languages of the keyboard: which there are, which one the window in front is typed into with, and changing it.
 use crate::util::{hwnd, text};
 use crate::Post;
-use smooth_core::keyboard::{label, next, sign, writes_two_ways, Layout};
+use smooth_core::keyboard::{label, next, sign, writes_two_ways, Choice, Layout, Profile};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::TextServices::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const LAYOUTS: &str = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
@@ -18,8 +20,7 @@ const LAYOUTS: &str = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
 pub struct Now {
     pub window: isize,
     pub layouts: Vec<Layout>,
-    /// The one in use, always one of these.
-    pub id: isize,
+    pub current: Choice,
     /// What an input method is writing.
     pub sign: Option<&'static str>,
     /// The window cannot be told what to type with. That is so with programs that run as administrator.
@@ -27,7 +28,7 @@ pub struct Now {
 }
 impl Now {
     pub fn layout(&self) -> Option<&Layout> {
-        self.layouts.iter().find(|l| l.id == self.id)
+        self.layouts.iter().find(|l| l.choice() == self.current).or_else(|| self.layouts.iter().find(|l| l.id == self.current.id))
     }
 }
 
@@ -99,6 +100,98 @@ fn list(ids: &[isize]) -> Vec<Layout> {
     all
 }
 
+fn service(p: &TF_INPUTPROCESSORPROFILE) -> Profile {
+    Profile { class: p.clsid.to_u128(), guid: p.guidProfile.to_u128() }
+}
+
+/// Keep ordinary layouts (including several regional keyboards), but don't repeat
+/// the substitute keyboard Windows supplies behind a text service.
+fn expand(all: &mut Vec<Layout>, profiles: &[TF_INPUTPROCESSORPROFILE], describe: impl Fn(&TF_INPUTPROCESSORPROFILE) -> Option<String>) {
+    let mut extra = vec![];
+    for p in profiles.iter().filter(|p| p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && p.catid == GUID_TFCAT_TIP_KEYBOARD && p.dwFlags & TF_IPP_FLAG_ENABLED != 0) {
+        let mut same = all.iter().filter(|l| l.id as u16 == p.langid);
+        let Some(base) = same.clone().find(|l| l.id == p.hklSubstitute.0 as isize).or_else(|| same.next()) else { continue };
+        let key = service(p);
+        if extra.iter().any(|l: &Layout| l.id as u16 == p.langid && l.profile == Some(key)) {
+            continue;
+        }
+        let Some(name) = describe(p).filter(|s| !s.trim().is_empty()) else { continue };
+        extra.push(Layout { profile: Some(key), name, ..base.clone() });
+    }
+    if extra.is_empty() {
+        return;
+    }
+    let mut rows = vec![];
+    for l in all.drain(..) {
+        let plain = profiles.iter().any(|p| {
+            p.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT && p.hkl.0 as isize == l.id && p.dwFlags & (TF_IPP_FLAG_ENABLED | TF_IPP_FLAG_SUBSTITUTEDBYINPUTPROCESSOR) == TF_IPP_FLAG_ENABLED
+        });
+        let matching = extra.iter().filter(|s| s.id == l.id);
+        if plain || matching.clone().next().is_none() {
+            rows.push(l.clone());
+        }
+        rows.extend(matching.cloned());
+    }
+    label(&mut rows);
+    *all = rows;
+}
+
+/// COM objects stay on the keyboard worker, never in an action sent to the UI.
+struct Services {
+    manager: ITfInputProcessorProfileMgr,
+    names: ITfInputProcessorProfiles,
+}
+impl Services {
+    fn open() -> Result<Self> {
+        let names: ITfInputProcessorProfiles = unsafe { CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_INPROC_SERVER)? };
+        Ok(Self { manager: names.cast()?, names })
+    }
+    fn populate(&self, all: &mut Vec<Layout>) -> Result<()> {
+        let iter = unsafe { self.manager.EnumProfiles(0)? };
+        let mut profiles = vec![];
+        loop {
+            let mut batch = [TF_INPUTPROCESSORPROFILE::default(); 16];
+            let mut n = 0;
+            unsafe { iter.Next(&mut batch, &mut n)? };
+            profiles.extend_from_slice(&batch[..n as usize]);
+            if n as usize != batch.len() {
+                break;
+            }
+        }
+        expand(all, &profiles, |p| unsafe { self.names.GetLanguageProfileDescription(&p.clsid, p.langid, &p.guidProfile).ok().map(|s| s.to_string()) });
+        Ok(())
+    }
+    fn active(&self, id: isize) -> Option<Profile> {
+        let mut p = TF_INPUTPROCESSORPROFILE::default();
+        unsafe { self.manager.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).ok()? };
+        (p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR && p.langid == id as u16).then(|| service(&p))
+    }
+    fn activate(&self, to: Choice) -> bool {
+        let (kind, class, profile, hkl) = match to.profile {
+            Some(p) => (TF_PROFILETYPE_INPUTPROCESSOR, GUID::from_u128(p.class), GUID::from_u128(p.guid), HKL::default()),
+            None => (TF_PROFILETYPE_KEYBOARDLAYOUT, GUID::default(), GUID::default(), HKL(to.id as _)),
+        };
+        // A thread-local switch would change only this worker. Never enable a disabled
+        // profile or change the default in the registry.
+        unsafe { self.manager.ActivateProfile(kind, to.id as u16, &class, &profile, hkl, TF_IPPMF_FORSESSION).is_ok() }
+    }
+}
+
+fn current(rows: &[Layout], id: isize, active: Option<Profile>) -> Choice {
+    if let Some(profile) = active {
+        if let Some(row) = rows.iter().find(|l| l.id as u16 == id as u16 && l.profile == Some(profile)) {
+            return row.choice();
+        }
+    }
+    let mut same = rows.iter().filter(|l| l.id == id);
+    if let Some(only) = same.next() {
+        if same.next().is_none() {
+            return only.choice();
+        }
+    }
+    Choice { id, profile: None }
+}
+
 /// The part of a window that is typed into, and the thread whose keyboard counts there.
 fn typed_into(h: HWND) -> (HWND, u32) {
     unsafe {
@@ -142,7 +235,7 @@ fn mode(h: HWND) -> Option<(bool, u32)> {
 }
 
 /// Let a window type with another layout. False if it cannot be told.
-fn choose(h: isize, to: isize) -> bool {
+fn choose(h: isize, to: Choice, services: Option<&Services>) -> bool {
     let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
     let h = hwnd(h);
     unsafe {
@@ -154,20 +247,44 @@ fn choose(h: isize, to: isize) -> bool {
             wait(25);
         }
         let (part, thread) = typed_into(h);
-        let ask = |w| PostMessageW(Some(w), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(to)).is_ok();
+        let ask = |w| PostMessageW(Some(w), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(to.id)).is_ok();
+        if let Some(services) = services {
+            if thread == 0 || GetForegroundWindow() != h {
+                return false;
+            }
+            if layout(thread).is_none_or(|id| id as u16 != to.id as u16) {
+                if !ask(part) {
+                    return false;
+                }
+                for n in 0..12 {
+                    wait(25);
+                    if layout(thread).is_some_and(|id| id as u16 == to.id as u16) {
+                        break;
+                    }
+                    if n == 3 && part != h && GetForegroundWindow() == h {
+                        ask(h);
+                    }
+                }
+            }
+            return GetForegroundWindow() == h && layout(thread).is_some_and(|id| id as u16 == to.id as u16) && services.activate(to);
+        }
+        if to.profile.is_some() {
+            return false;
+        }
         if !ask(part) {
             return false;
         }
         wait(80);
         // Some fields keep the question to themselves.
-        part == h || layout(thread) == Some(to) || ask(h)
+        part == h || layout(thread) == Some(to.id) || ask(h)
     }
 }
 
 pub enum Ask {
     /// See what this window is typed into with, once it had time to change.
-    Look(isize),
-    Choose(isize, isize),
+    Look(isize, bool),
+    Refresh,
+    Choose(isize, Choice),
     /// The layout so many places further.
     Next(isize, i32),
 }
@@ -178,6 +295,15 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
     let (tx, rx) = channel();
     crate::util::thread("keyboard", move || {
         let mut now = Now::default();
+        let services = Services::open().ok();
+        let mut known = vec![];
+        let mut rows: Vec<Layout> = vec![];
+        let mut refresh = Instant::now();
+        let mut auto = false;
+        let active = |rows: &[Layout], id| {
+            let service = services.as_ref().filter(|_| rows.iter().any(|l| l.profile.is_some() && l.id as u16 == id as u16));
+            current(rows, id, service.and_then(|s| s.active(id)))
+        };
         let (mut window, mut looks) = (0, LOOKS.len());
         loop {
             let ask = match LOOKS.get(looks) {
@@ -189,13 +315,24 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Ok(ask) => {
                     let (h, to) = match ask {
-                        Ask::Look(h) => (h, None),
+                        Ask::Look(h, automatic) => {
+                            auto = automatic;
+                            (h, None)
+                        }
+                        Ask::Refresh => {
+                            refresh = Instant::now();
+                            (window, None)
+                        }
                         Ask::Choose(h, id) => (h, Some(id)),
-                        Ask::Next(h, by) => (h, layout(typed_into(hwnd(h)).1).and_then(|now| next(&ids(), now, by))),
+                        Ask::Next(h, by) => {
+                            let choices: Vec<_> = rows.iter().map(Layout::choice).collect();
+                            (h, layout(typed_into(hwnd(h)).1).and_then(|id| next(&choices, active(&rows, id), by)))
+                        }
                     };
                     (window, looks) = (h, 0);
-                    if let Some(id) = to {
-                        new.refused = !choose(h, id);
+                    if let Some(choice) = to {
+                        let tsf = services.as_ref().filter(|_| rows.iter().any(|l| l.id == choice.id && l.profile.is_some()));
+                        new.refused = !rows.iter().any(|l| l.choice() == choice) || !choose(h, choice, tsf);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -208,11 +345,21 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                         if !all.contains(&k) {
                             all.push(k);
                         }
-                        if !new.layouts.iter().map(|l| l.id).eq(all.iter().copied()) {
-                            new.layouts = list(&all);
+                        if known != all || Instant::now() >= refresh {
+                            known = all;
+                            rows = list(&known);
+                            if let Some(s) = &services {
+                                let _ = s.populate(&mut rows);
+                            }
+                            refresh = Instant::now() + Duration::from_secs(30);
                         }
-                        let mode = if writes_two_ways(k) { mode(part) } else { None };
-                        (new.window, new.id, new.sign) = (window, k, mode.and_then(|(on, bits)| sign(k, on, bits)));
+                        if auto && rows.len() == 1 && !writes_two_ways(k) {
+                            new = Now::default();
+                        } else {
+                            let mode = if writes_two_ways(k) { mode(part) } else { None };
+                            new.layouts.clone_from(&rows);
+                            (new.window, new.current, new.sign) = (window, active(&rows, k), mode.and_then(|(on, bits)| sign(k, on, bits)));
+                        }
                     }
                 }
             }
@@ -229,6 +376,66 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
 mod tests {
     use super::*;
     use crate::util::id;
+    #[test]
+    fn same_language_same_layout_and_same_mode_still_select_two_methods() {
+        let id = 0x0804_0804;
+        let method = |n| TF_INPUTPROCESSORPROFILE {
+            dwProfileType: TF_PROFILETYPE_INPUTPROCESSOR,
+            langid: id as u16,
+            clsid: GUID::from_u128(50),
+            guidProfile: GUID::from_u128(n),
+            catid: GUID_TFCAT_TIP_KEYBOARD,
+            dwFlags: TF_IPP_FLAG_ENABLED,
+            ..Default::default()
+        };
+        let (a, b) = (method(1), method(2));
+        let off = TF_INPUTPROCESSORPROFILE { dwFlags: 0, ..method(3) };
+        let other = TF_INPUTPROCESSORPROFILE { catid: GUID::default(), ..method(4) };
+        let substitute =
+            TF_INPUTPROCESSORPROFILE { dwProfileType: TF_PROFILETYPE_KEYBOARDLAYOUT, hkl: HKL(id as _), dwFlags: TF_IPP_FLAG_ENABLED | TF_IPP_FLAG_SUBSTITUTEDBYINPUTPROCESSOR, ..Default::default() };
+        let mut rows = list(&[id, 0x0409_0409]);
+        expand(&mut rows, &[a, off, b, other, a, substitute], |p| Some(if *p == a { "拼音" } else { "五笔" }.into()));
+        assert_eq!(rows.len(), 3);
+        let choices: Vec<_> = rows.iter().map(Layout::choice).collect();
+        let first = current(&rows, id, Some(service(&a)));
+        let second = current(&rows, id, Some(service(&b)));
+        assert_eq!(first.id, second.id);
+        assert_eq!(next(&choices, first, 1), Some(second));
+        assert_eq!(next(&choices, second, -1), Some(first));
+        let mut now = Now { layouts: rows, current: first, sign: sign(id, true, 1), ..Default::default() };
+        assert_eq!(now.layout().unwrap().name, "拼音");
+        now.current = second;
+        assert_eq!(now.layout().unwrap().name, "五笔");
+        assert_eq!(now.sign, Some("中"));
+        assert_eq!(now.layouts.iter().filter(|l| l.choice() == now.current).count(), 1);
+        assert_eq!(current(&now.layouts, 0x0409_0409, Some(service(&a))), choices[2]);
+        let mut ordinary = list(&[id]);
+        let plain = TF_INPUTPROCESSORPROFILE { dwFlags: TF_IPP_FLAG_ENABLED, ..substitute };
+        expand(&mut ordinary, &[a, plain], |_| Some("拼音".into()));
+        assert_eq!(ordinary.len(), 2);
+        assert_eq!(current(&ordinary, id, None), ordinary[0].choice());
+    }
+    #[test]
+    #[ignore = "reads the input services of an interactive Windows desktop"]
+    fn installed_services_are_readable_on_the_keyboard_worker() {
+        let (tx, rx) = channel();
+        crate::util::thread("read input services", move || {
+            let services = Services::open().unwrap();
+            let mut rows = list(&ids());
+            services.populate(&mut rows).unwrap();
+            let mut p = TF_INPUTPROCESSORPROFILE::default();
+            unsafe { services.manager.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut p).unwrap() };
+            assert!(!rows.is_empty());
+            assert!(rows.iter().all(|l| !l.name.is_empty()));
+            if p.dwProfileType == TF_PROFILETYPE_INPUTPROCESSOR {
+                assert!(rows.iter().any(|l| l.id as u16 == p.langid && l.profile == Some(service(&p))));
+            } else {
+                assert_eq!(p.dwProfileType, TF_PROFILETYPE_KEYBOARDLAYOUT);
+            }
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
     #[test]
     fn languages_and_keyboards_have_names() {
         // Numbers are sign-extended; this is the international keyboard of the United States.

@@ -1481,7 +1481,9 @@ impl App {
     }
     /// See what the window in front is typed into with, if anybody can see the answer.
     pub fn look_at_keyboard(&mut self) {
-        let on = self.st.cfg.status.keyboard != Shows::Never && self.st.cfg.status.names_keyboard(&keyboard::ids());
+        // A single HKL can have several enabled text services. Decide auto visibility
+        // on the worker after it has expanded them, not from GetKeyboardLayoutList.
+        let on = self.st.cfg.status.keyboard != Shows::Never;
         let seen = on && self.visible && !self.game;
         let two_ways = self.st.keyboard.layouts.iter().any(|l| smooth_core::keyboard::writes_two_ways(l.id));
         keys::LANGUAGE.store(seen as u8 + (seen && two_ways) as u8, Relaxed);
@@ -1495,7 +1497,7 @@ impl App {
         if seen {
             // Our menu has the keyboard only for a moment, and is about the window behind it.
             let window = if self.shown.menu.is_some() && self.before != 0 { self.before } else { wins::foreground() };
-            self.ask_keyboard(keyboard::Ask::Look(window));
+            self.ask_keyboard(keyboard::Ask::Look(window, self.st.cfg.status.keyboard == Shows::Auto));
         }
     }
     fn ask_keyboard(&mut self, a: keyboard::Ask) {
@@ -1503,8 +1505,8 @@ impl App {
         let _ = to.send(a);
     }
     /// Let a window type with another layout.
-    pub fn type_with(&mut self, window: isize, id: isize) {
-        self.ask_keyboard(keyboard::Ask::Choose(window, id));
+    pub fn type_with(&mut self, window: isize, choice: smooth_core::keyboard::Choice) {
+        self.ask_keyboard(keyboard::Ask::Choose(window, choice));
     }
     /// The next one for the window in front, or the one before.
     pub fn next_layout(&mut self, by: i32) {
@@ -1514,7 +1516,7 @@ impl App {
         let was = std::mem::replace(&mut self.st.keyboard, now);
         let now = &self.st.keyboard;
         // Another window may well have another language. That is no news, only a change is.
-        if self.st.cfg.status.keyboard_pill && was.id != 0 && was.id != now.id && was.window == now.window {
+        if self.st.cfg.status.keyboard_pill && was.current.id != 0 && was.current != now.current && was.window == now.window {
             let name = now.layout().map_or(String::new(), |l| l.name.clone());
             self.st.hush();
             self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
@@ -3144,6 +3146,7 @@ impl App {
         self.show_focus(None);
         match what {
             What::Menu(Menu::Fonts) => self.reload_fonts(),
+            What::Menu(Menu::Keyboard) => self.ask_keyboard(keyboard::Ask::Refresh),
             What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}

@@ -80,7 +80,9 @@ The tiles can be chosen and put in order under *Settings → Quick settings*, wh
 hotspot, VPN, battery saver and muting the microphones.
 
 **The language of the keyboard** stands next to them as soon as you have more than one: a click opens the list, the wheel
-goes to the next. The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
+goes to the next. Input methods sharing a layout appear under their Windows names. The check mark follows the active method
+while the bar still shows the typing mode. Selecting a text service switches it for the current desktop, not the saved default.
+The clock can have seconds and other dates, the batteries of your Bluetooth devices can be small rings, and what
 you do not need can be hidden, all under *Settings → Islands*.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)

@@ -390,7 +390,7 @@ pub enum Act {
     /// Mute all microphones, or none.
     Quiet(bool),
     /// Type with this layout.
-    Keyboard(isize),
+    Keyboard(smooth_core::keyboard::Choice),
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),

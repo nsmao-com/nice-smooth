@@ -1066,7 +1066,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let layout = |id, language: &str, region: &str, name: &str| smooth_core::keyboard::Layout { id, language: language.into(), region: region.into(), name: name.into(), ..Default::default() };
     st.keyboard.layouts = vec![layout(1, "en", "US", "English"), layout(2, "pl", "PL", "Polish")];
     smooth_core::keyboard::label(&mut st.keyboard.layouts);
-    st.keyboard.id = 1;
+    st.keyboard.current = st.keyboard.layouts[0].choice();
     st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| os::desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
     st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
