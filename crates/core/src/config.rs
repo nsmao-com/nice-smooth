@@ -672,6 +672,9 @@ pub struct OnScreen {
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
+    /// None follows the global open-app policy, including "All on main".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_apps: Option<bool>,
     /// Islands that are left out there.
     pub without: Vec<Island>,
 }
@@ -2387,10 +2390,13 @@ resized = ["hotspot","unknown","hotspot"]"#,
     fn a_screen_differs_only_where_it_was_told_to() {
         let mut c = Config::parse("[bar]\nhide = 'covered'");
         c.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
+        c.bar.on_screen("desk", |s| s.own_apps = Some(false));
         c.bar.on_screen("desk", |s| s.without = vec![Island::Disk, Island::Pill]);
         c.repair();
         let mut c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         c.bar.hide = Hide::Never;
+        assert_eq!(c.bar.screens["desk"].own_apps, Some(false));
+        c.bar.on_screen("desk", |s| s.own_apps = None);
         assert_eq!((c.bar.hide_on("tv"), c.bar.hide_on("desk"), c.bar.hide_on("new")), (Hide::Always, Hide::Never, Hide::Never));
         assert_eq!((c.bar.is_on(Island::Disk, "desk"), c.bar.is_on(Island::Pill, "desk"), c.bar.is_on(Island::Disk, "tv")), (false, true, true));
         c.bar.on_screen("tv", |s| s.hide = None);

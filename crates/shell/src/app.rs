@@ -12,7 +12,7 @@ use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::config::HotAction;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
+    Agents, AppsAs, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -1211,7 +1211,7 @@ impl App {
             Tick::Look => {
                 self.follow_active();
                 // Win+Shift+Arrow moves a window to another screen without a word.
-                let own = self.screens.len() > 1 && self.st.cfg.bar.apps_on != AppsOn::Everywhere;
+                let own = self.screens.iter().any(|s| self.st.own_only(s.m.id));
                 if own && self.st.wins.iter().any(|w| wins::monitor_of(w.hwnd) != w.monitor) {
                     self.windows();
                 }

@@ -1465,9 +1465,10 @@ impl State {
         self.cfg.bar.start_pins.as_ref()?.folder(self.start_folder?)
     }
     /// Whether the bar of a screen leaves out what is on the others.
-    fn own_only(&self, monitor: isize) -> bool {
+    pub fn own_only(&self, monitor: isize) -> bool {
         let on = self.cfg.bar.apps_on;
-        self.bars.len() > 1 && (on == AppsOn::Own || on == AppsOn::MainAndOwn && monitor != self.main)
+        let default = on == AppsOn::Own || on == AppsOn::MainAndOwn && monitor != self.main;
+        self.bars.len() > 1 && self.cfg.bar.screens.get(self.key(monitor)).and_then(|s| s.own_apps).unwrap_or(default)
     }
     /// Whether a window counts as being on a screen. Those on a screen without a bar are with the main one, or no bar had them.
     fn belongs(&self, w: &os::wins::Win, monitor: isize) -> bool {
@@ -2229,7 +2230,15 @@ pub mod tests {
         let shown = |st: &State, m| st.tasks_on(m).iter().map(|t| format!("{}{}", t.id, t.windows.len())).collect::<Vec<_>>().join(" ");
         let windows = |st: &State, id, m| st.windows_on(id, m).iter().map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a2 b1".into(), "pin0 a2 b1".into()));
+        st.cfg.bar.all_screens = true;
+        st.displays = [(1, "one"), (2, "two")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("one", |s| s.own_apps = Some(true));
+        st.cfg.bar.on_screen("two", |s| s.own_apps = Some(false));
         st.cfg.bar.apps_on = AppsOn::MainAndOwn;
+        assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "pin0 a2 b1".into()));
+        assert_eq!((st.previews_on("a", 1).len(), st.previews_on("a", 2).len()), (1, 2));
+        st.cfg.bar.on_screen("one", |s| s.own_apps = None);
+        st.cfg.bar.on_screen("two", |s| s.own_apps = None);
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a2 b1".into(), "a1".into()));
         assert_eq!((windows(&st, "a", 1), windows(&st, "a", 2)), (vec![10, 11], vec![11]));
         assert_eq!(windows(&st, "b", 2), [12], "better the one elsewhere than a second one");

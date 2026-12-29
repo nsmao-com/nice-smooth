@@ -752,6 +752,14 @@ fn bar(l: &mut List) {
             }
             let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
             l.pick(
+                tr("Open apps"),
+                "",
+                &[(tr("Automatic"), None), (tr("All"), Some(false)), (tr("Only its own"), Some(true))].map(|(n, v)| {
+                    let k = key.clone();
+                    (n, s.own_apps == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.own_apps = v)) as Change)
+                }),
+            );
+            l.pick(
                 tr("Size"),
                 "",
                 &[(tr("Automatic"), 0u8), ("85%", 85), ("100%", 100), ("115%", 115)].map(|(n, v)| {
