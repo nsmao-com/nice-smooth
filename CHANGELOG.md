@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.15
+
+### Nice Smooth
+
+- Presenting on a second screen? In Quick settings, turn on Hide previews on this screen to hide window pictures, titles and recent Start files there. Mirrored displays share the privacy setting (upstream #1781).
+- Settings returns to your page and scroll position after you choose a file, cancel the picker or change displays (upstream #1768).
+- Start can expand from the apps bar, and Calendar opens by the clock you clicked, including on other screens (upstream #1775).
+- In Settings → Islands, show A or a next to the language to check Caps Lock while typing in English (upstream #1763).
+- The input indicator can briefly tell you when you switch between Chinese and English inside the same input method (upstream #1770).
+- Choose an output in Settings → Islands → Offer to switch back. When Windows switches to it, click the pill to return to the previous output if it is still connected (upstream #1788).
+- Show music only when it starts, resumes or changes tracks. The pill clears on pause or after the notification timeout. You can also click it to bring the playing app to the front (upstream #1791).
+- In Settings → Islands, match the height of the resting and music pill to the other islands. Notifications still expand to show their text (upstream #1776).
+- With the bar always visible, space reserved and its background off, turn on Flush with maximised windows to remove the gap above or below them (upstream #1831).
+- Add Touch keyboard in Settings → Islands to open the Windows touch keyboard directly from the bar (upstream #1825).
+
 ## 0.6.14
 
 ### Nice Smooth

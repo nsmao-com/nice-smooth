@@ -87,7 +87,7 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::RecycleBin | Island::ShowDesktop), from_pill(i));
+        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::RecycleBin | Island::ShowDesktop | Island::TouchKeyboard), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -292,6 +292,17 @@ mod tests {
         assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
         assert!(shown(&st, None));
+    }
+    #[test]
+    fn touch_keyboard_stays_on_a_crowded_tablet_bar() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(900., 720.);
+        for i in [Island::Cpu, Island::Memory, Island::Network, Island::Gpu, Island::Disk, Island::TouchKeyboard] {
+            st.cfg.bar.put(i, Some(Zone::Right));
+        }
+        let shown = islands(&st, &sh, &mut ctx, None);
+        assert!(shown.len() < st.islands_on(ctx.monitor).count());
+        assert!(shown.iter().any(|(i, _)| *i == Island::TouchKeyboard));
     }
     #[test]
     fn flush_islands_meet_the_work_area_at_both_edges() {
