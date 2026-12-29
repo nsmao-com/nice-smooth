@@ -1297,12 +1297,15 @@ impl Surface {
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
-    /// Colours or sizes changed: start over, without a transition.
-    pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.glass_palette(&self.what))?;
+    pub fn discard_old(&mut self) {
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }
+    }
+    /// Colours or sizes changed: start over, without a transition.
+    pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
+        self.glass.style(style, &cx.st.glass_palette(&self.what))?;
+        self.discard_old();
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {

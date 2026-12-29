@@ -52,11 +52,12 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
-    if st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill) {
+    let shield = bar::shield_on(st, ctx.monitor);
+    if st.pill_away(ctx.monitor) && shield != Some(Island::Pill) && grown.is_none_or(|g| g.0 != Island::Pill) {
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
+    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
     let (n, titles) = (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1);
     loop {
@@ -430,7 +431,7 @@ mod tests {
         let sh = shared();
         let (mut ctx, mut st) = screen(2560., 1440.);
         spread(&mut st);
-        st.displays = (0..2).map(|monitor| crate::state::Display { monitor, key: monitor.to_string(), name: monitor.to_string() }).collect();
+        st.displays = (0..2).map(|monitor| crate::state::Display { monitor, key: monitor.to_string(), name: monitor.to_string(), mirrors: vec![] }).collect();
         st.cfg.bar.on_screen("1", |s| s.layout = ScreenLayout::Center);
         for align in [Zone::Left, Zone::Right] {
             st.cfg.bar.middle_align = align;

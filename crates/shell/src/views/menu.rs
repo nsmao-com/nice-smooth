@@ -118,7 +118,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![];
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
             let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
-            for group in jumps::fit(&st.jumps, most, &["New window", tr("New window")]) {
+            let jumps = if st.private_previews(ctx.monitor) { &[][..] } else { &st.jumps[..] };
+            for group in jumps::fit(jumps, most, &["New window", tr("New window")]) {
                 let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
                 if !group.title.is_empty() {
                     v.push(i(QUESTION, &group.title, Act::None));
@@ -444,7 +445,7 @@ const LETTERS: usize = 7;
 
 fn letters(ui: &mut Ui) {
     let mut a = ui.p.area().inset(7.0, 7.0);
-    let all = crate::views::start::letters(ui.st);
+    let all = crate::views::start::letters(ui.st, ui.ctx.monitor);
     for row in all.chunks(LETTERS) {
         let mut line = a.cut_top(LETTER);
         for (l, _) in row {
@@ -483,7 +484,7 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     if *m == Menu::Letters {
-        let n = crate::views::start::letters(st).len().max(1);
+        let n = crate::views::start::letters(st, ctx.monitor).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);

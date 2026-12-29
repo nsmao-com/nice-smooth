@@ -118,7 +118,7 @@ pub fn publish(a: &App) {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
-            let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
+            let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what, s.m.id), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
             out.nodes.push(node.clone());
             for p in f.page.order() {
                 let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
@@ -155,7 +155,7 @@ pub fn publish(a: &App) {
     let chosen = match a.panel() {
         Some(What::Start) => a.st.results.get(a.st.selected).map(|h| format!("{}, {}", h.title, h.kind)),
         Some(What::Clips) => a.st.clips.get(a.st.selected).and_then(|id| a.st.stash.get(*id)).map(crate::views::clips::title),
-        Some(What::Switcher) => a.st.switch.get(a.st.selected).and_then(|h| a.st.wins.iter().find(|w| w.hwnd == *h)).map(|w| w.title.clone()),
+        Some(What::Switcher) => a.st.switch.get(a.st.selected).and_then(|h| a.st.wins.iter().find(|w| w.hwnd == *h)).map(|w| a.st.window_label(a.st.monitor, w).into_owned()),
         _ => None,
     };
     let chosen = chosen.unwrap_or_default();

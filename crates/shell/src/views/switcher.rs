@@ -68,7 +68,8 @@ pub fn draw(ui: &mut Ui) {
         if on {
             ui.out.ring = Some((r, 16.0));
         }
-        let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
+        let label = st.window_label(ui.ctx.monitor, win);
+        let s = ui.spot(r, &label, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
         // Where pointing does not choose, it still has to show what a click would hit.
         s.glow = st.cfg.switcher.by_click.then_some(16.0);
@@ -76,14 +77,18 @@ pub fn draw(ui: &mut Ui) {
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
         if st.cfg.general.switch_close && t.w >= if i < 9 { 80.0 } else { 60.0 } {
-            close.push((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
+            close.push((t.cut_right(24.0).center(24.0, 24.0), format!("{} {label}", tr("Close")), *hwnd));
         }
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
-        ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+        ui.text(&label, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         ui.plate(shot, 11.0, c.card);
+        if st.private_previews(ui.ctx.monitor) {
+            super::private_icon(ui, shot, *hwnd);
+            continue;
+        }
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));

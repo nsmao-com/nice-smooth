@@ -2914,7 +2914,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        let fresh = self.panel() != Some(&what);
+        let fresh = self.panel() != Some(&what) || (what == What::Start && self.st.monitor != monitor);
         // Clicking to keep a hover preview open should keep the page under the pointer.
         if !matches!(what, What::Windows(_)) || !self.is_open(&what, monitor) || self.st.preview_one.is_some() {
             self.st.preview_page = 0;
@@ -2998,7 +2998,7 @@ impl App {
                 self.st.user_picture = util::account_picture();
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
-                if self.st.cfg.search.recent {
+                if self.st.cfg.search.recent && !self.st.private_previews(self.st.monitor) {
                     jobs::recent(&self.link);
                 }
             }
@@ -3169,7 +3169,7 @@ impl App {
         }
         self.clear_tray_menu();
         if let What::Menu(Menu::App(id)) = &what {
-            self.st.jumps = if self.st.cfg.bar.jumps { smooth_platform::jumps::read(id) } else { vec![] };
+            self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(id) } else { vec![] };
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -3681,6 +3681,7 @@ impl App {
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
         let was = self.st.cfg.clone();
+        let private = self.st.private_previews(self.st.monitor);
         f(&mut self.st.cfg);
         self.st.cfg.repair();
         let now = self.st.cfg.clone();
@@ -3689,6 +3690,14 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.screens != now.bar.screens {
+            if self.shown.tip.as_ref().is_some_and(|p| self.st.private_previews(p.monitor)) {
+                self.hide_tip();
+            }
+            if private != self.st.private_previews(self.st.monitor) {
+                self.refresh_search();
+            }
+        }
         // Also update the work area after resetting the page or reloading a hand-edited gap.
         if was.bar.backing == now.bar.backing && was.bar.clearance() != now.bar.clearance() {
             self.later(Tick::Settled, 300);

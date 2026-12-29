@@ -636,6 +636,8 @@ pub enum ScreenLayout {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnScreen {
+    /// Mask window previews and recent files on this output, independently of bar layout.
+    pub private_previews: bool,
     /// Absence follows the global action; Off explicitly disables it here.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub hot_corners: BTreeMap<String, HotAction>,

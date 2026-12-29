@@ -222,8 +222,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
-    for w in st.wins.iter().filter(|w| !st.switcher_only || !st.away.contains(&w.hwnd)) {
-        if q.chars().count() >= 3 {
+    if !st.private_previews(st.monitor) && q.chars().count() >= 3 {
+        for w in st.wins.iter().filter(|w| !st.switcher_only || !st.away.contains(&w.hwnd)) {
             if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
                 v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));

@@ -907,11 +907,15 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Display {
     pub monitor: isize,
+    pub mirrors: Vec<String>,
     /// Stays the same when the computer or the screen starts again.
     pub key: String,
     pub name: String,
 }
 impl Display {
+    pub fn outputs(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.key.as_str()).chain(self.mirrors.iter().map(String::as_str))
+    }
     /// Two of the same make get a number, from left to right.
     pub fn list(all: &[os::util::Monitor], names: &HashMap<String, os::util::MonitorName>) -> Vec<Display> {
         let name = |m: &os::util::Monitor| match names.get(&m.name) {
@@ -925,6 +929,7 @@ impl Display {
             let before = same().filter(|o| (o.x, o.y) < (m.x, m.y)).count();
             Display {
                 monitor: m.id,
+                mirrors: names.get(&m.name).map(|n| n.mirrors.clone()).unwrap_or_default(),
                 // Some virtual screens share one path. Their names in Windows are different.
                 key: path(m).filter(|p| all.iter().filter(|o| path(o) == Some(*p)).count() == 1).unwrap_or(&m.name).clone(),
                 name: if same().count() > 1 { format!("{label} ({})", before + 1) } else { label },
@@ -1342,6 +1347,29 @@ impl State {
     /// What the settings call a screen.
     pub fn key(&self, monitor: isize) -> &str {
         self.choice().iter().find(|d| d.monitor == monitor).map_or("", |d| &d.key)
+    }
+    /// Unlike layout overrides, this also applies to the only remaining screen.
+    /// A cloned desktop has one compositor surface: honour every physical target.
+    pub fn private_previews(&self, monitor: isize) -> bool {
+        self.displays.iter().find(|d| d.monitor == monitor).is_some_and(|d| d.outputs().any(|key| self.cfg.bar.screens.get(key).is_some_and(|s| s.private_previews)))
+    }
+    /// Label the destination before drawing or exposing a spot to accessibility.
+    /// Stacking order changes with focus; the number must not.
+    pub fn window_label<'a>(&self, monitor: isize, w: &'a os::wins::Win) -> std::borrow::Cow<'a, str> {
+        if !self.private_previews(monitor) {
+            return (&w.title).into();
+        }
+        let id = self.owner.get(&w.hwnd);
+        let app = id.map(|id| self.app_name(id)).filter(|name| !name.is_empty()).unwrap_or_else(|| tr("Open window").into());
+        let same = |h: isize| self.owner.get(&h) == id;
+        let n = self
+            .opening_order
+            .iter()
+            .filter(|p| same(p.0))
+            .position(|p| *p == (w.hwnd, w.pid))
+            .or_else(|| self.wins.iter().filter(|x| same(x.hwnd)).position(|x| x.hwnd == w.hwnd))
+            .unwrap_or_default();
+        format!("{app} · {}", n + 1).into()
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
@@ -1875,7 +1903,7 @@ pub mod tests {
     fn screens_are_told_apart() {
         let m = |id, n: u8, x| os::util::Monitor { id, name: format!(r"\\.\DISPLAY{n}"), x, y: 0, w: 1920, h: 1080, scale: 1.0, primary: id == 1 };
         let all = [m(1, 1, 0), m(2, 2, -1920), m(3, 3, 1920), m(4, 4, 3840), m(5, 5, 5760)];
-        let name = |n: u8, path: &str, label: &str| (format!(r"\\.\DISPLAY{n}"), os::util::MonitorName { path: path.into(), label: label.into() });
+        let name = |n: u8, path: &str, label: &str| (format!(r"\\.\DISPLAY{n}"), os::util::MonitorName { path: path.into(), label: label.into(), mirrors: vec![] });
         let names = HashMap::from([name(1, "p1", "Desk"), name(2, "p2", "Desk"), name(3, "p3", ""), name(4, "twin", "Glasses"), name(5, "twin", "Remote")]);
         let v = Display::list(&all, &names);
         assert_eq!(v.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Desk (2)", "Desk (1)", "Screen 3", "Glasses", "Remote"]);
@@ -1884,7 +1912,7 @@ pub mod tests {
     #[test]
     fn what_is_said_of_one_screen_counts_beside_others() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let display = |monitor, key: &str| Display { monitor, key: key.into(), name: key.into() };
+        let display = |monitor, key: &str| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] };
         st.displays = vec![display(1, "desk"), display(2, "tv")];
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());

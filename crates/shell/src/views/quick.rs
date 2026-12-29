@@ -13,6 +13,7 @@ use std::rc::Rc;
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
+const PRIVACY_ROW: f32 = 60.0;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
 const DEVICES: &str = "ms-settings:bluetooth";
 
@@ -227,7 +228,12 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = if st.screens.is_empty() { 1.0 } else { 2.0 };
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 }
+            let base = PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
+            if base + PRIVACY_ROW <= ctx.h - 24.0 && st.displays.iter().any(|d| d.monitor == ctx.monitor) {
+                base + PRIVACY_ROW
+            } else {
+                base
+            }
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Displays => (PAD * 2.0 + 48.0 + 44.0 + st.screens.len() as f32 * 74.0).min(520.0),
@@ -475,6 +481,29 @@ fn level(ui: &mut Ui, r: Rect, v: f32, text: &str) {
     }
 }
 
+fn privacy(st: &State, monitor: isize) -> Option<(bool, Act)> {
+    let screen = st.displays.iter().find(|d| d.monitor == monitor)?;
+    let keys = screen.outputs().map(str::to_owned).collect::<Vec<_>>();
+    let on = st.private_previews(monitor);
+    let act = Act::Set(Rc::new(move |cfg| {
+        for key in &keys {
+            cfg.bar.on_screen(key, |s| s.private_previews = !on);
+        }
+    }));
+    Some((on, act))
+}
+
+fn privacy_row(ui: &mut Ui, r: Rect, on: bool, act: Act) {
+    let label = tr("Hide previews on this screen");
+    let sub = tr("Smooth only: windows and recent files");
+    ui.plate(r, 12.0, ui.c.card);
+    ui.p.icon(g::SHIELD, rect(r.x + 14.0, r.cy() - 8.0, 16.0, 16.0), 16.0, if on { ui.c.accent } else { ui.c.dim });
+    let (x, w) = (r.x + 42.0, r.w - 106.0);
+    ui.text(label, rect(x, r.y + 8.0, w, 18.0), 13.0, 600, ui.c.text);
+    ui.text(sub, rect(x, r.y + 27.0, w, 16.0), 11.5, 400, ui.c.dim);
+    ui.toggle(r, 10.0, 12.0, on, label, act);
+}
+
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let all = tiles(st, true);
@@ -524,7 +553,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         a.cut_top(8.0);
     }
     let all = small_height(st);
-    let mut area = a.cut_top(all.min((a.h - foot_height(st)).max(SMALL.1)));
+    let privacy = privacy(st, ui.ctx.monitor);
+    let room = a.h - foot_height(st);
+    // Don't push an otherwise complete row of shortcuts below the fold.
+    let full = privacy.is_some() && room >= all + PRIVACY_ROW;
+    let mut area = a.cut_top(all.min((room - if full { PRIVACY_ROW } else { 0.0 }).max(SMALL.1)));
     if st.mixer {
         ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         area.cut_bottom(12.0);
@@ -546,10 +579,24 @@ fn main(ui: &mut Ui, mut a: Rect) {
         tray_rows(ui, &mut a, &icons, TRAY_COLS);
         a.cut_top(8.0);
     }
-    let mut foot = a.cut_top(36.0);
+    let mut foot = a.cut_bottom(36.0);
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
+    if let Some((on, act)) = privacy {
+        if full {
+            privacy_row(ui, a.cut_top(52.0), on, act);
+        } else {
+            let r = foot.cut_right(36.0);
+            if on {
+                ui.chosen(r, 16.0, 0.18);
+            }
+            let label = tr("Hide previews on this screen");
+            let s = ui.icon_button(r, g::SHIELD, label, act);
+            s.role = Role::Toggle(on);
+            s.tip = Some(format!("{label} · {}", tr("Smooth only: windows and recent files")));
+        }
+    }
     if let Some(b) = &st.battery {
         let mut hit = foot;
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
@@ -951,6 +998,48 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn privacy_toggle_targets_the_panel_and_keeps_layout_and_quiet_rules() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::config::{Hide, Island};
+        let mut st = state();
+        let easel = Easel::new();
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.monitor = 1;
+        st.cfg.bar.on_screen("tv", |s| {
+            s.hide = Some(Hide::Always);
+            s.without.push(Island::Status);
+        });
+        st.cfg.alerts.do_not_disturb = true;
+        st.cfg.search.recent = false;
+        let before = st.cfg.clone();
+        let toggle = |st: &mut State, monitor, h| {
+            let ctx = Ctx { monitor, ..screen(h) };
+            let sz = size(st, ctx, Quick::Main);
+            let panel = easel.draw(st, ctx, sz, |ui| draw(ui, Quick::Main));
+            let s = panel.spots.iter().find(|s| s.label == tr("Hide previews on this screen")).unwrap();
+            assert!(matches!(s.role, Role::Toggle(v) if v == st.private_previews(monitor)));
+            assert!(s.r.bottom() <= sz.1 && s.r.right() <= sz.0);
+            let Act::Set(change) = &s.act else { panic!() };
+            change(&mut st.cfg);
+            st.cfg.repair();
+        };
+        toggle(&mut st, 2, 1080.);
+        assert!(!st.private_previews(1) && st.private_previews(2));
+        assert_eq!(crate::views::bar::shield_on(&st, 2), Some(Island::Apps));
+        toggle(&mut st, 2, 460.);
+        assert_eq!(st.cfg, before);
+        toggle(&mut st, 2, 460.);
+        // Windows reports a single logical desktop when the projector is mirrored.
+        st.displays.pop();
+        st.displays[0].mirrors.push("tv".into());
+        assert!(st.private_previews(1));
+        toggle(&mut st, 1, 1080.);
+        assert_eq!(st.cfg, before);
+        toggle(&mut st, 1, 1080.);
+        assert!(st.cfg.bar.screens["desk"].private_previews && st.cfg.bar.screens["tv"].private_previews);
+    }
 
     #[test]
     fn bluetooth_refresh_waits_for_its_own_answer_and_leaves_pairing_available() {

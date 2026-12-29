@@ -340,6 +340,8 @@ pub struct MonitorName {
     pub path: String,
     /// The one it gives itself. Empty when it does not, as with many built-in ones.
     pub label: String,
+    /// Other physical outputs fed by this same desktop surface.
+    pub mirrors: Vec<String>,
 }
 /// By `Monitor::name`. Those that Windows says nothing about are missing.
 pub fn monitor_names() -> HashMap<String, MonitorName> {
@@ -372,8 +374,15 @@ pub fn monitor_names() -> HashMap<String, MonitorName> {
             if DisplayConfigGetDeviceInfo(&mut s.header) == 0 && DisplayConfigGetDeviceInfo(&mut t.header) == 0 {
                 let path = text(&t.monitorDevicePath);
                 if !path.is_empty() {
-                    // Of two that show the same picture the first speaks for both.
-                    out.entry(text(&s.viewGdiDeviceName)).or_insert(MonitorName { path, label: text(&t.monitorFriendlyDeviceName).trim().to_owned() });
+                    // Keep the usual layout identity, but retain the other targets for privacy.
+                    let source = text(&s.viewGdiDeviceName);
+                    if let Some(first) = out.get_mut(&source) {
+                        if first.path != path && !first.mirrors.contains(&path) {
+                            first.mirrors.push(path);
+                        }
+                    } else {
+                        out.insert(source, MonitorName { path, label: text(&t.monitorFriendlyDeviceName).trim().to_owned(), mirrors: vec![] });
+                    }
                 }
             }
         }

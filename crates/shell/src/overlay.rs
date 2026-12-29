@@ -229,6 +229,7 @@ pub struct Overlay {
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
+    private_previews: bool,
     /// The opening zoom belongs to the popover, not to each page of its previews.
     preview_ready: Option<Instant>,
     thumbs_at: Option<Instant>,
@@ -326,6 +327,7 @@ impl Overlay {
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
+            private_previews: st.private_previews(m.id),
             preview_ready: None,
             thumbs_at: None,
             thumbs_for: vec![],
@@ -572,6 +574,14 @@ impl Overlay {
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
         let sh = self.gfx.shared.clone();
         let monitor = self.m.id;
+        let private = st.private_previews(monitor);
+        let protecting = private && !self.private_previews;
+        self.private_previews = private;
+        if protecting {
+            self.thumbs.clear();
+            self.thumbs_at = None;
+            self.thumbs_for.clear();
+        }
         let mine = |p: &Option<Panel>| p.as_ref().filter(|p| p.monitor == monitor).cloned();
         let (panel, menu) = (mine(&shown.panel), mine(&shown.menu));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
@@ -854,6 +864,15 @@ impl Overlay {
             }
         }
         note(self.haul(st, motion, shown.cargo.as_ref(), dirty));
+        // Never let an old title or a retiring Start page fade over a protected screen.
+        if protecting {
+            for (s, _) in &self.leaving {
+                note(s.glass.hide());
+            }
+            for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+                s.discard_old();
+            }
+        }
         if self.cargo.is_none() {
             self.pictures(motion);
         }
@@ -1026,6 +1045,9 @@ impl Overlay {
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
+        if self.private_previews {
+            return vec![];
+        }
         let k = self.scale;
         [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
     }

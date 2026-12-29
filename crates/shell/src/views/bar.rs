@@ -582,6 +582,24 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
 }
 
+pub const SHIELD_WIDTH: f32 = 34.0;
+
+pub fn shield_on(st: &State, monitor: isize) -> Option<Island> {
+    if !st.private_previews(monitor) {
+        return None;
+    }
+    // A secondary screen may omit the clock and even the app list.
+    Some([Island::Status, Island::Apps].into_iter().find(|i| st.cfg.bar.is_on(*i, st.key(monitor))).unwrap_or(Island::Pill))
+}
+
+fn shield(f: &mut Flow) {
+    f.add(SHIELD_WIDTH, |ui, r| {
+        ui.p.icon(g::SHIELD, r.center(16.0, 16.0), 16.0, ui.c.accent);
+        let s = ui.spot(r.center(32.0, 32.0), tr("Previews hidden on this screen"), 12.0, Act::Toggle(What::Quick(Quick::Main)));
+        s.tip = Some(s.label.clone());
+    });
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     if i.meter() && st.cfg.bar.combine {
@@ -612,7 +630,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     let day = Date::of(st.now);
     match i {
-        Island::Pill => return pill(f, st, ctx),
+        Island::Pill => {
+            pill(f, st, ctx);
+            if shield_on(st, ctx.monitor) == Some(i) {
+                shield(f);
+            }
+            return;
+        }
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
@@ -660,6 +684,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             };
             if i == Island::Status {
+                if shield_on(st, ctx.monitor) == Some(i) {
+                    shield(f);
+                }
                 if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                     chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
                         f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
@@ -1019,10 +1046,10 @@ pub struct AppButton {
     pub menu: Act,
     key: String,
 }
-pub fn button(st: &State, t: &smooth_core::tasks::Task) -> AppButton {
+pub fn button(st: &State, t: &smooth_core::tasks::Task, monitor: isize) -> AppButton {
     let id = t.id.clone();
     match st.one(t) {
-        Some(w) => AppButton { name: w.title.clone(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
+        Some(w) => AppButton { name: st.window_label(monitor, w).into_owned(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
         None => AppButton { name: st.app_name(&id), act: Act::App(id.clone()), key: id.clone(), menu: Act::Open(What::Menu(Menu::App(id))) },
     }
 }
@@ -1070,7 +1097,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let title = if t.windows.is_empty() { 0.0 } else { title };
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, SLOT, all.h);
-            let AppButton { name, act, menu, key } = button(st, t);
+            let AppButton { name, act, menu, key } = button(st, t, ctx.monitor);
             let on = t.windows.contains(&st.active);
             let recent = |t: &smooth_core::tasks::Task| t.windows.is_empty() && !t.pinned;
             if recent(t) && (i == 0 || !recent(&tasks[i - 1])) {
@@ -1144,6 +1171,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
+    }
+    if shield_on(st, ctx.monitor) == Some(Island::Apps) {
+        shield(f);
     }
     if st.cfg.bar.recycle_bin {
         f.add(SLOT, |ui, r| {

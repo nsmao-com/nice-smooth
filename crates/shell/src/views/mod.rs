@@ -54,8 +54,17 @@ pub mod topic {
     pub const ALL: u32 = u32::MAX;
 }
 
+fn private_icon(ui: &Ui, shot: smooth_core::Rect, hwnd: isize) {
+    let max_side = (shot.w.min(shot.h) - 12.0).max(0.0);
+    let side = (shot.w.min(shot.h) * 0.45).clamp(16.0, 48.0).min(max_side);
+    if side > 0.0 {
+        let icon = ui.st.owner.get(&hwnd).map_or(IconRef::Glyph(crate::ui::g::WINDOW), |id| IconRef::App(id.clone()));
+        ui.picture(&icon, shot.center(side, side));
+    }
+}
+
 /// What a surface is called, for those who cannot see it.
-pub fn title(st: &State, w: &What) -> String {
+pub fn title(st: &State, w: &What, monitor: isize) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
@@ -70,7 +79,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
-        What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
+        What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| st.window_label(monitor, x).into_owned()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
@@ -329,6 +338,65 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_previews_follow_the_destination_not_the_window_or_active_screen() {
+        use crate::ui::{
+            tests::{screen, state, Easel},
+            Drawn,
+        };
+        use smooth_core::config::{Island, Several};
+        let (mut st, easel) = (state(), Easel::new());
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        st.cfg.bar.several = Several::Apart;
+        st.cfg.bar.titles = true;
+        st.cfg.bar.labels = true;
+        st.cfg.general.switch_close = true;
+        st.tasks.push(smooth_core::tasks::Task { id: "notes".into(), windows: vec![1, 2], pinned: true });
+        st.monitor = 1;
+        st.switch = vec![1, 2];
+        st.opening_order = vec![(2, 7), (1, 7)];
+        for hwnd in [1, 2] {
+            st.owner.insert(hwnd, "notes".into());
+            st.wins.push(smooth_platform::wins::Win {
+                hwnd,
+                title: "Confidential document longer than a thumbnail".into(),
+                aumid: "notes".into(),
+                exe: String::new(),
+                pid: 7,
+                topmost: false,
+                minimized: hwnd == 2,
+                monitor: 1,
+            });
+        }
+        for what in [What::Windows("notes".into()), What::Carried(1), What::Switcher, What::Island(Island::Apps)] {
+            let paint = |monitor| {
+                let ctx = Ctx { monitor, apps: 4, ..screen(1080.) };
+                easel.draw(&st, ctx, size(&st, &sh, ctx, &what), |ui| draw(ui, &what))
+            };
+            let hidden = paint(2);
+            assert!(hidden.thumbs.is_empty());
+            assert!(hidden.spots.iter().all(|s| !s.label.contains("Confidential") && !s.detail.contains("Confidential") && !s.tip.as_deref().unwrap_or("").contains("Confidential")));
+            let ordinary = paint(1);
+            if what == What::Island(Island::Apps) {
+                let contains_title = |out: &crate::ui::Out| out.sprites.iter().any(|s| matches!(&s.draw, Drawn::Title(t,..) if t.contains("Confidential")));
+                assert!(contains_title(&ordinary) && !contains_title(&hidden));
+            } else {
+                assert!(!ordinary.thumbs.is_empty());
+            }
+            if matches!(what, What::Windows(_) | What::Switcher) {
+                let card = |h| hidden.spots.iter().find(|s| matches!(s.act, Act::Window(w) if w == h)).unwrap();
+                assert!(card(1).label.ends_with("· 2") && card(2).label.ends_with("· 1"));
+                assert!(hidden.spots.iter().any(|s| matches!(s.act, Act::CloseWindow(1))));
+            }
+        }
+        let found = |st: &State| crate::search::results(st, "Confidential").iter().any(|h| matches!(h.act, Act::Window(_)));
+        assert!(found(&st));
+        st.monitor = 2;
+        assert!(!found(&st));
+    }
+
     #[test]
     fn qr_actions_are_bound_to_the_image_and_never_replace_it() {
         use crate::ui::tests::{screen, state, Easel};

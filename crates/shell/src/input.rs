@@ -473,14 +473,21 @@ impl App {
         self.st.cfg.bar.peek && !self.run.hands_off && self.shown.menu.is_none() && matches!(self.grab, Grab::None)
     }
     fn peek_panel_hovered(&self) -> bool {
-        self.may_peek() && matches!(self.panel(), Some(What::Windows(_))) && matches!(self.hover, Some((_, Slot::Pop, _)))
+        let Some((input, Slot::Pop, _)) = self.hover else { return false };
+        let Some(n) = self.index(input) else { return false };
+        let monitor = self.screens[n].m.id;
+        self.may_peek() && self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Windows(_)) && p.monitor == monitor) && !self.st.private_previews(monitor)
+    }
+    // DWM reveals the original window on its own display, not inside the hovered card.
+    fn may_peek_window(&self, h: isize) -> bool {
+        self.peek_panel_hovered() && self.st.wins.iter().any(|w| w.hwnd == h && !self.st.private_previews(w.monitor))
     }
     /// Whether the pointer is still where window `h`, or the desktop, is shown whole.
     pub fn looks_at(&self, h: isize) -> bool {
         if h == 0 {
             self.peek_target().is_some_and(|t| t.0 == 0)
         } else {
-            self.peek_panel_hovered() && self.st.wins.iter().any(|w| w.hwnd == h)
+            self.may_peek_window(h)
         }
     }
 
@@ -492,9 +499,7 @@ impl App {
         let screen = &self.screens[self.index(input)?];
         match (slot, &screen.spot(slot, place)?.0.act) {
             (Slot::Bar(_), Act::ShowDesktop) if !self.is_hot_corner(screen) => Some((0, screen.show)),
-            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Topmost(h, _, _)) if self.peek_panel_hovered() => {
-                self.st.wins.iter().any(|w| w.hwnd == *h && !wins::elsewhere(*h)).then_some((*h, screen.show))
-            }
+            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Topmost(h, _, _)) if self.may_peek_window(*h) && !wins::elsewhere(*h) => Some((*h, screen.show)),
             _ => None,
         }
     }
@@ -1303,7 +1308,7 @@ impl App {
     }
     /// Scroll Start to the apps with a letter. `keys`: the keyboard goes along.
     pub fn go_to_letter(&mut self, monitor: isize, l: char, keys: bool) {
-        let Some(y) = crate::views::start::letters(&self.st).into_iter().find(|x| x.0 == l).map(|x| x.1) else { return };
+        let Some(y) = crate::views::start::letters(&self.st, monitor).into_iter().find(|x| x.0 == l).map(|x| x.1) else { return };
         let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
         let is_start = |s: &Slot| self.screens[n].surface(*s).is_some_and(|s| s.what == What::Start);
         let Some(slot) = [Slot::Sheet, Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(is_start) else { return };
@@ -1461,7 +1466,7 @@ impl App {
         if let Some(m) = self.shown.menu.as_ref().filter(|m| m.what != What::Menu(Menu::Fonts)) {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
             let l = c.to_uppercase().next().unwrap_or(c);
-            if letters && crate::views::start::letters(&self.st).iter().any(|x| x.0 == l) {
+            if letters && crate::views::start::letters(&self.st, monitor).iter().any(|x| x.0 == l) {
                 self.close_menu();
                 self.go_to_letter(monitor, l, true);
             } else if !letters {
@@ -2158,8 +2163,9 @@ impl App {
         let fits = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
-            let mistaken = |o: &str| score_exact(o, &app).or(score_exact(o, &w.title)).is_some();
-            q.is_empty() || score(&q, &app).or(score_exact(&q, &w.title)).is_some() || other.as_deref().is_some_and(mistaken)
+            let title = st.window_label(self.switch_on, w);
+            let mistaken = |o: &str| score_exact(o, &app).or(score_exact(o, &title)).is_some();
+            q.is_empty() || score(&q, &app).or(score_exact(&q, &title)).is_some() || other.as_deref().is_some_and(mistaken)
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;

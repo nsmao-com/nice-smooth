@@ -99,7 +99,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Windows(id) => return app_windows(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
-                preview(ui, w, ui.p.area(), false, None);
+                preview(ui, w, &st.window_label(ui.ctx.monitor, w), ui.p.area(), false, None);
             }
             return;
         }
@@ -226,7 +226,7 @@ fn more_apps(ui: &mut Ui) {
         let mut line = a.cut_top(86.0);
         for t in row {
             let r = line.cut_left(84.0).inset(2.0, 2.0);
-            let AppButton { name, act, menu, .. } = button(st, t);
+            let AppButton { name, act, menu, .. } = button(st, t, ui.ctx.monitor);
             ui.spot(r, &name, 14.0, act).alt = menu;
             let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
             ui.picture(&IconRef::App(t.id.clone()), icon);
@@ -735,11 +735,12 @@ fn app_windows(ui: &mut Ui, id: &str) {
             ui.chosen(r, 15.0, 0.18);
         }
         // The title loses 14 pixels to the inset and 26 + 28 to Close and Pin.
-        let tip = (!w.title.is_empty() && ui.p.measure(&w.title, 12.0, 400) > r.w - 68.0).then(|| w.title.clone());
-        let spot = ui.spot(r, &w.title, 15.0, Act::Window(w.hwnd));
+        let label = st.window_label(ui.ctx.monitor, w);
+        let tip = (!label.is_empty() && ui.p.measure(&label, 12.0, 400) > r.w - 68.0).then(|| label.to_string());
+        let spot = ui.spot(r, &label, 15.0, Act::Window(w.hwnd));
         spot.role = Role::Radio(on);
         spot.tip = tip;
-        preview(ui, w, r, true, player);
+        preview(ui, w, &label, r, true, player);
     }
 }
 fn preview_pages(ui: &mut Ui, area: &mut Rect, page: usize, pages: usize) {
@@ -758,11 +759,11 @@ fn preview_pages(ui: &mut Ui, area: &mut Rect, page: usize, pages: usize) {
 }
 
 /// The name of a window and what it looks like now. `closes`: with a button for that.
-fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>) {
+fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Option<&Player>) {
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
     let x = h.cut_right(26.0);
     if closes {
-        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {}", tr("Close"), w.title), Act::CloseWindow(w.hwnd)).tip = None;
+        ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {label}", tr("Close")), Act::CloseWindow(w.hwnd)).tip = None;
         let p = h.cut_right(28.0).center(24.0, 24.0);
         if w.topmost {
             ui.chosen(p, 12.0, 0.18);
@@ -770,12 +771,15 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         let (icon, tip) = if w.topmost { (g::UNPIN, tr("Stop keeping on top")) } else { (g::PIN, tr("Always on top")) };
         ui.icon_button(p, icon, tip, Act::Topmost(w.hwnd, w.pid, !w.topmost));
     }
-    ui.text(&w.title, h, 12.0, 400, ui.c.text);
+    ui.text(label, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     if shot.h <= 0.0 {
         return;
     }
     ui.plate(shot, 9.0, ui.c.card);
+    if ui.st.private_previews(ui.ctx.monitor) {
+        return super::private_icon(ui, shot, w.hwnd);
+    }
     if w.minimized {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
