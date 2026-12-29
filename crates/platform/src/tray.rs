@@ -27,6 +27,7 @@ pub struct Icon {
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
+    pub blank: bool,
     callback: u32,
     version: u32,
 }
@@ -228,8 +229,10 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             if r.flags & NIF_ICON.0 != 0 {
                 // No picture is one half of blinking. The icon keeps its place until the other half comes.
                 if let (0, Some(p)) = (r.hicon, &mut o.image) {
+                    o.blank = true;
                     std::sync::Arc::make_mut(p).bgra.fill(0);
                 } else if let Some(p) = image(r.hicon) {
+                    o.blank = false;
                     if o.image.as_deref() != Some(&p) {
                         o.image = Some(p.into());
                     }

@@ -220,7 +220,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
-            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st)
+            PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 }
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Vpn => (PAD * 2.0 + 48.0 + (st.net.vpns.len() as f32 * 48.0).max(150.0) + 46.0).min(440.0),
@@ -482,6 +482,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
+    let shortcuts = &st.cfg.quick.shortcuts;
+    if !shortcuts.is_empty() {
+        for (path, r) in shortcuts.iter().zip(a.cut_top(36.0).columns(shortcuts.len(), 6.0)) {
+            let name = std::path::Path::new(path).file_stem().and_then(|n| n.to_str()).unwrap_or(path);
+            ui.button(r, None, name, Kind::Normal, Act::Url(path.clone())).tip = Some(path.clone());
+        }
+        a.cut_top(8.0);
+    }
     let all = small_height(st);
     let mut area = a.cut_top(all.min((a.h - foot_height(st)).max(SMALL.1)));
     if st.mixer {

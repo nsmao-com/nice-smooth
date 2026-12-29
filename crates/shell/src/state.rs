@@ -106,7 +106,10 @@ pub enum Menu {
     /// The network adapters to measure.
     Adapter,
     GraphicsCard,
+    StyleIsland,
     AiDetail,
+    Route(String),
+    ConfirmRoute(String, String),
     RecycleBin,
     /// The question before a page of the settings starts over, or with About all of them.
     Reset(Page),
@@ -180,6 +183,7 @@ pub enum Field {
     Find,
     /// An independent query in the typeface menu.
     Font,
+    Shortcut,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -387,8 +391,13 @@ pub enum Act {
     Claude(Claude),
     RefreshLimits,
     RefreshFonts,
+    StyleIsland(Island),
     MagpiePanel,
     MagpieRoutes,
+    ApplyRoute(String, String),
+    Usage,
+    Period(usize),
+    FoldPlans(String),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -557,6 +566,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Live,
     /// The language the keyboard has changed to.
     Keyboard,
     Light,
@@ -609,6 +619,8 @@ pub struct State {
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
     pub opening_order: Vec<(isize, u32)>,
+    pub preview_one: Option<isize>,
+    pub style_island: Island,
     /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
     pub away: Vec<isize>,
     /// Window → app id.
@@ -699,6 +711,7 @@ pub struct State {
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_blink: Option<String>,
     pub tray_drag: Option<TrayDrag>,
 
     pub weather: Option<Weather>,
@@ -717,6 +730,14 @@ pub struct State {
     pub last_provider: Option<String>,
     pub refreshing_limits: bool,
     pub routes: Option<Vec<smooth_core::usage::magpie::Route>>,
+    pub live: Option<String>,
+    pub live_loading: bool,
+    pub report: Option<smooth_core::usage::magpie::Report>,
+    pub period: usize,
+    pub reporting: bool,
+    pub reported: Option<Instant>,
+    pub report_failed: bool,
+    pub folded: HashSet<String>,
     pub routing: bool,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
@@ -856,6 +877,8 @@ impl State {
             apps: vec![],
             wins: vec![],
             opening_order: vec![],
+            preview_one: None,
+            style_island: Island::Apps,
             away: vec![],
             owner: Default::default(),
             left_out: vec![],
@@ -917,6 +940,7 @@ impl State {
             keys: None,
             bright: None,
             tray: vec![],
+            tray_blink: None,
             tray_drag: None,
             weather: None,
             forecast: 0,
@@ -933,6 +957,14 @@ impl State {
             last_provider: None,
             refreshing_limits: false,
             routes: None,
+            live: None,
+            live_loading: false,
+            report: None,
+            period: 0,
+            reporting: false,
+            reported: None,
+            report_failed: false,
+            folded: HashSet::new(),
             routing: false,
             github: vec![],
             update: Update::default(),
@@ -1146,6 +1178,9 @@ impl State {
         w.monitor == monitor || monitor == self.main && !self.bars.contains(&w.monitor)
     }
     pub fn alert_on(&self, monitor: isize) -> bool {
+        if self.cfg.bar.reveal_alerts && monitor == self.main && self.tray_blink.as_ref().is_some_and(|id| !self.cfg.alerts.muted.contains(id) && self.owner.get(&self.active) != Some(id)) {
+            return true;
+        }
         self.cfg.bar.reveal_alerts
             && !self.attention.is_empty()
             && self
@@ -1171,10 +1206,40 @@ impl State {
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
     }
-    /// The islands of a screen, from left to right.
-    pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
+    pub fn screen_size(&self, monitor: isize) -> f32 {
+        self.cfg.bar.screens.get(self.key(monitor)).map(|s| s.size).filter(|v| (70..=150).contains(v)).map_or(self.cfg.general.size, f32::from)
+    }
+    pub fn zone_on(&self, monitor: isize, i: Island) -> Option<smooth_core::config::Zone> {
+        use smooth_core::config::{ScreenLayout, Zone};
+        let zone = self.cfg.bar.zone(i)?;
+        Some(match self.cfg.bar.screens.get(self.key(monitor)).map(|s| s.layout).unwrap_or_default() {
+            ScreenLayout::Follow => zone,
+            ScreenLayout::Center => Zone::Middle,
+            ScreenLayout::Edges => match i {
+                Island::Apps => Zone::Left,
+                Island::ShowDesktop if self.cfg.bar.desktop_by_apps => Zone::Left,
+                Island::Pill => Zone::Middle,
+                _ => Zone::Right,
+            },
+        })
+    }
+    pub fn visible_islands(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
         self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+    }
+    pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
+        let mut seen = false;
+        self.visible_islands(monitor).filter(move |i| !self.cfg.bar.combine || !i.meter() || !std::mem::replace(&mut seen, true))
+    }
+    pub fn glass_palette(&self, w: &What) -> Palette {
+        let mut p = self.pal;
+        if let What::Island(i) = w {
+            if let Some(s) = self.cfg.bar.styles.get(i).filter(|s| s.opacity > 0 && p.edge.is_none()) {
+                let alpha = s.opacity.clamp(30, 100) as f32 / 100.0;
+                p.tint = (p.tint.0.alpha(alpha), p.tint.1.alpha(alpha));
+            }
+        }
+        p
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
@@ -1227,7 +1292,13 @@ impl State {
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
     }
-    /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
+    pub fn preview_target<'a>(&self, act: &'a Act, monitor: isize) -> Option<(&'a str, Option<isize>)> {
+        match act {
+            Act::App(id) if self.previewed(id, monitor) => Some((id, None)),
+            Act::One(id, h) if self.previewed(id, monitor) && self.windows_on(id, monitor).iter().any(|w| w.hwnd == *h) => Some((id, Some(*h))),
+            _ => None,
+        }
+    }
     /// Whether somebody who points at this app gets to see its windows.
     pub fn previewed(&self, id: &str, monitor: isize) -> bool {
         let n = self.windows_on(id, monitor).len();
@@ -1248,7 +1319,11 @@ impl State {
     }
     /// Only the preview cards change order, not the window chosen by a click or by Alt+Tab.
     pub fn previews_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
-        self.ordered_windows(id, monitor, self.cfg.bar.preview_order)
+        let mut list = self.ordered_windows(id, monitor, self.cfg.bar.preview_order);
+        if let Some(h) = self.preview_one {
+            list.retain(|w| w.hwnd == h);
+        }
+        list
     }
     fn ordered_windows(&self, id: &str, monitor: isize, order: PreviewOrder) -> Vec<&os::wins::Win> {
         let mut windows = self.windows_on(id, monitor);
@@ -1326,6 +1401,8 @@ impl State {
             Pill::Toast
         } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if self.live.is_some() {
+            Pill::Live
         } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else if self.timer.is_some() {
@@ -1382,13 +1459,14 @@ impl State {
     }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {
+        let count = || (self.cfg.bar.window_counts && t.windows.len() > 1).then(|| Badge::Number(t.windows.len().to_string()));
         if !self.cfg.bar.badges {
-            return None;
+            return count();
         }
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
-        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number)).or_else(count)
     }
     /// How far an app is with something; of several windows the one that will take longest.
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
@@ -1528,6 +1606,11 @@ pub mod tests {
         update(&mut st, &[(3, 1), (2, 1), (1, 1)]);
         update(&mut st, &[(2, 1), (3, 1), (1, 1)]);
         assert_eq!(previews(&st), [2, 3, 1]);
+        let one = Act::One("a".into(), 3);
+        assert_eq!(st.preview_target(&one, 1), Some(("a", Some(3))));
+        st.preview_one = Some(3);
+        assert_eq!(previews(&st), [3]);
+        st.preview_one = None;
         st.cfg.bar.preview_order = PreviewOrder::Oldest;
         assert_eq!(previews(&st), [1, 2, 3]);
         st.cfg.bar.preview_order = PreviewOrder::Newest;
@@ -1795,6 +1878,8 @@ pub mod tests {
         assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
         st.cfg.bar.badges = false;
         assert!(st.badge(&task("Shop.Chat_x!App", &[])).is_none() && st.badge(&task("a", &[11])).is_none(), "switched off");
+        st.cfg.bar.window_counts = true;
+        assert!(st.badge(&task("a", &[10, 11])) == Some(Badge::Number("2".into())));
     }
     #[test]
     fn an_app_shows_the_work_that_will_take_longest() {

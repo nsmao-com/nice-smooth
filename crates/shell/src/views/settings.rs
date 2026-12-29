@@ -291,6 +291,7 @@ pub fn at_rest() -> [(AtRest, &'static str); 6] {
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
+        Island::Batteries => tr("Batteries of devices"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
         Island::Pill => tr("Pill"),
@@ -362,6 +363,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.right",
             "bar.desktop_by_apps",
             "bar.meters",
+            "bar.combine",
+            "bar.styles",
             "bar.disk",
             "bar.drive",
             "bar.adapter",
@@ -381,6 +384,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard",
             "status.keyboard_pill",
             "pill.at_rest",
+            "pill.playful",
             "pill.brightness",
             "pill.changes",
             "pill.music",
@@ -406,6 +410,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.labels",
             "bar.jumps",
             "bar.badges",
+            "bar.window_counts",
             "bar.previews",
             "bar.preview_order",
             "bar.preview_delay",
@@ -427,7 +432,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.remind_minutes",
             "home.ring",
         ],
-        Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Quick => &["quick.tiles", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -459,7 +464,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.switch_close", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.magpie", "ai.number", "ai.count", "ai.detail", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -641,6 +646,23 @@ fn bar(l: &mut List) {
                 Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
             });
             hiding_note(l, now);
+            let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
+            l.pick(
+                tr("Size"),
+                "",
+                &[(tr("Automatic"), 0u8), ("85%", 85), ("100%", 100), ("115%", 115)].map(|(n, v)| {
+                    let k = key.clone();
+                    (n, s.size == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.size = v)) as Change)
+                }),
+            );
+            l.pick(
+                tr("Layout"),
+                "",
+                &[(tr("Automatic"), ScreenLayout::Follow), (tr("Middle"), ScreenLayout::Center), (tr("As in Windows"), ScreenLayout::Edges)].map(|(n, v)| {
+                    let k = key.clone();
+                    (n, s.layout == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.layout = v)) as Change)
+                }),
+            );
         }
         return;
     }
@@ -778,7 +800,23 @@ fn islands(l: &mut List) {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) {
+    let island = st.style_island;
+    let style = cfg.bar.styles.get(&island).copied().unwrap_or_default();
+    l.select(tr("Island style"), "", island_name(island), 148.0, Menu::StyleIsland);
+    l.pick(
+        tr("Tint"),
+        "",
+        &[(tr("Automatic"), 0u8), ("30%", 30), ("60%", 60), ("100%", 100)]
+            .map(|(n, v)| (n, style.opacity == v, Rc::new(move |c: &mut Config| c.bar.styles.entry(island).or_default().opacity = v) as Change)),
+    );
+    l.pick(
+        tr("Round corners"),
+        "",
+        &[(tr("Automatic"), None), ("0%", Some(0)), ("50%", Some(50)), ("100%", Some(100))]
+            .map(|(n, v)| (n, style.corners == v, Rc::new(move |c: &mut Config| c.bar.styles.entry(island).or_default().corners = v) as Change)),
+    );
+    l.toggle(tr("Combine meters"), "", cfg.bar.combine, |c| c.bar.combine ^= true);
+    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.combine {
         l.pick(
             tr("Meters"),
             tr("Memory, processor and the like"),
@@ -845,6 +883,7 @@ fn pill(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Pill"));
+    l.toggle(tr("Playful pill"), "", cfg.pill.playful, |c| c.pill.playful ^= true);
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
@@ -895,12 +934,13 @@ fn apps(l: &mut List) {
     l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
     l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);
+    l.toggle(tr("Window counts"), "", cfg.bar.window_counts, |c| c.bar.window_counts ^= true);
+    let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
+    l.pick(tr("Window previews"), tr("While pointing at an app"), which);
+    if cfg.bar.previews != Previews::Never {
+        l.amount(tr("Preview delay"), &format!("{} ms", cfg.bar.preview_delay), cfg.bar.preview_delay as f32 / Bar::PREVIEW_DELAY_MAX as f32, Slide::PreviewDelay);
+    }
     if cfg.bar.several != Several::Apart {
-        let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
-        l.pick(tr("Window previews"), tr("While pointing at an app"), which);
-        if cfg.bar.previews != Previews::Never {
-            l.amount(tr("Preview delay"), &format!("{} ms", cfg.bar.preview_delay), cfg.bar.preview_delay as f32 / Bar::PREVIEW_DELAY_MAX as f32, Slide::PreviewDelay);
-        }
         l.pick(
             tr("Window preview order"),
             "",
@@ -976,6 +1016,13 @@ fn home(l: &mut List) {
 
 fn quick(l: &mut List) {
     let st = l.ui.st;
+    if st.cfg.quick.shortcuts.len() < 4 {
+        l.field(tr("Add shortcut"), tr("Program or folder"), Field::Shortcut, r"C:\…");
+    }
+    for path in &st.cfg.quick.shortcuts {
+        let gone = path.clone();
+        l.button(path, "", tr("Remove"), Act::Set(Rc::new(move |c| c.quick.shortcuts.retain(|p| *p != gone))));
+    }
     let there = |t: &Tile, wide| t.wide() == wide && super::quick::useful(st, *t);
     for (wide, title) in [(true, tr("Wide tiles")), (false, tr("Small tiles"))] {
         l.section(title);
@@ -1170,6 +1217,19 @@ fn last_provider(st: &State) -> String {
         .unwrap_or_default()
 }
 
+pub fn route_name(action: &str) -> &str {
+    match action {
+        "codex" => "Codex",
+        "claude" => "Claude Code",
+        "order" => tr("In order"),
+        "smart" => tr("Smart selection"),
+        "usage" => tr("Most remaining"),
+        "fast" => tr("Fastest"),
+        "cheap" => tr("Cheapest"),
+        _ => action,
+    }
+}
+
 fn magpie(l: &mut List) {
     let st = l.ui.st;
     l.toggle("Magpie", &magpie_status(st), st.cfg.ai.magpie, |c| c.ai.magpie ^= true);
@@ -1177,6 +1237,29 @@ fn magpie(l: &mut List) {
         return;
     }
     l.button(tr("Magpie panel"), &last_provider(st), tr("Open"), Act::MagpiePanel);
+    l.toggle(tr("Live requests"), tr("Model, provider, elapsed time and today's average speed"), st.cfg.ai.live, |c| c.ai.live ^= true);
+    let status = if st.reporting {
+        tr("Refreshing…")
+    } else if st.report_failed {
+        tr("Magpie unavailable")
+    } else {
+        ""
+    };
+    l.button(tr("Usage and cost"), status, tr("Refresh"), Act::Usage);
+    if let Some(report) = &st.report {
+        l.choose("Magpie", "", &[tr("Today"), tr("This week"), tr("This month")].into_iter().enumerate().map(|(p, s)| (s.into(), st.period == p, Act::Period(p))).collect::<Vec<_>>());
+        let totals = &report.totals[st.period];
+        if totals.is_empty() {
+            l.note(tr("No numbers yet"));
+        }
+        for (name, t) in totals {
+            let mut sub = format!("{} tokens · ${:.2}", t.tokens, t.cost);
+            if let Some(rate) = t.speed() {
+                sub.push_str(&format!(" · {rate:.1} tok/s"));
+            }
+            l.row(name, &sub, 0.);
+        }
+    }
     if st.routing {
         l.row(tr("Provider routing"), tr("Refreshing…"), 0.0);
     } else {
@@ -1188,12 +1271,7 @@ fn magpie(l: &mut List) {
             l.note(tr("No routing rules found"));
         } else {
             for r in routes {
-                let policy = match r.policy.as_str() {
-                    "order" => tr("In order"),
-                    "smart" => tr("Smart selection"),
-                    other => other,
-                };
-                l.row(&r.name, policy, 0.0);
+                l.button(&r.name, route_name(&r.policy), tr("Choose"), Act::Open(What::Menu(Menu::Route(r.id.clone()))));
                 l.note(&r.chain);
             }
         }
@@ -1248,6 +1326,22 @@ fn ai(l: &mut List) {
                 })
             };
             l.pick(&p.name, &sub, &[(tr("On the bar"), Seat::Bar), (tr("In the panel"), Seat::Panel), (tr("Hidden"), Seat::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
+            if seat != Seat::Hidden && !p.windows.is_empty() && !cfg.ai.warn {
+                let id = p.id.clone();
+                let on = cfg.ai.recover.contains(&id);
+                l.switch(
+                    tr("Notify on recovery"),
+                    &p.name,
+                    on,
+                    Act::Set(Rc::new(move |c| {
+                        if on {
+                            c.ai.recover.retain(|x| *x != id);
+                        } else {
+                            c.ai.recover.push(id.clone());
+                        }
+                    })),
+                );
+            }
         }
     }
     l.section(tr("On the bar"));

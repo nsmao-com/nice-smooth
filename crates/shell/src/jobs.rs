@@ -40,6 +40,8 @@ pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static MAGPIE: Turn = Turn(AtomicU64::new(0));
 pub static ROUTES: Turn = Turn(AtomicU64::new(0));
+pub static LIVE: Turn = Turn(AtomicU64::new(0));
+pub static REPORT: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -105,6 +107,9 @@ pub enum Msg {
     Limits(Vec<Plan>, Found),
     Magpie(u64, Option<usage::magpie::Reading>),
     Routes(u64, Vec<usage::magpie::Route>),
+    Applied(u64, bool),
+    Live(u64, Option<usage::magpie::Activity>),
+    Report(u64, Option<usage::magpie::Report>),
     PanelFailed,
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -536,6 +541,18 @@ pub fn routes(link: &Link) {
     thread("magpie groups", move || link.send(Msg::Routes(turn, os::agents::magpie_routes().unwrap_or_default())));
 }
 
+pub fn apply_route(link: &Link, id: String, action: String) {
+    let (link, turn) = (link.clone(), ROUTES.next());
+    thread("magpie route", move || link.send(Msg::Applied(turn, os::agents::apply_route(&id, &action).is_some())));
+}
+pub fn live(link: &Link) {
+    let (link, turn) = (link.clone(), LIVE.next());
+    thread("magpie live", move || link.send(Msg::Live(turn, os::agents::magpie_activity())));
+}
+pub fn report(link: &Link) {
+    let (link, turn) = (link.clone(), REPORT.next());
+    thread("magpie usage", move || link.send(Msg::Report(turn, os::agents::magpie_report())));
+}
 pub fn magpie_panel(link: &Link) {
     let link = link.clone();
     thread("magpie panel", move || {

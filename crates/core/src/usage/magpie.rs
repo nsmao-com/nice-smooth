@@ -1,6 +1,8 @@
 //! Magpie's local, kept quota readings and the human-readable "groups" listing.
-//! Never carry account names, errors or model targets out of the parser.
+//! Only expose display labels and aggregates, never request bodies or account targets.
 use super::{moment, percentage, Plan, Value, Window, DAY};
+use crate::date::Date;
+use std::collections::BTreeMap;
 
 /// Only the port and process id are trusted as hints, never a URL or executable path.
 pub fn gateway(json: &str) -> Option<(u32, u16)> {
@@ -102,6 +104,7 @@ pub fn quotas(json: &str, now: i64) -> Option<Reading> {
 
 #[derive(Debug, Clone)]
 pub struct Route {
+    pub id: String,
     pub name: String,
     pub policy: String,
     pub chain: String,
@@ -113,7 +116,7 @@ pub fn routes(list: &str) -> Vec<Route> {
             let mut cols = line.trim().split("  ").map(str::trim).filter(|s| !s.is_empty());
             let (name, group, policy, members) = (cols.next()?, cols.next()?, cols.next()?, cols.next()?);
             let (prefix, id) = group.split_once('/')?;
-            if !label(name) || !slug(prefix) || !slug(id) || !slug(policy) || cols.next().is_some() {
+            if !label(name) || !matches!(prefix, "auto" | "group") || !slug(id) || id.starts_with('-') || !slug(policy) || cols.next().is_some() {
                 return None;
             }
             let names: Option<Vec<_>> = members
@@ -124,9 +127,119 @@ pub fn routes(list: &str) -> Vec<Route> {
                 })
                 .collect();
             let chain = names?.join(if members.contains('→') { " → " } else { " · " });
-            Some(Route { name: name.into(), policy: policy.into(), chain })
+            Some(Route { id: group.into(), name: name.into(), policy: policy.into(), chain })
         })
         .collect()
+}
+
+impl Route {
+    /// Only a freshly enumerated group may be passed to the CLI.
+    pub fn args(&self, action: &str) -> Option<Vec<String>> {
+        let (prefix, id) = self.id.split_once('/')?;
+        if !matches!(prefix, "group" | "auto") || !slug(id) || id.starts_with('-') {
+            return None;
+        }
+        match action {
+            "claude" | "codex" => Some(vec![action.into(), self.id.clone()]),
+            "order" | "smart" | "usage" | "fast" | "cheap" if prefix == "group" => Some(vec!["group".into(), "set".into(), id.into(), format!("routing={action}")]),
+            _ => None,
+        }
+    }
+}
+
+pub struct Activity {
+    pub label: String,
+    pub provider: String,
+}
+
+pub fn activity(json: &str) -> Option<Activity> {
+    let data: Value = serde_json::from_str(json).ok()?;
+    data["active"].as_array()?.iter().find_map(|a| {
+        let model = a["model"].as_str()?.split('#').next()?;
+        let provider = a["provider"].as_str()?;
+        if !slug(provider) || model.len() > 96 || !model.split('/').all(slug) {
+            return None;
+        }
+        let seconds = a["ms"].as_u64()? as f64 / 1000.;
+        Some(Activity { label: format!("{} · {provider} · {seconds:.1}s", model.rsplit('/').next()?), provider: provider.into() })
+    })
+}
+
+#[derive(Default)]
+pub struct Total {
+    pub tokens: u64,
+    pub cost: f64,
+    pub decoded: u64,
+    pub ms: u64,
+}
+impl Total {
+    pub fn speed(&self) -> Option<f64> {
+        if self.ms == 0 {
+            return None;
+        }
+        Some(1000. * self.decoded as f64 / self.ms as f64)
+    }
+}
+#[derive(Default)]
+pub struct Report {
+    pub totals: [BTreeMap<String, Total>; 3],
+}
+
+fn add(map: &mut BTreeMap<String, Total>, id: &str, row: &Value, tokens: u64) -> Option<()> {
+    if !slug(id) || row["calls"].as_u64()? == 0 {
+        return Some(());
+    }
+    let t = map.entry(id.into()).or_default();
+    t.tokens = t.tokens.checked_add(tokens)?;
+    t.cost += row["cost"].as_f64()?;
+    t.decoded = t.decoded.checked_add(row["decode_out"].as_u64().unwrap_or(0))?;
+    t.ms = t.ms.checked_add(row["decode_ms"].as_u64().unwrap_or(0))?;
+    Some(())
+}
+
+/// Daily buckets use the gateway's own local calendar, including across DST.
+pub fn report(json: &str, first: impl FnOnce(String) -> Option<String>) -> Option<Report> {
+    let data: Value = serde_json::from_str(json).ok()?;
+    let days = data["series"].as_array()?;
+    let today = Date::parse(days.last()?["time"].as_str()?)?;
+    let month = Date::new(today.y, today.m, 1);
+    let starts = [today, today.week_start(true), month];
+    let mut report = Report::default();
+    for (i, day) in days.iter().rev().enumerate() {
+        let date = Date::parse(day["time"].as_str()?)?;
+        if today.days() - date.days() != i as i64 {
+            return None;
+        }
+        for (map, start) in report.totals.iter_mut().zip(starts) {
+            if date < start {
+                continue;
+            }
+            if let Some(rows) = day["by"]["provider"].as_object() {
+                for (id, row) in rows {
+                    add(map, id, row, row["tokens"].as_u64()?)?;
+                }
+            } else if day["calls"].as_u64().unwrap_or_default() > 0 {
+                return None;
+            }
+        }
+    }
+    let needed = (today.days() - month.min(starts[1]).days() + 1) as usize;
+    if days.len() < needed {
+        // A 30-day series lacks the first day on the 31st.
+        if days.len() != 30 || today.d != 31 {
+            return None;
+        }
+        let key = month.key();
+        let day: Value = serde_json::from_str(&first(key.clone())?).ok()?;
+        if day["day"] != key {
+            return None;
+        }
+        for row in day["by"]["provider"].as_array()? {
+            let tokens = ["input", "output", "cache_read", "cache_write"].into_iter().try_fold(0u64, |n, k| n.checked_add(row[k].as_u64()?))?;
+            add(&mut report.totals[2], row["id"].as_str()?, row, tokens)?;
+        }
+    }
+    Some(report)
 }
 
 #[cfg(test)]
@@ -175,5 +288,24 @@ mod tests {
         assert_eq!(rows[0].chain, "first → second ×");
         assert_eq!(rows[1].policy, "smart");
         assert_eq!(rows[1].chain, "a · b");
+        assert_eq!(rows[0].args("codex").unwrap(), ["codex", "auto/a"]);
+        assert!(rows[0].args("smart").is_none());
+        let group = routes("A  group/main  order  a/b").remove(0);
+        assert_eq!(group.args("usage").unwrap(), ["group", "set", "main", "routing=usage"]);
+        assert!(group.args("rm").is_none());
+        assert!(routes("A  group/--help  order  a/b").is_empty());
+    }
+    #[test]
+    fn calendar_month_includes_the_first_and_activity_hides_pins() {
+        let days: Vec<_> = (2..=31).map(|d| serde_json::json!({"time":format!("2026-12-{d:02}"),"by":{"provider":{"a":{"calls":1,"tokens":9,"cost":0.1}}}})).collect();
+        let r = report(&serde_json::json!({"series":days}).to_string(), |key| {
+            Some(serde_json::json!({"day":key,"by":{"provider":[{"id":"a","calls":1,"input":2,"output":1,"cache_read":2,"cache_write":1,"cost":0.2}]}}).to_string())
+        })
+        .unwrap();
+        assert_eq!(r.totals.map(|m| m["a"].tokens), [9, 36, 276]);
+        let active = activity(r#"{"active":[{"model":"a/m#secret","provider":"a","ms":1200}]}"#).unwrap();
+        assert_eq!(active.label, "m · a · 1.2s");
+        assert_eq!(active.provider, "a");
+        assert!(activity(r#"{"active":[]}"#).is_none());
     }
 }

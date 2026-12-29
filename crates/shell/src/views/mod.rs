@@ -94,6 +94,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
+        What::Island(I::Batteries) => NET | POWER,
         What::Island(I::Desktops) => APPS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory) => MEMORY,
@@ -245,7 +246,11 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
         What::Widget(_) | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         _ => 28.0,
     };
-    round * st.cfg.look.corners / 100.0
+    let percent = match w {
+        What::Island(i) => st.cfg.bar.styles.get(i).and_then(|s| s.corners).map(|n| n.min(100) as f32),
+        _ => None,
+    };
+    round * percent.unwrap_or(st.cfg.look.corners) / 100.0
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {

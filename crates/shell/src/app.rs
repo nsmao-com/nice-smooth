@@ -54,6 +54,7 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    TrayBlink,
     Second,
     /// The next second on the clock of the bar.
     Clock,
@@ -109,6 +110,7 @@ pub enum Tick {
     Calendars,
     Github,
     Limits,
+    Live,
     Agents,
     /// Has somebody else changed the settings file?
     Reread,
@@ -732,11 +734,28 @@ impl App {
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
     /// another screen.
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
+        self.visible
+            && self
+                .screens
+                .iter()
+                .any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0) || self.st.cfg.bar.combine && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i))))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
+        if self.st.cfg.ai.magpie && self.st.cfg.ai.live && !self.game && self.shows(|i| i == Island::Pill) {
+            if !self.st.live_loading && !self.waiting(Tick::Live) {
+                self.after(Tick::Live, 0);
+            }
+        } else {
+            self.cancel(Tick::Live);
+            if std::mem::take(&mut self.st.live_loading) {
+                jobs::LIVE.next();
+            }
+            if self.st.live.take().is_some() {
+                self.dirty |= topic::PILL;
+            }
+        }
         let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
@@ -751,7 +770,8 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        if !(self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
+        let playful = self.st.cfg.pill.playful && !self.game && self.st.moves() && !self.st.saving() && self.shows(|i| i == Island::Pill);
+        if !(playful || self.st.cfg.status.seconds && self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status)) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
             self.after(Tick::Clock, 0);
@@ -864,6 +884,9 @@ impl App {
             Tick::Clock => {
                 self.st.now = util::local_now();
                 self.dirty |= topic::SECOND;
+                if self.st.cfg.pill.playful && !self.game {
+                    self.dirty |= topic::PILL;
+                }
                 // Right when the second changes, or the clock would now and then skip one.
                 let into = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
                 self.after(Tick::Clock, 1005 - into as u64);
@@ -963,6 +986,10 @@ impl App {
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek_now(),
+            Tick::TrayBlink => {
+                self.st.tray_blink = None;
+                self.dirty |= topic::TRAY;
+            }
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
             // Nothing may change between press and release.
@@ -1051,6 +1078,10 @@ impl App {
                     let minutes = if self.st.cfg.bar.zone(Island::Github).is_some() { 15 } else { 60 };
                     self.after(Tick::Github, minutes * 60_000);
                 }
+            }
+            Tick::Live => {
+                self.st.live_loading = true;
+                jobs::live(&self.link);
             }
             Tick::Limits => {
                 self.refresh_magpie();
@@ -1311,12 +1342,12 @@ impl App {
     }
     /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
     fn look_at_devices(&mut self) {
-        let on = self.st.cfg.status.devices && self.visible;
+        let on = (self.st.cfg.status.devices || self.st.cfg.bar.zone(Island::Batteries).is_some()) && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| i == Island::Status) && !self.game {
+        if on && self.shows(|i| matches!(i, Island::Status | Island::Batteries)) && !self.game {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
@@ -1652,7 +1683,7 @@ impl App {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
+                self.dirty |= if st.cfg.bar.combine || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_))) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -1789,6 +1820,43 @@ impl App {
                     self.dirty |= topic::GITHUB;
                 }
             }
+            Msg::Live(turn, active) => {
+                if jobs::LIVE.counts(turn) {
+                    st.live_loading = false;
+                    // The gateway reports elapsed time in flight, not live token counts.
+                    // Reuse its daily provider speed; never fetch a full report each tick.
+                    let label = active.map(|a| {
+                        if !st.reporting && st.reported.is_none_or(|t| t.elapsed() >= Duration::from_secs(300)) {
+                            st.reporting = true;
+                            jobs::report(&self.link);
+                        }
+                        match st.report.as_ref().and_then(|r| r.totals[0].get(&a.provider)?.speed()) {
+                            Some(rate) => format!("{} · {} Ø{rate:.0} tok/s", a.label, tr("Today")),
+                            None => a.label,
+                        }
+                    });
+                    if st.live != label {
+                        st.live = label;
+                        self.dirty |= topic::PILL;
+                    }
+                    self.after(Tick::Live, 1000);
+                }
+            }
+            Msg::Applied(turn, ok) => {
+                if jobs::ROUTES.counts(turn) && st.cfg.ai.magpie {
+                    jobs::routes(&self.link);
+                    self.say("Magpie", if ok { tr("Routing updated") } else { tr("Routing change failed") });
+                }
+            }
+            Msg::Report(turn, report) => {
+                if jobs::REPORT.counts(turn) && st.cfg.ai.magpie {
+                    st.reporting = false;
+                    st.report_failed = report.is_none();
+                    st.reported = Some(Instant::now());
+                    st.report = report;
+                    self.dirty |= topic::LIMITS;
+                }
+            }
             Msg::Routes(turn, rows) => {
                 if jobs::ROUTES.counts(turn) && st.cfg.ai.magpie {
                     st.routing = false;
@@ -1902,7 +1970,7 @@ impl App {
                 MotionSpeed::Normal => Speed::Normal,
                 MotionSpeed::Snappy => Speed::Snappy,
             },
-            reduced: !self.st.moves(),
+            reduced: !self.st.moves() || self.game,
         };
         let round = cfg.bar.round_icons;
         self.st.colour();
@@ -2336,7 +2404,7 @@ impl App {
         }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
-        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(&p.what, What::Windows(id) if self.st.previews_on(id,p.monitor).is_empty())) {
             self.close(!self.soft);
         }
         // Nor is there anything left when all apps have room on the bar again.
@@ -2392,6 +2460,7 @@ impl App {
         let changed = game != self.game;
         if changed {
             self.game = game;
+            self.motion.reduced = game || !self.st.moves();
             if game {
                 self.close(false);
                 self.take_keys();
@@ -2587,6 +2656,7 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);
+        self.st.preview_one = None;
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
@@ -2628,6 +2698,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.st.preview_one = None;
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2726,6 +2797,7 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.preview_one = None;
         self.end_peek();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3080,6 +3152,18 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(mut v) => {
+                if self.st.cfg.bar.reveal_alerts && !self.quiet() && !self.game {
+                    for icon in v.iter().filter(|i| i.blank && i.available() && !self.st.cfg.bar.tray_hidden.contains(&i.pin_key)) {
+                        if self.st.tray.iter().any(|old| old.hwnd == icon.hwnd && old.uid == icon.uid && !old.blank && old.available()) {
+                            let id = self.st.app_of(util::process_path(tray::owner_pid(icon)).unwrap_or_default());
+                            if !self.st.cfg.alerts.muted.contains(&id) {
+                                self.st.tray_blink = Some(id);
+                                self.after(Tick::TrayBlink, 3200);
+                                break;
+                            }
+                        }
+                    }
+                }
                 // Without words of its own, an icon goes by the name of its program.
                 for i in v.iter_mut().filter(|i| i.available() && i.tip.trim().is_empty()) {
                     let id = self.st.app_of(util::process_path(tray::owner_pid(i)).unwrap_or_default());
@@ -3125,11 +3209,13 @@ impl App {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
                 if let Some(t) = was.and_then(|was| usage::turn(was, is.used)).filter(|_| seat != Seat::Hidden) {
-                    news.push((p.name.clone(), t, is));
+                    if self.st.cfg.ai.warn || matches!(t, Turn::Fresh) && self.st.cfg.ai.recover.contains(&p.id) {
+                        news.push((p.name.clone(), t, is));
+                    }
                 }
             }
         }
-        if self.st.cfg.ai.warn && !self.quiet() {
+        if !news.is_empty() && !self.quiet() {
             for (name, t, w) in news {
                 let what = views::widgets::window_name(&w);
                 let limit = |used| views::bar::limit(&self.st.cfg.ai, used);
@@ -3322,7 +3408,7 @@ impl App {
         if was.look.accent != now.look.accent {
             self.st.sync_accent();
         }
-        if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons {
+        if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons || was.bar.styles != now.bar.styles {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }
@@ -3332,7 +3418,8 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
+        let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
+        if was.general.size != now.general.size || scales(&was) != scales(&now) || was.bar.edge != now.bar.edge || self.with_bar(&was) != self.with_bar(&now) {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -3414,6 +3501,11 @@ impl App {
             if was.ai.magpie && !now.ai.magpie {
                 jobs::MAGPIE.next();
                 jobs::ROUTES.next();
+                jobs::REPORT.next();
+                self.st.reporting = false;
+                self.st.reported = None;
+                self.st.report = None;
+                self.st.report_failed = false;
                 self.st.routes = None;
                 self.st.routing = false;
                 self.st.refreshing_limits = false;

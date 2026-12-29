@@ -99,6 +99,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
+            Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             // What was left out, and which number it is.
             i if i.meter() && st.cfg.bar.meters != Meters::Full => Some(format!("{} · {}", s.label, s.detail)),
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot && st.pill(ctx.monitor) == Pill::Idle => Some(s.label.clone()),
@@ -188,9 +189,13 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
 
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
+    if i.meter() && st.cfg.bar.combine {
+        return None;
+    }
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
+            Pill::Live => (st.live.clone()?, Act::Toggle(What::Widget(Island::Ai))),
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -210,6 +215,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Batteries => Some((tr("Batteries of devices").into(), Act::Toggle(What::Quick(Quick::Bluetooth)))),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
@@ -535,6 +541,32 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
+    if i.meter() && st.cfg.bar.combine {
+        f.gap(5.0);
+        for m in st.visible_islands(ctx.monitor).filter(|m| m.meter()) {
+            let from = f.x;
+            f.gap(7.0);
+            let (glyph, value) = match m {
+                Island::Cpu => (g::CPU, percent(st.stats.cpu)),
+                Island::Memory => (g::MEMORY, percent(part(st.stats.mem_used, st.stats.mem_total))),
+                Island::Gpu => (CARD, detail(st, m, ctx.monitor).split(',').next().unwrap_or("").to_string()),
+                Island::Disk => (g::DISK, disk(st).map_or_else(|| "–".into(), |d| if st.cfg.bar.disk == DiskShows::Free { bytes(d.free) } else { percent(d.busy) })),
+                Island::Network => (g::WIFI[4], format!("↓{} ↑{}", speed(&st.cfg.bar, st.stats.down), speed(&st.cfg.bar, st.stats.up))),
+                _ => continue,
+            };
+            f.add(16.0, |ui, r| sign(ui, glyph, r, 14.0, c.dim));
+            f.gap(4.0);
+            f.sized(if value.is_empty() { "–" } else { &value }, &percent(1.0), 12.5, 600, c.text);
+            f.gap(7.0);
+            if let Some(ui) = &mut f.ui {
+                let label = super::settings::island_name(m);
+                let s = ui.spot(rect(from, 4.0, f.x - from, f.h - 8.0), label, 16.0, Act::Toggle(What::Widget(m)));
+                s.tip = Some(format!("{label} · {}", detail(st, m, ctx.monitor)));
+            }
+        }
+        f.gap(5.0);
+        return;
+    }
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st, ctx),
@@ -572,7 +604,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
                 });
             }
-            let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
+            let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
             if !rings.is_empty() {
                 let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
                 chunk(f, "Bluetooth", words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
@@ -669,6 +701,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     };
     f.gap(before);
     match i {
+        Island::Batteries => {
+            let list = rings(&st.net.devices);
+            if list.is_empty() {
+                f.icon(g::BLUETOOTH, 14.0, c.dim);
+            }
+            for (idx, (d, v)) in list.into_iter().enumerate() {
+                if idx > 0 {
+                    f.gap(8.0);
+                }
+                let col = device_color(v, &c);
+                f.icon(device_glyph(d.kind), 14.0, col);
+                f.gap(4.0);
+                f.text(&smooth_core::i18n::percent(v), 12.5, 600, col);
+            }
+        }
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),
         Island::Cpu => busy(f, form, g::CPU, Some(st.stats.cpu), &st.cpu),
         Island::Gpu => match gpu(st) {
@@ -1061,6 +1108,20 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
     match what {
+        Pill::Live => {
+            let label = st.live.as_deref().unwrap_or_default();
+            f.gap(12.);
+            f.icon(g::BOLT, 14., c.accent);
+            f.gap(6.);
+            let w = (f.wide(label, 12.5, 600) + 6.).clamp(156., 320.);
+            f.add(w, |ui, r| ui.text(label, r, 12.5, 600, c.text));
+            f.gap(12.);
+        }
+        Pill::Idle if st.cfg.pill.playful => {
+            let faces = ["(•‿•)", "(•‿•)", "(•‿•)", "(–‿–)", "(•‿•)", "(◕‿◕)"];
+            let i = if st.moves() && !st.saving() { st.now.rem_euclid(faces.len() as i64) as usize } else { 0 };
+            f.add(68.0, |ui, r| ui.center(faces[i], r, 15.0, 600, c.accent));
+        }
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
             (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),

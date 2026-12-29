@@ -253,6 +253,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Fonts => font_items(st),
+        Menu::StyleIsland => smooth_core::config::Island::ALL.iter().map(|&k| i(if k == st.style_island { g::CHECK } else { NONE }, super::settings::island_name(k), Act::StyleIsland(k))).collect(),
         Menu::Engine => {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));
@@ -320,6 +321,25 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::RecycleBin => {
             vec![i(g::FOLDER, tr("Open"), Act::Url(super::bar::BIN.into())), None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyRecycleBin)]
+        }
+        Menu::Route(id) => {
+            let mut items = vec![says(QUESTION, id.clone())];
+            for action in ["codex", "claude", "order", "smart", "usage", "fast", "cheap"] {
+                if action == "order" {
+                    if !id.starts_with("group/") {
+                        break;
+                    }
+                    items.push(None);
+                }
+                let label = super::settings::route_name(action);
+                items.push(i(if matches!(action, "claude" | "codex") { g::BOLT } else { g::SETTINGS }, label, Act::Open(What::Menu(Menu::ConfirmRoute(id.clone(), action.into())))));
+            }
+            items
+        }
+        Menu::ConfirmRoute(id, action) => {
+            let name = super::settings::route_name(action);
+            let title = if matches!(action.as_str(), "claude" | "codex") { format!("{name} → {id}?") } else { format!("{id} → {name}?") };
+            vec![says(QUESTION, title), None, i(g::CHECK, tr("Apply"), Act::ApplyRoute(id.clone(), action.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::AiDetail => {
             super::settings::details().into_iter().map(|(label, to)| i(if st.cfg.ai.detail == to { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = to)))).collect()
@@ -482,13 +502,13 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         return;
     }
     let row = row_height(ui.ctx, &items);
-    rows(ui, a, items, row);
+    rows(ui, a, items, row, false);
 }
 /// The rows of a menu that scrolls.
 pub fn body(ui: &mut Ui, m: &Menu) {
-    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW);
+    rows(ui, ui.p.area(), items(ui.st, ui.ctx, m), ROW, *m == Menu::Fonts);
 }
-fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
+fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: bool) {
     let c = ui.c;
     for i in items {
         let r = a.cut_top(tall(&i, row));
@@ -512,7 +532,11 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
-        ui.text(&i.label, q, 13.0, 400, col);
+        if fonts && i.label != tr("Like Windows") {
+            ui.p.sample(&i.label, q, Ui::style(14.0, 400, col, smooth_compose::Align::Left));
+        } else {
+            ui.text(&i.label, q, 13.0, 400, col);
+        }
     }
 }
 

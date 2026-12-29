@@ -414,6 +414,13 @@ impl<'a> Painter<'a> {
     }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
+        self.draw_text(s, a, t, false)
+    }
+    /// Affect only this layout, never the shared UI typeface or its measurement cache.
+    pub fn sample(&self, s: &str, a: Rect, t: TextStyle) {
+        self.draw_text(s, a, t, true)
+    }
+    fn draw_text(&self, s: &str, a: Rect, t: TextStyle, sample: bool) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {
             let (w, h) = self.gfx.shared.measure(s, t.size, t.weight, t.wrap.then_some(a.w));
             if a.w > 0.0 && if t.wrap { h > a.h + 0.5 } else { w > a.w + 0.5 } {
@@ -429,6 +436,9 @@ impl<'a> Painter<'a> {
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
+            if sample {
+                let _ = l.SetFontFamilyName(&HSTRING::from(s), DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            }
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }

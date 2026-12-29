@@ -202,6 +202,7 @@ impl SearchCfg {
 #[serde(rename_all = "kebab-case")]
 pub enum Island {
     Status,
+    Batteries,
     Pill,
     Apps,
     Memory,
@@ -221,6 +222,7 @@ pub enum Island {
 impl Island {
     pub const ALL: &'static [Island] = &[
         Island::Status,
+        Island::Batteries,
         Island::Pill,
         Island::Apps,
         Island::Memory,
@@ -516,6 +518,9 @@ pub struct Bar {
     pub jumps: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
+    pub window_counts: bool,
+    pub combine: bool,
+    pub styles: BTreeMap<Island, IslandStyle>,
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
@@ -553,10 +558,27 @@ pub struct Bar {
     pub tray_arrow: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IslandStyle {
+    pub opacity: u8,
+    pub corners: Option<u8>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScreenLayout {
+    #[default]
+    Follow,
+    Center,
+    Edges,
+}
+
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnScreen {
+    pub size: u8,
+    pub layout: ScreenLayout,
     /// There is no bar on it.
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -870,6 +892,7 @@ impl Status {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PillCfg {
+    pub playful: bool,
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
     pub words: String,
@@ -896,6 +919,7 @@ pub struct QuickCfg {
     /// Those that are shown, in their order.
     #[serde(deserialize_with = "known")]
     pub tiles: Vec<Tile>,
+    pub shortcuts: Vec<String>,
     /// Write on the sliders how far they are.
     pub percent: bool,
     /// The brightness slider sets every screen, and not only the one it is on.
@@ -1038,6 +1062,8 @@ pub struct Ai {
     pub codex: bool,
     /// Read only the cached limits from the running local Magpie gateway.
     pub magpie: bool,
+    pub live: bool,
+    pub recover: Vec<String>,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1136,6 +1162,9 @@ impl Default for Bar {
             labels: true,
             jumps: true,
             badges: true,
+            window_counts: false,
+            combine: false,
+            styles: BTreeMap::new(),
             previews: Previews::Always,
             peek: false,
             meters: Meters::Full,
@@ -1164,7 +1193,13 @@ impl Default for Bar {
 impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
-        Self { tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility], percent: false, all_screens: false, chime: false }
+        Self {
+            shortcuts: vec![],
+            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
+            percent: false,
+            all_screens: false,
+            chime: false,
+        }
     }
 }
 impl Default for Status {
@@ -1185,7 +1220,19 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            playful: false,
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: false,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: false,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1264,7 +1311,20 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, magpie: false, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            claude: true,
+            codex: true,
+            magpie: false,
+            live: false,
+            recover: vec![],
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {
@@ -1360,6 +1420,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let size = &mut self.general.size;
+        self.quick.shortcuts.truncate(4);
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
         let mut seen = std::collections::HashSet::new();

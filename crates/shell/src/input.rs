@@ -526,7 +526,9 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let windows = match &spot {
-            Some((Act::App(id), _)) => hit.filter(|h| matches!(h.1, Slot::Bar(_))).and_then(|h| self.index(h.0)).filter(|n| self.st.previewed(id, self.screens[*n].m.id)).map(|_| id),
+            Some((act, _)) => {
+                hit.filter(|h| matches!(h.1, Slot::Bar(_))).and_then(|h| self.index(h.0)).and_then(|n| self.st.preview_target(act, self.screens[n].m.id).map(|t| (t, self.screens[n].m.id)))
+            }
             _ => None,
         };
         // The pictures of its windows are what one points at an app for.
@@ -539,7 +541,7 @@ impl App {
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (windows, self.panel()) {
-                (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
+                (Some(((a, h), monitor)), Some(What::Windows(b))) if a == b && h == self.st.preview_one && self.is_open(&What::Windows(b.clone()), monitor) => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
                 (Some(_), Some(What::Windows(_))) => {
                     self.cancel(Tick::Unhover);
@@ -604,10 +606,12 @@ impl App {
             }
             return;
         }
-        if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
-            if self.st.previewed(id, mon) {
+        if matches!(slot, Slot::Bar(_)) {
+            if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
                 if self.soft || self.shown.panel.is_none() {
-                    self.open_soft(What::Windows(id.clone()), mon, r);
+                    self.open_soft(What::Windows(id.into()), mon, r);
+                    self.st.preview_one = one;
+                    self.dirty |= topic::APPS;
                 }
                 return;
             }

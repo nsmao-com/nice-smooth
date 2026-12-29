@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.8
+
+### Nice Smooth
+
+- Point at an individual window icon to preview just that window. Preview delay also works for separate icons. Groups fit more comfortably on narrow screens, and a missing Windows thumbnail falls back to the app icon.
+- Try window counts, combined system meters, a Bluetooth battery island, per-island tint and corners, or a different size and layout for each screen. The typeface list now previews each font.
+- Add up to four programs or folders to Quick settings. Try the playful idle pill. Games reduce motion, and flashing tray icons can reveal a hidden bar.
+- Fold AI accounts by source. With general limit alerts off, choose individual recovery alerts. Magpie can suggest an account with more headroom, show the active model, provider, elapsed time and today's average speed in the pill, and report tokens and cost by provider for today, this week or this month.
+- In AI settings, choose a Magpie group for Codex or Claude Code, or change the policy of a custom group. Changes require confirmation.
+- Update checks now follow Nice Smooth releases instead of upstream Smooth.
+
 ## 0.6.7
 
 ### Nice Smooth

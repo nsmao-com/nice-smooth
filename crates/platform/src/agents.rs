@@ -158,6 +158,28 @@ pub fn magpie_routes() -> Option<Vec<magpie::Route>> {
     Some(magpie::routes(std::str::from_utf8(&bytes).ok()?))
 }
 
+pub fn magpie_activity() -> Option<magpie::Activity> {
+    let (_, port) = gateway()?;
+    magpie::activity(&crate::web::magpie(port, windows::core::w!("/v1/magpie/concurrency")).ok()?)
+}
+
+pub fn magpie_report() -> Option<magpie::Report> {
+    let (_, port) = gateway()?;
+    let data = crate::web::magpie(port, windows::core::w!("/v1/magpie/usage/requests?period=30d&limit=1")).ok()?;
+    magpie::report(&data, |day| {
+        let path = windows::core::HSTRING::from(format!("/v1/magpie/usage/requests?period=all&day={day}&limit=1"));
+        crate::web::magpie(port, windows::core::PCWSTR(path.as_ptr())).ok()
+    })
+}
+
+pub fn apply_route(id: &str, action: &str) -> Option<()> {
+    let (exe, _) = gateway()?;
+    let bytes = output(Command::new(&exe).arg("groups"))?;
+    let route = magpie::routes(std::str::from_utf8(&bytes).ok()?).into_iter().find(|r| r.id == id)?;
+    output(Command::new(exe).args(route.args(action)?))?;
+    Some(())
+}
+
 pub fn magpie_panel() -> bool {
     gateway().is_some_and(|(exe, _)| output(Command::new(exe).arg("panel")).is_some())
 }
@@ -172,6 +194,8 @@ mod tests {
         let routes = magpie_routes().expect("groups");
         assert!(!reading.plans.is_empty() && !routes.is_empty());
         assert!(reading.total >= reading.plans.len());
+        assert!(magpie_report().is_some());
+        let _ = magpie_activity();
     }
 
     #[test]

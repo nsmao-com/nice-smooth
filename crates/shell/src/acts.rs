@@ -702,6 +702,10 @@ impl App {
                 jobs::load_settings(&self.link);
             }
             Act::RefreshLimits => self.refresh_magpie(),
+            Act::StyleIsland(island) => {
+                self.st.style_island = island;
+                self.dirty |= topic::VIEW;
+            }
             Act::RefreshFonts => {
                 self.reload_fonts();
                 self.gfx.shared.set_family(&self.st.cfg.look.font);
@@ -710,6 +714,30 @@ impl App {
                 if self.st.cfg.ai.magpie {
                     self.close(false);
                     jobs::magpie_panel(&self.link);
+                }
+            }
+            Act::FoldPlans(name) => {
+                if !self.st.folded.remove(&name) {
+                    self.st.folded.insert(name);
+                }
+                self.dirty |= topic::LIMITS;
+            }
+            Act::Period(period) => {
+                self.st.period = period;
+                self.dirty |= topic::LIMITS;
+            }
+            Act::Usage => {
+                if self.st.cfg.ai.magpie && !self.st.reporting {
+                    self.st.reporting = true;
+                    jobs::report(&self.link);
+                    self.dirty |= topic::LIMITS;
+                }
+            }
+            Act::ApplyRoute(id, action) => {
+                if self.st.cfg.ai.magpie && !self.st.routing {
+                    self.st.routing = true;
+                    jobs::apply_route(&self.link, id, action);
+                    self.dirty |= topic::LIMITS;
                 }
             }
             Act::MagpieRoutes => {
@@ -1001,6 +1029,20 @@ impl App {
                 } else if !from.is_empty() {
                     let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
                     self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
+                }
+            }
+            Field::Shortcut => {
+                let path = text.trim_matches('"');
+                if std::path::Path::new(path).is_absolute() && std::path::Path::new(path).exists() {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| {
+                        if !c.quick.shortcuts.iter().any(|p| p.eq_ignore_ascii_case(path)) && c.quick.shortcuts.len() < 4 {
+                            c.quick.shortcuts.push(path.into());
+                        }
+                    });
+                } else if !path.is_empty() {
+                    self.say(tr("There is no such file"), "");
                 }
             }
             Field::Limits => {

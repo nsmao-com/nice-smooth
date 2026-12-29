@@ -18,15 +18,22 @@ const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
+fn grid(ctx: Ctx, n: usize) -> (usize, f32) {
+    let avail = (ctx.w - 48.0).max(120.0);
+    let width = PREVIEW.0 + 6.0;
+    let cols = n.max(1).min(((avail / width).floor() as usize).clamp(1, 4));
+    (cols, width.min(avail / cols as f32))
+}
+
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
-            let cols = n.min(4) as f32;
+            let n = st.previews_on(id, ctx.monitor).len().max(1);
+            let (cols, width) = grid(ctx, n);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+            (cols as f32 * width + 20.0, (n.div_ceil(cols) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -389,11 +396,51 @@ fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + !p.balance.is_empty() as u8 + (st.last_provider.as_ref() == Some(&p.id)) as u8;
     26.0 + HEAD + (p.windows.len() + p.extras.len()) as f32 * LIMIT + lines as f32 * LINE
 }
-fn plans_height(st: &State) -> f32 {
-    // The scroll extent and the space reserved by size() must agree. A gap
-    // belongs between cards, never after the last one.
+enum PlanRow<'a> {
+    Suggest(String),
+    Group(&'a str, usize, bool),
+    Account(&'a Plan),
+}
+// Measuring and painting use the same visible rows, even for a collapsed group.
+fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
     let now = utc(st);
-    plans(st).enumerate().map(|(i, p)| plan_height(st, p, now) + if i == 0 { 0.0 } else { GAP }).sum()
+    let mut groups: Vec<(&str, Vec<&Plan>)> = vec![];
+    for p in plans(st) {
+        if let Some((_, list)) = groups.iter_mut().find(|(name, _)| *name == p.maker) {
+            list.push(p);
+        } else {
+            groups.push((&p.maker, vec![p]));
+        }
+    }
+    let mut rows = vec![];
+    for (name, list) in groups {
+        let multi = list.len() > 1 && !name.is_empty();
+        if name == "Magpie" && multi {
+            let recent = list
+                .iter()
+                .filter(|p| p.id.starts_with("magpie:") && (0..3600).contains(&(now.saturating_sub(p.seen))))
+                .filter_map(|p| Some((*p, p.main(smooth_core::config::Number::Fullest, now)?.used)));
+            if recent.clone().any(|(p, n)| st.last_provider.as_ref() == Some(&p.id) && n >= 90.) {
+                if let Some((p, n)) = recent.filter(|(_, n)| *n < 90.).min_by(|a, b| a.1.total_cmp(&b.1)) {
+                    rows.push((24., PlanRow::Suggest(format!("{}: {} · {}", tr("Recommended"), p.name, limit(&st.cfg.ai, n)))));
+                }
+            }
+        }
+        if multi {
+            let open = !st.folded.contains(name);
+            rows.push((34., PlanRow::Group(name, list.len(), open)));
+            if !open {
+                continue;
+            }
+        }
+        for p in list {
+            rows.push((plan_height(st, p, now), PlanRow::Account(p)));
+        }
+    }
+    rows
+}
+fn plans_height(st: &State) -> f32 {
+    plan_rows(st).iter().enumerate().map(|(i, (h, _))| h + if i == 0 { 0. } else { GAP }).sum()
 }
 
 fn limits(ui: &mut Ui, mut a: Rect) {
@@ -622,10 +669,11 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let rows = list.len().div_ceil(4).max(1);
+    let (cols, width) = grid(ui.ctx, list.len());
+    let rows = list.len().div_ceil(cols).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = rect(13.0 + (n % cols) as f32 * width, 13.0 + (n / cols) as f32 * step, width - 6.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.chosen(r, 15.0, 0.18);
@@ -657,9 +705,12 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
                 return;
             }
         }
-        // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-        if let Some(id) = ui.st.owner.get(&w.hwnd) {
-            ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
+    }
+    // DWM covers the fallback only when a thumbnail is available.
+    if let Some(id) = ui.st.owner.get(&w.hwnd) {
+        let side = (shot.w.min(shot.h) * 0.6).min(40.);
+        if side > 0. {
+            ui.picture(&IconRef::App(id.clone()), shot.center(side, side));
         }
     }
     ui.out.thumbs.push((w.hwnd, shot));
@@ -669,13 +720,18 @@ pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
-        let all: Vec<_> = plans(st).cloned().collect();
-        let now = utc(st);
-        for (i, p) in all.iter().enumerate() {
+        for (i, (h, row)) in plan_rows(st).into_iter().enumerate() {
             if i > 0 {
                 a.cut_top(GAP);
             }
-            plan(ui, a.cut_top(plan_height(st, p, now)), p);
+            let r = a.cut_top(h);
+            match row {
+                PlanRow::Suggest(label) => ui.text(&label, r, 13., 600, ui.c.accent),
+                PlanRow::Group(name, count, open) => {
+                    ui.button(r, Some(if open { g::UP } else { g::DOWN }), &format!("{name} ({count})"), Kind::Normal, Act::FoldPlans(name.into()));
+                }
+                PlanRow::Account(p) => plan(ui, r, p),
+            }
         }
         return;
     }
@@ -796,6 +852,47 @@ mod tests {
         assert!(preview_player(&st, "Player").is_some());
     }
 
+    #[test]
+    fn preview_cards_close_and_switch_the_window_under_the_pointer() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { w: 610., h: 480., monitor: 1, apps: 1 };
+        let panel = What::Windows("Player".into());
+        for h in 2..=4 {
+            st.owner.insert(h, "Player".into());
+            st.wins.push(Win { hwnd: h, ..st.wins[0].clone() });
+        }
+        for (target, expected) in [(None, vec![1, 2, 3, 4]), (Some(2), vec![2]), (Some(3), vec![3])] {
+            st.preview_one = target;
+            let (w, h) = size(&st, ctx, &panel);
+            assert!(w <= ctx.w && h <= ctx.h - 90.);
+            let out = easel.draw(&st, ctx, (w, h), |ui| draw(ui, &panel));
+            assert_eq!(out.thumbs.iter().map(|t| t.0).collect::<Vec<_>>(), expected);
+            for (hwnd, r) in out.thumbs {
+                assert!(r.x >= 0. && r.y >= 0. && r.right() <= w && r.bottom() <= h - TRANSPORT);
+                assert!(out.spots.iter().any(|s| matches!(s.act,Act::Window(x) if x==hwnd)));
+                assert!(out.spots.iter().any(|s| matches!(s.act,Act::CloseWindow(x) if x==hwnd)));
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_and_stale_plans_are_not_recommended() {
+        let mut st = example();
+        let now = utc(&st);
+        for (i, used) in [96., 40., 10., 5.].into_iter().enumerate() {
+            let w = Window { label: String::new(), used, resets_at: now + 600, length: 7200 };
+            st.accounts.push(Plan { id: format!("magpie:{i}"), name: format!("P{i}"), maker: "Magpie".into(), seen: if i == 2 { now - 4000 } else { now }, windows: vec![w], ..Default::default() });
+        }
+        st.last_provider = Some("magpie:0".into());
+        st.cfg.ai.accounts.insert("magpie:3".into(), Seat::Hidden);
+        st.folded.insert("Magpie".into());
+        let rows = plan_rows(&st);
+        assert!(matches!(rows.as_slice(),[(_,PlanRow::Suggest(s)),(_,PlanRow::Group("Magpie",3,false))] if s.contains("P1")));
+        assert_eq!(plans_height(&st), 24. + GAP + 34.);
+        st.folded.clear();
+        assert_eq!(plan_rows(&st).len(), 5);
+    }
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
         let mut st = example();
