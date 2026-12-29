@@ -820,9 +820,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         _ => {}
     }
     let form = if i.meter() { st.cfg.bar.meters } else { Meters::Full };
+    if form == Meters::Icons {
+        let glyph = match i {
+            Island::Cpu => Some(g::CPU),
+            Island::Memory => Some(g::MEMORY),
+            Island::Gpu => Some(CARD),
+            Island::Disk => Some(g::DISK),
+            Island::Network => Some(g::NETWORK),
+            _ => None,
+        };
+        if let Some(glyph) = glyph {
+            f.add(f.h, |ui, r| sign(ui, glyph, r, 14.0, c.dim));
+            return;
+        }
+    }
     // A ring is as far from the round end as from the edges.
     let (before, after) = match form {
-        Meters::Full => (10.0, 14.0),
+        Meters::Full if i != Island::Ai => (10.0, 14.0),
         Meters::Compact if i != Island::Network => (8.0, 11.0),
         _ => (12.0, 12.0),
     };
@@ -2116,6 +2130,7 @@ mod tests {
                     size(&st, &sh, ctx, i).0
                 };
                 let [full, compact, number] = [Meters::Full, Meters::Compact, Meters::Number].map(&mut width);
+                assert_eq!(width(Meters::Icons), H);
                 assert!(compact < full || *shows == GpuShows::Temperature && i == Island::Gpu, "{i:?} {compact} {full}");
                 assert!(number < compact || i == Island::Network, "{i:?} {number} {compact}");
             }

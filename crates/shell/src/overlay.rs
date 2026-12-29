@@ -1003,10 +1003,12 @@ impl Overlay {
             let _ = s.glass.settle();
         }
     }
-    /// Rebuild thumbnails only when their composition device has been lost.
+    /// A display change or completed resize may change the crop without moving any cards.
     pub fn check_thumbs(&mut self) {
         if !self.thumbs.healthy() {
             self.recover_thumbs();
+        } else if self.thumbs_at.is_none() && self.thumbs.invalidate_resized() {
+            self.show_pictures();
         }
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand. They

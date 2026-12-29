@@ -114,8 +114,8 @@ choice!(
     GpuShows { Load, Memory, Temperature, All }
 );
 choice!(
-    /// How much the meters say: all, a ring with one number, or only the number.
-    Meters { Full, Compact, Number }
+    /// How much the meters say: all, a ring with one number, only the number or just an icon.
+    Meters { Full, Compact, Number, Icons }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
@@ -1145,6 +1145,7 @@ impl QuickCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
+    pub greeting: bool,
     pub media: bool,
     /// The pill shows a new song for a moment, whatever else it has to say.
     pub new_songs: bool,
@@ -1463,6 +1464,7 @@ impl Default for PillCfg {
 impl Default for Home {
     fn default() -> Self {
         Self {
+            greeting: true,
             media: true,
             new_songs: false,
             timer: true,

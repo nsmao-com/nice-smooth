@@ -34,7 +34,21 @@ pub struct Icon {
     version: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconId {
+    Guid(u128),
+    Window(isize, u32),
+}
+
 impl Icon {
+    pub fn id(&self) -> IconId {
+        if self.guid != 0 {
+            IconId::Guid(self.guid)
+        } else {
+            IconId::Window(self.hwnd, self.uid)
+        }
+    }
+
     pub fn available(&self) -> bool {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
@@ -1032,6 +1046,9 @@ mod tests {
     #[test]
     fn a_click_is_told_in_the_way_that_was_asked_for() {
         let icon = |version| Icon { uid: 7, version, ..Default::default() };
+        assert_eq!(icon(4).id(), Icon { tip: "updated".into(), ..icon(4) }.id());
+        assert_ne!(icon(4).id(), Icon { uid: 8, ..icon(4) }.id());
+        assert_ne!(icon(4).id(), Icon { guid: 1, ..icon(4) }.id());
         assert_eq!(wording(&icon(3), NIN_BALLOONUSERCLICK, 5, 6), (WPARAM(7), LPARAM(0x405)));
         assert_eq!(wording(&icon(4), NIN_BALLOONUSERCLICK, 5, -1), (WPARAM(0xFFFF_0005), LPARAM(0x7_0405)));
     }

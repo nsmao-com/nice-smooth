@@ -74,6 +74,7 @@ impl Retry {
 
 struct Pic {
     source: isize,
+    source_size: (i32, i32),
     /// The place it was given, and the part of it that it fills.
     at: Rect,
     fills: Rect,
@@ -126,6 +127,25 @@ impl Thumbs {
     /// Whether this exact list has already been applied on a healthy device.
     pub fn shows(&self, list: &[(isize, Rect)]) -> bool {
         self.retry.at.is_none() && settled(self.healthy(), &self.wanted, list)
+    }
+    /// A resize changes the source crop and scale even when the destination card hasn't moved.
+    /// Check on window-list events, not every animation frame. Keep neighbouring pictures alive.
+    pub fn invalidate_resized(&mut self) -> bool {
+        let mut changed = false;
+        for i in (0..self.shown.len()).rev() {
+            let p = &self.shown[i];
+            if let Ok(size) = unsafe { DwmQueryThumbnailSourceSize(p.id) } {
+                if size.cx > 0 && size.cy > 0 && (size.cx, size.cy) != p.source_size {
+                    let old = self.shown.swap_remove(i);
+                    self.drop_pic(old);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.wanted.clear();
+        }
+        changed
     }
     /// Drop the composition device so the next preview builds a fresh one after a display or DWM reset.
     pub fn recover(&mut self) {
@@ -242,6 +262,7 @@ impl Thumbs {
                 let _ = DwmUnregisterThumbnail(plain);
                 return None;
             }
+            let source_size = (size.cx, size.cy);
             let (w, h) = (size.cx as f32, size.cy as f32);
             let k = (at.w / w).min(at.h / h).min(1.0);
             let q = at.center((w * k).round().max(1.0), (h * k).round().max(1.0));
@@ -264,13 +285,13 @@ impl Thumbs {
                         let v = IUnknown::from_raw(v);
                         if let Ok(page) = place(t, &v, q, radius) {
                             let _ = DwmUnregisterThumbnail(plain);
-                            return Some(Pic { source: src, at, fills: q, id, page: Some(page) });
+                            return Some(Pic { source: src, source_size, at, fills: q, id, page: Some(page) });
                         }
                         let _ = DwmUnregisterThumbnail(id);
                     }
                 }
             }
-            let p = Pic { source: src, at, fills: q, id: plain, page: None };
+            let p = Pic { source: src, source_size, at, fills: q, id: plain, page: None };
             if p.put().is_err() {
                 self.drop_pic(p);
                 return None;
@@ -387,6 +408,11 @@ mod tests {
         let host = Hidden::new(400)?;
         let ready = Hidden::new(200)?;
         let replacement = Hidden::new(240)?;
+        // DWM uses a stock placeholder for a window which has never been shown.
+        unsafe {
+            SetWindowPos(replacement.0, None, -30000, -30000, 240, 240, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+            DwmFlush()?;
+        }
         let mut thumbs = Thumbs::new(host.id());
         let mut list = [(ready.id(), rect(0., 0., 100., 80.)), (0, rect(110., 0., 100., 80.))];
         let retry = thumbs.show(&list, 9.).expect("invalid source should be retried");
@@ -404,6 +430,15 @@ mod tests {
         assert_eq!(thumbs.shown[1].id, first);
         assert_eq!(thumbs.shown[1].at, list[1].1);
         assert!(thumbs.shown[1].fills.x >= list[1].1.x);
+        assert!(!thumbs.invalidate_resized());
+        unsafe { SetWindowPos(replacement.0, None, 0, 0, 300, 150, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)? };
+        unsafe { DwmFlush()? };
+        let size = unsafe { DwmQueryThumbnailSourceSize(thumbs.shown[0].id)? };
+        assert_eq!(size.cx, 2 * size.cy);
+        assert!(thumbs.invalidate_resized());
+        assert_eq!(thumbs.show(&list, 9.), None);
+        assert_eq!(thumbs.shown[0].fills.h, 50.);
+        assert_eq!(thumbs.shown[1].id, first);
         thumbs.recover();
         assert_eq!(thumbs.show(&list, 9.), None);
         assert_eq!(thumbs.shown.len(), 2);
@@ -415,7 +450,7 @@ mod tests {
         let mut thumbs = Thumbs::new(0);
         let left = rect(0., 0., 100., 80.);
         let right = rect(108., 0., 100., 80.);
-        let card = |source, at| Pic { source, at, fills: at, id: 0, page: None };
+        let card = |source, at| Pic { source, source_size: (100, 80), at, fills: at, id: 0, page: None };
         thumbs.shown = vec![card(1, left), card(2, right)];
         thumbs.wanted = vec![(1, left), (2, right)];
         thumbs.hide_stale(&[(3, left), (2, right)]);

@@ -711,8 +711,12 @@ pub mod session {
     }
     /// With `recovery`, Windows shows its recovery options before it starts again.
     pub fn restart(recovery: bool) {
+        const WINLOGON: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
         let _ = allow();
-        let how = EWX_REBOOT | EWX_RESTARTAPPS;
+        let mut how = EWX_REBOOT;
+        if super::reg_u32(super::HKEY_CURRENT_USER, WINLOGON, "RestartApps") == Some(1) {
+            how |= EWX_RESTARTAPPS;
+        }
         unsafe {
             let _ = ExitWindowsEx(if recovery { how | EWX_BOOTOPTIONS } else { how }, SHTDN_REASON_FLAG_PLANNED);
         }

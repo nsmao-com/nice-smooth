@@ -34,6 +34,8 @@ pub enum Grab {
         label: String,
         /// The window it is about. Two can have the same title.
         window: Option<isize>,
+        /// A changing tooltip should not cancel a tray click, nor should a new icon inherit it.
+        tray: Option<smooth_platform::tray::IconId>,
         button: Button,
         /// Whether Shift was held.
         shift: bool,
@@ -222,7 +224,7 @@ impl App {
                     self.drag_pin(n, x, y);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
+            Grab::Press { slot, place, x: px, y: py, drag, button, window, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
@@ -255,6 +257,9 @@ impl App {
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+                        if *window != Some(win) {
+                            return;
+                        }
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
                         self.close(false);
@@ -845,7 +850,8 @@ impl App {
                     Act::StartTile(tile) => Some(tile.clone()),
                     _ => None,
                 };
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                let tray = tray_target(&self.st, &spot.act);
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), window: window_of(&spot.act), tray, button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -884,13 +890,13 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, window, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, window, tray, button: b, shift, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label || window_of(&spot.act) != window {
+                if hit != Some((slot, Some(place))) || tray_target(&self.st, &spot.act) != tray || (tray.is_none() && spot.label != label) || window_of(&spot.act) != window {
                     return;
                 }
                 if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
@@ -1917,7 +1923,14 @@ impl App {
         preview_control(&s.page.spot(p)?.act)
     }
     pub(crate) fn preview_controls(&self) -> PreviewControls {
-        PreviewControls { hover: self.hover.and_then(|(w, slot, p)| self.preview_control(w, slot, p?)), focus: self.focus.and_then(|(w, slot, p)| self.preview_control(w, slot, p)) }
+        // A neighbouring icon can slide into the same spot while the pointer is still.
+        let app = self.hover.and_then(|(w, slot, p)| {
+            if slot != Slot::Bar(Island::Apps) {
+                return None;
+            }
+            preview_owner(&self.screens[self.index(w)?].spot(slot, p?)?.0.act)
+        });
+        PreviewControls { app, hover: self.hover.and_then(|(w, slot, p)| self.preview_control(w, slot, p?)), focus: self.focus.and_then(|(w, slot, p)| self.preview_control(w, slot, p)) }
     }
     /// After repainting: places have new numbers or are gone, and pages may be new.
     pub(crate) fn check_focus(&mut self, before: PreviewControls) {
@@ -1971,7 +1984,7 @@ impl App {
             if let Some(n) = self.index(w) {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
-                if hit == over && before.hover != after.hover {
+                if hit == over && (before.hover != after.hover || before.app != after.app) {
                     self.hover = None;
                     self.point(n, Some((x, y)));
                 } else if hit == over {
@@ -2557,8 +2570,17 @@ enum PreviewControl {
 }
 
 pub(crate) struct PreviewControls {
+    app: Option<(String, Option<isize>)>,
     hover: Option<PreviewControl>,
     focus: Option<PreviewControl>,
+}
+
+fn preview_owner(act: &Act) -> Option<(String, Option<isize>)> {
+    match act {
+        Act::App(id) => Some((id.clone(), None)),
+        Act::One(id, h) => Some((id.clone(), Some(*h))),
+        _ => None,
+    }
 }
 
 fn preview_control(act: &Act) -> Option<PreviewControl> {
@@ -2642,6 +2664,11 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, Some(_))))
 }
 
+fn tray_target(st: &State, act: &Act) -> Option<smooth_platform::tray::IconId> {
+    let Act::Tray(i) = act else { return None };
+    Some(st.tray.get(*i)?.id())
+}
+
 /// The window a button is about.
 fn window_of(act: &Act) -> Option<isize> {
     match act {
@@ -2695,6 +2722,10 @@ mod tests {
 
     #[test]
     fn preview_focus_follows_the_action_not_its_position_or_title() {
+        assert_ne!(preview_owner(&Act::App("a".into())), preview_owner(&Act::App("b".into())));
+        assert_ne!(preview_owner(&Act::One("a".into(), 7)), preview_owner(&Act::One("a".into(), 8)));
+        assert_ne!(preview_owner(&Act::App("a".into())), preview_owner(&Act::One("a".into(), 7)));
+        assert_eq!(preview_owner(&Act::None), None);
         let close = preview_control(&Act::CloseWindow(7)).unwrap();
         let reordered = [Act::Window(8), Act::CloseWindow(8), Act::Window(7), Act::CloseWindow(7)];
         assert_ne!(preview_control(&reordered[1]), Some(close));

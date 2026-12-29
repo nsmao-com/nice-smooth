@@ -452,6 +452,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.desktops",
         ],
         Page::Home => &[
+            "home.greeting",
             "home.media",
             "home.timer",
             "home.stash",
@@ -944,7 +945,7 @@ fn islands(l: &mut List) {
         l.pick(
             tr("Meters"),
             tr("Memory, processor and the like"),
-            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
+            picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number, tr("Icons") => Meters::Icons),
         );
     }
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -1164,6 +1165,7 @@ fn home(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("What the pill opens"));
+    l.toggle(tr("Greeting"), "", cfg.home.greeting, |c| c.home.greeting ^= true);
     l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
     l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
     l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);

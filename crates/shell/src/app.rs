@@ -415,7 +415,7 @@ pub struct App {
     failed: u32,
     /// How often in a row not everything could be painted.
     unpainted: u32,
-    pub tray_click: Option<(usize, Instant)>,
+    pub tray_click: Option<(tray::IconId, Instant)>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -1100,6 +1100,9 @@ impl App {
             Tick::Level => self.level(),
             Tick::Windows => {
                 self.windows();
+                for s in &mut self.screens {
+                    s.check_thumbs();
+                }
                 self.look_around();
             }
             Tick::Passing => {

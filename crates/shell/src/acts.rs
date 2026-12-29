@@ -734,14 +734,18 @@ impl App {
             }
 
             Act::Tray(i) => {
-                let again = self.tray_click.take().is_some_and(|(k, t)| k == i && t.elapsed() < tray::double_click_time());
+                let Some(icon) = self.st.tray.get(i).map(tray::Icon::id) else { return };
+                let again = self.tray_click.take().is_some_and(|(k, t)| k == icon && t.elapsed() < tray::double_click_time());
                 if !again {
-                    self.tray_click = Some((i, Instant::now()));
+                    self.tray_click = Some((icon, Instant::now()));
                     self.later(Tick::TrayClick, tray::double_click_time().as_millis() as u64);
                 }
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
-            Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayMenu(i) => {
+                self.tray_click = None;
+                self.tray_icon(i, at, tray::Click::Right);
+            }
 
             Act::Wallpaper(p) => {
                 let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
