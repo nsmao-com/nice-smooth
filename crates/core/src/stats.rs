@@ -77,7 +77,7 @@ fn name(exe: &str) -> &str {
 }
 /// What starts programs that have nothing to do with it. Our own bar does, too.
 fn launcher(exe: &str) -> bool {
-    const ALL: [&str; 14] = [
+    const ALL: &[&str] = &[
         "explorer.exe",
         "services.exe",
         "svchost.exe",
@@ -92,8 +92,30 @@ fn launcher(exe: &str) -> bool {
         "taskhostw.exe",
         "system",
         "smooth.exe",
+        "pwsh.exe",
+        "powershell.exe",
+        "windowsterminal.exe",
+        "openconsole.exe",
+        "conhost.exe",
     ];
-    ALL.iter().any(|l| name(exe).eq_ignore_ascii_case(l))
+    let file = name(exe);
+    ALL.iter().any(|l| file.eq_ignore_ascii_case(l)) || (file.eq_ignore_ascii_case("cmd.exe") && file != exe)
+}
+
+// A process without its own window may still be an independent program. Keep bundled helpers
+// (including subdirectories) and the shared WebView runtime, not a different installation.
+fn helper(child: &str, parent: &str) -> bool {
+    if name(child).eq_ignore_ascii_case("msedgewebview2.exe") {
+        return true;
+    }
+    let (Some((dir, _)), Some((child_dir, _))) = (parent.rsplit_once(['\\', '/']), child.rsplit_once(['\\', '/'])) else {
+        // With only a file name there is no installation to compare. Keep the existing parent rule.
+        return true;
+    };
+    if dir.ends_with(':') || dir.is_empty() {
+        return child_dir.eq_ignore_ascii_case(dir);
+    }
+    child.get(..dir.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(dir)) && matches!(child.as_bytes().get(dir.len()), Some(b'\\' | b'/'))
 }
 /// The process this one works for, or itself.
 fn owner<'a>(s: &'a Sample, all: &HashMap<u32, &'a Sample>, windows: &HashSet<u32>) -> &'a Sample {
@@ -107,8 +129,8 @@ fn owner<'a>(s: &'a Sample, all: &HashMap<u32, &'a Sample>, windows: &HashSet<u3
         // The number of one that is gone may belong to a newer process.
         let older = |p: &&&Sample| now.id.started != 0 && p.id.started != 0 && p.id.started <= now.id.started && !launcher(&p.exe);
         match all.get(&now.parent).filter(older) {
-            Some(p) => now = p,
-            None => return now,
+            Some(p) if helper(&now.exe, &p.exe) => now = p,
+            _ => return now,
         }
     }
     s
@@ -186,6 +208,38 @@ mod tests {
         // So is whatever has a window.
         let all = [sample(10, 1, "store.exe", 0.125, 10), sample(20, 10, "game.exe", 0.5, 20), sample(30, 20, "helper.exe", 0.25, 30)];
         assert_eq!(list(all, &[20]), [is("game.exe", 0.75, 50), is("store.exe", 0.125, 10)]);
+    }
+    #[test]
+    fn launching_a_terminal_does_not_charge_its_programs_to_the_launcher() {
+        let launcher = r"C:\Apps\Listary\Listary.exe";
+        let all = [
+            sample(10, 1, launcher, 0.125, 220),
+            sample(11, 10, r"c:\Apps\LISTARY\bin\ListaryHookHost64.exe", 0., 20),
+            sample(20, 10, "Pwsh.exe", 0.125, 90),
+            sample(30, 20, r"C:\Tools\opencode.exe", 0.25, 580),
+            sample(31, 30, r"C:\Tools\opencode-pty.exe", 0., 21),
+        ];
+        for by in [By::Memory, By::Cpu, By::Gpu] {
+            let rows = top(&all, &[10].into(), 10, by, |p| p.len() as f32);
+            assert_eq!(rows.len(), 3);
+            let app = rows.iter().find(|p| p.exe == launcher).unwrap();
+            assert_eq!((app.memory, app.cpu), (240, 0.125));
+            assert_eq!(app.all, [all[0].id, all[1].id]);
+            assert_eq!(rows.iter().map(|p| p.memory).sum::<u64>(), 931);
+        }
+    }
+    #[test]
+    fn tools_in_another_installation_are_not_helpers() {
+        assert!(!helper(r"C:\Tools\app.exe", r"C:\launcher.exe"));
+        let app = r"C:\Apps\Editor\Editor.exe";
+        let other = r"C:\Apps\Editor Pro\tool.exe";
+        let all = [
+            sample(10, 1, app, 0., 10),
+            sample(20, 10, other, 0.5, 50),
+            sample(30, 10, r"C:\Windows\System32\cmd.exe", 0., 5),
+            sample(40, 10, r"C:\Program Files\EdgeWebView\msedgewebview2.exe", 0., 30),
+        ];
+        assert_eq!(list(all, &[10]), [is(other, 0.5, 50), is(app, 0., 40), is(r"C:\Windows\System32\cmd.exe", 0., 5)]);
     }
     #[test]
     fn a_number_that_was_used_again_is_no_parent() {
