@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.13
+
+### Nice Smooth
+
+- In Settings → Islands, place the Recycle Bin beside Show desktop or keep it by your apps. Point to it to see the item count and total size (upstream #1736).
+- The Middle and Windows layouts remember their own island positions between restarts. Switching layouts keeps hidden islands hidden (upstream #1727).
+- Scroll through all Start search results, or use the arrow keys and Page Up or Page Down. Start can learn from choices beyond the first seven results (upstream #1742).
+- Start recognizes web addresses ending in 30 more country domains instead of treating them as search terms (upstream #1691).
+- Choose Read QR code on a screenshot or right-click an image in Win+V to find it. Smooth reads the code locally and waits for you to copy the text or open a web link (upstream #1719).
+- Choose between Windows input methods that share the same language and keyboard layout. The menu marks the active one (upstream #1720).
+- Click a gap between Alt+Tab previews to cancel without switching windows (upstream #1715).
+- Smooth can recover tray icons registered with Explorer before Smooth saw them and retry icons that were not ready at startup (upstream #1680 and #1587).
+- Slow uploads and downloads now show smaller units and more precision instead of both rounding to zero (upstream #1692).
+- Saving a Word document in Downloads no longer triggers a download notification (upstream #1687).
+
 ## 0.6.12
 
 ### Nice Smooth
