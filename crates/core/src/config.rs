@@ -490,6 +490,13 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+/// The other arrangement remembers positions, not which islands are enabled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedLayout {
+    layout: Layout,
+    rows: [Vec<Island>; 3],
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -498,6 +505,7 @@ pub struct Bar {
     pub order: Vec<Island>,
     pub left: Vec<Island>,
     pub right: Vec<Island>,
+    pub alternate: Option<SavedLayout>,
     /// Keep Show desktop immediately after the apps, including when the layout changes.
     pub desktop_by_apps: bool,
     /// Neither islands nor apps can be dragged to another place.
@@ -792,6 +800,14 @@ impl Bar {
             return;
         }
         use Island::*;
+        let saved = self.alternate.take();
+        // A custom arrangement has no preset name. Keep it under the other
+        // button so the first switch is reversible too.
+        let other = match to {
+            Layout::Middle => Layout::Windows,
+            Layout::Windows => Layout::Middle,
+        };
+        let before = SavedLayout { layout: other, rows: Self::ZONES.map(|z| self.row(z).clone()) };
         let is = |i: &Island| self.zone(*i).is_some();
         let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
         let status = [Tray, Status].into_iter().filter(is);
@@ -801,12 +817,38 @@ impl Bar {
                 let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
                 (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
+            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop].into_iter().filter(is)).collect()),
         };
+        self.alternate = Some(before);
+        if let Some(mut prior) = saved {
+            if prior.layout == to {
+                // Discard hidden islands and duplicates even in a hand-edited file.
+                let mut new: std::collections::HashSet<_> = self.islands().collect();
+                for row in &mut prior.rows {
+                    row.retain(|i| new.remove(i));
+                }
+                // Newly enabled islands keep their preset neighbours wherever possible.
+                for (zone, mut row) in Self::ZONES.into_iter().zip(prior.rows) {
+                    let preset = self.row(zone);
+                    for (at, i) in preset.iter().enumerate().rev().filter(|(_, i)| new.contains(*i)) {
+                        let next = preset[at + 1..].iter().find_map(|x| row.iter().position(|p| p == x));
+                        row.insert(next.unwrap_or(row.len()), *i);
+                    }
+                    *self.row_mut(zone) = row;
+                }
+            } else {
+                // Reapplying a preset to a customised version of itself.
+                self.alternate = Some(prior);
+            }
+        }
+        if self.desktop_by_apps {
+            self.place_after(ShowDesktop, self.zone(Apps).unwrap_or_default(), Some(Apps));
+        }
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
     pub fn reset_layout(&mut self) {
         let new = Bar::default();
+        self.alternate = None;
         self.desktop_by_apps = false;
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         self.place_tray();
@@ -1230,6 +1272,7 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             left: vec![],
             right: vec![],
+            alternate: None,
             desktop_by_apps: false,
             locked: false,
             all_screens: true,
@@ -1589,6 +1632,7 @@ impl Config {
         }
         let mut c = Config::parse(&t.to_string());
         if keys.contains(&"bar.order") {
+            c.bar.alternate = None;
             // What is pinned stays, and has to be somewhere.
             c.bar.place_tray();
         }
@@ -1907,18 +1951,52 @@ mod tests {
         assert_eq!(b.layout(), Some(Layout::Middle));
         b.put(Github, Some(Zone::Middle));
         b.toggle_tray_pin("app:chat:1");
+        let middle = b.order.clone();
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
         assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
         b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
+        assert_eq!(b.order, middle);
+        assert!(b.left.is_empty() && b.right.is_empty());
         b.put(Status, Some(Zone::Right));
         assert_eq!(b.layout(), None);
         b.reset_layout();
+        assert!(b.alternate.is_none());
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn switching_presets_keeps_positions_but_shares_visibility_even_after_a_restart() {
+        use Island::*;
+        let mut c = Config::default();
+        c.bar.put(Cpu, None);
+        c.bar.move_to(Ai, Zone::Left, None);
+        c.bar.move_to(Memory, Zone::Right, None);
+        let rows = |b: &Bar| Bar::ZONES.map(|z| b.row(z).clone());
+        let custom = rows(&c.bar);
+        c.bar.arrange(Layout::Windows);
+        assert_eq!(c.bar.zone(ShowDesktop), None);
+        assert_eq!(c.bar.zone(Cpu), None);
+        c.bar.move_to(Ai, Zone::Right, Some(Status));
+        let windows = rows(&c.bar);
+        let mut c = Config::parse(&c.text().unwrap());
+        c.bar.arrange(Layout::Middle);
+        assert_eq!(rows(&c.bar), custom);
+        c.bar.arrange(Layout::Windows);
+        assert_eq!(rows(&c.bar), windows);
+        c.bar.put(Memory, None);
+        c.bar.put(Network, Some(Zone::Right));
+        c.bar.arrange(Layout::Middle);
+        assert_eq!(c.bar.left, [Ai]);
+        assert_eq!(c.bar.zone(Memory), None);
+        assert_eq!(c.bar.zone(Network), Some(Zone::Middle));
+        assert_eq!(c.bar.islands().filter(|i| *i == Network).count(), 1);
+        assert!(c.reset(&["bar.order", "bar.left", "bar.right"]).bar.alternate.is_none());
+        c.bar.arrange(Layout::Windows);
+        assert_eq!(c.bar.zone(Network), Some(Zone::Right));
+        assert_eq!(c.bar.zone(Memory), None);
     }
     #[test]
     fn a_bar_on_some_screens() {

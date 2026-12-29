@@ -372,6 +372,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.alternate",
             "bar.desktop_by_apps",
             "bar.meters",
             "bar.combine",
@@ -1664,7 +1665,8 @@ mod tests {
         // A key that was renamed would not be reset any more.
         for name in on_pages {
             let (section, key) = name.split_once('.').unwrap();
-            assert!(!first[section][key].is_null(), "{name}");
+            // An optional setting can be present with a null default.
+            assert!(first[section].get(key).is_some(), "{name}");
         }
     }
 }
