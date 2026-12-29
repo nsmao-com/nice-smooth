@@ -926,7 +926,8 @@ impl Overlay {
                     let s = slot.take().unwrap();
                     note(match s.what {
                         What::StartFolder(_) => s.fold(motion, folder_icon),
-                        _ => s.glass.pop_out(motion.popover().mul_f32(0.8)),
+                        What::Tip(_) | What::Windows(_) | What::Menu(_) | What::Switcher => s.glass.pop_out(motion.popover().mul_f32(0.8)),
+                        _ => s.glass.dismiss(motion.dismiss()),
                     });
                     self.leaving.push((s, None));
                 }

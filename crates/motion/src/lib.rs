@@ -193,6 +193,13 @@ impl Motion {
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
     }
+    /// Keep the outgoing page readable during the first half of the retreat.
+    pub fn collapse(&self) -> Duration {
+        self.time(110.0)
+    }
+    pub fn dismiss(&self) -> Duration {
+        self.time(150.0)
+    }
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }
@@ -263,6 +270,9 @@ mod tests {
     fn leaving_can_be_seen() {
         for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
             let m = Motion { speed, ..Default::default() };
+            let progress = m.retreat().unwrap().sample(0., 0., 1., m.collapse().as_secs_f32()).0;
+            assert!((0.55..0.7).contains(&progress));
+            assert!(m.content_out() < m.collapse() && m.collapse() < m.dismiss());
             let gone = |part: f32| m.sink().unwrap().sample(0.0, 0.0, 1.0, m.sinking().as_secs_f32() * part).0;
             assert!(gone(0.2) < 0.4 && gone(1.0) > 0.9, "{speed:?}: {} {}", gone(0.2), gone(1.0));
         }
@@ -312,6 +322,7 @@ mod tests {
     fn reduced_motion_is_instant() {
         let m = Motion { reduced: true, ..Default::default() };
         assert!(m.panel().is_none() && m.content_in().is_zero());
+        assert!(m.collapse().is_zero() && m.dismiss().is_zero());
         let mut a = Animated::new(0.0);
         a.go(Instant::now(), 5.0, m.panel());
         assert_eq!(a.value(Instant::now()), 5.0);

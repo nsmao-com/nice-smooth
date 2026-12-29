@@ -441,6 +441,16 @@ impl Glass {
         self.fade_out(time)?;
         zoom(&self.root, None, 0.96, time)
     }
+    /// A full panel recedes to its opening scale before the glass disappears.
+    pub fn dismiss(&self, time: Duration) -> Result<()> {
+        if time.is_zero() || !self.visible() {
+            return self.hide();
+        }
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        fade_late(&self.root, 0.0, time, Duration::ZERO)?;
+        zoom(&self.root, None, 0.93, time)
+    }
     /// Appear in place. On its way out it turns around where it is.
     pub fn fade_in(&self, time: Duration) -> Result<()> {
         let from = (!self.leaving()).then_some(0.0);

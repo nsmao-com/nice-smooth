@@ -1169,14 +1169,24 @@ impl Page {
     }
 
     /// Let the glass start opening before revealing its contents.
-    fn enter(&self, motion: Motion, (ax, ay): (f32, f32)) -> Result<()> {
+    fn enter(&self, motion: Motion, (ax, ay): (f32, f32), delay: Duration) -> Result<()> {
         let into = motion.content_in();
         if !into.is_zero() {
             for v in [&self.root, &self.above] {
-                fade(v, Some(0.0), 1.0, into, motion.content_out() / 2)?;
+                fade(v, Some(0.0), 1.0, into, delay)?;
                 v.SetCenterPoint(Vector3 { X: self.size.w * ax, Y: self.size.h * ay, Z: 0.0 })?;
                 zoom(v, Some(0.95), 1.0, into * 3)?;
             }
+        }
+        Ok(())
+    }
+    fn collapse(&self, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return self.leave(time);
+        }
+        for v in [&self.root, &self.above] {
+            smooth_compose::glass::fade_late(v, 0.0, time, Duration::ZERO)?;
+            zoom(v, None, 0.95, time)?;
         }
         Ok(())
     }
@@ -1253,7 +1263,7 @@ impl Surface {
             if let Some(from) = icon.filter(|_| !cx.motion.reduced) {
                 self.glass.move_to(from, None)?;
             }
-            self.page.enter(cx.motion, self.glass.anchor())?;
+            self.page.enter(cx.motion, self.glass.anchor(), cx.motion.content_out() / 2)?;
         }
         self.glass.move_to(self.shape(cx), cx.motion.panel())?;
         self.glass.fade_in(cx.motion.content_in())
@@ -1271,6 +1281,9 @@ impl Surface {
         let key = views::key(cx.st, what, cx.ctx.monitor);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
+        let was_island = matches!(self.what, What::Island(_));
+        let is_island = matches!(what, What::Island(_));
+        let collapsing = !was_island && is_island;
         // The words of a bubble that stays where it is simply change.
         let stays = matches!(what, What::Tip(_)) && (self.rect.cx() - r.cx()).abs() < 1.0 && self.rect.y == r.y;
         if change == views::Change::InPlace && other && !stays && !views::flows(&self.what, what) {
@@ -1302,11 +1315,16 @@ impl Surface {
             };
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
-            let out = cx.motion.content_out();
+            // Reversing a transition should not leave a third page behind it.
+            if is_island != was_island {
+                self.discard_old();
+            }
+            let out = if collapsing { cx.motion.collapse() } else { cx.motion.content_out() };
+            let delay = if collapsing { out * 3 / 4 } else { out / 2 };
             // The pages change places even if they do not move: one of them would stay for good.
-            let entered = next.enter(cx.motion, self.glass.anchor());
+            let entered = next.enter(cx.motion, self.glass.anchor(), delay);
             let was = std::mem::replace(&mut self.page, next);
-            let left = was.leave(out);
+            let left = if collapsing { was.collapse(out) } else { was.leave(out) };
             self.old.push((was, Instant::now() + out));
             entered.and(left)?;
         } else if sized || other || dirty & views::topics(what) != 0 {
@@ -1363,6 +1381,54 @@ fn hover_neighbors(a: Rect, r: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_closing_panel_keeps_one_retiring_page_until_the_fade_ends() -> Result<()> {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::config::Island;
+        let (st, easel) = (state(), Easel::new());
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = screen(900.);
+        let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, 1., (0., 0.), false)?;
+        let pill = What::Island(Island::Pill);
+        let frame = |w: &What| {
+            let (width, height) = views::size(&st, &gfx.shared, ctx, w);
+            rect(960. - width / 2., 890. - height, width, height)
+        };
+        for reduced in [false, true] {
+            let motion = Motion { reduced, ..Default::default() };
+            let cx = Cx { gfx, st: &st, motion, ctx, scale: 1., lens: &lens };
+            let mut s = Surface::new(&cx, &style, (ctx.w, ctx.h), &pill, frame(&pill), (0.5, 1.))?;
+            for _ in 0..2 {
+                s.update(&cx, &What::Home, frame(&What::Home), views::topic::VIEW, motion.panel())?;
+                let before = Instant::now();
+                s.update(&cx, &pill, frame(&pill), views::topic::VIEW, motion.retreat())?;
+                assert_eq!(s.old.len(), 1);
+                assert_eq!(s.what, pill);
+                assert_eq!(s.glass.target().rect, px(frame(&pill), 1.));
+                let until = s.old[0].1;
+                assert!(until >= before + motion.collapse());
+                if !reduced {
+                    s.tick(until - Duration::from_millis(1));
+                    assert_eq!(s.old.len(), 1);
+                }
+            }
+            s.tick(Instant::now() + motion.collapse());
+            assert!(s.old.is_empty());
+            s.glass.pop_in((960., 890.), motion.popover())?;
+            let before = Instant::now();
+            s.glass.dismiss(motion.dismiss())?;
+            assert_eq!(s.glass.leaving(), !reduced);
+            if !reduced {
+                let until = s.glass.tick(before)?.unwrap();
+                assert!(until >= before + motion.dismiss());
+                s.tick(until);
+                assert!(!s.glass.leaving());
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn resizing_the_start_icon_keeps_rotation_about_its_current_centre() -> Result<()> {
         use crate::ui::tests::{screen, state, Easel};
