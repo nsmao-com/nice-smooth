@@ -234,6 +234,11 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32)) -> Rect {
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
+/// Keep the same fraction of the sheet under the pointer when a smaller screen shrinks it.
+pub fn sheet_offset(ctx: Ctx, size: (f32, f32), at: (f32, f32), grip: (f32, f32)) -> (f32, f32) {
+    let centre = middle(ctx, size);
+    (at.0 - grip.0 * size.0 - centre.x, at.1 - grip.1 * size.1 - centre.y)
+}
 /// The same, moved away from the middle, but never off the screen. Also returns how far that was possible.
 pub fn aside(ctx: Ctx, s: (f32, f32), by: (f32, f32)) -> (Rect, (f32, f32)) {
     let m = middle(ctx, s);
@@ -646,6 +651,16 @@ mod tests {
         let (r, by) = aside(ctx, (880.0, 620.0), (5000.0, -5000.0));
         assert_eq!((r.right(), r.y), (ctx.w - MARGIN, MARGIN));
         assert_eq!(aside(ctx, (880.0, 620.0), by).0, r, "it is remembered as far as it got");
+        let grip = (0.75, 0.25);
+        let size = (880.0, 620.0);
+        let at = (940.0, 200.0);
+        let (r, _) = aside(ctx, size, sheet_offset(ctx, size, at, grip));
+        assert_eq!((r.x + grip.0 * r.w, r.y + grip.1 * r.h), at);
+        let (smaller, _) = screen(800., 600.);
+        let size = (776., 510.);
+        let (r, _) = aside(smaller, size, sheet_offset(smaller, size, (0., 200.), grip));
+        assert_eq!((r.x, r.bottom()), (MARGIN, 583.));
+        assert!(r.right() <= smaller.w - MARGIN);
     }
     #[test]
     fn titles_stand_next_to_the_icons_while_there_is_room() {

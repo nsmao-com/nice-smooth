@@ -68,8 +68,8 @@ pub enum Grab {
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
     Beside,
-    /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
-    Sheet((f32, f32), (f32, f32)),
+    /// The relative grip on Settings, independent of the screen which captured the mouse.
+    Sheet((f32, f32)),
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -192,6 +192,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
+        if let Grab::Sheet(grip) = self.grab {
+            return self.drag_settings(pos, grip);
+        }
         if !self.st.cfg.bar.click_edge {
             self.at_the_edge(n);
         }
@@ -293,12 +296,37 @@ impl App {
                 }
             }
             Grab::Island(i, grip) => self.drag_island(n, *i, x - grip),
-            Grab::Window | Grab::Beside => {}
+            Grab::Window | Grab::Sheet(_) | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
-            Grab::Sheet(from, was) => {
-                let by = (was.0 + x - from.0, was.1 + y - from.1);
-                self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
+        }
+    }
+
+    fn drag_settings(&mut self, (sx, sy): (i32, i32), grip: (f32, f32)) {
+        let Some(p) = self.shown.panel.as_ref().filter(|p| matches!(p.what, What::Settings(_))) else { return };
+        let Some(n) = self.screens.iter().position(|s| {
+            let m = &s.m;
+            (m.x..m.x + m.w).contains(&sx) && (m.y..m.y + m.h).contains(&sy)
+        }) else {
+            return;
+        };
+        let dest = &self.screens[n];
+        let id = dest.m.id;
+        let at = dest.desktop_point(sx, sy);
+        let size = crate::views::size(&self.st, &self.gfx.shared, dest.ctx, &p.what);
+        let by = crate::layout::sheet_offset(dest.ctx, size, at, grip);
+        if id != p.monitor {
+            if self.game || self.covered.contains(&id) {
+                return;
             }
+            // Reparent the existing page, not a new Settings session: keep the query and edits.
+            let scroll = self.st.settings_scroll.or_else(|| self.screen(p.monitor)?.surface(Slot::Sheet).map(|s| s.page.body_scroll()));
+            self.st.settings_at = crate::layout::aside(dest.ctx, size, by).1;
+            self.st.settings_scroll = scroll;
+            self.st.monitor = id;
+            self.shown.panel.as_mut().unwrap().monitor = id;
+            self.dirty |= topic::VIEW;
+        } else {
+            self.st.settings_at = self.screens[n].move_settings(&self.st, self.motion, by);
         }
     }
 
@@ -788,14 +816,14 @@ impl App {
             return self.scroll_to(n, slot, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
+            if let Some(r) = self.screens[n].surface(slot).filter(|s| slot == Slot::Sheet && button == Button::Left && matches!(s.what, What::Settings(_))).map(|s| s.rect) {
                 self.resume_tray_input(h);
                 self.set_field(None);
                 if wins::foreground() != h {
                     self.keep_open(h);
                 }
                 win::capture(Some(h));
-                self.grab = Grab::Sheet((x, y), self.st.settings_at);
+                self.grab = Grab::Sheet(((x - r.x) / r.w, (y - r.y) / r.h));
                 return;
             }
             // On an empty part of the bar the right button still means the bar's menu.
@@ -882,7 +910,7 @@ impl App {
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
-        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Sheet(_) | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -957,6 +985,19 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Sheet(_) => {
+                // Windows sends the release to the original input window even on a different screen.
+                if let Some(p) = self.shown.panel.as_ref().filter(|p| matches!(p.what, What::Settings(_))) {
+                    if let Some(dest) = self.screens.iter().position(|s| s.m.id == p.monitor && s.input != h) {
+                        let target = &self.screens[dest];
+                        if !self.run.hands_off && wins::foreground() == h {
+                            win::focus(target.input);
+                        }
+                        self.point(dest, Some(target.desktop_point(sx, sy)));
+                        return;
+                    }
+                }
+            }
             Grab::Tray => self.drop_tray(false),
             _ => {}
         }
