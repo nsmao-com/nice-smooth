@@ -519,11 +519,6 @@ fn by_explorer(command: &str) -> bool {
     let program = smooth_core::removal::split(command, |p| Path::new(p).is_file()).0.to_lowercase();
     program.is_empty() || program.rsplit(['\\', '/']).next() == Some("explorer.exe")
 }
-/// The full path of a program the user has installed, if it is in one of the folders for that.
-pub fn on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| p.is_file())
-}
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
     run(&explorer(), &format!("/select,\"{path}\""), false);
@@ -854,8 +849,6 @@ mod tests {
         for f in ["cmd.exe", "taskmgr.exe", "DisplaySwitch.exe", r"WindowsPowerShell\v1.0\powershell.exe"].map(super::system).into_iter().chain([super::explorer()]) {
             assert!(std::path::Path::new(&f).is_absolute() && std::path::Path::new(&f).is_file(), "{f}");
         }
-        assert_eq!(super::on_path("cmd.exe").and_then(|p| p.file_name().map(|n| n.to_os_string())), Some("cmd.exe".into()));
-        assert_eq!(super::on_path("no-such-program.exe"), None);
     }
     #[test]
     fn folders_may_belong_to_another_program() {
