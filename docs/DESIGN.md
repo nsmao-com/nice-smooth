@@ -51,7 +51,15 @@ set**: x, y, width, height, corner radius. The springs run on those numbers. The
 changes, because none of them has a size of its own.
 
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
-cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
+cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency). Before version 2004 of
+Windows 10 there is no *live*, and the wallpaper stands in. From there to Windows 11 it needs a call without documentation
+(`util::see_behind`).
+
+While power is saved (`State::saving`, by default while Windows saves energy), the wallpaper takes the place of live glass, the springs are
+the calm ones, and nothing moves without end: no sound wave, no title that scrolls by. Windows says when that begins and ends; nobody asks it.
+
+In a contrast theme (`State::contrast`) every colour is one of the theme, the glass is solid and has no shadow, and `Palette::edge` is set:
+`Ui::plate` and `Ui::chosen` draw an outline then, where a faint fill would not be seen.
 
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
@@ -85,7 +93,7 @@ To put a moving value somewhere *at once*, start an animation of a millisecond (
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
 
-If Windows is set to show no animations, values jump and only short fades remain.
+If Windows is set to show no animations, or `look.animations` says so, values jump and only short fades remain.
 
 ## Painting
 
@@ -132,6 +140,9 @@ not return within the time Windows allows, it would be removed without notice, s
 its idea of the held keys with the real one, since key releases disappear behind the lock screen and administrator prompts. And a release always
 goes where its press went: if Windows saw Ctrl go down and not come up, it would stay down for every program.
 
+The key above Tab is known by its place, because what it types depends on the keyboard. With Alt it goes through the windows of the app in
+front, but only when that is switched on: Japanese input methods and some editors use this shortcut.
+
 Windows opens its own Start when Win is released and no other key came in between, so a key without a meaning is slipped in. While some games
 run, even minimised, Windows takes no keys from other programs. That is tried out when Win goes down in a game, and outside of one once Windows
 has refused a key, until it takes one again. Not at every press: other programs see that key too, and Telegram lost the next letter over it. If it
@@ -155,6 +166,18 @@ The keys for the brightness never reach a program at all, and by the time Window
 `platform/indicator.rs` keeps that window transparent for as long as the pill does the talking. When it opens and the brightness changes at the
 same moment, it is closed and the pill speaks; otherwise it is about something else, such as flight mode, and can be seen 150 ms later. A
 brightness that changes by itself has no window, and nothing is said. The guard and `--restore` make the window visible again.
+
+## Fingers
+
+A finger arrives as pointer messages and never becomes a mouse: a mouse would stay where the finger was lifted, light things up and open
+previews there. What it wants is decided once, in `core/finger.rs`: a tap is a click, resting is the right button, sideways on the bar or on
+a slider drags, up and down scrolls. A list that was pushed goes on with a spring whose stiffness follows from its speed and from how far it may
+go, so it neither jerks when the finger lifts nor runs over the end. Pens still arrive as the mouse.
+
+What would leave with the pointer, such as a bar called from the edge, stays four seconds after a finger was there.
+
+Tapping a field calls the keyboard of Windows. Where it covers the bottom of a screen, that screen is that much lower until the field is left, so
+the bar and its panels move above it. In other programs Windows shows that keyboard by itself, and has no public way to ask for it there.
 
 ## The language of the keyboard
 
@@ -250,6 +273,17 @@ there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 
+Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
+main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar
+rest and passes everything else on. The animation is still the one of Windows.
+
+## The profiles of a browser
+
+A window can have an app id of its own. Browsers give the windows of every profile but the first the id of the browser and something after a
+dot, and next to it the name, the picture and the command of the profile (`RelaunchCommand` and its siblings among the properties of the
+window). `wins::profile` reads those, and such a window goes to a button of its own. One that is pinned or hidden is kept in `bar.profiles`,
+as nobody can be asked while it has no window. Screen time counts for the browser.
+
 ## Windows that are left out
 
 A program can take its window off the taskbar with `ITaskbarList::DeleteTab`, which also puts the property `ITaskList_Deleted` on it. Explorer
@@ -274,6 +308,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 - What is full screen has the edge to itself, without the thread. A video has buttons down there, and in many games the pointer wanders about
   unseen while the mouse turns the view. On the screens a game leaves free the bar still takes clicks.
 - In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
+- Pointing at “Show desktop” shows the desktop by the same effect of Windows as the preview of a window, if peeking is on.
 - “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
@@ -309,6 +344,13 @@ Windows keeps it on its screen otherwise. Everything is posted, never sent, so a
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
+## Virtual desktops
+
+The public interface of Windows (`IVirtualDesktopManager`) only tells on which desktop a window is. Those that can do more are private and
+change from version to version. So the island reads what Explorer writes into the registry (`platform/desks.rs`; the thread that waits for
+changes there exists only while the island or the wheel needs it), and presses Win+Ctrl+→ and the like to change something. A notch of the
+wheel is a step there, and so is a whole swipe on a touchpad (`core/wheel.rs`).
+
 ## Notification-area icons
 
 Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one of the same name in front of Explorer's, reads each request, and
@@ -322,6 +364,17 @@ than five times, so all of this comes to an end. A change to an icon we never he
 
 Menus of Windows stay on top by themselves, but what a program draws instead often does not. While such a window of a tray icon is in front, ours on
 that screen go right below it. A window the taskbar would show does not have that effect, or the bar would be gone for as long as it is in front.
+
+## Badges
+
+`ITaskbarList3` in a program looks for the property `TaskbandHWND` on the taskbar and sends what it is told to the window in it, Explorer's list
+of tasks. Ours carries a small window of our own there, `SmoothTasks`, which looks at the badges and passes everything on, so Explorer has them too. Explorer's
+taskbar gets the same property, since some versions of Windows keep it in front of ours. What was there is noted next to it and comes back when Smooth
+ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Smooth was there keeps
+talking to Explorer until it is started again. How far a program is with something, such as Explorer with a copy, comes the same way.
+
+The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
+changes there the same way.
 
 ## Search
 
@@ -378,9 +431,36 @@ new notification explains.
 
 ## Timers and events
 
-A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place and outlive an update. The sound at the end is
-the alarm of Windows, played once. Reminders go with the minute of the clock too, and one that was slept through is still told while its event has not begun. An event
-only gets a button to join when its text holds an `https` address of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+A stopwatch is a timer that counts up, and a break after focus is an ordinary timer. So both are in the same place. Each change is written down at once,
+so they also outlive an update and a restart. The sound at the end is the alarm of Windows, played once. Reminders go with the minute of the clock too,
+and one that was slept through is still told while its event has not begun. An event only gets a button to join when its text holds an `https` address
+of a service known for video calls (`core/ics.rs`): a calendar may come from a stranger.
+
+## Meters
+
+One thread measures the computer, and only while a meter or its panel can be seen: every two seconds for the bar, every second for a panel, every
+five next to a game. Hidden, it holds nothing open.
+
+The load of the processor is the number the Task Manager of the same Windows shows. Since Windows 11 24H2 that is the part of the time in which it was
+at work. Before, it was how much it got done compared with its normal clock (`% Processor Utility`), which is more when it runs faster than that.
+
+Windows counts for every engine of every graphics card how long it ran for which program (`GPU Engine`), whoever made the card. `platform/counters.rs`
+asks for these counters directly. The library that is meant for it (PDH) gives the same numbers, but takes a third of a second and 6 MB to begin with; a
+reading takes less than a millisecond either way. `core/gpu.rs` adds up the programs on each engine, and the busiest engine stands for the card. With
+several cards the busiest one is shown, and it stays until another has clearly more to do. The temperature comes from the driver through Windows
+(`D3DKMT_ADAPTER_PERFDATA`), where it tells one, and is asked for only of the card that is shown: a card that sleeps in a laptop would wake up for it.
+
+The traffic is that of one adapter, the one that leads to the internet or the one that was chosen: what goes through a VPN goes through the real one too
+and would count twice. Neither an adapter nor a drive that was chosen is forgotten while it is away. The disk island shows the first drive in the meantime,
+the network island nothing, as the numbers of another connection would only mislead.
+
+The list of programs in a panel comes from one answer of Windows about all processes, also those that nobody may open, such as the virus scanner.
+`core/stats.rs` counts each to the app it works for, going from parent to parent. A window of its own makes it an app, and so does being started by the
+desktop, by a service or by Smooth. The number of a process that ended is given to a new one, so a parent has to be older than its child.
+
+A click on one of them offers to end it, after a question. By then the list may be old, so a process is ended only if its number still belongs to the one
+that was started at that moment, and never if Windows cannot go on without it. Neither the desktop nor Smooth can be ended there, nor what belongs to
+Windows, unless it has a window.
 
 ## Uninstalling
 
@@ -449,4 +529,4 @@ Every file is written next to the old one and then swapped in, so a power cut le
 
 - An assistant to chat with: not before 1.0. It needs keys, a renderer for answers, and a good reason to be in a shell.
 - Updates that install themselves: a shell should not restart in the middle of something.
-- Replacing Win+Tab and virtual desktops: Windows has no public interface for them.
+- Replacing Win+Tab and virtual desktops: Windows has no public interface for them, so the island uses the shortcuts of Windows.

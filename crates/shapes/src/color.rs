@@ -129,6 +129,16 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+/// The colours of a contrast theme of Windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contrast {
+    pub window: Color,
+    pub text: Color,
+    pub highlight: Color,
+    pub highlight_text: Color,
+    pub link: Color,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -150,7 +160,10 @@ pub struct Palette {
     pub tint: (Color, Color),
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
-    pub rim: Color,
+    /// The border of the glass, top and bottom.
+    pub rim: (Color, Color),
+    /// Set in a contrast theme: shapes get this outline, because a faint fill does not show them there.
+    pub edge: Option<Color>,
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
@@ -210,7 +223,8 @@ impl Palette {
                 on_accent,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                rim: (Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.048)),
+                edge: None,
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
@@ -238,11 +252,39 @@ impl Palette {
                 on_accent: Color::WHITE,
                 tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
                 solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
+                rim: (Color::WHITE.alpha(0.7), Color::WHITE.alpha(0.21)),
+                edge: None,
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
             }
+        }
+    }
+    /// Only the colours of the theme, and nothing that lets the desktop shine through.
+    pub fn contrast(c: Contrast) -> Self {
+        // People can put together themes of their own, also ones where the highlight is lost on the background.
+        let (accent, on_accent) = if c.highlight.contrast(c.window) >= 3.0 { (c.highlight, c.highlight_text) } else { (c.text, c.window) };
+        let warn = if c.link.contrast(c.window) >= 4.5 { c.link } else { c.text };
+        Self {
+            dark: c.window.luminance() < c.text.luminance(),
+            text: c.text,
+            dim: c.text,
+            faint: c.text,
+            card: c.window,
+            track: c.window.mix(c.text, 0.25),
+            well: c.window,
+            raised: c.window,
+            glow: accent.alpha(0.3),
+            line: c.text,
+            accent,
+            on_accent,
+            tint: (c.window, c.window),
+            solid: c.window,
+            rim: (c.text, c.text),
+            edge: Some(c.text),
+            good: c.text,
+            warn,
+            bad: warn,
         }
     }
 }
@@ -318,6 +360,34 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_contrast_theme_stays_readable() {
+        let theme = |[window, text, highlight, highlight_text, link]: [u32; 5]| Contrast {
+            window: rgb(window),
+            text: rgb(text),
+            highlight: rgb(highlight),
+            highlight_text: rgb(highlight_text),
+            link: rgb(link),
+        };
+        // The four that come with Windows 11.
+        for t in [
+            [0x2d3236, 0xffffff, 0xa1bfde, 0x212d3b, 0x70ebde],
+            [0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff],
+            [0x202020, 0xffffff, 0x8ee3f0, 0x263b50, 0x75e9fc],
+            [0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75],
+        ] {
+            let p = Palette::contrast(theme(t));
+            assert_eq!((p.text, p.solid, p.accent), (rgb(t[1]), rgb(t[0]), rgb(t[2])), "colours of the theme, not ours");
+            for ink in [p.text, p.dim, p.faint, p.good, p.warn, p.bad] {
+                assert!(ink.contrast(p.solid) >= 4.5, "{t:x?}: {}", ink.contrast(p.solid));
+            }
+            assert!(p.text.contrast(p.track) >= 4.5 && p.on_accent.contrast(p.accent) >= 4.5, "{t:x?}");
+            assert!([p.tint.0, p.tint.1, p.rim.0, p.rim.1, p.card, p.track].iter().all(|c| c.a == 1.0), "nothing shines through");
+        }
+        // One made by hand, with a highlight and links nobody could see.
+        let p = Palette::contrast(theme([0x000000, 0xffffff, 0x101010, 0x202020, 0x000033]));
+        assert_eq!((p.accent, p.on_accent, p.warn), (Color::WHITE, Color::BLACK, Color::WHITE));
     }
     #[test]
     fn text_is_readable_on_every_accent() {

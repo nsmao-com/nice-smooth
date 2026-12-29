@@ -79,7 +79,7 @@ fn app_hit(st: &State, app: &App, score: i32) -> Hit {
 }
 /// Where the program of an app is.
 pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
-    app_place(id, st.app(id))
+    app_place(id, st.app(st.profile(id).map_or(id, |p| &p.app)))
 }
 fn app_place(id: &str, a: Option<&App>) -> Option<(char, &'static str, Act)> {
     let act = match a {
@@ -105,8 +105,10 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let bar = st.pins().iter().any(|p| p == id);
-    let start = st.cfg.bar.start_pins.as_ref().map_or(bar, |pins| pins.contains(id));
+    let pinned = st.pins().iter().any(|p| p == id);
+    let start = st.cfg.bar.start_pins.as_ref().map_or(pinned, |pins| pins.contains(id));
+    // One that is hidden from the bar is not there, pinned or not.
+    let bar = pinned && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
     v.push(if bar { (g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.into())) } else { (g::PIN, tr("Pin to the bar"), Act::Pin(id.into())) });
     let gone = match app.map_or(&Remove::No, |a| &a.remove) {
@@ -202,12 +204,17 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
         }
     }
+    // Treat Windows as a scope only for system pages and utilities, never for session commands.
+    let scoped = q.split_once(char::is_whitespace).filter(|(prefix, _)| prefix.eq_ignore_ascii_case("windows")).map(|(_, rest)| rest.trim()).filter(|rest| !rest.is_empty());
     for (name, also, url, glyph) in PAGES {
         // Exactly, and more than letters here and there: there are many of them.
-        let called = [*also, tr(also)].into_iter().flat_map(|w| w.split(", ")).filter_map(|w| search::score_exact(q, w)).max().filter(|s| *s > 230 * words.len() as i32);
+        let aliases = |query: &str, count: usize| {
+            [*also, tr(also)].into_iter().flat_map(|w| w.split(", ")).filter_map(|w| search::score_exact(query, w)).max().filter(|s| *s > 230 * count as i32).map(|s| s - 25)
+        };
         let tool = !url.contains(':');
         let file = tool.then(|| search::program_score(q, url)).flatten();
-        let Some(s) = score(tr(name)).max(score(name)).max(called.map(|s| s - 25)).max(file) else { continue };
+        let short = scoped.and_then(|rest| search::score_exact(rest, tr(name)).max(search::score_exact(rest, name)).max(aliases(rest, words.len() - 1))).map(|s| s - 10);
+        let Some(s) = score(tr(name)).max(score(name)).max(aliases(q, words.len())).max(file).max(short) else { continue };
         // Windows has some of its tools among its apps.
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
@@ -278,6 +285,16 @@ mod tests {
         assert!(results(&st, "  ").is_empty());
     }
     #[test]
+    fn an_app_hidden_from_the_bar_can_be_pinned_there_again() {
+        let mut st = state();
+        st.cfg.bar.pins = Some(vec!["notion".into()]);
+        let bar = |st: &State| with_app(st, "notion")[1].last().map(|a| a.1);
+        assert_eq!(bar(&st), Some("Unpin from the bar"));
+        st.cfg.bar.hidden_apps.push("notion".into());
+        assert_eq!(bar(&st), Some("Pin to the bar"));
+        assert_eq!(with_app(&st, "notion")[1][0].1, "Unpin from Start", "there it still is");
+    }
+    #[test]
     fn a_slip_finds_an_app_but_ends_no_session() {
         let st = state();
         assert_eq!(results(&st, "claculator")[0].title, "Calculator");
@@ -326,10 +343,17 @@ mod tests {
             ("bitlocker", "Device encryption"),
             ("environment var", "Advanced system settings"),
             ("restore point", "Create a restore point"),
+            ("Windows  restore point", "Create a restore point"),
+            ("windows recovery", "Recovery"),
+            ("Windows Update", "Windows Update"),
+            ("WINDOWS reset this PC", "Recovery"),
             ("time zone", "Date and time"),
         ] {
-            let found: Vec<_> = results(&st, q).into_iter().filter(|h| h.title == name).collect();
-            assert!(found.len() == 1 && results(&st, q)[0].title == name, "{q}");
+            let hits = results(&st, q);
+            // The web shortcut echoes the query, even when it exactly names a settings page.
+            let target = PAGES.iter().find(|page| page.0 == name).unwrap().2;
+            assert_eq!(habit(&hits[0]), Some(target), "{q}");
+            assert_eq!(hits.iter().filter(|h| habit(h) == Some(target)).count(), 1, "{q}");
         }
         assert!(!results(&st, "rkm").iter().any(|h| h.title == "Colours"), "letters here and there are not enough");
     }

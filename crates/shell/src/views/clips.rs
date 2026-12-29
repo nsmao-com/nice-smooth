@@ -41,7 +41,7 @@ pub fn draw(ui: &mut Ui) {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
         // The shape of the field it stands next to.
-        ui.p.fill(b, 14.0, c.well);
+        ui.plate(b, 14.0, c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
         let clear = tr("Clear everything");
         // Without words on it, it says them when pointed at.
@@ -66,7 +66,7 @@ pub fn draw(ui: &mut Ui) {
             break;
         }
         let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
-        ui.p.fill(k, 6.0, c.track);
+        ui.plate(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
@@ -277,7 +277,7 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
         }
         StashKind::Image(_) => g::PICTURE,
     };
-    ui.p.fill(r, radius, c.track);
+    ui.plate(r, radius, c.track);
     ui.p.icon(sign, r, (r.h * 0.4).min(22.0), c.dim);
 }
 
@@ -436,7 +436,7 @@ pub fn shot(ui: &mut Ui) {
     let mut a = ui.p.area().inset(SHOT_PAD, SHOT_PAD);
     let mut foot = a.cut_bottom(SHOT_FOOT);
     a.cut_bottom(8.0);
-    ui.p.fill(a, 18.0, c.well);
+    ui.plate(a, 18.0, c.well);
     if let Some(b) = st.icon(&format!("{BIG}{p}")) {
         let (w, h) = (b.w as f32, b.h as f32);
         let k = (a.w / w).min(a.h / h).min(2.0);

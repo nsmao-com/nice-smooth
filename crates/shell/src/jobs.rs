@@ -63,8 +63,10 @@ pub enum Msg {
     /// Windows is in Xbox mode, or no longer.
     Xbox(bool),
     Keyboard(os::keyboard::Now),
+    Desks(os::desks::Desks),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
+    Numbers(os::badges::Numbers),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
@@ -77,6 +79,10 @@ pub enum Msg {
     Dragged,
     /// It has been let go; `true` when somebody took it.
     Taken(bool),
+    /// An app with that name could not open what was dropped on it.
+    NotOpened(String),
+    /// To be pinned to the bar behind that app, or first of all.
+    Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
     Icon(String, Option<Pixels>),
@@ -113,6 +119,8 @@ pub enum Msg {
     DesktopChanged,
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// What is in the recycle bin now.
+    Recycled(String),
     ChosenTool(Tool, String),
     /// The settings are in the file the user chose, or what went wrong.
     Kept(Result<(), String>),
@@ -256,16 +264,9 @@ pub fn words(link: &Link, path: String) {
     thread("words", move || link.send(Msg::Words(os::ocr::read(&path).map(|l| read_text(&l)).map_err(|e| e.message()))));
 }
 
-#[derive(Clone, Copy)]
-pub struct StatsAsk {
-    pub disks: bool,
-    pub disk_activity: bool,
-    pub top: Option<bool>,
-}
-
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
-pub fn stats(link: &Link) -> Sender<StatsAsk> {
-    let (tx, rx) = channel::<StatsAsk>();
+/// Measures the computer when asked. `None`: nobody looks any more.
+pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
+    let (tx, rx) = channel::<Option<os::stats::Ask>>();
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
@@ -273,9 +274,13 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
-            let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
+            let Some(ask) = ask else {
+                s.rest();
+                continue;
+            };
+            let now = s.sample(&ask);
+            let list = match &ask.top {
+                Some((by, windows)) => Some(s.top(6, *by, windows)),
                 None => {
                     s.clear_top();
                     None

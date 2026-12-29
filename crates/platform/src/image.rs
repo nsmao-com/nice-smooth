@@ -253,6 +253,25 @@ pub fn for_light(p: &Pixels) -> Option<Pixels> {
     Some(exchange(p))
 }
 /// Trim transparent margins, so icons from different sources end up the same size.
+/// Take the corners off a picture that fills its square. One with a shape of its own stays as it is.
+pub fn round_off(mut p: Pixels) -> Pixels {
+    let (w, h) = (p.w as usize, p.h as usize);
+    let full = |x: usize, y: usize| p.bgra.get((y * w + x) * 4 + 3).is_some_and(|a| *a > 250);
+    if w == 0 || h == 0 || ![(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().all(|c| full(c.0, c.1)) {
+        return p;
+    }
+    let r = w.min(h) as f32 * 0.22;
+    for (i, q) in p.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        // How far it is inside the corner next to it.
+        let deep = |at: usize, size: usize| r - (at as f32 + 0.5).min(size as f32 - at as f32 - 0.5);
+        let (x, y) = (deep(i % w, w), deep(i / w, h));
+        if x > 0.0 && y > 0.0 {
+            let part = (r - x.hypot(y) + 0.5).clamp(0.0, 1.0);
+            q.iter_mut().for_each(|v| *v = (*v as f32 * part).round() as u8);
+        }
+    }
+    p
+}
 pub fn trim(p: Pixels) -> Pixels {
     let (w, h) = (p.w as usize, p.h as usize);
     let on = |x: usize, y: usize| p.bgra[(y * w + x) * 4 + 3] > 12;
@@ -290,6 +309,17 @@ pub fn trim(p: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_full_squares_lose_their_corners() {
+        let alpha = |p: &Pixels, x: usize, y: usize| p.bgra[(y * 32 + x) * 4 + 3];
+        let square = || Pixels { w: 32, h: 32, bgra: vec![255; 32 * 32 * 4] };
+        let p = round_off(square());
+        assert_eq!([(0, 0), (31, 0), (0, 31), (31, 31)].map(|(x, y)| alpha(&p, x, y)), [0; 4]);
+        assert_eq!([(16, 0), (0, 16), (31, 16), (16, 31), (3, 3)].map(|(x, y)| alpha(&p, x, y)), [255; 5]);
+        let mut shaped = square();
+        shaped.bgra[3] = 0;
+        assert_eq!(alpha(&round_off(shaped), 31, 0), 255);
+    }
     #[test]
     fn trimming_keeps_the_drawing() {
         let mut p = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };

@@ -1,8 +1,9 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, AtRest, Config, Corner, DateShows, Hide, Island, PreviewOrder, Tool};
+use smooth_core::color::{Color, Contrast, Palette};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Config, Corner, DateShows, Hide, Island, PreviewOrder, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -73,6 +74,8 @@ pub enum Quick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
+    /// An app with an icon for each window, and this one.
+    One(String, isize),
     StartApp(String),
     StartFolder(u32),
     /// The letters all apps begin with.
@@ -86,6 +89,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The typefaces to choose from.
+    Fonts,
     /// The screens to change the settings for.
     Screens,
     /// The ways to show the date.
@@ -96,9 +101,23 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
+    /// The drives the disk island can be about.
+    Drive,
+    /// The network adapters to measure.
+    Adapter,
+    GraphicsCard,
+    AiDetail,
+    RecycleBin,
+    /// The question before a page of the settings starts over, or with About all of them.
+    Reset(Page),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// The virtual desktops.
+    Desktops,
+    /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
+    Program(os::stats::Process),
+    End(os::stats::Process),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +170,6 @@ pub enum Field {
     Name,
     /// What the pill says at rest.
     Words,
-    Font,
     Accent,
     /// The address of a search engine of one's own.
     Engine,
@@ -172,7 +190,11 @@ pub enum Slide {
     Colour,
     BarShadow,
     PreviewDelay,
+    Shadows,
+    Corners,
     IconSize,
+    Growth,
+    Recent,
     Distance,
     Size,
 }
@@ -198,6 +220,16 @@ pub enum Claude {
     Code,
 }
 
+impl Act {
+    /// The app that an icon stands for.
+    pub fn app(&self) -> Option<&String> {
+        match self {
+            Act::App(id) | Act::One(id, _) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -210,6 +242,8 @@ pub enum Act {
     Seek(f64),
     /// The window of that app with the song that plays.
     Playing(String),
+    /// One window of an app that has an icon for each.
+    One(String, isize),
     Windows(String),
     Launch(String),
     Admin(String),
@@ -238,8 +272,15 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
+    /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
+    Desktop(usize),
+    NewDesktop,
+    CloseDesktop,
+    TaskView,
+    EmptyRecycleBin,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -530,28 +571,62 @@ pub enum Pill {
 
 /// Start, end, title, place, number of an own event, address of its video call.
 pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>);
+
+/// A tray icon on the pointer. The settings change when it is let go.
+pub struct TrayDrag {
+    pub key: String,
+    /// Taken from the bar, not from a panel.
+    pub pinned: bool,
+    pub to: TrayDrop,
+}
+impl TrayDrag {
+    /// The pins after letting go. From the bar into a panel is off the bar as well.
+    pub fn pins(&self, bar: &mut smooth_core::config::Bar) {
+        let off = self.pinned && matches!(self.to, TrayDrop::Among(_));
+        bar.drop_tray(&self.key, if off { &TrayDrop::Out } else { &self.to });
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
+    /// While a contrast theme is on in Windows, its colours are the ones to use.
+    pub contrast: Option<Contrast>,
     pub pal: Palette,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// The typefaces there are, as of when the list was opened.
+    pub fonts: Vec<String>,
     /// The file of the picture of the account.
     pub user_picture: Option<String>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
     pub opening_order: Vec<(isize, u32)>,
+    /// Those of them on other virtual desktops, if Windows is set to show them in Alt+Tab only and not on the bar.
+    pub away: Vec<isize>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     /// Apps with windows that ask to be left out, and why. Those that are shown all the same are among them.
     pub left_out: Vec<(String, Aside)>,
     pub names: HashMap<String, String>,
+    /// The profiles of browsers that have had a window, by the id of their button.
+    pub profiles: HashMap<String, Profile>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// Apps that were closed, the last one first.
+    pub closed: Vec<String>,
+    /// The windows in the order they came.
+    pub opened: Vec<isize>,
+    /// What programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
+    /// How far programs are with something, by window.
+    pub progress: HashMap<isize, os::tray::Progress>,
+    /// The numbers of apps from the Store.
+    pub numbers: os::badges::Numbers,
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
@@ -572,6 +647,8 @@ pub struct State {
     pub mixer: bool,
     pub net: os::net::Net,
     pub battery: Option<os::power::Battery>,
+    /// Not 0 while Windows saves energy, see `Ev::Saver`.
+    pub saver: u8,
     pub can_hibernate: bool,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -587,7 +664,11 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    /// The load of the graphics card that is shown.
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
+    /// Those to choose from, as they were when somebody last wanted to.
+    pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
 
     pub notes: Vec<os::notify::Note>,
@@ -602,6 +683,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
+    pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
@@ -613,6 +696,7 @@ pub struct State {
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
+    pub tray_drag: Option<TrayDrag>,
 
     pub weather: Option<Weather>,
     /// The day whose hours the weather shows.
@@ -635,6 +719,8 @@ pub struct State {
     pub update: Update,
     /// A small picture of the desktop of each screen.
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
+    /// The virtual desktops, known while the bar has something to do with them.
+    pub desks: os::desks::Desks,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -669,6 +755,8 @@ pub struct State {
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
     pub switch: Vec<isize>,
+    /// The window under the pointer in the switcher.
+    pub pointed: Option<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
@@ -756,18 +844,27 @@ impl State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
             look,
+            contrast: None,
             accent,
             now,
             user: String::new(),
+            fonts: vec![],
             user_picture: None,
             apps: vec![],
             wins: vec![],
             opening_order: vec![],
+            away: vec![],
             owner: Default::default(),
             left_out: vec![],
             names: Default::default(),
+            profiles: Default::default(),
             active: 0,
             attention: Default::default(),
+            closed: vec![],
+            opened: vec![],
+            badges: Default::default(),
+            progress: Default::default(),
+            numbers: Default::default(),
             agents: None,
             tasks: vec![],
             jumps: vec![],
@@ -785,6 +882,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             battery: None,
+            saver: 0,
             can_hibernate: false,
             screens: vec![],
             mode: None,
@@ -796,7 +894,9 @@ impl State {
             keyboard_until: None,
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
+            adapters: vec![],
             top: vec![],
             notes: vec![],
             notes_denied: false,
@@ -806,6 +906,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            louder: None,
             song_until: None,
             lyrics: None,
             light: None,
@@ -813,6 +914,7 @@ impl State {
             keys: None,
             bright: None,
             tray: vec![],
+            tray_drag: None,
             weather: None,
             forecast: 0,
             towns: vec![],
@@ -832,6 +934,7 @@ impl State {
             github: vec![],
             update: Update::default(),
             desktops: Default::default(),
+            desks: Default::default(),
             wallpapers: vec![],
             recent: vec![],
             timer: None,
@@ -855,6 +958,7 @@ impl State {
             wifi_open: None,
             wifi_forget: None,
             switch: vec![],
+            pointed: None,
             monitor: 0,
             main: 0,
             bars: vec![],
@@ -867,6 +971,38 @@ impl State {
             installed: false,
             settings_at: (0.0, 0.0),
         }
+    }
+    /// Whether things move, or are where they belong at once.
+    pub fn moves(&self) -> bool {
+        match self.cfg.look.animations {
+            Animations::Windows => self.look.animations,
+            Animations::On => true,
+            Animations::Off => false,
+        }
+    }
+    /// Whether to go easy on the battery: calm, with the wallpaper as glass, and nothing that keeps moving.
+    pub fn saving(&self) -> bool {
+        match self.cfg.look.saving {
+            Saving::Windows => self.saver != 0,
+            Saving::Always => true,
+            Saving::Never => false,
+        }
+    }
+    /// The colours for everything.
+    pub fn colour(&mut self) {
+        if let Some(c) = self.contrast {
+            self.pal = Palette::contrast(c);
+            return;
+        }
+        self.pal = self.palette();
+        let dark = self.pal.dark;
+        let line = match self.cfg.look.border {
+            Border::Normal => return,
+            Border::Clear if dark => Color::WHITE.alpha(0.45),
+            Border::Clear => Color::BLACK.alpha(0.30),
+            Border::Off => Color::WHITE.alpha(0.0),
+        };
+        self.pal.rim = (line, line.alpha(line.a * 0.6));
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
@@ -919,6 +1055,7 @@ impl State {
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
+        let key = self.profile(key).map_or(key, |p| if p.icon.is_empty() { &p.app } else { &p.icon });
         let icons = self.icons.borrow();
         match icons.get(key) {
             Some(i) => i.clone(),
@@ -975,10 +1112,17 @@ impl State {
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
+        if let Some(p) = self.profile(id) {
+            return p.name.clone();
+        }
         self.names.get(id).cloned().unwrap_or_else(|| os::util::file_stem(id))
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    /// The profile of a browser that a button stands for, if it is one without a shortcut on the taskbar.
+    pub fn profile(&self, id: &str) -> Option<&Profile> {
+        self.profiles.get(id).or_else(|| self.cfg.bar.profiles.get(id))
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
@@ -997,6 +1141,14 @@ impl State {
     /// Whether a window counts as being on a screen. Those on a screen without a bar are with the main one, or no bar had them.
     fn belongs(&self, w: &os::wins::Win, monitor: isize) -> bool {
         w.monitor == monitor || monitor == self.main && !self.bars.contains(&w.monitor)
+    }
+    pub fn alert_on(&self, monitor: isize) -> bool {
+        self.cfg.bar.reveal_alerts
+            && !self.attention.is_empty()
+            && self
+                .wins
+                .iter()
+                .any(|w| self.attention.contains(&w.hwnd) && self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.cfg.alerts.muted.contains(id)))
     }
     /// The screens that can differ from each other. One alone follows the settings for all of them.
     pub fn choice(&self) -> &[Display] {
@@ -1023,14 +1175,67 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        let all = self.apps_on(monitor);
+        if self.cfg.bar.several == Several::Apart {
+            smooth_core::tasks::apart(all, &self.opened)
+        } else {
+            all
+        }
+    }
+    /// The window that a button stands for, if each has its own.
+    pub fn one(&self, t: &Task) -> Option<&os::wins::Win> {
+        let w = t.windows.first().filter(|_| self.cfg.bar.several == Several::Apart)?;
+        self.wins.iter().find(|x| x.hwnd == *w)
+    }
+    /// The picture on the bar that a window of an app has: that of the app, or one of its own.
+    pub fn icon_of(&self, id: &str, window: isize) -> String {
+        if self.cfg.bar.several == Several::Apart {
+            format!("{id}#{window}")
+        } else {
+            id.to_string()
+        }
+    }
+    /// The pinned tray icons, as they would be if the one on the pointer were let go now.
+    pub fn tray_pins(&self) -> Vec<usize> {
+        let mut bar = std::borrow::Cow::Borrowed(&self.cfg.bar);
+        if let Some(d) = self.tray_drag.as_ref().filter(|d| d.to != TrayDrop::Keep) {
+            d.pins(bar.to_mut());
+        }
+        let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key).collect::<Vec<_>>();
+        bar.tray_pins.iter().flat_map(of).collect()
+    }
+    /// All tray icons somebody wants to see, in their order for the panels.
+    pub fn tray_icons(&self) -> Vec<usize> {
+        let bar = &self.cfg.bar;
+        let mut all: Vec<usize> = (0..self.tray.len()).filter(|i| self.tray[*i].available() && !bar.tray_hidden.contains(&self.tray[*i].pin_key)).collect();
+        all.sort_by_key(|i| bar.tray_order.iter().position(|k| *k == self.tray[*i].pin_key).unwrap_or(usize::MAX));
+        if let Some(TrayDrag { key, to: TrayDrop::Among(there), .. }) = &self.tray_drag {
+            let at = |k: &String| all.iter().position(|i| self.tray[*i].pin_key == *k);
+            if let (Some(from), Some(to)) = (at(key), at(there)) {
+                smooth_core::layout::move_item(&mut all, from, to);
+            }
+        }
+        all
+    }
+    /// The apps of one screen.
+    pub fn apps_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
+    /// Whether somebody who points at this app gets to see its windows.
+    pub fn previewed(&self, id: &str, monitor: isize) -> bool {
+        let n = self.windows_on(id, monitor).len();
+        match self.cfg.bar.previews {
+            Previews::Always => n > 0,
+            Previews::Several => n > 1,
+            Previews::Never => false,
+        }
+    }
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
-        let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
+        let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();
         let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
         if own.is_empty() || !self.own_only(monitor) {
             all
@@ -1172,6 +1377,20 @@ impl State {
             waiting
         }
     }
+    /// What an app wears on its icon: the picture of its first window that has one, or else its number.
+    pub fn badge(&self, t: &Task) -> Option<Badge> {
+        if !self.cfg.bar.badges {
+            return None;
+        }
+        let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
+        let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
+        let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+    }
+    /// How far an app is with something; of several windows the one that will take longest.
+    pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
+        t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
@@ -1234,6 +1453,20 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn movement_and_saving_follow_windows_unless_told_otherwise() {
+        let mut st = with(vec![]);
+        for windows in [true, false] {
+            (st.look.animations, st.saver) = (windows, if windows { 2 } else { 0 });
+            let mut now = |a, s| {
+                (st.cfg.look.animations, st.cfg.look.saving) = (a, s);
+                (st.moves(), st.saving())
+            };
+            assert_eq!(now(Animations::Windows, Saving::Windows), (windows, windows));
+            assert_eq!(now(Animations::On, Saving::Always), (true, true));
+            assert_eq!(now(Animations::Off, Saving::Never), (false, false));
+        }
     }
     #[test]
     fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {
@@ -1335,6 +1568,15 @@ pub mod tests {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
         }
+        st.attention.insert(11);
+        assert!(!st.alert_on(2));
+        st.cfg.bar.reveal_alerts = true;
+        assert!(!st.alert_on(1) && st.alert_on(2));
+        st.cfg.alerts.muted.push("a".into());
+        assert!(!st.alert_on(2));
+        st.cfg.alerts.muted.clear();
+        st.attention.clear();
+        assert!(!st.alert_on(2));
         let task = |id: &str, windows: &[isize], pinned| Task { id: id.into(), windows: windows.to_vec(), pinned };
         st.tasks = vec![task("pin", &[], true), task("a", &[10, 11], false), task("b", &[12], false)];
         let shown = |st: &State, m| st.tasks_on(m).iter().map(|t| format!("{}{}", t.id, t.windows.len())).collect::<Vec<_>>().join(" ");
@@ -1354,6 +1596,10 @@ pub mod tests {
         // With a single bar nothing is left out.
         st.bars = vec![1];
         assert_eq!(shown(&st, 1), "pin0 a2 b1 c1");
+        st.cfg.bar.several = Several::Apart;
+        st.opened = vec![11, 10];
+        assert_eq!(shown(&st, 1), "pin0 a1 a1 b1 c1");
+        assert_eq!(st.tasks_on(1).iter().filter_map(|t| st.one(t)).map(|w| w.hwnd).collect::<Vec<_>>(), [11, 10, 12, 13]);
     }
     #[test]
     fn screens_are_told_apart() {
@@ -1517,6 +1763,58 @@ pub mod tests {
         assert!(st.pill_away(0));
         st.volume_until = Some(Instant::now() + Duration::from_secs(60));
         assert!(!st.pill_away(0));
+    }
+    #[test]
+    fn previews_can_be_kept_for_apps_with_several_windows() {
+        let mut st = with(vec![]);
+        for (hwnd, app) in [(1, "one"), (2, "two"), (3, "two")] {
+            st.owner.insert(hwnd, app.into());
+            st.wins.push(os::wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+        }
+        let mut shown = |p| {
+            st.cfg.bar.previews = p;
+            ["none", "one", "two"].map(|id| st.previewed(id, 1))
+        };
+        assert_eq!(shown(Previews::Always), [false, true, true]);
+        assert_eq!(shown(Previews::Several), [false, false, true]);
+        assert_eq!(shown(Previews::Never), [false; 3]);
+    }
+    #[test]
+    fn an_app_wears_the_badge_of_one_of_its_windows() {
+        let mut st = with(vec![]);
+        let task = |id: &str, windows: &[isize]| Task { id: id.into(), windows: windows.to_vec(), pinned: true };
+        let b = Bitmap::new(1, 1, vec![255; 4]);
+        st.badges.insert(11, b.clone());
+        assert!(st.badge(&task("a", &[10, 11])) == Some(Badge::Picture(b)));
+        assert!(st.badge(&task("a", &[10])).is_none() && st.badge(&task("a", &[])).is_none());
+        // An app from the Store has a number instead, also without a window.
+        st.numbers.insert("shop.chat_x!app".into(), "3".into());
+        assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
+        st.cfg.bar.badges = false;
+        assert!(st.badge(&task("Shop.Chat_x!App", &[])).is_none() && st.badge(&task("a", &[11])).is_none(), "switched off");
+    }
+    #[test]
+    fn an_app_shows_the_work_that_will_take_longest() {
+        let mut st = with(vec![]);
+        let at = |percent| os::tray::Progress { percent, pace: os::tray::Pace::Going };
+        st.progress = [(2, at(98)), (3, at(12)), (9, at(5))].into();
+        let mut of = |windows: &[isize], on| {
+            st.cfg.bar.badges = on;
+            st.progress(&Task { id: "a".into(), windows: windows.to_vec(), pinned: false }).map(|p| p.percent)
+        };
+        assert_eq!((of(&[1, 2, 3], true), of(&[1, 2], true), of(&[1], true), of(&[2], false)), (Some(12), Some(98), None, None));
+    }
+    #[test]
+    fn a_pinned_profile_is_known_without_a_window() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let p = |name: &str, icon: &str| Profile { app: "B".into(), name: name.into(), icon: icon.into(), command: "b.exe".into() };
+        st.cfg.bar.profiles.insert("B.2".into(), p("Work", r"C:\2.ico"));
+        assert_eq!(st.app_name("B.2"), "Work");
+        assert!(st.icon("B.2").is_none() && st.wanted.borrow().contains(r"C:\2.ico"), "its own picture is asked for");
+        // An open window knows better.
+        st.profiles.insert("B.2".into(), p("Renamed", ""));
+        assert_eq!(st.app_name("B.2"), "Renamed");
+        assert!(st.icon("B.2").is_none() && st.wanted.borrow().contains("B"));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

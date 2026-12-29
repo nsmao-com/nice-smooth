@@ -6,8 +6,8 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::bluetooth::DeviceKind;
-use smooth_core::color::{rgb, Color};
-use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Engine, Island, Layout, StartButton, StartSize};
+use smooth_core::color::{rgb, Color, Contrast};
+use smooth_core::config::{Agents, AppsAs, AtRest, Backing, Config, Engine, Island, Layout, Several, StartButton, StartSize};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Day, Hour, Sky, Town, Weather};
@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [12h] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [contrast] [12h] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -53,12 +53,22 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
-        st.pal = st.palette();
+        if has("contrast") {
+            // Two that come with Windows: Desert and Night sky.
+            let [window, text, highlight, highlight_text, link] =
+                if has("light") { [0xfffaef, 0x3d3d3d, 0x903909, 0xfff5e3, 0x1c5e75] } else { [0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff] }.map(rgb);
+            st.contrast = Some(Contrast { window, text, highlight, highlight_text, link });
+        }
+        st.colour();
         st.sync_accent();
         if !st.cfg.status.names_keyboard(&[1, 2]) {
             st.keyboard = Default::default();
         }
+        gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name == "menu-fonts" {
+            st.fonts = gfx.shared.families();
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -132,6 +142,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bar-no-start" => {
             st.cfg.bar.start_button = StartButton::Hidden;
+            return Some(vec![]);
+        }
+        "bar-apart" | "bar-titles" => {
+            (st.cfg.bar.several, st.cfg.bar.titles) = (Several::Apart, name == "bar-titles");
+            return Some(vec![]);
+        }
+        "bar-lines" => {
+            st.cfg.bar.marks = smooth_core::config::Marks::Lines;
+            st.tasks.iter_mut().filter(|t| t.windows.is_empty()).for_each(|t| t.pinned = true);
+            let lately: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
+            st.tasks.extend(smooth_core::tasks::recent(&st.tasks, lately.iter().map(String::as_str), 2));
+            return Some(vec![]);
+        }
+        "bar-progress" => {
+            use smooth_platform::tray::{Pace, Progress};
+            let windows: Vec<isize> = st.tasks.iter().filter_map(|t| t.windows.first().copied()).collect();
+            let all = windows.into_iter().zip([(62, Pace::Going), (35, Pace::Paused), (80, Pace::Failed)]);
+            st.progress = all.map(|(w, (percent, pace))| (w, Progress { percent, pace })).collect();
             return Some(vec![]);
         }
         "bar-strip" | "bar-windows-strip" => {
@@ -299,7 +327,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(true);
             What::Home
         }
-        "switcher" => What::Switcher,
+        "switcher" => {
+            st.pointed = st.switch.get(st.selected).copied();
+            What::Switcher
+        }
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -315,7 +346,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -344,6 +375,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
+                }
+                "tray-arrow" => {
+                    st.cfg.bar.tray_arrow = true;
+                    What::Widget(Island::Tray)
                 }
                 "tray-quick" => What::Quick(Quick::Main),
                 _ => What::Quick(Quick::Tray),
@@ -413,12 +448,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-date" => What::Menu(Menu::Date),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
+        "menu-drive" => What::Menu(Menu::Drive),
+        "menu-adapter" => What::Menu(Menu::Adapter),
+        "menu-bin" => What::Menu(Menu::RecycleBin),
         "menu-rest" => What::Menu(Menu::AtRest),
+        "menu-desktops" => What::Menu(Menu::Desktops),
+        "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
+        "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
+        "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "note-over" => {
             st.toast = Some(over(st));
@@ -486,6 +529,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
+                    "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
@@ -649,7 +693,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -659,7 +703,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             all.insert(key, view);
         }
         let p = &st.pal;
-        all.insert("palette".into(), serde_json::json!({ "accent": hex(p.accent), "text": hex(p.text), "dim": hex(p.dim), "rim": hex(p.rim), "top": hex(p.tint.0), "bottom": hex(p.tint.1) }));
+        all.insert("palette".into(), serde_json::json!({ "accent": hex(p.accent), "text": hex(p.text), "dim": hex(p.dim), "rim": hex(p.rim.0), "top": hex(p.tint.0), "bottom": hex(p.tint.1) }));
     }
     let _ = std::fs::write(dir.join("layers.json"), serde_json::Value::Object(all).to_string());
     Ok(())
@@ -686,12 +730,13 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
-    for i in (1..=14).rev() {
+    let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
+    for i in (1..=14).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
 }
 
 /// One view the way the compositor would show it.
@@ -704,8 +749,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, st.pal.accent);
         }
-        for s in &out.sprites {
+        // As on the screen, where a dot goes beneath those before it.
+        for s in out.sprites.iter().rev() {
             draw_sprite(p, &st.pal, &s.draw, s.r);
+            if let Some(b) = &s.badge {
+                b.draw(p, b.place(s.r));
+            }
         }
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
@@ -780,26 +829,26 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                 if whole {
                     let r = rect(-4.0, h - layout::strip(st), w + 8.0, layout::strip(st) + 4.0);
                     p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                    p.stroke(r, 0.0, 1.0, st.pal.rim);
+                    p.stroke(r, 0.0, 1.0, st.pal.rim.0);
                 }
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h + if whole { layout::sink(st) } else { 0.0 });
                     let what = What::Island(i);
                     if !whole {
-                        glass(p, st, r, views::radius(&what, r.h));
+                        glass(p, st, r, views::radius(st, &what, r.h));
                     }
                     view(p, st, ctx, &what, r, 0.0);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(st, x, r.h));
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
                     let sheet = What::StartFolder(f.id);
                     let (w, h) = views::start::folder_size(st, ctx);
                     let folder = r.center(w, h);
-                    let radius = views::radius(&sheet, h);
+                    let radius = views::radius(st, &sheet, h);
                     p.fill(folder, radius, st.pal.tint.0.alpha(1.0));
                     glass(p, st, folder, radius);
                     view(p, st, ctx, &sheet, folder, scroll);
@@ -845,7 +894,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.desktops.insert(1, Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = st.palette();
+    st.colour();
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -885,7 +934,12 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.left_out = vec![("MSEdge".into(), Aside::ClickThrough), ("Notes".into(), Aside::Asked)];
     st.active = 21;
+    st.opened = st.wins.iter().map(|w| w.hwnd).collect();
     st.attention.insert(61);
+    // A red dot, the plainest badge there is.
+    let round: Vec<u8> = (0..1024i32).flat_map(|i| if (i % 32 * 2 - 31).pow(2) + (i / 32 * 2 - 31).pow(2) < 900 { [60, 60, 230, 255] } else { [0; 4] }).collect();
+    st.badges.insert(61, Bitmap::new(32, 32, round));
+    st.numbers.insert(st.apps[1].id.to_lowercase(), "3".into());
     st.switch = st.wins.iter().map(|w| w.hwnd).collect();
     st.selected = 1;
     let mut cover = vec![];
@@ -922,6 +976,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        stepped: None,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: u128, name: &str, kind, connected, battery| os::net::Bluetooth { name: name.into(), connected, battery, kind, container: n, audio: n < 4 };
@@ -955,6 +1010,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.keyboard.layouts = vec![layout(1, "en", "US", "English"), layout(2, "pl", "PL", "Polish")];
     smooth_core::keyboard::label(&mut st.keyboard.layouts);
     st.keyboard.id = 1;
+    st.desks.all = ["", "Work", ""].iter().enumerate().map(|(n, name)| os::desks::Desk { id: n.to_string(), name: name.to_string() }).collect();
+    st.desks.shown = 1;
     st.wifi_ask = Some("Library".into());
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
@@ -966,12 +1023,25 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    let gpu = |name: &str, load, used, total, celsius| os::stats::Gpu { name: name.into(), load, used, total, celsius };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        uptime: 3 * 86400 + 4 * 3600,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+        adapter: String::new(),
+        gpus: vec![gpu("Example Graphics 9000 XT", 0.34, 6 * GB + GB / 5, 24 * GB, Some(52.0)), gpu("Example UHD Graphics", 0.03, GB / 2, 16 * GB, None)],
+    };
+    st.adapters = [("1", "Ethernet"), ("2", "VPN"), ("3", "Wi-Fi")].map(|(id, name)| os::stats::Adapter { id: id.into(), name: name.into() }).into();
+    st.gpu = (0..60).map(|i| 0.22 + 0.12 * (i as f32 * 0.21).sin()).collect();
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
         .iter()
-        .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20 })
+        .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20, gpu: p.1 * 2.0, window: true, ..Default::default() })
         .collect();
     let utc = os::util::now();
     let note = |id, app: &str, aumid: &str, title: &str, body: &str, ago| os::notify::Note {

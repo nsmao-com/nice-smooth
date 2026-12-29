@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32, take};
 use crate::Post;
 use smooth_core::removal::{self, Entries, Entry, Remove};
-use smooth_core::tasks::Shortcut;
+use smooth_core::tasks::{Shortcut, EXPLORER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -193,6 +193,15 @@ pub fn installed() -> Vec<App> {
             _ => Remove::No,
         };
     }
+    with_explorer(v)
+}
+/// Windows can leave Explorer out of its list, and then a pin of it had neither a picture nor anything to start.
+/// A list with nothing in it could not be read, and stays empty, as pins are only held against one that could.
+fn with_explorer(mut v: Vec<App>) -> Vec<App> {
+    if !v.is_empty() && !v.iter().any(|a| a.id.eq_ignore_ascii_case(EXPLORER)) {
+        let target = crate::util::explorer();
+        v.push(App { id: EXPLORER.into(), name: crate::wins::describe(&target), target, ..Default::default() });
+    }
     v
 }
 fn removable(full: String) -> Remove {
@@ -308,7 +317,8 @@ fn item(id: &str) -> Result<IShellItem> {
     unsafe {
         let direct = id.contains(":\\") || id.starts_with("\\\\") || id.starts_with("::");
         let p = if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") };
-        SHCreateItemFromParsingName(&HSTRING::from(p), None)
+        let listed = SHCreateItemFromParsingName(&HSTRING::from(p), None);
+        listed.or_else(|e| if id == EXPLORER { SHCreateItemFromParsingName(&HSTRING::from(crate::util::explorer()), None) } else { Err(e) })
     }
 }
 
@@ -530,7 +540,58 @@ pub fn launch(id: &str, admin: bool) -> bool {
         }
         return crate::util::run(&format!("shell:AppsFolder\\{id}"), "", true);
     }
-    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
+    crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin) || id == EXPLORER && crate::util::run(&crate::util::explorer(), "", admin)
+}
+
+/// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
+pub fn opens_files(id: &str) -> bool {
+    !id.starts_with("steam:") && id != EXPLORER
+}
+/// Open files with an app. `exe` is what its windows belong to, for an app that Windows has no entry for.
+pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
+    let args = |own: &str| smooth_core::tasks::arguments(own, files);
+    // A program, or a shortcut, which adds its own arguments by itself.
+    if id.contains(":\\") {
+        return crate::util::run(id, &args(""), false);
+    }
+    if id.contains('!') {
+        // It says yes to the usual way, but may open without the picture.
+        if id.starts_with("Microsoft.ScreenSketch_") && files.iter().all(|f| open_with(f, "screensketch")) {
+            return true;
+        }
+        return packaged(id, files, &args("")).is_ok();
+    }
+    let (target, own) = behind(id);
+    if target.contains(":\\") {
+        return crate::util::run(&target, &args(&own), false);
+    }
+    !exe.is_empty() && crate::util::run(exe, &args(""), false)
+}
+/// Apps from the Store get files from Windows, if they have said that they open such ones. The others may still
+/// look at their arguments.
+fn packaged(id: &str, files: &[String], args: &str) -> Result<()> {
+    unsafe {
+        let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+        let id = HSTRING::from(id);
+        let open = || -> Result<u32> {
+            let ids: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f))).filter(|p| !p.is_null()).collect();
+            let all = SHCreateShellItemArrayFromIDLists(&ids.iter().map(|p| *p as *const _).collect::<Vec<_>>());
+            ids.iter().for_each(|p| ILFree(Some(*p)));
+            m.ActivateForFile(&id, &all?, w!("open"))
+        };
+        open().or_else(|_| m.ActivateApplication(&id, &HSTRING::from(args), AO_NONE)).map(|_| ())
+    }
+}
+
+/// Programs and shortcuts, which somebody who drags them to the bar wants to have there.
+pub fn starts_something(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| ["exe", "lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+/// What is behind such a file. A program is its own shortcut.
+pub fn shortcut(file: &str) -> Shortcut {
+    let program = file.to_lowercase().ends_with(".exe").then(|| file.to_string());
+    let read = || shortcut_of(&item(file).ok()?.cast().ok()?);
+    program.map(|p| Shortcut { id: p.clone(), program: p, file: file.into() }).or_else(|| game_link(file)).or_else(read).unwrap_or_else(|| Shortcut { file: file.into(), ..Default::default() })
 }
 
 const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
@@ -566,9 +627,9 @@ fn pin(list: &[u8]) -> Option<Shortcut> {
         }
         at += n;
     }
-    unsafe { shortcut(&SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST).ok()?) }
+    shortcut_of(&unsafe { SHCreateItemFromIDList(list.as_ptr() as *const ITEMIDLIST) }.ok()?)
 }
-fn shortcut(i: &IShellItem2) -> Option<Shortcut> {
+fn shortcut_of(i: &IShellItem2) -> Option<Shortcut> {
     let target = prop(i, &PKEY_Link_TargetParsingPath);
     let mut id = prop(i, &PKEY_AppUserModel_ID);
     if id.is_empty() {
@@ -593,14 +654,15 @@ pub fn start_pins() -> Option<Vec<Shortcut>> {
             let mut b = vec![0u16; 32_768];
             unsafe { ExpandEnvironmentStringsW(&HSTRING::from(file), Some(&mut b)) };
             let file = crate::util::text(&b);
-            // A game is known by its link.
-            if let Some(id) = crate::util::read(&file).filter(|_| file.to_lowercase().ends_with(".url")).as_deref().and_then(game) {
-                return Some(Shortcut { id: id.into(), ..Default::default() });
-            }
-            shortcut(&item(&file).ok()?.cast().ok()?)
+            game_link(&file).or_else(|| shortcut_of(&item(&file).ok()?.cast().ok()?))
         }
     });
     Some(found.collect())
+}
+/// A game is known by its link.
+fn game_link(file: &str) -> Option<Shortcut> {
+    let text = file.to_lowercase().ends_with(".url").then(|| crate::util::read(file))??;
+    Some(Shortcut { id: game(&text)?.into(), ..Default::default() })
 }
 fn game(shortcut: &str) -> Option<&str> {
     shortcut.lines().find_map(|l| l.strip_prefix("URL=")).map(str::trim).filter(|u| u.starts_with(STEAM))
@@ -884,6 +946,14 @@ mod tests {
         assert_eq!(unplated(names[..3].iter().copied(), "Logo", 64, false), None);
         let scaled = ["logo.scale-100_altform-unplated.png", "logo.scale-200_altform-unplated.png", "logo.scale-400_altform-unplated.png"];
         assert_eq!(unplated(scaled.into_iter(), "Logo", 64, false), Some(scaled[1]));
+    }
+    #[test]
+    fn explorer_is_there_also_when_windows_does_not_list_it() {
+        let v = with_explorer(with_explorer(vec![App::default()]));
+        assert!(v.len() == 2 && v[1].id == EXPLORER && Path::new(&v[1].target).is_file());
+        assert!(with_explorer(vec![]).is_empty());
+        let listed = App { id: EXPLORER.to_lowercase(), ..Default::default() };
+        assert_eq!(with_explorer(vec![listed.clone()]), [listed]);
     }
     #[test]
     fn programs_with_and_without_an_icon() {

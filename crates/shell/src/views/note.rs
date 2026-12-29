@@ -60,7 +60,7 @@ pub fn draw(ui: &mut Ui) {
     let Some(t) = &st.toast else { return };
     let n = &t.note;
     let (label, act) = whole(t);
-    ui.spot(a, &label, super::radius(&What::Note, a.h), act).take = super::bar::offered(st);
+    ui.spot(a, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
     ui.text(&n.app, rect(X, 13.0, WORDS - 58.0, 17.0), 11.5, 400, c.faint);
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);

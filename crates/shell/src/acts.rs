@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
-use smooth_core::config::{Tool, Tools};
+use smooth_core::config::{Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -14,7 +14,7 @@ use smooth_core::start::{StartPins, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{feeds, quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -53,6 +53,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::CloseApp(_)
             | Act::EndTask(_)
             | Act::EndProcess(_)
+            | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Only(_)
             | Act::RestartExplorer
@@ -76,6 +77,21 @@ impl App {
         self.close(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
+    /// Does something with the virtual desktops, or says that Windows did not take it.
+    fn at_desks(&mut self, done: impl FnOnce() -> bool) {
+        self.close(false);
+        if !self.run.hands_off && !done() {
+            self.say(tr("Virtual desktops"), tr("That did not work"));
+        }
+    }
+    /// So many desktops further, but not past the last or the first one.
+    pub fn next_desk(&mut self, by: isize) {
+        let now = self.st.desks.shown as isize;
+        let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
+        if to != now {
+            self.at_desks(|| desks::go(to - now));
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
@@ -126,6 +142,15 @@ impl App {
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
+            Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
+                let w = What::Windows(id);
+                // Those that pointing has brought stay with the first click.
+                if self.is_open(&w, at.monitor) && !self.soft {
+                    self.close(true)
+                } else {
+                    self.open(w, Some(at.monitor), Some(at.from))
+                }
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Seek(to) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
@@ -139,6 +164,7 @@ impl App {
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
                 self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
             }
+            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -153,9 +179,14 @@ impl App {
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.pins = Some(v));
+                let profile = self.st.profile(&id).cloned();
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    c.bar.hidden_apps.retain(|h| *h != id);
+                    c.bar.profiles.extend(profile.map(|p| (id, p)));
+                });
             }
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
@@ -200,7 +231,13 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => {
+                let profile = self.st.profile(&id).cloned();
+                self.set(|c| {
+                    c.bar.hidden_apps.push(id.clone());
+                    c.bar.profiles.extend(profile.map(|p| (id, p)));
+                });
+            }
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -227,24 +264,28 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndProgram(p) => {
+                if !stats::end(&p) {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&p.exe));
+                }
+                self.later(Tick::Stats, 200);
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
-            Act::CloseWindow(h) => {
-                wins::close(h);
-                // Skip it immediately in this Alt+Tab session only. The app may still ask to save.
-                if !self.switch_all.is_empty() {
-                    let selected = self.st.switch.get(self.st.selected).copied();
-                    self.st.switch.retain(|x| *x != h);
-                    self.switch_all.retain(|x| *x != h);
-                    let next = selected.and_then(|w| self.st.switch.iter().position(|x| *x == w));
-                    self.st.selected = next.unwrap_or_else(|| self.st.selected.min(self.st.switch.len().saturating_sub(1)));
-                    self.dirty |= topic::VIEW;
-                }
-                self.after(Tick::Windows, 200);
+            Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
+            Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
+            Act::NewDesktop => self.at_desks(desks::add),
+            Act::CloseDesktop => self.at_desks(desks::close),
+            Act::TaskView => self.at_desks(desks::task_view),
+            Act::EmptyRecycleBin => {
+                self.expect();
+                self.close(false);
+                util::thread("empty bin", util::empty_recycle_bin);
             }
+            Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
@@ -270,13 +311,11 @@ impl App {
                         t.paused = Some(t.left());
                     }
                 }
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
+                self.timer_changed();
             }
             Act::TimerStop => {
                 self.st.timer = None;
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
+                self.timer_changed();
             }
 
             Act::Join(link) => {
@@ -723,17 +762,21 @@ impl App {
         }
     }
 
-    fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
+    pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
+        if w.is_empty() {
+            return self.launch(id.to_string(), false);
+        }
+        self.turn_to(id, &w);
+    }
+    /// The same for some windows, front to back, and the picture they share.
+    fn turn_to(&mut self, id: &str, w: &[isize]) {
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| wins::minimized(w[i]));
-        let Some(first) = w.first().copied() else {
-            return self.launch(id.to_string(), false);
-        };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
                 self.close(false);
@@ -749,14 +792,19 @@ impl App {
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                wins::activate(w[0]);
             }
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
-        let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
+        let of = |mine: &dyn Fn(&str) -> bool| self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| mine(o))).map(|w| w.hwnd).collect::<Vec<_>>();
+        let mut all = of(&|o| o == id);
+        if all.is_empty() {
+            // A browser does not say which of its profiles it was.
+            all = of(&|o| smooth_core::tasks::is_profile(o, id));
+        }
         self.bring(id, smooth_core::tasks::to_show(&all, self.st.active));
     }
     fn bring(&mut self, id: &str, window: Option<isize>) {
@@ -764,21 +812,41 @@ impl App {
             return self.launch(id.to_string(), false);
         };
         self.close(false);
-        self.poke(id, Poke::Hop(STEP));
+        self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let profile = self.st.profile(&id).cloned();
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            if let Some(p) = profile {
+                let (program, args) = p.start();
+                util::run(&program, &args, admin);
+            } else {
+                apps::launch(&id, admin);
+            }
+        });
+    }
+    /// Files were dropped on an app: it opens them.
+    pub fn open_files(&mut self, id: String, files: Vec<String>) {
+        self.expect();
+        self.close(false);
+        self.starts(&id);
+        let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
+        let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
+        util::thread("open", move || {
+            let opened =
+                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
+            if !opened {
+                link.send(crate::jobs::Msg::NotOpened(name));
+            }
         });
     }
     fn timer(&mut self, t: Timer) {
         self.st.timer = Some(t);
-        self.cancel(Tick::Second);
-        self.dirty |= topic::TIMER;
+        self.timer_changed();
         if self.panel() == Some(&What::Start) {
             self.close(true);
         }
@@ -948,7 +1016,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Font | Field::Accent | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Accent | Field::Engine | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -963,7 +1031,6 @@ impl App {
             }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
-            Field::Font => self.set(|c| c.look.font = t),
             Field::Accent => {
                 let digits = t.strip_prefix('#').unwrap_or(&t);
                 if t.is_empty() {

@@ -145,7 +145,7 @@ pub enum Speed {
 pub struct Motion {
     pub style: Style,
     pub speed: Speed,
-    /// Windows' "Animation effects" is off: everything arrives at once.
+    /// No animations are wanted: everything arrives at once.
     pub reduced: bool,
 }
 

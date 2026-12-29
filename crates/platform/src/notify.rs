@@ -60,21 +60,21 @@ pub enum Cmd {
 }
 
 /// How long to wait before looking again when there is something to wait for, and when there is not.
-const TURN: Duration = Duration::from_millis(1500);
+pub(crate) const TURN: Duration = Duration::from_millis(1500);
 const IDLE: Duration = Duration::from_secs(60);
 
 /// Windows counts tenths of a microsecond since 1601.
-const SECOND: i64 = 10_000_000;
-const EPOCH: i64 = 11_644_473_600;
+pub(crate) const SECOND: i64 = 10_000_000;
+pub(crate) const EPOCH: i64 = 11_644_473_600;
 
 /// The list that Windows itself keeps.
-fn database() -> Option<PathBuf> {
+pub(crate) fn database() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))
 }
-type Stamp = (u64, SystemTime);
+pub(crate) type Stamp = (u64, SystemTime);
 /// Changes whenever a notification comes or goes, and costs next to nothing to ask for. The time in the
 /// folder lags behind, only an open file tells the real one.
-fn stamp() -> Option<(Stamp, Option<Stamp>)> {
+pub(crate) fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     let of = |p: PathBuf| {
         let m = File::open(p).ok()?.metadata().ok()?;
         Some((m.len(), m.modified().ok()?))
@@ -165,7 +165,7 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
 
 /// Windows tells when something is written to the folder of the list, so nobody has to go and see. If it does not, this
 /// is a clock.
-fn watch(tx: Sender<Cmd>) {
+pub(crate) fn watch(tx: Sender<Cmd>) {
     crate::util::thread("notifications-watch", move || unsafe {
         let what = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME;
         let mut h = database().and_then(|p| FindFirstChangeNotificationW(&HSTRING::from(p.parent()?.as_os_str()), false, what).ok());

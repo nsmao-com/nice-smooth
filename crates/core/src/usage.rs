@@ -288,6 +288,7 @@ pub fn t3(json: &str) -> Option<Plan> {
 
 /// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
+/// A formatted balance can accompany or replace windows. A group shares a default bar slot.
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     if let Some(p) = t3(json) {
         return vec![p];
@@ -308,11 +309,17 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
                 length: length(num(w, &["minutes"])),
             })
         };
-        let windows: Vec<_> = v.get("windows")?.as_array()?.iter().filter_map(one).collect();
+        let windows: Vec<_> = v["windows"].as_array().into_iter().flatten().filter_map(one).collect();
+        let balance = amount(&v["balance"]);
+        let maker = v["group"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 96 && !s.contains(char::is_control)).unwrap_or(&name).to_string();
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
-        (!windows.is_empty()).then(|| Plan { id: format!("{from}#{name}"), maker: name.clone(), name, windows, seen, ..Default::default() })
+        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id: format!("{from}#{name}"), maker, name, windows, balance: balance.into(), seen, ..Default::default() })
     };
     list.iter().filter_map(plan).collect()
+}
+
+fn amount(v: &Value) -> &str {
+    v.as_str().filter(|s| s.len() <= 32 && s.bytes().any(|c| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || "., -+$¥€£₹₩₽".contains(c))).unwrap_or("")
 }
 
 #[cfg(test)]
@@ -320,6 +327,15 @@ mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn custom_balances_can_share_a_group_without_changing_identity() {
+        let plans = own(r#"[{"name":"A","group":"Work","balance":"¥28.00"},{"name":"B","group":"Work","windows":[{"used":45}]},{"name":"Invalid","balance":"error 400"}]"#, "local", 10);
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[0].balance, "¥28.00");
+        assert_eq!(plans[0].id, "local#A");
+        assert_eq!(plans[0].maker, plans[1].maker);
+        assert!(plans[0].windows.is_empty());
     }
     #[test]
     fn ignores_nonfinite_custom_usage() {

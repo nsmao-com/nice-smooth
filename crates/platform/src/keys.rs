@@ -28,6 +28,8 @@ pub enum Key {
     Sound,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
+    /// The same with the key above Tab, for the windows of one app.
+    SwitchApp(bool),
     /// Alt released: go to the chosen window.
     SwitchDone,
     /// A key pressed while the switcher is open.
@@ -49,6 +51,8 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 /// Win alone and Ctrl+Esc open the Start menu of Windows, so they are left to it.
 pub static THEIR_START: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
+/// Alt and the key above Tab.
+pub static SAME_APP: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
@@ -143,6 +147,8 @@ struct On {
     search: bool,
     notes: bool,
     switching: bool,
+    /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
+    above_tab: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
@@ -305,13 +311,28 @@ impl Machine {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::Switch(self.shift)) };
         }
+        // Not with AltGr, which is Ctrl and Alt together: it types.
+        if on.above_tab && self.alt && !self.win && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
+            // Windows has no such key, and our switcher would not be seen.
+            if on.locked {
+                return out;
+            }
+            // Its release alone may belong to a press from before Alt.
+            self.alt_kept |= down;
+            return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchApp(self.shift)) };
+        }
         // Ctrl+Esc is the standard Windows fallback for Start; Ctrl+Shift+Esc stays Task Manager.
         if (on.win || on.win_only) && !on.their_start && v == VK_ESCAPE && !self.win && !self.alt && !self.shift && (self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize]) {
             return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Win) };
         }
         if on.switching && self.alt {
             self.alt_kept = true;
-            return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
+            // AltGr is Ctrl and Alt together, and types.
+            let ctrl = self.down[VK_RCONTROL.0 as usize] || self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RMENU.0 as usize];
+            // Ctrl+W closes a window here as it does a tab elsewhere.
+            let k = if v == VK_W && ctrl { VK_DELETE } else { v };
+            // Holding the key does not close one after the other.
+            return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
@@ -375,9 +396,9 @@ fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
 /// The shortcuts of Windows that the shell can carry out by itself.
 fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
-        v == VK_S
+        matches!(v, VK_S | VK_LEFT | VK_RIGHT)
     } else {
-        matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_UP | VK_DOWN)
+        matches!(v, VK_D | VK_E | VK_G | VK_I | VK_L | VK_M | VK_P | VK_R | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT)
     }
 }
 
@@ -405,7 +426,35 @@ fn mask_key() -> bool {
 }
 
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
-    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
+    let mut flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
+    if matches!(v, VK_LEFT | VK_RIGHT | VK_LWIN) {
+        // Without this the arrows are those of the number pad.
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } }
+}
+/// A shortcut from the first key down to the last one up.
+fn strokes(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Vec<(VIRTUAL_KEY, bool)> {
+    let down = with.iter().map(|k| (*k, false));
+    down.chain([(key, false), (key, true)]).chain(with.iter().rev().map(|k| (*k, true))).collect()
+}
+/// Press a shortcut of Windows for the user. `false` if Windows does not take it, as while a program that runs as administrator
+/// is in front, or if a key is held that would make another one of it.
+pub fn shortcut(with: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
+    if held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU]) {
+        return false;
+    }
+    // All at once, so that no key can stay down, whatever happens to us in between.
+    let all = strokes(with, key);
+    let send = |s: &[(VIRTUAL_KEY, bool)]| unsafe { SendInput(&s.iter().map(|(k, up)| press(*k, *up)).collect::<Vec<_>>(), size_of::<INPUT>() as i32) } as usize;
+    let sent = send(&all);
+    if (1..all.len()).contains(&sent) {
+        send(&all[with.len() + 1..]);
+    }
+    sent == all.len()
+}
+fn held(keys: &[VIRTUAL_KEY]) -> bool {
+    keys.iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 /// Press Ctrl+Esc for the user. False if Windows did not take it.
 pub(crate) fn ctrl_esc() -> bool {
@@ -442,7 +491,7 @@ impl Drop for Right {
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
-    [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
+    held(&[VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V])
 }
 
 /// Is the user pressing Ctrl+V right now?
@@ -467,6 +516,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
+                    // By its place on the keyboard.
+                    above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
                     deaf: false,
                     locked: false,
                 };
@@ -501,7 +552,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.down[VK_LCONTROL.0 as usize] || m.down[VK_RCONTROL.0 as usize];
                     should_probe_deaf(vk, down, m.win, other_mod, &on, REFUSED.load(Relaxed))
                 });
-                on.locked = v == VK_TAB && down && on.alt_tab && !on.switching && crate::wins::front_is_locked();
+                on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
                 let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
@@ -515,7 +566,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if let Some(key) = v.key {
                     // Before the shell gets to it, so the next key already goes to the switcher.
-                    if matches!(key, Key::Switch(_)) {
+                    if matches!(key, Key::Switch(_) | Key::SwitchApp(_)) {
                         SWITCHING.store(true, Relaxed);
                     }
                     STATE.with_borrow(|(_, post)| {
@@ -572,7 +623,8 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, deaf: false, locked: false };
+    const ALL: On =
+        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -615,6 +667,12 @@ mod tests {
         assert!(!says(VK_ESCAPE, true, none, true) && !says(VK_A, false, shift, true) && !says(VK_SPACE, false, none, true));
     }
     #[test]
+    fn a_shortcut_lets_go_of_every_key() {
+        let (ctrl, win) = (VK_LCONTROL, VK_LWIN);
+        assert_eq!(strokes(&[ctrl, win], VK_RIGHT), [(ctrl, false), (win, false), (VK_RIGHT, false), (VK_RIGHT, true), (win, true), (ctrl, true)]);
+        assert_eq!(strokes(&[win], VK_TAB), [(win, false), (VK_TAB, false), (VK_TAB, true), (win, true)]);
+    }
+    #[test]
     fn windows_shortcuts_stay_with_windows() {
         // Win+E, Win+Shift+S
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
@@ -651,6 +709,20 @@ mod tests {
         }
         let v = run(&mut Machine::default(), &On { deaf: true, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert_eq!((v[1].key, v[3].key), (Some(Key::App(2, false)), None));
+        // To a side, and with Shift to the next screen, whichever of the two is let go first.
+        for arrow in [VK_LEFT.0, VK_RIGHT.0] {
+            let on = On { deaf: true, ..ALL };
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (arrow, true), (arrow, true), (LWIN, false), (arrow, false), (arrow, true)]);
+            assert_eq!((v[1].key, v[2].key, v[3].key), (Some(Key::Native(arrow, false)), None, None));
+            assert!(v[..5].iter().all(|v| v.swallow) && v[5] == Verdict::default());
+            let shift = VK_LSHIFT.0;
+            let v = run(&mut Machine::default(), &on, &[(LWIN, true), (shift, true), (arrow, true), (shift, false), (arrow, false), (LWIN, false)]);
+            assert_eq!((v[2].key, v[5].key), (Some(Key::Native(arrow, true)), None));
+            assert!([0, 2, 4, 5].iter().all(|n| v[*n].swallow) && !v[1].swallow && !v[3].swallow, "Windows knows Shift and needs its release");
+            // Where Windows takes our keys, it does all of it by itself.
+            let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (arrow, true), (arrow, false), (LWIN, false)]);
+            assert!(v.iter().all(|v| *v == Verdict::default()));
+        }
         // Win left to Windows stays with Windows, whatever becomes of our keys.
         let v = run(&mut Machine::default(), &On { deaf: true, win: false, ..ALL }, &[(LWIN, true), (LWIN, false)]);
         assert!(v.iter().all(|v| !v.swallow && v.key.is_none()));
@@ -764,9 +836,62 @@ mod tests {
         let mut m = Machine::default();
         let locked = On { locked: true, ..ALL };
         assert!(run(&mut m, &locked, &[(ALT, true), (TAB, true), (TAB, false)]).iter().all(|v| *v == Verdict::default()));
+        let above = On { above_tab: true, ..locked };
+        assert_eq!(m.step(VK_OEM_3.0, true, &above, 0, false), Verdict::default(), "and the key above Tab to the app");
         // The list of Windows is in front now.
         assert!(run(&mut m, &ALL, &[(TAB, true), (TAB, false), (ALT, false)]).iter().all(|v| *v == Verdict::default()));
         assert_eq!(run(&mut m, &ALL, &[(ALT, true), (TAB, true)])[1].key, Some(Key::Switch(false)));
+    }
+    #[test]
+    fn alt_and_the_key_above_tab() {
+        const KEY: u16 = VK_OEM_3.0;
+        // `on.above_tab` is about one key, so each is typed with its own.
+        let typed = |on: &On, keys: &[(u16, bool)]| {
+            let (mut m, mut switching) = (Machine::default(), false);
+            let one = |k: &(u16, bool)| {
+                let v = m.step(k.0, k.1, &On { switching, above_tab: on.above_tab && k.0 == KEY, ..ALL }, 0, false);
+                switching |= matches!(v.key, Some(Key::Switch(_) | Key::SwitchApp(_)));
+                v
+            };
+            keys.iter().map(one).collect::<Vec<_>>()
+        };
+        let on = On { above_tab: true, ..ALL };
+        let v = typed(&on, &[(ALT, true), (KEY, true), (KEY, false), (VK_LSHIFT.0, true), (KEY, true), (KEY, false), (VK_LSHIFT.0, false), (TAB, true), (TAB, false), (ALT, false)]);
+        assert_eq!((v[1].key, v[4].key, v[7].key), (Some(Key::SwitchApp(false)), Some(Key::SwitchApp(true)), Some(Key::Switch(false))));
+        assert!([1, 2, 4, 5].iter().all(|n| v[*n].swallow));
+        assert_eq!(v[9], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+        // Alt let go first: the release still goes where the press went.
+        let v = typed(&on, &[(ALT, true), (KEY, true), (ALT, false), (KEY, false), (KEY, true), (KEY, false)]);
+        assert!(v[3].swallow && v[4..] == [Verdict::default(), Verdict::default()]);
+        // Pressed before Alt, on its own, with AltGr, with Win, or switched off, it is not ours.
+        for (on, keys) in [
+            (&on, &[(KEY, true), (ALT, true), (KEY, false), (ALT, false)][..]),
+            (&on, &[(KEY, true), (KEY, false)]),
+            (&on, &[(VK_LCONTROL.0, true), (VK_RMENU.0, true), (KEY, true), (KEY, false), (VK_LCONTROL.0, false), (VK_RMENU.0, false)]),
+            (&on, &[(LWIN, true), (ALT, true), (KEY, true), (KEY, false), (ALT, false), (LWIN, false)]),
+            (&ALL, &[(ALT, true), (KEY, true), (KEY, false), (ALT, false)]),
+        ] {
+            assert!(typed(on, keys).iter().all(|v| *v == Verdict::default()), "{keys:?}");
+        }
+    }
+    #[test]
+    fn ctrl_w_closes_a_window_in_the_switcher() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const W: u16 = VK_W.0;
+        let on = On { switching: true, ..ALL };
+        let close = Some(Key::SwitchKey(VK_DELETE.0));
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(ALT, true), (TAB, true), (TAB, false)]);
+        let v = run(&mut m, &on, &[(W, true), (W, false), (CTRL, true), (W, true), (W, true), (W, false), (CTRL, false), (W, true), (W, false), (ALT, false)]);
+        assert_eq!((v[0].key, v[3].key, v[4].key, v[7].key), (Some(Key::SwitchKey(W)), close, None, Some(Key::SwitchKey(W))), "only with Ctrl, and once");
+        assert!(v[3].swallow && v[4].swallow && v[5].swallow && !v[2].swallow && !v[6].swallow);
+        assert_eq!(v[9].key, Some(Key::SwitchDone));
+        let v = run(&mut m, &on, &[(ALT, true), (VK_DELETE.0, true), (VK_DELETE.0, true), (VK_DELETE.0, false), (VK_DELETE.0, true)]);
+        assert_eq!((v[1].key, v[2].key, v[4].key), (close, None, close), "Delete does the same");
+        // The keyboard sends Ctrl with AltGr.
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(CTRL, true), (VK_RMENU.0, true), (TAB, true), (TAB, false)]);
+        assert_eq!(run(&mut m, &on, &[(W, true)])[0].key, Some(Key::SwitchKey(W)));
     }
     #[test]
     fn releases_follow_their_presses() {

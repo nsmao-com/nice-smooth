@@ -68,7 +68,7 @@ fn account(row: &Value, now: i64) -> Option<Plan> {
             }
         }
     }
-    let balance = row["balance"].as_str().filter(|s| s.len() <= 32 && s.bytes().any(|c| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || "., -+$¥€£₹₩₽".contains(c))).unwrap_or("");
+    let balance = super::amount(&row["balance"]);
     if windows.is_empty() && balance.is_empty() {
         return None;
     }

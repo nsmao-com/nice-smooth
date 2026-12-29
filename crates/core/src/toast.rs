@@ -154,6 +154,19 @@ pub fn callers(from: &[&str]) -> String {
     all.iter().take(3).map(name).collect::<Vec<_>>().join(" · ")
 }
 
+/// What to write on the badge of an app: its number, or nothing for a sign that only wants to be noticed. `None`: no badge.
+pub fn badge(xml: &str) -> Option<String> {
+    let rest = &xml[xml.find("<badge")? + 6..];
+    let v = attr(&rest[..end_of_tag(rest)?], "value")?;
+    match v.trim().parse::<u32>() {
+        Ok(0) => None,
+        Ok(n) if n > 99 => Some("99+".into()),
+        Ok(n) => Some(n.to_string()),
+        // The others tell how the app is doing, such as `available` or `playing`.
+        Err(_) => ["activity", "alarm", "alert", "attention", "error", "newMessage"].contains(&v.trim()).then(String::new),
+    }
+}
+
 fn attr(tag: &str, name: &str) -> Option<String> {
     let mut at = 0;
     loop {
@@ -238,6 +251,15 @@ mod tests {
         }
         for x in ["", "<toast", "<toast>", "<toast scenario='default'>", "<toast scenario='urgent'>", "<toasts scenario='alarm'>", "<toast><text scenario='alarm'/></toast>"] {
             assert!(!asks(x), "{x}");
+        }
+    }
+    #[test]
+    fn badges() {
+        for (xml, text) in [(r#"<badge value="7"/>"#, "7"), (r#"<?xml version="1.0"?><badge version='1' value='250' />"#, "99+"), (r#"<badge value="newMessage"/>"#, "")] {
+            assert_eq!(badge(xml).as_deref(), Some(text));
+        }
+        for none in [r#"<badge value="0"/>"#, r#"<badge value="none"/>"#, r#"<badge value="available"/>"#, "<badge/>", "<badge", "", r#"<toast value="3"/>"#] {
+            assert_eq!(badge(none), None, "{none}");
         }
     }
     #[test]

@@ -5,9 +5,13 @@
 pub mod agents;
 pub mod apps;
 pub mod audio;
+pub mod badges;
 pub mod clipboard;
+mod counters;
+pub mod desks;
 pub mod downloads;
 pub mod files;
+mod gpu;
 mod headset;
 pub mod hotspot;
 pub mod image;

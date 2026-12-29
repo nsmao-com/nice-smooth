@@ -254,6 +254,14 @@ impl ScreenTime {
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
     }
+    /// All apps, those of the last day first, and of each day the most used.
+    pub fn lately(&self) -> impl Iterator<Item = &str> {
+        self.days.values().rev().flat_map(|day| {
+            let mut v: Vec<_> = day.iter().collect();
+            v.sort_by_key(|a| std::cmp::Reverse(a.1));
+            v.into_iter().map(|a| a.0.as_str())
+        })
+    }
     pub fn top(&self, day: Date, n: usize) -> Vec<(String, i64)> {
         let mut v: Vec<_> = self.days.get(&day.key()).into_iter().flatten().map(|(a, s)| (a.clone(), *s)).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

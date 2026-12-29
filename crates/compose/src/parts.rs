@@ -1,7 +1,7 @@
 //! Small things that move on top of painted content. The compositor runs all of them; once
 //! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -34,6 +34,17 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
             put(&v, h!("Offset.Y"), y)
         }
     }
+}
+
+/// Let a visual go on up or down as fast as it was pushed, in pixels per second.
+pub fn push(v: &impl Interface, y: f32, speed: f32, s: Spring) -> Result<()> {
+    let v: CompositionObject = v.cast()?;
+    let a = v.Compositor()?.CreateSpringScalarAnimation()?;
+    a.SetDampingRatio(s.zeta)?;
+    a.SetPeriod(span(s.period()))?;
+    a.SetInitialVelocity(speed)?;
+    a.SetFinalValue(&single(y)?)?;
+    v.StartAnimation(h!("Offset.Y"), &a)
 }
 
 /// A rounded outline or highlight that glides from place to place.

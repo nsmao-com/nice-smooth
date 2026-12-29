@@ -206,7 +206,16 @@ fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone
     if !ui.p.sees(r.inset(-4.0, -4.0)) {
         return;
     }
-    let (shadow, top, bottom, rim) = if ui.c.dark { (0.24, Color::WHITE.alpha(0.33), rgb(0xb9c9ec).alpha(0.18), 0.26) } else { (0.115, Color::WHITE.alpha(0.90), rgb(0xfafcff).alpha(0.46), 0.84) };
+    if ui.c.edge.is_some() {
+        ui.plate(r, FOLDER_RADIUS, ui.c.card);
+    }
+    let (shadow, top, bottom, rim) = if ui.c.edge.is_some() {
+        (0.0, Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0), 0.0)
+    } else if ui.c.dark {
+        (0.24, Color::WHITE.alpha(0.33), rgb(0xb9c9ec).alpha(0.18), 0.26)
+    } else {
+        (0.115, Color::WHITE.alpha(0.90), rgb(0xfafcff).alpha(0.46), 0.84)
+    };
     for i in (0..5).rev() {
         let spread = i as f32 * 0.42;
         let shade = rgb(0x02091b).alpha(shadow * (5 - i) as f32 / 15.0);
@@ -334,7 +343,7 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
     }
     if let Some(d) = drag {
         if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == smooth_core::start::Target::Insert) {
-            ui.p.fill(r.inset(5.0, 4.0), 16.0, ui.c.accent.alpha(0.13));
+            ui.chosen(r.inset(5.0, 4.0), 16.0, 0.13);
         }
     }
 }
@@ -419,7 +428,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
-        ui.p.fill(k, 6.0, c.track);
+        ui.plate(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
         let w = ui.p.measure(what, 11.5, 400) + 18.0;

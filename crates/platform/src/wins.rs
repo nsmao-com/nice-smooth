@@ -1,12 +1,13 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
 use crate::image::{self, Pixels};
-use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
+use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
+use smooth_core::config::Profile;
 use smooth_core::layout::land;
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
@@ -48,6 +50,9 @@ struct Owner {
 #[derive(Default)]
 pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
+    /// Those found on other virtual desktops.
+    away: RefCell<HashSet<isize>>,
+    desktops: OnceCell<Option<IVirtualDesktopManager>>,
 }
 
 pub fn class(h: HWND) -> String {
@@ -56,11 +61,24 @@ pub fn class(h: HWND) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 fn cloaked(h: HWND) -> bool {
+    cloak(h) != 0
+}
+/// Why a window that says it is visible cannot be seen, or 0.
+fn cloak(h: HWND) -> u32 {
     let mut v = 0u32;
     unsafe {
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4);
     }
-    v != 0
+    v
+}
+/// Is a window of the list on another virtual desktop?
+pub fn elsewhere(h: isize) -> bool {
+    cloaked(hwnd(h)) && !set_aside(hwnd(h))
+}
+/// Whether the taskbar and Alt+Tab are to show the windows of all virtual desktops, as set in Windows under Multitasking.
+pub fn all_desktops() -> (bool, bool) {
+    let all = |name| reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", name) == Some(0);
+    (all("VirtualDesktopTaskbarFilter"), all("VirtualDesktopAltTabFilter"))
 }
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
@@ -79,29 +97,28 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 /// A Store app in full screen, or a small one that stays on top.
-fn store_app_above(h: HWND, ex: WINDOW_EX_STYLE) -> bool {
-    ex.contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
+fn store_app_above(h: HWND) -> bool {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST) && class(h) == "ApplicationFrameWindow"
 }
 /// Windows lets no other program take the place of a Store app in full screen; only its own Alt+Tab can.
 pub fn front_is_locked() -> bool {
     let h = foreground();
-    let ex = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32);
-    store_app_above(hwnd(h), ex) && fullscreen(h).is_some()
+    store_app_above(hwnd(h)) && fullscreen(h).is_some()
 }
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
-fn set_aside(h: HWND, ex: WINDOW_EX_STYLE) -> bool {
-    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-    store_app_above(h, ex)
-        && unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) }.is_ok_and(|v| v.as_bool())
+fn set_aside(h: HWND) -> bool {
+    let ask = || unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).and_then(|m| m.IsWindowOnCurrentVirtualDesktop(h)) };
+    store_app_above(h) && ask().is_ok_and(|here| here.as_bool())
 }
 
 /// A window that is there to stay, and not a menu or the like?
 pub fn stays(h: isize) -> bool {
-    on_taskbar(hwnd(h)) == Some(None)
+    on_taskbar(hwnd(h), || false) == Some(None)
 }
 /// Would the taskbar show it? `None` for what is no window of an app at all, otherwise whether something speaks against it.
-fn on_taskbar(h: HWND) -> Option<Option<Aside>> {
+/// `away`: whether a hidden one counts nevertheless.
+fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return None;
@@ -112,7 +129,8 @@ fn on_taskbar(h: HWND) -> Option<Option<Aside>> {
             return None;
         }
         // The last one is what Windows leaves behind of a file dialog, without any size and with the icon of nothing.
-        if cloaked(h) && !set_aside(h, ex) || matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Shell_SystemDialogProxy") {
+        let theirs = matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Shell_SystemDialogProxy");
+        if theirs || cloaked(h) && !set_aside(h) && !away() {
             return None;
         }
         // Apps may ask the taskbar to leave a window out (`ITaskbarList::DeleteTab`), and the mark for it may stay behind.
@@ -127,6 +145,19 @@ fn window_aumid(h: HWND) -> Option<String> {
         let v = s.GetValue(&PKEY_AppUserModel_ID).ok()?;
         let t = v.to_string();
         (!t.is_empty()).then_some(t)
+    }
+}
+/// What a window of the browser `app` says about its profile: it tells the taskbar how to start its like again.
+pub fn profile(h: isize, app: &str) -> Option<Profile> {
+    unsafe {
+        let s: IPropertyStore = SHGetPropertyStoreForWindow(hwnd(h)).ok()?;
+        let get = |k: &PROPERTYKEY| s.GetValue(k).map(|v| v.to_string()).unwrap_or_default();
+        let (name, command) = (get(&PKEY_AppUserModel_RelaunchDisplayNameResource), get(&PKEY_AppUserModel_RelaunchCommand));
+        let icon = get(&PKEY_AppUserModel_RelaunchIconResource);
+        let icon = Some(smooth_core::tasks::icon_file(&icon)).filter(|f| f.ends_with(".ico") && std::path::Path::new(f).is_file());
+        // A name can also be a reference to a text in some file.
+        let whole = !command.is_empty() && !name.is_empty() && !name.starts_with('@');
+        whole.then(|| Profile { app: app.into(), name, icon: icon.unwrap_or_default().into(), command })
     }
 }
 fn process_aumid(pid: u32) -> Option<String> {
@@ -152,12 +183,32 @@ fn owner_of(h: HWND) -> Owner {
 }
 
 impl Lister {
-    /// Front to back, with those that are to be left out and why.
-    pub fn list(&self) -> Vec<(Win, Option<Aside>)> {
+    /// Windows hides the windows of other virtual desktops, but also those of store apps it has put to sleep.
+    fn away(&self, h: HWND) -> bool {
+        if cloak(h) & DWM_CLOAKED_SHELL == 0 {
+            return false;
+        }
+        if self.away.borrow().contains(&id(h)) {
+            return true;
+        }
+        let ask = || unsafe {
+            let d = self.desktops.get_or_init(|| CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok()).as_ref()?;
+            let here = d.IsWindowOnCurrentVirtualDesktop(h).ok()?.as_bool();
+            Some(!here && d.GetWindowDesktopId(h).ok()? != GUID::zeroed())
+        };
+        let away = ask().unwrap_or(false);
+        if away {
+            self.away.borrow_mut().insert(id(h));
+        }
+        away
+    }
+    /// Front to back, with those that are to be left out and why. `all_desktops`: also the windows on other virtual desktops.
+    pub fn list(&self, all_desktops: bool) -> Vec<(Win, Option<Aside>)> {
         let mut owners = self.owners.borrow_mut();
+        self.away.borrow_mut().retain(|h| elsewhere(*h));
         let out: Vec<(Win, Option<Aside>)> = all()
             .into_iter()
-            .filter_map(|h| Some((h, on_taskbar(h)?)))
+            .filter_map(|h| Some((h, on_taskbar(h, || all_desktops && self.away(h))?)))
             .filter_map(|(h, aside)| {
                 let t = title(id(h));
                 if t.is_empty() {
@@ -246,7 +297,7 @@ pub fn exists(h: isize) -> bool {
 }
 /// Out of sight, although it is still open.
 pub fn minimized(h: isize) -> bool {
-    unsafe { IsIconic(hwnd(h)).as_bool() || cloaked(hwnd(h)) }
+    unsafe { IsIconic(hwnd(h)).as_bool() || cloaked(hwnd(h)) && set_aside(hwnd(h)) }
 }
 /// Is it the question of Windows whether a program may run as administrator? Asked for in the background it waits minimized.
 pub fn is_consent(h: isize) -> bool {
@@ -371,7 +422,7 @@ fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }
 /// Show one window as it is and the others as glass, without touching any of them. `target`: the
-/// window, and ours that stays above it; `None` ends it. Windows gives this away only by its number.
+/// window, or 0 for the desktop, and ours that stays above it; `None` ends it. Windows gives this away only by its number.
 pub fn peek(target: Option<(isize, isize)>) -> bool {
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     type Preview = unsafe extern "system" fn(BOOL, HWND, HWND, u32, *const RECT) -> HRESULT;
@@ -380,7 +431,7 @@ pub fn peek(target: Option<(isize, isize)>) -> bool {
         // DwmpActivateLivePreview
         let Some(entry) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return false };
         let preview = std::mem::transmute::<unsafe extern "system" fn() -> isize, Preview>(entry);
-        preview(target.is_some().into(), hwnd(window), hwnd(above), 3, std::ptr::null()).is_ok()
+        preview(target.is_some().into(), hwnd(window), hwnd(above), if window == 0 { 1 } else { 3 }, std::ptr::null()).is_ok()
     }
 }
 
@@ -406,6 +457,43 @@ pub fn resize(h: isize, up: bool) {
             let _ = ShowWindowAsync(w, to);
         }
     }
+}
+/// Win+Left and Win+Right: over one half of its screen. Waits for the window, so not for the interface.
+pub fn halve(h: isize, right: bool) {
+    unsafe {
+        let w = hwnd(h);
+        if GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 || hung(h) || fullscreen(h).is_some() {
+            return;
+        }
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut i).as_bool() {
+            return;
+        }
+        if IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_RESTORE);
+        }
+        let mut r = RECT::default();
+        if let (Ok(_), Some(q)) = (GetWindowRect(w, &mut r), seen(w)) {
+            let (work, middle) = (i.rcWork, (i.rcWork.left + i.rcWork.right) / 2);
+            let (left, end) = if right { (middle, work.right) } else { (work.left, middle) };
+            // With its invisible edges around that.
+            let (x, y) = (left - (q.left - r.left), work.top - (q.top - r.top));
+            let _ = SetWindowPos(w, None, x, y, end + r.right - q.right - x, work.bottom + r.bottom - q.bottom - y, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+/// Win+Shift+Left and Win+Shift+Right: to the next screen on that side, and after the last to the first.
+pub fn next_screen(h: isize, right: bool) {
+    let all = crate::util::monitors();
+    if let Some(l) = beside(&all, monitor_of(h), right).and_then(|m| landing(h, m.x + m.w / 2, m.y + m.h / 2)) {
+        move_to(h, &l);
+    }
+}
+fn beside(all: &[crate::util::Monitor], from: isize, right: bool) -> Option<&crate::util::Monitor> {
+    let mut all: Vec<_> = all.iter().collect();
+    all.sort_by_key(|m| (m.x, m.y));
+    let at = all.iter().position(|m| m.id == from)?;
+    (all.len() > 1).then(|| all[(at + if right { 1 } else { all.len() - 1 }) % all.len()])
 }
 pub fn close(h: isize) {
     unsafe {
@@ -516,6 +604,9 @@ pub fn fullscreen(h: isize) -> Option<isize> {
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
     unsafe {
         let w = hwnd(h);
+        if cloaked(w) {
+            return false;
+        }
         // A maximised window hangs a little over the edges, into the next monitor.
         if IsZoomed(w).as_bool() && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize != monitor {
             return false;
@@ -542,7 +633,7 @@ pub fn fills(h: isize, monitor: isize) -> bool {
     unsafe {
         let w = hwnd(h);
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
-        if m.0 as isize != monitor || IsIconic(w).as_bool() {
+        if m.0 as isize != monitor || IsIconic(w).as_bool() || cloaked(w) {
             return false;
         }
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -886,6 +977,16 @@ mod tests {
         assert!(banner_wide(396, 96) && banner_wide(495, 120) && !banner_wide(360, 96));
     }
     #[test]
+    fn the_next_screen_goes_round() {
+        let at = |id: isize, x: i32| crate::util::Monitor { id, name: String::new(), x, y: 0, w: 1920, h: 1080, scale: 1.0, primary: x == 0 };
+        // The one on the left was plugged in last.
+        let all = [at(1, 0), at(2, 1920), at(3, -1920)];
+        let to = |from, right| beside(&all, from, right).map(|m| m.id);
+        assert_eq!([to(3, true), to(1, true), to(2, true)], [Some(1), Some(2), Some(3)]);
+        assert_eq!([to(3, false), to(1, false), to(9, false)], [Some(2), Some(3), None]);
+        assert_eq!(beside(&all[..1], 1, true), None, "nowhere to go");
+    }
+    #[test]
     fn a_window_shows_the_icon_it_was_given() {
         unsafe {
             let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("icon"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
@@ -903,16 +1004,16 @@ mod tests {
             let window = |ex| CreateWindowExW(ex, w!("STATIC"), w!("aside"), WS_POPUP | WS_VISIBLE, -9000, -9000, 10, 10, None, None, None, None).unwrap();
             let mark = w!("ITaskList_Deleted");
             let plain = window(WS_EX_NOACTIVATE | WS_EX_APPWINDOW);
-            assert_eq!(on_taskbar(plain), Some(None));
+            assert_eq!(on_taskbar(plain, || false), Some(None));
             SetPropW(plain, mark, Some(HANDLE(1 as _))).unwrap();
-            assert_eq!(on_taskbar(plain), Some(Some(Aside::Asked)));
+            assert_eq!(on_taskbar(plain, || false), Some(Some(Aside::Asked)));
             RemovePropW(plain, mark).unwrap();
-            assert_eq!(on_taskbar(plain), Some(None));
+            assert_eq!(on_taskbar(plain, || false), Some(None));
             let glass = window(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT);
-            assert_eq!(on_taskbar(glass), Some(Some(Aside::ClickThrough)));
+            assert_eq!(on_taskbar(glass, || false), Some(Some(Aside::ClickThrough)));
             let tool = window(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
             SetPropW(tool, mark, Some(HANDLE(1 as _))).unwrap();
-            assert_eq!(on_taskbar(tool), None, "a helper, and nobody is asked about it");
+            assert_eq!(on_taskbar(tool, || false), None, "a helper, and nobody is asked about it");
             RemovePropW(tool, mark).unwrap();
             for w in [plain, glass, tool] {
                 DestroyWindow(w).unwrap();

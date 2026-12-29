@@ -58,6 +58,7 @@ pub fn draw(ui: &mut Ui) {
     }
     let (cols, w, h) = grid(st.switch.len(), ui.ctx);
     let left = a.cx() - cols as f32 * w / 2.0;
+    let mut close = vec![];
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
@@ -69,26 +70,29 @@ pub fn draw(ui: &mut Ui) {
         }
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
-        s.glow = None;
+        // Where pointing does not choose, it still has to show what a click would hit.
+        s.glow = st.cfg.switcher.by_click.then_some(16.0);
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
         if st.cfg.general.switch_close && t.w >= if i < 9 { 80.0 } else { 60.0 } {
-            let x = t.cut_right(22.0);
-            t.cut_right(4.0);
-            ui.icon_button(x.center(22.0, 22.0), g::CLOSE, &format!("{} {}", tr("Close"), win.title), Act::CloseWindow(*hwnd));
+            close.push((t.cut_right(24.0).center(24.0, 24.0), format!("{} {}", tr("Close"), win.title), *hwnd));
         }
         if i < 9 {
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.p.fill(shot, 11.0, c.card);
+        ui.plate(shot, 11.0, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
         }
         ui.out.thumbs.push((*hwnd, shot));
+    }
+    // Behind all the others, which keep their numbers while the pointer goes from one to the next.
+    for (r, label, hwnd) in close {
+        ui.icon_button(r, g::CLOSE, &label, Act::CloseWindow(hwnd));
     }
 }
 
@@ -97,6 +101,9 @@ mod tests {
     use super::*;
     /// Draw the windows given as (window, app, minimized), and say which have a live picture.
     fn drawn(st: &mut State, windows: &[(isize, &str, bool)]) -> Vec<isize> {
+        out(st, windows).thumbs.iter().map(|t| t.0).collect()
+    }
+    fn out(st: &mut State, windows: &[(isize, &str, bool)]) -> Out {
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
@@ -109,23 +116,17 @@ mod tests {
         let st = &*st;
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (w, h) = size(st, ctx);
-        let mut shown = vec![];
+        let mut out = Out::default();
         let gfx = smooth_compose::Gfx::new().unwrap();
         gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
             p.inner(rect(0.0, 0.0, w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 draw(&mut ui);
-                shown = ui.out.thumbs.iter().map(|t| t.0).collect();
-                let close: Vec<_> = ui.out.spots.iter().filter_map(|s| if let Act::CloseWindow(h) = s.act { Some(h) } else { None }).collect();
-                if st.cfg.general.switch_close {
-                    assert_eq!(close, shown);
-                } else {
-                    assert!(close.is_empty());
-                }
+                out = ui.out;
             })
         })
         .unwrap();
-        shown
+        out
     }
     fn state() -> State {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
@@ -139,7 +140,8 @@ mod tests {
     fn close_buttons_target_their_own_window_even_when_titles_match() {
         let mut st = state();
         st.cfg.general.switch_close = true;
-        assert_eq!(drawn(&mut st, &[(4, "a", false), (7, "a", true)]), [4, 7]);
+        let buttons = out(&mut st, &[(4, "a", false), (7, "a", true)]).spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
+        assert!(matches!(buttons[..], [Act::Window(4), Act::Window(7), Act::CloseWindow(4), Act::CloseWindow(7)]));
     }
     #[test]
     fn a_chosen_icon_is_shown_here_too() {
