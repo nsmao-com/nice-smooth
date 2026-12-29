@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.21
+
+### Nice Smooth
+
+- A window preview keeps its proportions if you resize it while another preview is still loading.
+- Choose which open apps each screen shows. Automatic follows the global setting, and you can override it with All or Only its own (upstream #1951).
+- Give the hidden bar a brief glow when an app opens or asks for attention. Choose 1, 2, 3 or 5 seconds. Off by default (upstream #1947).
+- Invisible and heavily cropped windows no longer make the bar hide as if a full-screen app had opened (upstream #1930).
+- When the bar hides, notifications move into the corner with your chosen margin and stay clear of a clock or pill that remains visible (upstream #1957).
+- Choose Only the cover for music. Point at it for the title, playback controls and optional lyrics (upstream #1950).
+- Move individual Quick settings tiles between the wide and small rows and arrange them in the order you want (upstream #1958).
+- Scroll through crowded tray icons in Quick settings or behind the arrow. The last rows no longer overlap on short screens (upstream #1960).
+- Smooth can recover a second tray icon from an app even if its first icon is already visible (upstream #1960).
+- Start favours apps you have used more over the last two weeks when several match your search equally well (upstream #1943).
+- Find supported Windows apps by their English names even on a system in another language (upstream #1946).
+
 ## 0.6.20
 
 ### Nice Smooth
