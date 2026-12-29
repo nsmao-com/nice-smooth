@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.12
+
+### Nice Smooth
+
+- Turn the wheel over window previews and keep the pointer still. Peek and the full title now follow the new window under the pointer.
+- When windows change order, keyboard focus stays on the same window and action or clears if it disappears. Identical titles no longer risk closing the wrong window.
+- Click the app to keep its hover preview open on the page you're reading. If the last page empties, the picker stays on the previous page even when more windows open.
+- In a preview opened by clicking, use Page Up and Page Down to change pages, or Home and End to jump to the first and last pages.
+- Missing thumbnails get three more chances to load while the other windows stay visible. If Windows still refuses, the app icon remains.
+- Closing or reordering windows no longer leaves a picture under the wrong title during a transition.
+- Pages in an open, stationary preview now show their pictures without waiting through another opening animation (upstream #1614).
+- In Quick settings → Bluetooth, choose Refresh to update paired devices, connections and available battery levels without leaving the panel. Use Devices to pair a new one (upstream #399).
+- Clicking a pinned WeChat or Weixin icon with no open windows now asks the existing tray instance to reopen when exactly one icon matches the installed program (upstream #1333).
+- The CPU panel no longer reports spikes when process counters advance before the Windows system clock.
+
 ## 0.6.11
 
 ### Nice Smooth
