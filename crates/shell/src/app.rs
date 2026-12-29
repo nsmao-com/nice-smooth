@@ -4393,8 +4393,11 @@ impl App {
         if at.is_none() {
             return;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { return self.after(Tick::Reread, 1000) };
+        let Ok(bytes) = std::fs::read(&path) else { return self.after(Tick::Reread, 1000) };
+        // Retry busy files, not a broken encoding. Keep the active settings
+        // until the editor writes complete text again.
         self.config_at = at;
+        let Ok(text) = store::text(&bytes) else { return };
         if let Some(c) = Config::changed(&text) {
             self.set(|now| *now = c);
             self.unsaved.config = false;

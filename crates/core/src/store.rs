@@ -13,6 +13,22 @@ use std::time::Duration;
 /// Files that were there but could be neither read nor moved out of the way.
 static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 
+/// UTF-8 or Windows Unicode (UTF-16LE with BOM). Only startup may use
+/// the lossy recovery returned in Err, after saving a copy of the file.
+pub fn text(bytes: &[u8]) -> Result<String, String> {
+    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let (pairs, tail) = bytes.as_chunks::<2>();
+        let units: Vec<_> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        return match String::from_utf16(&units) {
+            Ok(s) if tail.is_empty() => Ok(s),
+            Ok(s) => Err(s),
+            Err(_) => Err(String::from_utf16_lossy(&units)),
+        };
+    }
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| String::from_utf8_lossy(bytes).into_owned())
+}
+
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
 /// text is copied to `.bad` first.
@@ -21,21 +37,10 @@ pub fn read(path: &Path) -> Option<String> {
         std::thread::sleep(Duration::from_millis(wait));
         match std::fs::read(path) {
             Ok(b) => {
-                if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
-                    // What Notepad calls Unicode. Keep the original before any lossy recovery, as for UTF-8.
-                    let (pairs, tail) = b.as_chunks::<2>();
-                    let units: Vec<_> = pairs.iter().map(|c| u16::from_le_bytes(*c)).collect();
-                    let text = String::from_utf16(&units);
-                    if !tail.is_empty() || text.is_err() {
-                        let _ = keep_bad(path, true);
-                    }
-                    return Some(text.unwrap_or_else(|_| String::from_utf16_lossy(&units)));
-                }
-                let b = b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&b);
-                if std::str::from_utf8(b).is_err() {
+                return Some(text(&b).unwrap_or_else(|recovered| {
                     let _ = keep_bad(path, true);
-                }
-                return Some(String::from_utf8_lossy(b).into_owned());
+                    recovered
+                }));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(_) => {}
@@ -422,6 +427,22 @@ mod tests {
         let mut bytes = vec![0xff, 0xfe];
         bytes.extend(units.iter().flat_map(|u| u.to_le_bytes()));
         bytes
+    }
+    #[test]
+    fn edits_accept_unicode_but_not_a_partial_codepoint() {
+        let cfg = "[bar]\nedge = 'top' # 顶部 🔔";
+        let mut wide = utf16(&cfg.encode_utf16().collect::<Vec<_>>());
+        let marked = [b"\xef\xbb\xbf".as_slice(), cfg.as_bytes()].concat();
+        for bytes in [cfg.as_bytes(), &marked, &wide] {
+            let decoded = text(bytes).unwrap();
+            assert_eq!(decoded, cfg);
+            assert_eq!(crate::config::Config::changed(&decoded).unwrap().bar.edge, crate::config::Edge::Top);
+        }
+        wide.pop();
+        assert!(text(&wide).is_err());
+        wide.pop();
+        assert!(text(&wide).is_err());
+        assert!(text(b"# \xff").is_err());
     }
     #[test]
     fn odd_utf16_byte_is_kept_before_the_next_save() {

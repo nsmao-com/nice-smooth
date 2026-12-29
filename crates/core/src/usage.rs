@@ -161,11 +161,20 @@ fn moment(v: &Value) -> Option<i64> {
         let seconds = if s.as_bytes().get(16) == Some(&b':') { part(17..19)? } else { 0 };
         t += part(11..13)? * 3600 + part(14..16)? * 60 + seconds;
     }
-    // `+02:00` at the end.
-    let zone = s.len().checked_sub(6).and_then(|i| s.get(i..)).filter(|z| s.len() > 19 && z.starts_with(['+', '-']) && z.as_bytes()[3] == b':');
-    if let Some(z) = zone {
-        let away = z.get(1..3)?.parse::<i64>().ok()? * 3600 + z.get(4..6)?.parse::<i64>().ok()? * 60;
-        t -= if z.starts_with('-') { -away } else { away };
+    // ISO 8601 extended (+05:30) or basic (+0530, as emitted by %z).
+    if let Some(i) = s.rfind(['+', '-']).filter(|i| *i >= 16) {
+        let zone = &s[i + 1..];
+        let hour = zone.get(..2)?;
+        let minute = zone[2..].strip_prefix(':').unwrap_or(&zone[2..]);
+        if minute.len() != 2 || !hour.bytes().chain(minute.bytes()).all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let (h, m) = (hour.parse::<i64>().ok()?, minute.parse::<i64>().ok()?);
+        if h >= 24 || m >= 60 {
+            return None;
+        }
+        let away = h * 3600 + m * 60;
+        t -= if s.as_bytes()[i] == b'-' { -away } else { away };
     }
     Some(t)
 }
@@ -470,6 +479,12 @@ mod tests {
         let m = |s: &str| moment(&Value::String(s.into()));
         assert_eq!(m("1970-01-01T02:00:00+02:00"), Some(0));
         assert_eq!(m("1970-01-01T05:30+05:30"), Some(0));
+        assert_eq!(m("1970-01-01T05:30+0530"), Some(0));
+        assert_eq!(m("1969-12-31T16:00:00-0800"), Some(0));
+        assert_eq!(m("1970-01-01T05:30:07.250+0530"), Some(7));
+        assert_eq!(m("1970-01-01T05:30:07+0560"), None);
+        assert_eq!(m("1970-01-01T05:30:07-24:00"), None);
+        assert_eq!(m("1970-01-01T05:30:07+0秒"), None);
         assert_eq!(m("1969-12-31T16:00-08:00"), Some(0));
         assert_eq!(m("1970-01-01T05:30:07+05:30"), Some(7));
         assert_eq!(m("1970-01-01T00:01Z"), Some(60));
