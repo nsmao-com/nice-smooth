@@ -138,7 +138,7 @@ impl P {
     }
     /// Whether what was read since `from` is only a number with `%`.
     fn percentage(&self, from: usize) -> bool {
-        matches!(&self.c[from..self.i], [n @ .., '%'] if !n.is_empty() && n.iter().all(|c| c.is_ascii_digit() || *c == '.'))
+        matches!(&self.c[from..self.i], [n @ .., '%'] if n.first().is_some_and(|c| "0123456789.".contains(*c)) && n.iter().all(|c| "0123456789.e+-".contains(*c)))
     }
     fn product(&mut self) -> Option<f64> {
         let mut v = self.unary()?;
@@ -188,6 +188,13 @@ impl P {
             self.i += 1;
         }
         if self.i > s {
+            // `1.25e-7`, as very small results are shown. Without a number behind it the `e` is a mistake, and so is all of it.
+            if self.eat('e') {
+                self.i += matches!(self.peek(), Some('+' | '-')) as usize;
+                while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                    self.i += 1;
+                }
+            }
             return self.c[s..self.i].iter().collect::<String>().parse().ok();
         }
         while self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
@@ -292,6 +299,24 @@ mod tests {
         assert_eq!(eval("(-1)^0", false, false), Some(1.0));
     }
     #[test]
+    fn scientific_results_can_be_reused() {
+        for comma in [false, true] {
+            let v = eval("1/8000000", comma, comma).unwrap();
+            let shown = show(v, comma);
+            assert_eq!(eval(&format!("{shown}*1"), comma, comma), Some(v), "{shown}");
+            assert_eq!(eval("1E-7*1e7", comma, comma), Some(1.0));
+            assert_eq!(eval("2e+3+1", comma, comma), Some(2001.0));
+            assert_eq!(eval("100+1e1%", comma, comma), Some(110.0));
+            assert_eq!(eval("100-2.5e1%", comma, comma), Some(75.0));
+            assert_eq!(eval("1e1%+1e1%", comma, comma), Some(0.2));
+            assert_eq!(eval("100+-5%", comma, comma), Some(99.95));
+            assert_eq!(eval("e*e", comma, comma), Some(std::f64::consts::E.powi(2)));
+            for bad in ["1e", "1e+", "1e2", "1e309*0", "1e+*2"] {
+                assert_eq!(eval(bad, comma, comma), None, "{bad}");
+            }
+        }
+    }
+    #[test]
     fn commas() {
         for (s, point, comma) in [
             ("5,000+500", "5500", "505"),
@@ -338,7 +363,7 @@ mod tests {
             assert_eq!(eval(s, false, false).map(|v| show(v, false)).as_deref(), Some(point), "{s}");
             let shown = eval(s, true, true).map(|v| show(v, true)).unwrap();
             assert_eq!(shown, comma, "{s} where decimals have a comma");
-            assert!(shown.contains('e') || eval(&format!("{shown}*1"), true, true) == eval(s, true, true), "{shown} can be used again");
+            assert!(eval(&format!("{shown}*1"), true, true) == eval(s, true, true), "{shown} can be used again");
         }
     }
 }
