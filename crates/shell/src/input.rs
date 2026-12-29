@@ -385,10 +385,58 @@ impl App {
 
     fn modal_allows(&self, slot: Slot) -> bool {
         if self.shown.menu.is_some() {
-            slot == Slot::Menu
+            slot == Slot::Menu || slot == Slot::Flyout && self.shown.flyout.is_some()
         } else {
             self.st.start_folder.is_none() || slot == Slot::Sheet
         }
+    }
+
+    pub fn close_flyout(&mut self) {
+        self.cancel(Tick::PowerMenu);
+        if self.shown.flyout.take().is_some() {
+            if matches!(self.focus, Some((_, Slot::Flyout, _))) {
+                self.show_focus(None);
+            }
+            self.dirty |= topic::VIEW;
+        }
+    }
+
+    fn power_row(&self, win: isize, place: Place) -> Option<(usize, Rect)> {
+        let n = self.index(win)?;
+        let screen = &self.screens[n];
+        let menu = self.shown.menu.as_ref()?;
+        if menu.monitor != screen.m.id || menu.what != What::Menu(Menu::System) {
+            return None;
+        }
+        let (s, r) = screen.spot(Slot::Menu, place)?;
+        crate::views::menu::is_power_row(&s.act).then_some((n, r))
+    }
+
+    // Crossing the narrow gap must not close the child menu. Recheck the row
+    // after the delay, since a keyboard shortcut or a click can replace it.
+    pub fn power_menu_due(&mut self) {
+        if self.shown.flyout.is_some() {
+            self.close_flyout();
+            return;
+        }
+        let Some((win, Slot::Menu, Some(place))) = self.hover else { return };
+        if !matches!(self.grab, Grab::None) || self.finger.is_some() || self.dropping || keys::mouse_down() {
+            return;
+        }
+        let Some((n, row)) = self.power_row(win, place) else { return };
+        self.expand_power(n, row);
+    }
+
+    fn expand_power(&mut self, n: usize, row: Rect) -> bool {
+        self.cancel(Tick::PowerMenu);
+        let ctx = self.screens[n].ctx;
+        self.st.can_hibernate = util::session::can_hibernate();
+        let size = crate::views::menu::size(&self.st, &self.gfx.shared, ctx, &Menu::Power);
+        let Some(from) = crate::views::menu::flyout(ctx, row, size) else { return false };
+        self.show_focus(None);
+        self.shown.flyout = Some(Panel { what: What::Menu(Menu::Power), monitor: ctx.monitor, from });
+        self.dirty |= topic::VIEW;
+        true
     }
 
     /// The pointer is at a point of screen `n`, or has left it.
@@ -444,6 +492,14 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
+        if self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System)) {
+            let row = matches!(hit, Some((_, Slot::Menu, _))) && spot.as_ref().is_some_and(|s| crate::views::menu::is_power_row(&s.act));
+            let child = matches!(hit, Some((_, Slot::Flyout, _)));
+            self.cancel(Tick::PowerMenu);
+            if let Some(ms) = power_delay(self.shown.flyout.is_some(), row, child) {
+                self.after(Tick::PowerMenu, ms);
+            }
+        }
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
         // Pointing chooses in the switcher only after the cursor has moved.
         if self.panel() == Some(&What::Switcher) && self.switch_cursor.is_none() {
@@ -673,7 +729,8 @@ impl App {
         self.end_peek();
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
-        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu, _)))) {
+        self.cancel(Tick::PowerMenu);
+        if let Some(menu) = self.shown.menu.as_ref().filter(|_| !matches!(hit, Some((Slot::Menu | Slot::Flyout, _)))) {
             let open = match &menu.what {
                 What::Menu(Menu::App(id)) => Some(id.as_str()),
                 _ => None,
@@ -1520,6 +1577,10 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        let system = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System));
+        if system {
+            self.cancel(Tick::PowerMenu);
+        }
         let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
@@ -1530,6 +1591,26 @@ impl App {
                 self.show_focus(None);
                 self.st.drafts.insert(Field::Font, TextBox::default());
                 self.dirty |= topic::EDIT;
+                return;
+            }
+            VK_ESCAPE | VK_LEFT if self.shown.flyout.is_some() => {
+                self.close_flyout();
+                if let Some((n, Slot::Menu)) = self.front() {
+                    let parent = self.screens[n].surface(Slot::Menu).and_then(|s| s.page.out.spots.iter().position(|s| crate::views::menu::is_power_row(&s.act)));
+                    if let Some(i) = parent {
+                        self.focus_on(n, Slot::Menu, Place::Chrome(i));
+                    }
+                }
+                return;
+            }
+            VK_RIGHT if system => {
+                if let Some((win, Slot::Menu, p)) = self.focus {
+                    if let Some((n, row)) = self.power_row(win, p) {
+                        if !self.expand_power(n, row) {
+                            self.press_focus(false);
+                        }
+                    }
+                }
                 return;
             }
             VK_ESCAPE if menu => return self.leave_menu(),
@@ -1591,6 +1672,7 @@ impl App {
                 }
                 return;
             }
+            VK_RETURN if system && self.focus.is_none() => return,
             VK_RETURN if self.focus.is_none() => {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
@@ -1684,6 +1766,9 @@ impl App {
     pub fn front(&self) -> Option<(usize, Slot)> {
         let p = self.shown.menu.as_ref().or(self.shown.panel.as_ref())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
+        if self.shown.flyout.is_some() && self.screens[n].surface(Slot::Flyout).is_some() {
+            return Some((n, Slot::Flyout));
+        }
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what, p.monitor).map(Slot::Bar))?))
     }
@@ -1746,13 +1831,13 @@ impl App {
     }
     /// To the next entry of the menu that begins with a letter.
     fn menu_letter(&mut self, l: char) {
-        let Some((n, Slot::Menu)) = self.front() else { return };
-        let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
+        let Some((n, slot @ (Slot::Menu | Slot::Flyout))) = self.front() else { return };
+        let Some(s) = self.screens[n].surface(slot) else { return };
         let order = s.page.order();
-        let from = self.focus.filter(|f| f.1 == Slot::Menu).and_then(|f| order.iter().position(|p| *p == f.2)).map_or(0, |i| i + 1);
+        let from = self.focus.filter(|f| f.1 == slot).and_then(|f| order.iter().position(|p| *p == f.2)).map_or(0, |i| i + 1);
         let begins = |p: &&Place| s.page.spot(**p).is_some_and(|s| s.label.chars().next().is_some_and(|c| c.to_uppercase().next() == Some(l)));
         if let Some(p) = order[from..].iter().chain(&order[..from]).find(begins).copied() {
-            self.focus_on(n, Slot::Menu, p);
+            self.focus_on(n, slot, p);
         }
     }
     fn focus_on(&mut self, n: usize, slot: Slot, p: Place) {
@@ -2544,6 +2629,14 @@ fn search_step(n: usize, at: usize, key: VIRTUAL_KEY) -> Option<usize> {
     }
 }
 
+fn power_delay(open: bool, on_row: bool, in_child: bool) -> Option<u64> {
+    match (open, on_row, in_child) {
+        (false, true, false) => Some(300),
+        (true, false, false) => Some(320),
+        _ => None,
+    }
+}
+
 /// Consume clicks outside or between the tiles before releasing Alt can activate the selection.
 fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, Some(_))))
@@ -2611,6 +2704,14 @@ mod tests {
         assert_ne!(preview_control(&Act::Window(7)), preview_control(&Act::Window(8)));
     }
 
+    #[test]
+    fn power_hover_waits_and_crossing_into_the_child_cancels_dismissal() {
+        assert_eq!(power_delay(false, true, false), Some(300));
+        assert_eq!(power_delay(false, false, false), None);
+        assert_eq!(power_delay(true, true, false), None);
+        assert_eq!(power_delay(true, false, false), Some(320));
+        assert_eq!(power_delay(true, false, true), None);
+    }
     #[test]
     fn preview_keyboard_pages_stop_at_both_ends() {
         for (key, page, to) in [(VK_PRIOR, 0, 0), (VK_NEXT, 5, 5), (VK_PRIOR, 5, 4), (VK_NEXT, 2, 3), (VK_HOME, 4, 0), (VK_END, 1, 5)] {

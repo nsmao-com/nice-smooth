@@ -143,8 +143,15 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
+        if at.slot == Slot::Flyout && self.shown.flyout.is_none() {
+            return;
+        }
+        if at.slot == Slot::Menu && self.shown.flyout.is_some() && crate::views::menu::is_power_row(&a) {
+            self.cancel(Tick::PowerMenu);
+            return;
+        }
         // A menu is gone once something was chosen from it.
-        let chosen = at.slot == Slot::Menu && !matches!(a, Act::RefreshFonts | Act::Field(Field::Font));
+        let chosen = matches!(at.slot, Slot::Menu | Slot::Flyout) && !matches!(a, Act::RefreshFonts | Act::Field(Field::Font));
         if chosen {
             self.close_menu();
         }

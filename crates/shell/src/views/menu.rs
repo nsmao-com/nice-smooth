@@ -497,6 +497,32 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
     (room / rows as f32).floor().clamp(20.0, ROW)
 }
 
+pub fn is_power_row(act: &Act) -> bool {
+    matches!(act, Act::Open(What::Menu(Menu::Power)))
+}
+
+/// The row is inset seven units from either side of its parent. Never put a
+/// session command under the pointer if there is no room for a second menu.
+pub fn flyout(ctx: Ctx, from: Rect, size: (f32, f32)) -> Option<Rect> {
+    const INSET: f32 = 7.;
+    const GAP: f32 = 2.;
+    const MARGIN: f32 = 8.;
+    let (w, h) = size;
+    if h > ctx.h - 2. * MARGIN {
+        return None;
+    }
+    let right = from.right() + INSET + GAP;
+    let left = from.x - INSET - GAP - w;
+    let x = if right + w <= ctx.w - MARGIN {
+        right
+    } else if left >= MARGIN {
+        left
+    } else {
+        return None;
+    };
+    Some(rect(x, (from.y - INSET).clamp(MARGIN, ctx.h - MARGIN - h), w, h))
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     if *m == Menu::Letters {
         let n = crate::views::start::letters(st, ctx.monitor).len().max(1);
@@ -512,6 +538,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let w = v.iter().flatten().map(|i| match i.glyph {
         QUESTION => sh.measure(&i.label, 13.0, 600, None).0 - 28.0,
         NOTE => sh.measure(&i.label, 12.0, 400, None).0 - 28.0,
+        _ if is_power_row(&i.act) => sh.measure(&i.label, 13.0, 400, None).0 + 18.0,
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
     let w = w.fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
@@ -569,6 +596,7 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
+        let power = is_power_row(&i.act);
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
@@ -577,6 +605,9 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if power {
+            ui.p.icon(g::RIGHT, q.cut_right(18.0), 11.0, c.dim);
+        }
         if fonts && i.label != tr("Like Windows") {
             ui.p.sample(&i.label, q, Ui::style(14.0, 400, col, smooth_compose::Align::Left));
         } else {
@@ -588,6 +619,30 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn power_flyout_never_covers_its_trigger_or_starts_a_session() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let ctx = screen(1080.);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let e = Easel::new();
+        let system = e.draw(&st, ctx, size(&st, &sh, ctx, &Menu::System), |ui| draw(ui, &Menu::System));
+        assert_eq!(system.spots.iter().filter(|s| is_power_row(&s.act)).count(), 1);
+        assert!(!system.spots.iter().any(|s| matches!(s.act, Act::Session(_))));
+        for hibernate in [false, true] {
+            st.can_hibernate = hibernate;
+            let size = size(&st, &sh, ctx, &Menu::Power);
+            let from = rect(30., ctx.h - 40., 260., 30.);
+            let right = flyout(ctx, from, size).unwrap();
+            assert!(right.x > from.right() + 7. && right.bottom() <= ctx.h - 8.);
+            let from = rect(ctx.w - 280., 10., 260., 30.);
+            let left = flyout(ctx, from, size).unwrap();
+            assert!(left.right() < from.x - 7. && left.y >= 8.);
+            assert!(flyout(Ctx { w: 360., ..ctx }, rect(30., 45., 240., 30.), size).is_none());
+            let power = e.draw(&st, ctx, size, |ui| draw(ui, &Menu::Power));
+            assert_eq!(power.spots.iter().filter(|s| matches!(s.act, Act::Session(_))).count(), 5 + usize::from(hibernate));
+        }
+    }
     #[test]
     fn output_rule_selection_never_switches_the_device() {
         let mut st = crate::ui::tests::state();

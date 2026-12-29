@@ -107,6 +107,7 @@ pub enum Tick {
     /// The pointer has rested on the preview of a window.
     Peek,
     Tip,
+    PowerMenu,
     /// The pointer has rested on the music in the pill.
     Keys,
     /// The next line of the song.
@@ -1129,6 +1130,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::PowerMenu => self.power_menu_due(),
             Tick::Peek => self.peek_now(),
             Tick::TrayBlink => {
                 self.st.tray_blink = None;
@@ -3219,6 +3221,7 @@ impl App {
         self.st.drafts.remove(&Field::WifiPassword);
     }
     pub fn close_menu(&mut self) {
+        self.close_flyout();
         if self.font_menu() {
             self.set_field(None);
             self.st.drafts.remove(&Field::Font);
@@ -3246,6 +3249,7 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.close_flyout();
         self.panel_turn += 1;
         if self.font_menu() {
             self.close_menu();
