@@ -83,6 +83,7 @@ pub enum Menu {
     StartApp(String),
     StartFolder(u32),
     StartSections(Tile),
+    HiddenApps,
     /// The letters all apps begin with.
     Letters,
     /// Asks first: many uninstallers do not.

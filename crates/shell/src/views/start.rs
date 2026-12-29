@@ -117,9 +117,16 @@ fn files_height(st: &State, monitor: isize) -> f32 {
         n => HEADING + n.div_ceil(2) as f32 * FILE,
     }
 }
+fn hidden_header(st: &State) -> f32 {
+    if st.cfg.search.all_apps && !st.cfg.search.hidden.is_empty() {
+        HEADING
+    } else {
+        0.
+    }
+}
 fn list_height(st: &State, monitor: isize) -> f32 {
     let apps = match st.cfg.search.apps_as {
-        _ if listed(st).is_empty() => 0.0,
+        _ if listed(st).is_empty() => hidden_header(st),
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
@@ -128,7 +135,7 @@ fn list_height(st: &State, monitor: isize) -> f32 {
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State, monitor: isize) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st, monitor) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
+    pins_height(st, pins) + files_height(st, monitor) + if listed(st).is_empty() { hidden_header(st) } else { HEADING + apps * TILE }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -574,14 +581,26 @@ pub fn body(ui: &mut Ui) {
         }
     }
     // The list takes a moment after the start.
-    if listed(st).is_empty() {
+    let has_apps = !listed(st).is_empty();
+    if !has_apps && hidden_header(st) == 0. {
         return;
     }
     let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
-    ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
-    ui.center(AZ, az, 12.0, 600, c.dim);
+    if has_apps {
+        let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
+        let az = top.cut_right(w).center(w, 24.0);
+        ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
+        ui.center(AZ, az, 12.0, 600, c.dim);
+    }
+    if !st.cfg.search.hidden.is_empty() {
+        if has_apps {
+            top.cut_right(4.0);
+        }
+        let label = format!("{} {}", tr("Hidden apps"), st.cfg.search.hidden.len());
+        let w = (ui.p.measure(&label, 13.0, 600) + 24.0).min(top.w * 0.5);
+        let r = top.cut_right(w).center(w, 28.0);
+        ui.button(r, None, &label, Kind::Quiet, Act::Open(What::Menu(Menu::HiddenApps)));
+    }
     ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
@@ -892,6 +911,21 @@ mod tests {
         st.cfg.search.rename("first", "Alpha", "");
         assert_eq!(st.start_name("first"), "Alpha");
         assert!(st.cfg.search.aliases.is_empty());
+    }
+
+    #[test]
+    fn all_apps_keeps_the_restore_button_even_when_every_app_is_hidden() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        st.cfg.search.pinned = false;
+        st.apps.push(smooth_platform::apps::App { id: "one".into(), name: "Alpha".into(), ..Default::default() });
+        st.cfg.search.hidden = vec!["one".into()];
+        let ctx = screen(600.);
+        let h = list_height(&st, 1);
+        assert_eq!(h, HEADING);
+        let out = Easel::new().draw(&st, ctx, (size(&st, ctx).0 - 2. * PAD, h), body);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::HiddenApps)))));
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Launch(_) | Act::Open(What::Menu(Menu::Letters)))));
     }
 
     #[test]

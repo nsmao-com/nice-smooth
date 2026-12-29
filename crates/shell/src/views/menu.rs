@@ -130,6 +130,17 @@ fn section_choices(tile: &Tile, groups: &[smooth_core::start::Section]) -> Vec<O
     items
 }
 
+pub(super) fn visibility(id: &str, show: bool) -> Act {
+    let id = id.to_owned();
+    Act::Set(std::rc::Rc::new(move |c: &mut Config| {
+        if show {
+            c.search.hidden.retain(|x| *x != id);
+        } else if !c.search.hidden.contains(&id) {
+            c.search.hidden.push(id.clone());
+        }
+    }))
+}
+
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     let says = |glyph, label| Some(Item { glyph, label, act: Act::None, bad: false });
@@ -212,10 +223,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if st.cfg.search.aliases.contains_key(id) {
                 v.push(i(g::RESTART, tr("Original name"), Act::ResetName(id.clone())));
             }
-            if st.cfg.search.all_apps && !start.contains(id) {
-                let (k, hidden) = (id.clone(), st.cfg.search.hidden.contains(id));
-                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| if hidden { c.search.hidden.retain(|x| *x != k) } else { c.search.hidden.push(k.clone()) }));
-                v.push(if hidden { i(g::APPS, tr("Show again"), act) } else { i(g::HIDE, tr("Hide from Start"), act) });
+            if st.cfg.search.hidden.contains(id) {
+                v.push(i(g::APPS, tr("Show again"), visibility(id, true)));
+            } else if st.cfg.search.all_apps && st.app(id).is_some() {
+                v.push(i(g::HIDE, tr("Hide from All apps"), visibility(id, false)));
             }
             if !gone.is_empty() {
                 v.push(None);
@@ -224,6 +235,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v
         }
         Menu::Letters => vec![],
+        Menu::HiddenApps => st.cfg.search.hidden.iter().map(|id| i(g::APPS, &tr("Show {} again").replacen("{}", &st.start_name(id), 1), visibility(id, true))).collect(),
         Menu::StartSections(tile) => section_choices(tile, &st.start_pins().sections()),
         Menu::StartFolder(id) => {
             let mut v = vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id))];
@@ -585,7 +597,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);
-    if matches!(m, Menu::StyleIsland | Menu::StartSections(_)) {
+    if matches!(m, Menu::StyleIsland | Menu::StartSections(_) | Menu::HiddenApps) {
         return (300., (14. + height(&v, ROW)).min(ctx.h - 90.));
     }
     if scrolls(m) {
@@ -608,7 +620,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
-    if matches!(m, Menu::StyleIsland | Menu::StartSections(_)) {
+    if matches!(m, Menu::StyleIsland | Menu::StartSections(_) | Menu::HiddenApps) {
         ui.out.body = Some((a, height(&items, ROW)));
         return;
     }
@@ -790,6 +802,29 @@ mod tests {
         assert!(rows[2].is_none());
         assert!(matches!(rows[3].as_ref().unwrap().act, Act::ClearTimers));
     }
+    #[test]
+    fn hiding_a_pinned_app_is_reversible_and_never_uninstalls_it() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(600.);
+        st.apps = vec![smooth_platform::apps::App { id: "one".into(), name: "Alpha".into(), ..Default::default() }];
+        st.cfg.bar.start_pins = Some(smooth_core::start::StartPins::from_bar(&["one".into()]));
+        st.cfg.search.rename("one", "Alpha", "Work");
+        let menu = items(&st, ctx, &Menu::StartApp("one".into()));
+        let Act::Set(hide) = &menu.iter().flatten().find(|i| i.label == tr("Hide from All apps")).unwrap().act else { panic!() };
+        hide(&mut st.cfg);
+        hide(&mut st.cfg);
+        assert_eq!(st.cfg.search.hidden, ["one"]);
+        assert!(st.start_pins().contains("one"));
+        assert!(crate::search::results(&st, "Work").iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "one")));
+        let rows = items(&st, ctx, &Menu::HiddenApps);
+        let row = rows[0].as_ref().unwrap();
+        assert!(row.label.contains("Work"));
+        let Act::Set(show) = &row.act else { panic!() };
+        show(&mut st.cfg);
+        assert!(st.cfg.search.hidden.is_empty());
+        assert_eq!(st.start_name("one"), "Work");
+    }
+
     #[test]
     fn start_section_menu_reaches_every_group_and_the_ungrouped_area() {
         let mut st = crate::ui::tests::state();

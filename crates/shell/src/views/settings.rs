@@ -1344,8 +1344,7 @@ fn search(l: &mut List) {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }
         for id in &cfg.search.hidden {
-            let k = id.clone();
-            l.button(&st.start_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));
+            l.button(&st.start_name(id), tr("Hidden from All apps"), tr("Show again"), super::menu::visibility(id, true));
         }
     }
     l.section(tr("Good to know"));
