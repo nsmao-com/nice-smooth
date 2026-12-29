@@ -1661,9 +1661,7 @@ impl App {
             }
             None => st.cover = None,
         }
-        // Whoever points at the pill sees the song, and it is not to jump under the pointer.
-        if let Some(d) = st.song_news(t.as_ref()).filter(|_| st.keys.is_none()) {
-            st.song_until = Some(Instant::now() + d);
+        if st.announce_song(t.as_ref(), Instant::now()) {
             for s in &self.screens {
                 s.land(Island::Pill, self.motion);
             }
@@ -3835,6 +3833,9 @@ impl App {
             }
         }
         if was.pill != now.pill {
+            if was.pill.brief != now.pill.brief || (now.pill.brief && was.pill.music != now.pill.music) {
+                self.st.song_until = self.st.music().filter(|t| now.pill.brief && t.playing).map(|_| Instant::now() + Duration::from_secs(now.alerts.seconds.into()));
+            }
             self.lyrics();
         }
         self.st.stash.most = Some(now.feeds.remember);

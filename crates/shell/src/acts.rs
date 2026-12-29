@@ -207,6 +207,12 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Act::MusicSource => {
+                if self.st.pill(at.monitor) == Pill::Media {
+                    let target = self.st.music().and_then(|t| crate::views::home::player_target(&self.st, &t.app));
+                    self.act(target.unwrap_or_else(|| Act::Toggle(self.st.music_panel())), at);
+                }
+            }
             Act::Playing(id) => {
                 let own: Vec<(isize, &str)> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| (w.hwnd, w.title.as_str())).collect();
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);

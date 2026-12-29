@@ -408,6 +408,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.at_rest",
             "pill.playful",
             "pill.compact",
+            "pill.brief",
+            "pill.source",
             "pill.only_selected",
             "pill.selected",
             "pill.brightness",
@@ -1036,15 +1038,17 @@ fn pill(l: &mut List) {
                 })),
             );
         }
-        l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
-    }
-    if cfg.pill.music {
+        l.toggle(tr("Show music briefly"), tr("Hide on pause or after the notification timeout"), cfg.pill.brief, |c| c.pill.brief ^= true);
+        if !cfg.pill.brief {
+            l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
+        }
         l.toggle(tr("Compact music pill"), "", cfg.pill.compact, |c| c.pill.compact ^= true);
         if !cfg.pill.compact {
             l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
         }
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
-        if !cfg.pill.compact {
+        l.toggle(tr("Open the source app on click"), tr("Bring the playing app to the front"), cfg.pill.source, |c| c.pill.source ^= true);
+        if !cfg.pill.compact && !cfg.pill.source {
             l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         }
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);

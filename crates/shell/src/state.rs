@@ -265,6 +265,7 @@ pub enum Act {
     /// Go to that second of the song.
     Seek(f64),
     /// The window of that app with the song that plays.
+    MusicSource,
     Playing(String),
     /// One window of an app that has an icon for each.
     One(String, isize),
@@ -1619,6 +1620,13 @@ impl State {
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| self.heard(t))
     }
+    pub fn music_panel(&self) -> What {
+        if self.cfg.pill.player || self.cfg.pill.compact {
+            What::Player
+        } else {
+            What::Home
+        }
+    }
     fn heard(&self, t: &os::media::Track) -> bool {
         let pill = &self.cfg.pill;
         pill.music && if pill.only_selected { pill.selected.contains(&t.app) } else { !pill.quiet.contains(&t.app) }
@@ -1654,6 +1662,7 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
+        let music = self.music().filter(|t| !self.cfg.pill.brief || (t.playing && self.song_until.is_some_and(|end| end > now)));
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if shot.is_some() && shot > toast {
@@ -1665,17 +1674,17 @@ impl State {
             Pill::Code
         } else if self.live.is_some() {
             Pill::Live
-        } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
+        } else if music.is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
+        } else if music.is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > now) {
+        } else if music.is_some() && self.gives_way().is_none_or(|t| t > now) {
             Pill::Media
         } else {
             Pill::Idle
@@ -1686,17 +1695,40 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        !self.cfg.pill.brief && !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
-        let (was, is) = (self.track.as_ref()?, next.filter(|t| self.cfg.home.new_songs && self.heard(t))?);
+        let is = next.filter(|t| self.heard(t))?;
+        let brief = self.cfg.pill.brief;
+        let timeout = Duration::from_secs(self.cfg.alerts.seconds.into());
+        let Some(was) = self.track.as_ref() else {
+            return (brief && is.playing).then_some(timeout);
+        };
         let live = was.duration <= 0.0 && is.duration <= 0.0;
-        if was.app != is.app || (!live && (&was.title, &was.artist) != (&is.title, &is.artist)) {
+        let changed = was.app != is.app || (!live && (&was.title, &was.artist) != (&is.title, &is.artist));
+        if brief {
+            (is.playing && (!was.playing || changed)).then_some(timeout)
+        } else if !self.cfg.home.new_songs {
+            None
+        } else if changed {
             is.playing.then_some(Duration::from_millis(2500))
         } else {
             (was.playing != is.playing).then_some(Duration::from_millis(1500))
         }
+    }
+    pub fn announce_song(&mut self, next: Option<&os::media::Track>, now: Instant) -> bool {
+        if self.cfg.pill.brief && !next.is_some_and(|t| t.playing && self.heard(t)) {
+            self.song_until = None;
+            self.keys = None;
+            return false;
+        }
+        // In brief mode the deadline still applies while pointing at playback controls.
+        if let Some(d) = self.song_news(next).filter(|_| self.cfg.pill.brief || self.keys.is_none()) {
+            self.song_until = Some(now + d);
+            return self.keys.is_none();
+        }
+        false
     }
     /// When silent music leaves the pill to what the user has chosen to see there. The greeting has always waited for its end.
     pub fn gives_way(&self) -> Option<Instant> {
@@ -2161,6 +2193,45 @@ pub mod tests {
         st.timer = Some(Timer { ends: Instant::now(), ..Timer::new(60, false) });
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
+        assert!(st.pill(0) == Pill::Media);
+    }
+    #[test]
+    fn brief_music_yields_while_audio_continues_and_reappears_on_resume() {
+        let mut st = with(vec![]);
+        st.cfg.pill.brief = true;
+        st.cfg.alerts.seconds = 5;
+        st.timer = Some(Timer::new(60, false));
+        let now = Instant::now();
+        let mut song = track("a", true);
+        assert!(st.announce_song(Some(&song), now));
+        st.track = Some(song.clone());
+        assert!(st.pill(0) == Pill::Media);
+        song.position = 4.0;
+        assert!(!st.announce_song(Some(&song), now + Duration::from_secs(4)));
+        assert_eq!(st.song_until, Some(now + Duration::from_secs(5)));
+        st.song_until = Some(now);
+        assert!(st.pill(0) == Pill::Timer && st.music().unwrap().playing);
+        song.title = "Another".into();
+        assert!(st.announce_song(Some(&song), now));
+        st.track = Some(song.clone());
+        song.playing = false;
+        assert!(!st.between_songs(Some(&song), false));
+        assert!(!st.announce_song(Some(&song), now));
+        st.track = Some(song.clone());
+        assert!(st.song_until.is_none() && st.pill(0) == Pill::Timer);
+        song.playing = true;
+        assert!(st.announce_song(Some(&song), now));
+        st.cfg.pill.quiet.push("a".into());
+        assert!(!st.announce_song(Some(&song), now));
+        assert!(st.song_until.is_none());
+        st.cfg.pill.quiet.clear();
+        song.duration = 0.0;
+        st.track = Some(song.clone());
+        song.title = "Live: 01".into();
+        assert!(!st.announce_song(Some(&song), now));
+        st.timer = None;
+        assert!(st.pill(0) != Pill::Media);
+        st.cfg.pill.brief = false;
         assert!(st.pill(0) == Pill::Media);
     }
     #[test]

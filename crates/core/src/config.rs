@@ -1077,6 +1077,8 @@ impl Status {
 #[serde(default)]
 pub struct PillCfg {
     pub compact: bool,
+    pub brief: bool,
+    pub source: bool,
     pub only_selected: bool,
     pub selected: Vec<String>,
     pub playful: bool,
@@ -1431,6 +1433,8 @@ impl Default for PillCfg {
         Self {
             playful: false,
             compact: false,
+            brief: false,
+            source: false,
             only_selected: false,
             selected: vec![],
             at_rest: AtRest::Greeting,

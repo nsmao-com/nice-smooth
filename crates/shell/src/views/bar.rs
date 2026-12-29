@@ -235,7 +235,11 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             }
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player || st.cfg.pill.compact { What::Player } else { What::Home })),
+            Pill::Media => {
+                let t = st.music()?;
+                let act = if st.cfg.pill.source { Act::MusicSource } else { Act::Toggle(st.music_panel()) };
+                (format!("{} – {}", t.title, t.artist), act)
+            }
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -1827,6 +1831,17 @@ mod tests {
         let mini = paint(&st, Island::Pill);
         assert!(mini.iter().any(|s| matches!(s.act, Act::Media(Cmd::Toggle))));
         assert!(mini.iter().any(|s| matches!(s.act, Act::Toggle(What::Player))));
+        st.cfg.pill.source = true;
+        assert!(crate::views::home::player_target(&st, "music").is_none());
+        assert!(matches!(st.music_panel(), What::Player));
+        st.owner.insert(1, "player".into());
+        st.wins.push(smooth_platform::wins::Win { hwnd: 1, title: "Song".into(), aumid: "music".into(), exe: String::new(), pid: 7, topmost: false, minimized: true, monitor: 1 });
+        assert!(matches!(crate::views::home::player_target(&st, "music"), Some(Act::Playing(id)) if id == "player"));
+        let mini = paint(&st, Island::Pill);
+        assert!(mini.iter().any(|s| matches!(s.act, Act::MusicSource)));
+        assert!(mini.iter().any(|s| matches!(s.act, Act::Media(Cmd::Toggle))));
+        st.cfg.pill.compact = false;
+        assert!(paint(&st, Island::Pill).iter().any(|s| matches!(s.act, Act::MusicSource)));
     }
     #[test]
     fn icon_visibility_does_not_change_screen_time_or_history() {

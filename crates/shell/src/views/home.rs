@@ -247,13 +247,13 @@ pub fn month(ui: &mut Ui) {
     calendar(ui, a, month_events(ui.st, ui.ctx).0, Some(WEEKS));
 }
 
-fn player_target(st: &State, source: &str) -> Option<Act> {
+pub fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
     }
     let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
     if let Some(id) = smooth_core::tasks::media_owner(source, windows) {
-        return Some(Act::App(id.to_owned()));
+        return Some(Act::Playing(id.to_owned()));
     }
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
     let idx = smooth_core::tasks::media_app(source, &apps)?;
@@ -263,7 +263,7 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
 /// The name of a program that plays. Some go by a file, others by a number.
 pub fn player_name(st: &State, source: &str) -> String {
     match player_target(st, source) {
-        Some(Act::App(id) | Act::Launch(id)) => st.app_name(&id),
+        Some(Act::Playing(id) | Act::Launch(id)) => st.app_name(&id),
         _ => st.app_name(source),
     }
 }
@@ -272,10 +272,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app).map(|act| match act {
-        Act::App(id) => Act::Playing(id),
-        other => other,
-    });
+    let open = player_target(st, &t.app);
     ui.wash(r, 18.0, tint, 0.07);
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
