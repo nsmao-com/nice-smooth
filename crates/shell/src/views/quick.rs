@@ -718,7 +718,8 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        let extra = if st.forget_device.is_some() { 46.0 } else { 0.0 };
+        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0 + extra));
     }
 }
 
@@ -870,13 +871,33 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let r = a.cut_top(48.0).inset(0.0, 2.0);
-                let (sub, col) = match st.net.asked(d) {
-                    Some(a) if !a.failed => (under_way(a.connect), c.dim),
-                    Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
-                    None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
+                let confirming = st.forget_device == Some(d.container);
+                let removing = st.removing_device == Some(d.container);
+                let mut r = a.cut_top(48.0).inset(0.0, 2.0);
+                let del = r.cut_right(32.0).inset(0.0, 6.0);
+                r.cut_right(4.0);
+                let (sub, col) = if removing {
+                    (tr("Removing…"), c.dim)
+                } else {
+                    match st.net.asked(d) {
+                        Some(a) if !a.failed => (under_way(a.connect), c.dim),
+                        Some(a) => (if a.connect { tr("Could not connect") } else { tr("That did not work") }, c.warn),
+                        None => (if d.connected { tr("Connected") } else { tr("Paired") }, c.dim),
+                    }
                 };
-                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, device(st, d));
+                let act = if confirming || removing { None } else { device(st, d) };
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, act);
+                if confirming {
+                    let mut f = a.cut_top(46.0).inset(0.0, 7.0);
+                    ui.button(f.cut_right(84.0), None, tr("Cancel"), Kind::Normal, Act::AskUnpair(None));
+                    f.cut_right(8.0);
+                    ui.button(f.cut_right(84.0), None, tr("Forget"), Kind::Primary, Act::Unpair(d.container));
+                    f.cut_right(8.0);
+                    f.cut_left(12.0);
+                    ui.text(tr("Forget this device?"), f, 13.0, 400, c.text);
+                } else if st.can_forget_device(d.container) {
+                    ui.icon_button(del, g::DELETE, &format!("{} {}", tr("Forget"), d.name), Act::AskUnpair(Some(d.container)));
+                }
             }
         }
         Quick::Vpn => {
@@ -1061,6 +1082,37 @@ mod tests {
         assert!(button(&st));
         st.net.bluetooth = Some(false);
         assert!(!button(&st));
+    }
+
+    #[test]
+    fn unpair_requires_a_unique_confirmed_device_even_after_a_refresh() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let easel = Easel::new();
+        let ctx = screen(640.);
+        let list = |st: &State| easel.draw(st, ctx, (390., 260.), |ui| body(ui, Quick::Bluetooth));
+        st.net.bluetooth = Some(true);
+        st.net.devices = [7, 8, 0].map(|container| Bluetooth { name: "Headphones".into(), container, audio: true, ..Default::default() }).into();
+        assert!(!st.confirm_unpair(7));
+        let out = list(&st);
+        assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::AskUnpair(Some(_)))).count(), 2);
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Unpair(_))));
+        st.forget_device = Some(7);
+        st.net.devices.swap(0, 1);
+        let out = list(&st);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::AskUnpair(None))));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Unpair(7))));
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Device(7, _))));
+        assert!(!st.confirm_unpair(8));
+        st.net.devices.push(st.net.devices[1].clone());
+        assert!(!st.confirm_unpair(7));
+        st.net.devices.pop();
+        st.net.devices.remove(1);
+        assert!(!st.confirm_unpair(7));
+        st.forget_device = Some(8);
+        assert!(st.confirm_unpair(8));
+        assert!(!st.confirm_unpair(8));
+        assert!(!list(&st).spots.iter().any(|s| matches!(s.act, Act::Device(8, _) | Act::AskUnpair(_) | Act::Unpair(_))));
     }
 
     #[test]

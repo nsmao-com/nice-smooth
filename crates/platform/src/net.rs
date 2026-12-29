@@ -437,13 +437,38 @@ fn sorts() -> [(bool, Result<HSTRING>); 2] {
     [(false, BluetoothDevice::GetDeviceSelectorFromPairingState(true)), (true, BluetoothLEDevice::GetDeviceSelectorFromPairingState(true))]
 }
 
+const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+
+/// Resolve the confirmed physical device again. Classic and LE can have
+/// separate pairings, but a matching display name is never sufficient.
+pub fn unpair(container: u128) -> Result<bool> {
+    if container == 0 {
+        return Ok(false);
+    }
+    let mut targets = vec![];
+    for (_, selector) in sorts() {
+        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONTAINER]))?.join()?;
+        for d in all {
+            if property::<GUID>(&d.Properties()?, CONTAINER).is_some_and(|g| g.to_u128() == container) {
+                targets.push(d.Pairing()?);
+            }
+        }
+    }
+    for pairing in targets {
+        let status = pairing.UnpairAsync()?.join()?.Status()?;
+        if !matches!(status, DeviceUnpairingResultStatus::Unpaired | DeviceUnpairingResultStatus::AlreadyUnpaired) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn paired() -> Vec<Bluetooth> {
-    const DEVICE: &HSTRING = h!("System.Devices.Aep.ContainerId");
     const MAJOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
     const MINOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Minor");
     const APPEARANCE: &HSTRING = h!("System.Devices.Aep.Bluetooth.Le.Appearance");
     let ask = |low_energy: bool, selector: Result<HSTRING>| -> Result<Vec<Paired>> {
-        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, DEVICE, MAJOR, MINOR, APPEARANCE]))?.join()?;
+        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, CONTAINER, MAJOR, MINOR, APPEARANCE]))?.join()?;
         let one = |d: DeviceInformation| {
             let p = d.Properties().ok()?;
             let class = property(&p, MAJOR).zip(property(&p, MINOR));
@@ -451,7 +476,7 @@ fn paired() -> Vec<Bluetooth> {
                 name: d.Name().ok()?.to_string(),
                 connected: property(&p, CONNECTED).unwrap_or(false),
                 low_energy,
-                container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()),
+                container: property::<GUID>(&p, CONTAINER).map_or(0, |g| g.to_u128()),
                 kind: kind(class, property(&p, APPEARANCE)),
             })
         };

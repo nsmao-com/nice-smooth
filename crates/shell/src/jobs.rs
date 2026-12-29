@@ -58,6 +58,7 @@ pub enum Msg {
     /// A key has changed the brightness, or could do no more.
     Brightness(u8),
     Net(os::net::Net),
+    Unpaired(u128, bool),
     /// A Bluetooth device has connected or left.
     Device,
     Screens(Vec<os::power::Screen>),
@@ -565,6 +566,11 @@ pub fn agents(link: &Link) {
 }
 
 /// Keep the local cache independent of potentially slow custom sources.
+pub fn unpair(link: &Link, device: u128) {
+    let link = link.clone();
+    thread("unpair", move || link.send(Msg::Unpaired(device, os::net::unpair(device).unwrap_or(false))));
+}
+
 pub fn magpie(link: &Link) {
     let (link, turn) = (link.clone(), MAGPIE.next());
     thread("magpie", move || link.send(Msg::Magpie(turn, os::agents::magpie_limits())));

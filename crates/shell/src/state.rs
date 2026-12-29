@@ -379,6 +379,8 @@ pub enum Act {
     AllDark(bool),
     /// Connect a paired device, or let it go.
     Device(u128, bool),
+    AskUnpair(Option<u128>),
+    Unpair(u128),
     Connect(String, bool),
     /// Shows what can be done with the network in use, or hides it.
     Network(String),
@@ -698,6 +700,33 @@ impl TrayDrag {
     }
 }
 
+/// One physical reading drives every screen. A break in sampling (for
+/// example, sleep) cannot turn one high or low reading into a sustained one.
+#[derive(Default)]
+pub struct MemoryAlert {
+    active: bool,
+    run: Option<(Instant, Instant)>,
+}
+
+impl MemoryAlert {
+    pub fn observe(&mut self, used: u64, total: u64, held: bool, now: Instant) -> bool {
+        let percent = u128::from(used) * 100;
+        let crossing = if self.active { percent < u128::from(total) * 75 } else { percent > u128::from(total) * 85 };
+        if !crossing || total == 0 || used > total {
+            self.run = None;
+            return false;
+        }
+        let start = self.run.filter(|(_, last)| now.duration_since(*last) <= Duration::from_secs(8)).map_or(now, |(start, _)| start);
+        self.run = Some((start, now));
+        if self.active && held || now.duration_since(start) < Duration::from_secs(if self.active { 30 } else { 10 }) {
+            return false;
+        }
+        self.active = !self.active;
+        self.run = None;
+        true
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -782,6 +811,7 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
+    pub memory_alert: MemoryAlert,
     pub bin: Option<(u64, u64)>,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
@@ -887,6 +917,8 @@ pub struct State {
     pub wifi_open: Option<String>,
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
+    pub forget_device: Option<u128>,
+    pub removing_device: Option<u128>,
     pub switch: Vec<isize>,
     /// The window under the pointer in the switcher.
     pub pointed: Option<isize>,
@@ -1040,6 +1072,7 @@ impl State {
             caps_lock: false,
             keyboard_until: None,
             stats: Default::default(),
+            memory_alert: Default::default(),
             bin: None,
             cpu: Default::default(),
             gpu: Default::default(),
@@ -1118,6 +1151,8 @@ impl State {
             wifi_show: false,
             wifi_open: None,
             wifi_forget: None,
+            forget_device: None,
+            removing_device: None,
             switch: vec![],
             pointed: None,
             monitor: 0,
@@ -1296,6 +1331,20 @@ impl State {
     pub fn refreshing_devices(&self) -> bool {
         self.device_request != self.net.device_refresh
     }
+    pub fn can_forget_device(&self, id: u128) -> bool {
+        if id == 0 || self.net.bluetooth != Some(true) || self.removing_device.is_some() {
+            return false;
+        }
+        let mut matches = self.net.devices.iter().filter(|d| d.container == id);
+        matches.next().is_some_and(|d| self.net.asked(d).is_none_or(|a| a.failed)) && matches.next().is_none()
+    }
+    pub fn confirm_unpair(&mut self, id: u128) -> bool {
+        if self.forget_device != Some(id) || !self.can_forget_device(id) {
+            return false;
+        }
+        self.removing_device = self.forget_device.take();
+        true
+    }
     /// The app a program is part of, or else the program itself.
     pub fn app_of(&self, exe: String) -> String {
         let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
@@ -1406,7 +1455,8 @@ impl State {
     }
     pub fn visible_islands(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
-        self.cfg.bar.islands().filter(move |i| self.cfg.bar.is_on(*i, key))
+        let memory = !self.cfg.bar.memory_alert || self.memory_alert.active;
+        self.cfg.bar.islands().filter(move |i| (*i != Island::Memory || memory) && self.cfg.bar.is_on(*i, key))
     }
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let mut seen = false;
@@ -1645,10 +1695,17 @@ impl State {
     /// The corner of that screen that has a card for the newest notification now.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
-        Some(self.cfg.alerts.card).filter(|c| there && *c != Corner::Off)
+        let corner = match self.cfg.alerts.card {
+            Corner::Off if !self.cfg.pill.visible => Corner::BottomRight,
+            c => c,
+        };
+        Some(corner).filter(|c| there && *c != Corner::Off)
     }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
+        if !self.cfg.pill.visible {
+            return Pill::Idle;
+        }
         let now = Instant::now();
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -1739,7 +1796,7 @@ impl State {
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
-        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
+        !self.cfg.pill.visible || self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -2138,10 +2195,48 @@ pub mod tests {
         assert!(Timer { ends: Instant::now(), ..Timer::new(60, false) }.over());
     }
     #[test]
+    fn memory_alert_requires_continuous_samples_and_defers_dismissal() {
+        let mut st = with(vec![]);
+        st.cfg.bar.put(Island::Memory, Some(smooth_core::config::Zone::Right));
+        let shown = |st: &State, monitor| st.visible_islands(monitor).any(|i| i == Island::Memory);
+        assert!(shown(&st, 1));
+        st.cfg.bar.memory_alert = true;
+        st.cfg.bar.combine = true;
+        st.cfg.bar.all_screens = true;
+        st.displays = [(1, "one"), (2, "two")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("two", |s| s.without.push(Island::Memory));
+        assert!(!shown(&st, 1));
+        let base = Instant::now();
+        let read = |st: &mut State, secs, used, held| st.memory_alert.observe(used, if used == 0 { 0 } else { 100 }, held, base + Duration::from_secs(secs));
+        for (secs, used) in [(0, 90), (2, 85), (7, 90), (12, 95), (52, 95), (57, 99)] {
+            assert!(!read(&mut st, secs, used, false));
+        }
+        assert!(read(&mut st, 62, 90, false));
+        assert!(shown(&st, 1) && !shown(&st, 2));
+        for (secs, used) in [(65, 40), (70, 75), (75, 50), (80, 50), (85, 0)] {
+            assert!(!read(&mut st, secs, used, false));
+        }
+        for secs in (90..120).step_by(5) {
+            assert!(!read(&mut st, secs, 60, false));
+        }
+        assert!(!read(&mut st, 120, 60, true));
+        assert!(shown(&st, 1));
+        assert!(read(&mut st, 122, 60, false));
+        assert!(!shown(&st, 1));
+        st.cfg.bar.memory_alert = false;
+        assert!(shown(&st, 1) && !shown(&st, 2));
+    }
+
+    #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
+        st.cfg.pill.visible = false;
+        assert!(st.pill_away(1) && st.card(1) == Some(Corner::BottomRight));
+        assert_eq!(st.cfg.alerts.card, Corner::Off);
+        st.cfg.pill.visible = true;
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.alerts.card = Corner::TopRight;
         assert!(st.pill(1) == Pill::Idle && st.card(1) == Some(Corner::TopRight));

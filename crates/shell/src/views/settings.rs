@@ -384,6 +384,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.mic_label",
             "bar.meters",
             "bar.combine",
+            "bar.memory_alert",
             "bar.screen_session",
             "bar.hide_screen_icons",
             "bar.styles",
@@ -408,6 +409,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard_case",
             "status.keyboard_pill",
             "pill.at_rest",
+            "pill.visible",
             "pill.playful",
             "pill.equal",
             "pill.compact",
@@ -854,6 +856,9 @@ fn islands(l: &mut List) {
                 l.pick(island_name(i), sub, &places)
             }
         }
+        if i == Island::Memory && now.is_some() {
+            l.toggle(tr("Show memory only on alert"), tr("Above 85% for 10s · Below 75% for 30s"), cfg.bar.memory_alert, |c| c.bar.memory_alert ^= true);
+        }
         if i == Island::Microphone && now.is_some() {
             l.toggle(tr("Show microphone status text"), "", cfg.bar.mic_label, |c| c.bar.mic_label ^= true);
         }
@@ -1010,6 +1015,7 @@ fn pill(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Pill"));
+    l.toggle(tr("Show the pill"), tr("When hidden, notifications appear in a corner"), cfg.pill.visible, |c| c.pill.visible ^= true);
     l.toggle(tr("Playful pill"), "", cfg.pill.playful, |c| c.pill.playful ^= true);
     l.toggle(tr("Match island height"), tr("Use the same height for the pill and other islands"), cfg.pill.equal, |c| c.pill.equal ^= true);
     let rests = at_rest();

@@ -466,7 +466,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.wifi_ask, st.wifi_open, st.net.joining) = (None, Some("Lighthouse".into()), Some("Library".into()));
             What::Quick(Quick::Wifi)
         }
-        "bluetooth" | "bluetooth-refreshing" => {
+        "bluetooth" | "bluetooth-refreshing" | "bluetooth-forget" => {
+            st.forget_device = (name == "bluetooth-forget").then_some(2);
             st.device_request = u32::from(name == "bluetooth-refreshing");
             What::Quick(Quick::Bluetooth)
         }

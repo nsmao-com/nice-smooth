@@ -579,6 +579,7 @@ pub struct Bar {
     pub screen_session: bool,
     pub hide_screen_icons: bool,
     pub combine: bool,
+    pub memory_alert: bool,
     pub styles: BTreeMap<Island, IslandStyle>,
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
@@ -1080,6 +1081,7 @@ impl Status {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PillCfg {
+    pub visible: bool,
     pub equal: bool,
     pub compact: bool,
     pub brief: bool,
@@ -1378,6 +1380,7 @@ impl Default for Bar {
             screen_session: false,
             hide_screen_icons: false,
             combine: false,
+            memory_alert: false,
             styles: BTreeMap::new(),
             previews: Previews::Always,
             peek: false,
@@ -1440,6 +1443,7 @@ impl Default for Status {
 impl Default for PillCfg {
     fn default() -> Self {
         Self {
+            visible: true,
             playful: false,
             equal: false,
             compact: false,
@@ -1876,9 +1880,11 @@ mod tests {
 
     #[test]
     fn the_pill_greets_unless_told_otherwise() {
+        assert!(Config::parse("[pill]\nmusic = false").pill.visible);
         assert_eq!(Config::parse("[pill]\nat_rest = \"fireworks\"").pill.at_rest, AtRest::Greeting);
         let mut c = Config::default();
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
+        c.pill.visible = false;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]

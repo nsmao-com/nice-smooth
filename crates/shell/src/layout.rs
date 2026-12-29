@@ -174,7 +174,7 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && bar::size(st, sh, ctx, i).0 == 0.0;
+    let empty = |i: Island| i == Island::Tray && bar::size(st, sh, ctx, i).0 == 0.0 || i == Island::Pill && st.pill_away(ctx.monitor);
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where a pill of that width goes when it comes out without the others: into the middle, or to its end of the bar.
@@ -296,6 +296,11 @@ mod tests {
         assert!(!shown(&st, Some((Island::Status, (384.0, 500.0)))));
         assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
         st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(shown(&st, None));
+        st.cfg.pill.visible = false;
+        assert!(!shown(&st, None));
+        assert!(shown(&st, Some((Island::Pill, (456.0, 700.0)))));
+        st.cfg.pill.visible = true;
         assert!(shown(&st, None));
     }
     #[test]

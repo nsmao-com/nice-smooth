@@ -649,12 +649,25 @@ impl App {
                 self.dirty |= topic::POWER;
             }
             Act::Bluetooth(on) => {
+                self.st.forget_device = None;
                 self.st.net.bluetooth = Some(on);
                 self.switch(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
             Act::Device(id, connect) => {
-                let _ = self.to.net.send(net::Cmd::Ask(id, connect));
+                if self.st.removing_device != Some(id) {
+                    let _ = self.to.net.send(net::Cmd::Ask(id, connect));
+                }
+            }
+            Act::AskUnpair(id) => {
+                self.st.forget_device = id.filter(|&id| self.st.can_forget_device(id));
+                self.dirty |= topic::NET;
+            }
+            Act::Unpair(id) => {
+                if self.panel() == Some(&What::Quick(Quick::Bluetooth)) && self.st.confirm_unpair(id) {
+                    jobs::unpair(&self.link, id);
+                    self.dirty |= topic::NET;
+                }
             }
             Act::Connect(ssid, ask) => {
                 (self.st.wifi_open, self.st.wifi_forget, self.st.wifi_show) = (None, None, false);

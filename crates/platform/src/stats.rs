@@ -117,6 +117,13 @@ impl Utility {
     }
 }
 
+/// Used on its own when a hidden memory meter is the only one being watched.
+pub fn memory() -> Option<(u64, u64)> {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
+    Some((m.ullTotalPhys.checked_sub(m.ullAvailPhys)?, m.ullTotalPhys))
+}
+
 impl Sampler {
     pub fn sample(&mut self, ask: &Ask) -> Stats {
         let (idle, total) = cpu_times();
@@ -128,10 +135,7 @@ impl Sampler {
         }
         let time = if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 };
         let cpu = self.utility.as_mut().and_then(Utility::load).unwrap_or(time);
-        let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        unsafe {
-            let _ = GlobalMemoryStatusEx(&mut m);
-        }
+        let (mem_used, mem_total) = memory().unwrap_or_default();
         let (traffic, adapter) = traffic(&ask.adapter);
         let now = Instant::now();
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
@@ -147,7 +151,7 @@ impl Sampler {
         }
         let gpus = if ask.gpu { self.cards.get_or_insert_default().sample(ask.celsius, &ask.graphics_card) } else { vec![] };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, counters: traffic, adapter, gpus }
+        Stats { cpu, uptime, mem_used, mem_total, disks: list, down, up, counters: traffic, adapter, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {

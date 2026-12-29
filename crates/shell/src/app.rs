@@ -96,6 +96,7 @@ pub enum Tick {
     /// The next second on the clock of the bar.
     Clock,
     Stats,
+    Memory,
     /// Something the pill shows has run out.
     Pill,
     /// The pause was more than the gap between two songs.
@@ -841,6 +842,19 @@ impl App {
                 .iter()
                 .any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0) || self.st.cfg.bar.combine && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i))))
     }
+    fn watch_memory(&self) -> bool {
+        let bar = &self.st.cfg.bar;
+        self.visible && bar.memory_alert && bar.zone(Island::Memory).is_some() && self.screens.iter().any(|s| bar.is_on(Island::Memory, self.st.key(s.m.id)))
+    }
+
+    fn memory_sample(&mut self, used: u64, total: u64) {
+        let relevant = |i: Island| i == Island::Memory || self.st.cfg.bar.combine && i.meter();
+        let held = matches!(self.hover, Some((_, Slot::Bar(i), _)) if relevant(i)) || matches!(self.panel(), Some(What::Widget(i)) if relevant(*i));
+        if self.st.memory_alert.observe(used, total, held, Instant::now()) {
+            self.dirty |= topic::VIEW | topic::STATS;
+        }
+    }
+
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         self.media_keys();
@@ -862,11 +876,17 @@ impl App {
             _ => None,
         };
         if let Some(ms) = measure_every(self.shows(Island::meter), widget.is_some_and(Island::meter), self.game, self.looks) {
+            self.cancel(Tick::Memory);
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
         } else {
             self.cancel(Tick::Stats);
+            if self.watch_memory() {
+                self.after(Tick::Memory, 5000);
+            } else {
+                self.cancel(Tick::Memory);
+            }
             if std::mem::take(&mut self.looks) > 0 {
                 self.st.usage.observe(self.st.today(), None);
                 let _ = self.to.stats.send(None);
@@ -1040,6 +1060,16 @@ impl App {
                 }
                 let song = self.progress() || self.music_card();
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
+            }
+            Tick::Memory => {
+                if self.watch_memory() {
+                    let (used, total) = stats::memory().unwrap_or_default();
+                    if total > 0 {
+                        (self.st.stats.mem_used, self.st.stats.mem_total) = (used, total);
+                    }
+                    self.memory_sample(used, total);
+                    self.after(Tick::Memory, 5000);
+                }
             }
             Tick::Stats => {
                 self.looks = self.looks.saturating_add(1);
@@ -1762,12 +1792,28 @@ impl App {
                     self.brightness_shown(v);
                 }
             }
+            Msg::Unpaired(id, ok) => {
+                if st.removing_device == Some(id) {
+                    st.removing_device = None;
+                    if ok {
+                        st.net.devices.retain(|d| d.container != id);
+                    }
+                    let _ = self.to.net.send(net::Cmd::Devices);
+                    self.dirty |= topic::NET;
+                    if !ok {
+                        self.say("Bluetooth", tr("Could not remove device"));
+                    }
+                }
+            }
             Msg::Net(mut n) => {
                 if n.switched != self.switched {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
                     st.net = n;
+                    if st.forget_device.is_some_and(|id| !st.can_forget_device(id)) {
+                        st.forget_device = None;
+                    }
                     self.dirty |= topic::NET;
                 }
             }
@@ -1841,7 +1887,14 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Stats(s, top) => {
+            Msg::Stats(mut s, top) => {
+                if self.watch_memory() {
+                    self.memory_sample(s.mem_used, s.mem_total);
+                }
+                let st = &mut self.st;
+                if s.mem_total == 0 {
+                    (s.mem_used, s.mem_total) = (st.stats.mem_used, st.stats.mem_total);
+                }
                 let was = views::bar::meters(st);
                 let changed = st.cfg.bar.data_usage && st.cfg.bar.zone(Island::Network).is_some() && self.looks > 0 && st.usage.observe(st.today(), s.counters);
                 st.cpu.push_back(s.cpu);
@@ -2424,7 +2477,7 @@ impl App {
     }
     /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
     fn tells_brightness(&self) -> bool {
-        self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
+        self.st.cfg.pill.visible && self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
     }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
@@ -2445,15 +2498,16 @@ impl App {
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::SAME_APP.store(alt_tab && self.st.cfg.switcher.same_app, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
+        let volume = g.media_keys && self.st.cfg.pill.visible;
+        keys::VOLUME.store(on && volume, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        let locks = self.st.cfg.pill.changes;
+        let locks = self.st.cfg.pill.changes && self.st.cfg.pill.visible;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.desk_keys || g.media_keys || clips || locks) {
+        if win_only || alt_tab || on && (g.win_key || g.desk_keys || volume || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2792,6 +2846,9 @@ impl App {
     /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
     /// unless notifications are wanted there too.
     fn news(&self, monitor: isize, full: bool) -> bool {
+        if !self.st.cfg.pill.visible {
+            return false;
+        }
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
@@ -3103,6 +3160,7 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.st.forget_device = None;
         self.watch(Some(w));
         self.st.mixer = false;
         if self.st.reads.is_none() && matches!(w, What::Clips | What::Shot | What::Home) {
@@ -3210,6 +3268,7 @@ impl App {
         self.set_field(None);
         self.st.start_folder = None;
         self.forget_password();
+        self.st.forget_device = None;
         if self.shown.parked.is_none() {
             self.st.only = None;
         }
@@ -3835,6 +3894,9 @@ impl App {
         if was.bar.has_bin() != now.bar.has_bin() {
             self.refresh_bin();
         }
+        if was.bar.memory_alert != now.bar.memory_alert || now.bar.zone(Island::Memory).is_none() {
+            self.st.memory_alert = Default::default();
+        }
         if was.home.timer_history && !now.home.timer_history {
             self.st.recent_timers.clear();
             self.unsaved.recent_timers = true;
@@ -3875,7 +3937,7 @@ impl App {
             if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush {
                 self.reserve();
             }
-            if was.pill.changes != now.pill.changes {
+            if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible {
                 self.take_keys();
             }
         }
