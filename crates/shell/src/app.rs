@@ -3750,6 +3750,7 @@ impl App {
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
     pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {
+        self.clear_tray_menu();
         if pid == 0 || self.run.hands_off {
             return;
         }
@@ -3758,9 +3759,8 @@ impl App {
             win::focus(input);
         }
         self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
-        self.make_way(0);
-        // On the bar nothing waits to be closed, so a slow program may take its time.
-        self.later(Tick::TrayMenu, if panel { 500 } else { 3000 });
+        // A slow app may not have taken focus by the end of the double-click interval.
+        self.later(Tick::TrayMenu, if panel { 1500 } else { 3000 });
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -3781,7 +3781,7 @@ impl App {
     /// What a tray icon opens may lie where the bar is, and not all of it stays on top by itself. The bar goes below it, but
     /// not below a window that is there to stay.
     fn make_way(&mut self, front: isize) {
-        let menu = self.tray_menu.as_ref().filter(|m| m.focus == MenuFocus::App && !wins::stays(front));
+        let menu = self.tray_menu.as_ref().filter(|m| m.focus == MenuFocus::App);
         for s in &mut self.screens {
             s.make_way(if menu.is_some_and(|m| m.input == s.input) { front } else { 0 });
         }
@@ -3801,8 +3801,24 @@ impl App {
             tray_menu::Action::KeepWaiting => {}
             tray_menu::Action::TrackOwner => {
                 menu.focus = MenuFocus::App;
+                let regular = wins::stays(front);
+                // For a regular window, require an actual menu loop, even before
+                // the new window has made it into the next task list.
+                let hosted = regular && wins::menu_of(menu.pid, |_| true);
                 self.cancel(Tick::TrayMenu);
-                self.make_way(front);
+                match tray_menu::owner(regular, hosted, settled, self.tray_click.is_some()) {
+                    tray_menu::Owner::Popup => self.make_way(front),
+                    tray_menu::Owner::HostedMenu => {
+                        self.make_way(front);
+                        self.after(Tick::TrayMenu, 200);
+                    }
+                    tray_menu::Owner::Pending => {
+                        self.make_way(0);
+                        self.after(Tick::TrayMenu, 350);
+                    }
+                    tray_menu::Owner::Activated if self.tray_in_panel() => self.close(false),
+                    tray_menu::Owner::Activated => self.clear_tray_menu(),
+                }
             }
             tray_menu::Action::WaitForExit => self.later(Tick::TrayMenu, 120),
             tray_menu::Action::Clear => self.clear_tray_menu(),

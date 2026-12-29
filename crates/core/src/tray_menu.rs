@@ -24,6 +24,29 @@ pub enum Action {
     Restore,
 }
 
+/// The main window can own a native context menu without changing foreground
+/// when the menu closes. A normal activation, on the other hand, must not bury
+/// the taskbar. Give the window time to enter its menu loop or get a double click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Popup,
+    HostedMenu,
+    Pending,
+    Activated,
+}
+
+pub fn owner(regular: bool, menu: bool, settled: bool, pending_click: bool) -> Owner {
+    if !regular {
+        Owner::Popup
+    } else if menu {
+        Owner::HostedMenu
+    } else if !settled || pending_click {
+        Owner::Pending
+    } else {
+        Owner::Activated
+    }
+}
+
 impl MenuFocus {
     pub fn change(self, foreground: Foreground, settled: bool, owner_alive: bool) -> Action {
         match (self, foreground, settled) {
@@ -40,6 +63,15 @@ impl MenuFocus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_main_window_only_covers_the_bar_while_hosting_a_menu() {
+        assert_eq!(owner(true, false, false, false), Owner::Pending);
+        assert_eq!(owner(true, true, true, false), Owner::HostedMenu);
+        assert_eq!(owner(true, false, true, true), Owner::Pending);
+        assert_eq!(owner(true, false, true, false), Owner::Activated);
+        assert_eq!(owner(false, false, true, false), Owner::Popup);
+    }
 
     #[test]
     fn panel_activation_during_a_second_click_does_not_cancel_the_handoff() {
