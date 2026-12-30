@@ -681,6 +681,7 @@ Left = 왼쪽
 Middle = 가운데
 Right = 오른쪽
 Magnify icons = 아이콘 확대
+Only the hovered icon = 포인터 아래의 아이콘만
 How much they grow = 커지는 정도
 Let icons hop = 아이콘 튀어 오르기
 On a click, while an app starts and when it wants attention = 클릭할 때, 앱이 시작될 때, 앱이 주의를 요청할 때

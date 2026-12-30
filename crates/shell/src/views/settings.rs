@@ -465,6 +465,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.icon_spacing",
             "bar.separate_pins",
             "bar.magnify",
+            "bar.single_magnify",
             "bar.growth",
             "bar.hop",
             "bar.round_icons",
@@ -1257,6 +1258,7 @@ fn apps(l: &mut List) {
     l.amount(tr("App icon spacing"), &format!("{} px", spacing as u32), (spacing - Bar::SPACING_MIN) / (Bar::SPACING_MAX - Bar::SPACING_MIN), Slide::IconSpacing);
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     if cfg.bar.magnify {
+        l.toggle(tr("Only the hovered icon"), "", cfg.bar.single_magnify, |c| c.bar.single_magnify ^= true);
         let v = (cfg.bar.growth - Bar::GROWTH_MIN) / (Bar::GROWTH_MAX - Bar::GROWTH_MIN);
         l.amount(tr("How much they grow"), &smooth_core::i18n::percent((cfg.bar.growth * 100.0).round() as u8), v, Slide::Growth);
     }

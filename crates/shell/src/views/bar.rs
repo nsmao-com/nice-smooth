@@ -1572,7 +1572,10 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 (_, Some(Badge::Number(n))) => n.clone(),
                 _ => String::new(),
             };
-            let (icon, dot) = places(r, icon, st.cfg.bar.edge_for(Island::Apps));
+            let (mut icon, dot) = places(r, icon, st.cfg.bar.edge_for(Island::Apps));
+            if st.cfg.bar.magnify && st.cfg.bar.single_magnify {
+                icon = r.center(icon.w, icon.h);
+            }
             let draw = match st.task_icon(t) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),

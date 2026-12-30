@@ -682,6 +682,7 @@ Left = 左
 Middle = 中央
 Right = 右
 Magnify icons = アイコンを拡大する
+Only the hovered icon = ポインターを重ねたアイコンのみ
 How much they grow = 拡大する大きさ
 Let icons hop = アイコンを跳ねさせる
 On a click, while an app starts and when it wants attention = クリック時、アプリの起動中、通知があるとき

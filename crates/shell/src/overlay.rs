@@ -701,7 +701,9 @@ impl Overlay {
         });
         let lens = shown
             .lens
-            .filter(|(id, _)| *id == monitor && self.side == Side::Here && st.cfg.bar.magnify && !motion.reduced && grown.is_none_or(|(i, _)| i != Island::Apps) && held.is_none())
+            .filter(|(id, _)| {
+                *id == monitor && self.side == Side::Here && st.cfg.bar.magnify && !st.cfg.bar.single_magnify && !motion.reduced && grown.is_none_or(|(i, _)| i != Island::Apps) && held.is_none()
+            })
             .and_then(|(_, x)| places.iter().find(|(i, _)| *i == Island::Apps).map(|(_, r)| x - r.x));
         if let Some(x) = lens {
             self.lens.follow(x * self.scale)?;

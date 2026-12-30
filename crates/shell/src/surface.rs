@@ -486,6 +486,7 @@ pub struct Page {
     turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
+    zoomed: Option<String>,
     pub out: Out,
 }
 
@@ -528,6 +529,7 @@ impl Page {
             gone: vec![],
             turned: false,
             held: None,
+            zoomed: None,
             out: Out::default(),
         })
     }
@@ -837,10 +839,11 @@ impl Page {
                         let ground = if s.draw.turns() { r.h / 2.0 } else { edge };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                         if s.magnify {
-                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: edge, Z: 0.0 })?;
+                            let single = cx.st.cfg.bar.single_magnify;
+                            holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: if single { r.h / 2.0 } else { edge }, Z: 0.0 })?;
                         }
                     }
-                    if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                    if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.st.cfg.bar.single_magnify && !cx.motion.reduced {
                         cx.lens.attach(&holder.cast()?, 92.0 * k, cx.st.cfg.bar.grows())?;
                     }
                     if live.sprite.draw.turns() != s.draw.turns() || fresh && self.turned && s.draw.turns() {
@@ -884,6 +887,7 @@ impl Page {
             self.gone.push((self.above.clone(), v, Instant::now() + out));
         }
         self.out.sprites = list;
+        self.zoomed = self.zoomed.take().filter(|key| self.sprites.contains_key(key));
         // New ones came in on top.
         self.raise_held()
     }
@@ -1059,6 +1063,22 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
+        let bar = &cx.st.cfg.bar;
+        if bar.single_magnify && bar.magnify && !cx.motion.reduced {
+            // Hit testing uses the original button, never the animated visual.
+            let key = p.and_then(|p| self.spot(p)?.pic.as_deref()).filter(|key| self.held.is_none() && self.sprites.get(*key).is_some_and(|s| s.sprite.magnify));
+            if self.zoomed.as_deref() != key {
+                let picture = |key: &str| self.sprites.get(key)?.pic.as_ref();
+                if let Some((holder, _)) = self.zoomed.as_deref().and_then(picture) {
+                    scale(holder, None, 1.0, cx.motion.feedback(), Duration::ZERO)?;
+                }
+                if let Some((holder, _)) = key.and_then(picture) {
+                    let factor = bar.grows().min((bar.icon_spacing - 4.).min(36.) / bar.icon_size);
+                    scale(holder, None, factor, cx.motion.feedback(), Duration::ZERO)?;
+                }
+                self.zoomed = key.map(str::to_owned);
+            }
+        }
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
@@ -1462,6 +1482,43 @@ mod tests {
                 assert!(until >= before + motion.dismiss());
                 s.tick(until);
                 assert!(!s.glass.leaving());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn single_zoom_tracks_fixed_slots_and_leaves_the_gap_empty() -> Result<()> {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::config::{Bar, Island};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.bar.single_magnify = true;
+        st.cfg.bar.magnify = true;
+        st.tasks = ["first", "second"].map(|id| smooth_core::tasks::Task { id: id.into(), pinned: true, ..Default::default() }).to_vec();
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = Ctx { apps: 2, monitor: 1, ..screen(768.) };
+        let what = What::Island(Island::Apps);
+        for (scale, spacing) in [(1., Bar::SPACING_MIN), (1.5, Bar::SPACING_MAX)] {
+            st.cfg.bar.icon_spacing = spacing;
+            let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, scale, (0., 0.), false)?;
+            let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale, lens: &lens };
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+            let mut s = Surface::new(&cx, &style, (ctx.w * scale, ctx.h * scale), &what, rect(0., 0., w, h), (0.5, 0.5))?;
+            let first = s.page.sprites["first"].sprite.r;
+            let edge = first.cx() + spacing / 2.;
+            for (x, expected) in [(edge - 2.5, Some("first")), (edge, None), (edge + 2.5, Some("second")), (first.cx(), Some("first")), (-1., None)] {
+                let place = s.page.hit(x, first.cy());
+                s.page.hover(&cx, place)?;
+                assert_eq!(s.page.zoomed.as_deref(), expected);
+                assert_eq!(s.page.hit(x, first.cy()), place);
+                if let Some(key) = expected {
+                    let item = &s.page.sprites[key];
+                    let holder = &item.pic.as_ref().unwrap().0;
+                    let pivot = holder.CenterPoint()?;
+                    let r = px(item.sprite.r, scale);
+                    assert_eq!((pivot.X, pivot.Y), (r.w / 2., r.h / 2.));
+                }
             }
         }
         Ok(())

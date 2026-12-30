@@ -611,6 +611,8 @@ pub struct Bar {
     /// Keep pinned buttons together before other open apps.
     pub separate_pins: bool,
     pub magnify: bool,
+    /// Grow just the icon in the pointed-at slot, without a moving lens.
+    pub single_magnify: bool,
     /// How many times its size an icon has under the pointer.
     pub growth: f32,
     /// Icons hop on a click, while an app starts and when it wants attention.
@@ -1615,6 +1617,7 @@ impl Default for Bar {
             icon_spacing: Bar::SPACING_DEFAULT,
             separate_pins: false,
             magnify: true,
+            single_magnify: false,
             growth: 1.4,
             hop: true,
             round_icons: false,

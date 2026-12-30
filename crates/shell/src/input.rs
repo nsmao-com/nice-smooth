@@ -592,7 +592,7 @@ impl App {
             self.edge = edge;
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _))) && self.is_island(n, Slot::Bar(Island::Apps));
-        let lens = at.filter(|_| over_apps && self.st.cfg.bar.magnify && !self.motion.reduced).map(|(x, _)| (self.screens[n].m.id, x));
+        let lens = at.filter(|_| over_apps && self.st.cfg.bar.magnify && !self.st.cfg.bar.single_magnify && !self.motion.reduced).map(|(x, _)| (self.screens[n].m.id, x));
         if self.shown.lens.map(|p| p.0) != lens.map(|p| p.0) {
             self.dirty |= topic::LENS;
         } else if let Some((_, x)) = lens {

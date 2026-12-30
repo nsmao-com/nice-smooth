@@ -5033,6 +5033,7 @@ impl App {
         }
         if was.bar.icons != now.bar.icons
             || was.bar.magnify != now.bar.magnify
+            || was.bar.single_magnify != now.bar.single_magnify
             || was.bar.growth != now.bar.growth
             || was.bar.icon_size != now.bar.icon_size
             || was.bar.icon_spacing != now.bar.icon_spacing
