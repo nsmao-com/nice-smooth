@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.32
+
+### Nice Smooth
+
+- Dragging a file to the bottom edge now checks for a Windows taskbar that has slid back over Smooth, including after the reveal animation (upstream #2058).
+- Window previews can appear under a stationary pointer when an app gains a window or a menu stops blocking the preview (upstream #2026).
+- A keyboard selection in Alt+Tab stays on the chosen window when search results or clipboard history refresh, or the cards move under a still pointer (upstream #2060).
+- Checking for exclusive games no longer holds up auto-hide while Windows responds, especially when starting video playback (upstream #2059).
+- Visible main windows without titles, such as Digilink Neo, can appear on the bar and in search under their app names (upstream #2054).
+- Under Privacy → Clipboard exclusions, choose programs whose copies Smooth should leave alone. The list uses .exe names, not installation paths. Illustrator remains excluded (upstream #2023).
+- A warning dialog belonging to the foreground window no longer makes the pill ask for your attention. Other windows can still alert you (upstream #2067).
+- Start ignores an old loss of focus after the Win key has already brought it back, and keeps the search box ready for typing (upstream #2068).
+- If Windows takes over Alt+Tab, Smooth steps aside instead of showing a second switcher or switching again when you release Alt (upstream #2070 and #1940).
+- Live glass no longer needs a visible sample point above the bar, reducing the small bright dot on dark backgrounds (upstream #1961).
+- The “When maximised” bar background ignores hidden and transparent windows and those behind the desktop after Win+D (upstream #1992).
+
 ## 0.6.31
 
 ### Nice Smooth
