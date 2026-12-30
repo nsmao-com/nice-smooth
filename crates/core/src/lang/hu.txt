@@ -566,6 +566,7 @@ Peek at desktop = Asztal előnézete
 Current desktop = Jelenlegi
 Click the edge to show the bar = Sáv megjelenítése a szélre kattintva
 Keep the clock visible = Az óra maradjon látható
+Centered on the bar = A sáv közepén
 Mute notifications = Értesítések némítása
 Focus rounds = Fókuszkörök
 Windows clipboard history = Windows vágólapelőzmények

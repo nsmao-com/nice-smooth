@@ -75,7 +75,7 @@ pub fn floats(st: &State, w: &What) -> bool {
     let start_floats = match st.cfg.search.start_at {
         StartAt::Pill => st.cfg.bar.split,
         StartAt::Apps => false,
-        StartAt::Middle | StartAt::Button => true,
+        StartAt::Middle | StartAt::Button | StartAt::Dock => true,
     };
     *w == What::Meters || panel_owner(w).is_some() && (st.cfg.bar.floating_panels || *w == What::Start && start_floats)
 }
@@ -895,7 +895,7 @@ impl Overlay {
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if floats(st, w) => layout::popover(st, cx.ctx, p.from, s),
+                w if floats(st, w) => layout::floating(st, cx.ctx, w, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
         };
@@ -2070,6 +2070,34 @@ mod tests {
     }
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
+    fn centered_floating_panels_hit_the_middle_of_their_own_screen() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.floating_panels = true;
+        st.cfg.search.start_at = StartAt::Dock;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        s.keep_off(&st, false);
+        let motion = Motion { reduced: true, ..Default::default() };
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for what in [What::Home, What::Start] {
+                let from = rect(120., if edge == Edge::Top { 10. } else { s.ctx.h - 50. }, 40., 40.);
+                let shown = Shown { panel: Some(Panel { what, monitor: 1, from }), ..Default::default() };
+                s.refresh(&st, motion, &shown, views::topic::ALL)?;
+                let panel = s.surface(Slot::Pop).unwrap().rect;
+                assert!((panel.cx() - s.ctx.w * 0.5).abs() <= 1.);
+                assert_eq!(s.hit(&st, panel.cx(), panel.cy()).map(|p| p.0), Some(Slot::Pop));
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
     fn kept_apps_stay_interactive_at_rest() -> Result<()> {
         use crate::ui::tests::{state, Easel};
         let (mut st, easel) = (state(), Easel::new());
@@ -2275,7 +2303,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true] {
             st.cfg.bar.floating_panels = floating;
-            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button, StartAt::Apps] {
+            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button, StartAt::Apps, StartAt::Dock] {
                 st.cfg.search.start_at = at;
                 let owner = match (floating, at) {
                     (false, StartAt::Apps) => Some(Island::Apps),

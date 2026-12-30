@@ -908,7 +908,7 @@ mod tests {
         let mut st = crate::ui::tests::state();
         let choices = |st: &State| items(st, crate::ui::tests::screen(768.), &Menu::StartAt).into_iter().flatten().collect::<Vec<_>>();
         let entries = choices(&st);
-        assert_eq!(entries.len(), 4);
+        assert_eq!(entries.len(), 5);
         let Act::Set(select) = &entries.iter().find(|i| i.label == tr("Expand the apps bar")).unwrap().act else { panic!() };
         select(&mut st.cfg);
         st.cfg.repair();
@@ -916,9 +916,9 @@ mod tests {
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             let menu = choices(&st);
-            assert_eq!(menu.len(), if floating { 2 } else { 4 });
+            assert_eq!(menu.len(), if floating { 3 } else { 5 });
             let selected: Vec<_> = menu.iter().filter(|x| x.glyph == g::CHECK).map(|x| x.label.as_str()).collect();
-            assert_eq!(selected, [if floating { tr("At its button") } else { tr("Expand the apps bar") }]);
+            assert_eq!(selected, [if floating { tr("Centered on the bar") } else { tr("Expand the apps bar") }]);
         }
     }
 

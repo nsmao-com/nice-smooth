@@ -323,6 +323,19 @@ pub fn from_bottom(st: &State, ctx: Ctx, y: f32) -> bool {
     }
 }
 
+pub fn floating(st: &State, ctx: Ctx, what: &What, from: Rect, size: (f32, f32)) -> Rect {
+    let centered = match what {
+        What::Start => st.cfg.search.start_position(&st.cfg.bar) == smooth_core::config::StartAt::Dock,
+        What::Home => anchor_zone(st, ctx, Island::Pill) == Some(Zone::Middle),
+        _ => false,
+    };
+    let mut r = popover(st, ctx, from, size);
+    if centered {
+        r.x = (ctx.w - r.w) * 0.5;
+    }
+    r
+}
+
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let inset = inset(st, ctx.monitor);
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
@@ -676,6 +689,30 @@ mod tests {
                     assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{i:?} {r:?} on {w}x{h}");
                 }
             }
+        }
+    }
+    #[test]
+    fn floating_start_and_home_center_without_detaching_from_the_bar() {
+        use smooth_core::config::StartAt;
+        let (ctx, mut st) = screen(1365., 768.);
+        st.cfg.bar.floating_panels = true;
+        st.cfg.bar.middle_align = Zone::Middle;
+        st.cfg.bar.put(Island::Pill, Some(Zone::Middle));
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let from = rect(72., 0., 40., 40.);
+            let size = (520., 550.);
+            let button = popover(&st, ctx, from, size);
+            for at in [StartAt::Pill, StartAt::Apps, StartAt::Dock] {
+                st.cfg.search.start_at = at;
+                for what in [What::Start, What::Home] {
+                    let r = floating(&st, ctx, &what, from, size);
+                    assert_eq!((r.cx(), r.y), (ctx.w * 0.5, button.y));
+                }
+            }
+            st.cfg.search.start_at = StartAt::Button;
+            assert_eq!(floating(&st, ctx, &What::Start, from, size), button);
+            assert_eq!(floating(&st, ctx, &What::Shot, from, size), button);
         }
     }
     #[test]

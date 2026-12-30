@@ -565,6 +565,7 @@ Peek at desktop = Просмотр рабочего стола
 Current desktop = Текущий
 Click the edge to show the bar = Показывать панель по щелчку у края
 Keep the clock visible = Оставлять часы на экране
+Centered on the bar = По центру панели
 Mute notifications = Заглушить уведомления
 Focus rounds = Раунды концентрации
 Windows clipboard history = Журнал буфера обмена Windows

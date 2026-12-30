@@ -705,6 +705,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-adapter" => What::Menu(Menu::Adapter),
         "menu-bin" => What::Menu(Menu::RecycleBin),
         "menu-rest" => What::Menu(Menu::AtRest),
+        "menu-start-position" => What::Menu(Menu::StartAt),
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-program" => What::Menu(Menu::Program(st.top.get(1)?.clone())),
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),

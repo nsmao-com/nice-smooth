@@ -564,6 +564,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+Centered on the bar = Mittig an der Leiste
 Mute notifications = Benachrichtigungen stummschalten
 Focus rounds = Fokusrunden
 Windows clipboard history = Windows-Zwischenablageverlauf

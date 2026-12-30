@@ -181,7 +181,7 @@ choice!(
 );
 choice!(
     /// Pill and Apps expand in place. Middle and Button leave the bar available.
-    StartAt { Pill, Middle, Button, Apps }
+    StartAt { Pill, Middle, Button, Apps, Dock }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.
@@ -218,6 +218,15 @@ pub fn site(address: &str) -> Option<&str> {
 }
 
 impl SearchCfg {
+    /// A floating panel cannot replace a bar island. Preserve the original
+    /// choice so it can take effect again when floating panels are disabled.
+    pub fn start_position(&self, bar: &Bar) -> StartAt {
+        match self.start_at {
+            StartAt::Pill | StartAt::Apps if bar.floating_panels => StartAt::Dock,
+            StartAt::Pill if bar.split => StartAt::Button,
+            at => at,
+        }
+    }
     pub fn recent_grid(&self) -> bool {
         self.all_apps && self.apps_as == AppsAs::Grid && self.recent_first
     }

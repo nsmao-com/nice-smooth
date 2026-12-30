@@ -565,6 +565,7 @@ Peek at desktop = Aperçu du bureau
 Current desktop = Actuel
 Click the edge to show the bar = Cliquer sur le bord pour afficher la barre
 Keep the clock visible = Garder l’horloge visible
+Centered on the bar = Centré sur la barre
 Mute notifications = Désactiver les notifications
 Focus rounds = Cycles de concentration
 Windows clipboard history = Historique du presse-papiers Windows

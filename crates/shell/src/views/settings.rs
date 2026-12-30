@@ -1402,11 +1402,17 @@ fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
 }
 
 pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, StartAt, bool)> {
-    let places = [(tr("At the pill"), StartAt::Pill), (tr("Expand the apps bar"), StartAt::Apps), (tr("In the middle"), StartAt::Middle), (tr("At its button"), StartAt::Button)];
+    let places = [
+        (tr("At the pill"), StartAt::Pill),
+        (tr("Expand the apps bar"), StartAt::Apps),
+        (tr("Centered on the bar"), StartAt::Dock),
+        (tr("In the middle"), StartAt::Middle),
+        (tr("At its button"), StartAt::Button),
+    ];
     // Floating panels override both in-place choices without overwriting the preference.
     let floating = cfg.bar.floating_panels;
     let skip = if floating { 2 } else { usize::from(cfg.bar.split) };
-    let now = if places[..skip].iter().any(|(_, at)| *at == cfg.search.start_at) { StartAt::Button } else { cfg.search.start_at };
+    let now = cfg.search.start_position(&cfg.bar);
     places.into_iter().skip(skip).map(move |(name, to)| (name, to, to == now))
 }
 
