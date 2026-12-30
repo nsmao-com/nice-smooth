@@ -214,11 +214,22 @@ pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
         ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
         list.cut_bottom(6.0);
     }
-    let rows = rows(st, on);
+    let notes = (on == Tab::Notes).then(|| st.note_rows());
+    let rows = notes.as_ref().map_or_else(|| rows(st, on), Vec::len);
     let reading = st.reading().filter(|_| on == Tab::Notes);
-    if on == Tab::Notes && rows > 0 && reading.is_none() {
-        ui.button(list.cut_bottom(28.0).center(200.0, 28.0), Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::NotesClear);
-        list.cut_bottom(6.0);
+    if let Some(notes) = notes.filter(|_| rows > 0 && reading.is_none()) {
+        let row = list.cut_top(28.0);
+        list.cut_top(6.0);
+        let clear = if notes.iter().any(|r| r.group.is_some()) {
+            let cols = row.columns(2, 8.0);
+            let open = notes.len() == st.notes.len();
+            let label = if open { tr("Only the newest") } else { tr("Show all of them") };
+            ui.button(cols[0], None, label, Kind::Quiet, Act::UnfoldAll(!open));
+            cols[1]
+        } else {
+            row.center(200.0, 28.0)
+        };
+        ui.button(clear, Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::NotesClear);
     }
     if on == Tab::Stash && rows > 0 {
         let row = list.cut_bottom(28.0);
@@ -760,9 +771,11 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
                 return;
             }
             let rows = st.note_rows();
-            if let Some(first) = rows.iter().position(|r| r.open) {
-                let n = rows.iter().filter(|r| r.open).count();
-                ui.plate(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
+            for (i, row) in rows.iter().enumerate() {
+                if row.open && row.group.is_some() {
+                    let n = 1 + row.behind.len();
+                    ui.plate(rect(a.x, a.y + i as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
+                }
             }
             for row in rows {
                 let n = &st.notes[row.i];
@@ -1109,7 +1122,8 @@ mod tests {
         st.notes = notes(5);
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let (list, total) = out.body.unwrap();
-        assert!(clear(&out).unwrap().y >= list.bottom());
+        assert!(clear(&out).unwrap().bottom() <= list.y);
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::UnfoldAll(_))));
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
     }
     #[test]
@@ -1124,8 +1138,17 @@ mod tests {
         assert_eq!(shown(&st), [1, 2]);
         let all = easel.draw(&st, ctx, (420.0, 400.0), body).spots.into_iter().find_map(|s| if let Act::NotesDismiss(ids) = s.act { Some(ids) } else { None });
         assert_eq!(all, Some(vec![1, 3, 4, 5]), "what cannot be seen goes as well");
-        st.unfolded = st.note_rows()[0].group.clone();
+        st.unfold_all(true);
         assert_eq!(shown(&st), [1, 3, 4, 5, 2]);
+        st.notes[4].app = "Clock".into();
+        assert_eq!(shown(&st), [1, 3, 4, 2]);
+        for open in [true, false] {
+            let out = easel.draw(&st, ctx, size(&st, ctx), draw);
+            let toggle = out.spots.iter().find(|s| matches!(s.act, Act::UnfoldAll(v) if v == open)).unwrap();
+            assert!(toggle.r.bottom() <= out.body.unwrap().0.y);
+            st.unfold_all(open);
+            assert_eq!(shown(&st), if open { vec![1, 3, 4, 2, 5] } else { vec![1, 2] });
+        }
     }
     #[test]
     fn the_list_grows_with_what_waits_in_it() {

@@ -341,7 +341,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }));
             }
             if name == "notes-open" {
-                st.unfolded = st.note_rows()[0].group.clone();
+                st.unfold_all(true);
             }
             What::Home
         }

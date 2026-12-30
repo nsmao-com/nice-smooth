@@ -496,6 +496,7 @@ In order = Sırayla
 Smart selection = Akıllı seçim
 Balance = Bakiye
 Preview delay = Önizleme gecikmesi
+Preview size = Önizleme boyutu
 Close buttons in Alt+Tab = Alt+Tab içinde kapatma düğmeleri
 Front first = Öndekiler
 Oldest first = Önce eskiler

@@ -227,10 +227,11 @@ impl List<'_, '_, '_> {
     }
     /// A slider with the number it stands for.
     fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
-        let Some(q) = self.row(title, "", 250.0) else { return };
-        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
+        let label_w = if matches!(slide, Slide::PreviewSize) { 116.0 } else { 58.0 };
+        let Some(q) = self.row(title, "", 192.0 + label_w) else { return };
+        self.ui.slider(rect(q.right() - label_w - 140.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
-        self.ui.right(label, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+        self.ui.right(label, rect(q.right() - label_w, q.y, label_w, q.h), 12.5, 400, color);
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
@@ -482,6 +483,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.previews",
             "bar.preview_order",
             "bar.preview_delay",
+            "bar.preview_size",
             "bar.peek",
             "switcher.place",
             "switcher.by_click",
@@ -1234,6 +1236,8 @@ fn apps(l: &mut List) {
     if cfg.bar.previews != Previews::Never {
         l.amount(tr("Preview delay"), &format!("{} ms", cfg.bar.preview_delay), cfg.bar.preview_delay as f32 / Bar::PREVIEW_DELAY_MAX as f32, Slide::PreviewDelay);
     }
+    let (w, h) = super::widgets::preview_size(&cfg.bar);
+    l.amount(tr("Preview size"), &format!("{}% · {w}×{h}", cfg.bar.preview_size), (cfg.bar.preview_size - 50) as f32 / 250., Slide::PreviewSize);
     if cfg.bar.several != Several::Apart {
         l.pick(
             tr("Window preview order"),

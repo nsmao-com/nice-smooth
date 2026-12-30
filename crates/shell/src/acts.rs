@@ -660,7 +660,13 @@ impl App {
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
-                self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));
+                if !self.st.unfolded.remove(&from) {
+                    self.st.unfolded.insert(from);
+                }
+                self.dirty |= topic::NOTES;
+            }
+            Act::UnfoldAll(open) => {
+                self.st.unfold_all(open);
                 self.dirty |= topic::NOTES;
             }
             Act::NotesClear => {
@@ -668,6 +674,7 @@ impl App {
                     self.to.notes(notify::Cmd::Clear);
                 }
                 self.st.notes.clear();
+                self.st.unfolded.clear();
                 self.st.prune_notices(&[]);
                 self.st.reading_id = None;
                 self.st.toast = None;

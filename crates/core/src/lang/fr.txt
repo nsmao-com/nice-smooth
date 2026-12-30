@@ -492,6 +492,7 @@ In order = Dans l’ordre
 Smart selection = Sélection intelligente
 Balance = Solde
 Preview delay = Délai d’aperçu
+Preview size = Taille de l’aperçu
 Close buttons in Alt+Tab = Boutons de fermeture dans Alt+Tab
 Front first = Premier plan
 Oldest first = Plus anciennes

@@ -491,6 +491,7 @@ In order = Postupně
 Smart selection = Chytrý výběr
 Balance = Zůstatek
 Preview delay = Zpoždění náhledu
+Preview size = Velikost náhledu
 Close buttons in Alt+Tab = Zavírací tlačítka v Alt+Tab
 Front first = Dle popředí
 Oldest first = Od nejstaršího

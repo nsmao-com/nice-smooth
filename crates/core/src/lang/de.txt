@@ -491,6 +491,7 @@ In order = Der Reihe nach
 Smart selection = Intelligente Auswahl
 Balance = Guthaben
 Preview delay = Verzögerung
+Preview size = Vorschaugröße
 Close buttons in Alt+Tab = Schließen-Schaltflächen in Alt+Tab
 Front first = Vorn zuerst
 Oldest first = Älteste zuerst

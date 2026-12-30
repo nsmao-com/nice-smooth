@@ -602,6 +602,8 @@ pub struct Bar {
     pub preview_order: PreviewOrder,
     /// Milliseconds before opening previews by pointing, not by clicking or dragging a file.
     pub preview_delay: u16,
+    /// Maximum thumbnail card dimensions as a percentage of 230 × 170.
+    pub preview_size: u16,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     /// Centre-to-centre distance for app buttons without titles, in logical pixels.
@@ -1117,6 +1119,7 @@ impl Bar {
             self.corner_delay = 500;
         }
         self.preview_delay = self.preview_delay.min(Self::PREVIEW_DELAY_MAX);
+        self.preview_size = self.preview_size.clamp(50, 300);
         self.hide_delay = self.hide_delay.min(Self::HIDE_DELAY_MAX);
         self.show_delay = self.show_delay.min(Self::SHOW_DELAY_MAX);
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
@@ -1607,6 +1610,7 @@ impl Default for Bar {
             shadow: 100,
             preview_order: PreviewOrder::Front,
             preview_delay: 250,
+            preview_size: 100,
             icon_size: 26.0,
             icon_spacing: Bar::SPACING_DEFAULT,
             separate_pins: false,
@@ -1975,6 +1979,13 @@ impl Config {
         };
         // Nice Smooth 0.6.3–0.6.5 had separate switches for these choices.
         if let Some(b) = t.get("bar") {
+            if let Some(size) = b.get("preview_size").and_then(|v| v.as_str()) {
+                c.bar.preview_size = match size {
+                    "large" => 140,
+                    "extra-large" => 180,
+                    _ => 100,
+                };
+            }
             if b.get("previews").is_none() {
                 c.bar.previews = match b.get("hover_previews").and_then(|v| v.as_str()) {
                     Some("multiple") => Previews::Several,
@@ -2501,6 +2512,10 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(Config::parse("[bar]\nhover_previews = 'off'").bar.previews, Previews::Never);
         assert_eq!(Config::parse(&c.text().unwrap()), c);
         assert_eq!(c.with("bar.preview_delay = 0").unwrap().bar.preview_delay, 0);
+        for (v, size) in [("'default'", 100), ("'large'", 140), ("'extra-large'", 180), ("1", 50), ("157", 157), ("400", 300)] {
+            let cfg = Config::parse(&format!("[bar]\npreview_size = {v}\npreview_delay = 150"));
+            assert_eq!((cfg.bar.preview_size, cfg.bar.preview_delay), (size, 150));
+        }
     }
     #[test]
     fn desktop_follows_apps_until_placed_by_hand() {

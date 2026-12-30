@@ -217,6 +217,7 @@ pub enum Slide {
     Colour,
     BarShadow,
     PreviewDelay,
+    PreviewSize,
     HideDelay(Option<String>),
     ShowDelay(Option<String>),
     Shadows,
@@ -389,6 +390,7 @@ pub enum Act {
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
+    UnfoldAll(bool),
     CopyCode,
     Day(Date),
     Year(i32),
@@ -1037,7 +1039,7 @@ pub struct State {
     reminded: HashSet<(i64, Option<usize>, String)>,
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
-    pub unfolded: Option<String>,
+    pub unfolded: HashSet<String>,
     /// A notification being read in Home. Do not retain its text after it is removed.
     pub reading_id: Option<u64>,
     pub toast: Option<Toast>,
@@ -1337,7 +1339,7 @@ impl State {
             last_local_note: u32::MAX.into(),
             reminded: HashSet::new(),
             notes_denied: false,
-            unfolded: None,
+            unfolded: HashSet::new(),
             reading_id: None,
             toast: None,
             pending_notes: VecDeque::new(),
@@ -1660,7 +1662,7 @@ impl State {
         let mut out = vec![];
         for g in groups {
             let key = &from[g[0]];
-            let open = self.unfolded.as_ref() == Some(key);
+            let open = g.len() > 1 && self.unfolded.contains(key);
             let behind = g[1..].iter().map(|i| self.notes[*i].id).collect();
             out.push(NoteRow { behind, group: (g.len() > 1).then(|| key.clone()), open, ..row(g[0]) });
             if open {
@@ -1668,6 +1670,12 @@ impl State {
             }
         }
         out
+    }
+    pub fn unfold_all(&mut self, open: bool) {
+        self.unfolded.clear();
+        if open {
+            self.unfolded = self.note_rows().into_iter().filter_map(|r| r.group).collect();
+        }
     }
     /// Is `filed` what Windows made of `balloon`, a message that came with a tray icon? Another app with the same words
     /// is not meant; a sender that is no app has no name to borrow.

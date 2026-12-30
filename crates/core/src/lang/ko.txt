@@ -493,6 +493,7 @@ In order = 순서대로 시도
 Smart selection = 스마트 선택
 Balance = 잔액
 Preview delay = 미리 보기 지연
+Preview size = 미리 보기 크기
 Close buttons in Alt+Tab = Alt+Tab에 닫기 단추 표시
 Front first = 앞쪽부터
 Oldest first = 오래된 순

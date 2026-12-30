@@ -494,6 +494,7 @@ In order = 按顺序尝试
 Smart selection = 智能选择
 Balance = 余额
 Preview delay = 预览延迟
+Preview size = 预览大小
 Close buttons in Alt+Tab = 在 Alt+Tab 中显示关闭按钮
 Front first = 前台优先
 Oldest first = 先打开的在前

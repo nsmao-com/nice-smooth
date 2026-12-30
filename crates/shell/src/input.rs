@@ -100,6 +100,7 @@ fn pen_event(stroke: &mut Option<Stroke>, h: isize, id: u32, action: Pen, x: i32
 #[derive(Debug, PartialEq)]
 enum Reach {
     Window(isize),
+    Page(usize),
     /// First something has to be chosen there: one of the windows of an app, or an app that had no room on the bar.
     Panel(What),
     Desktop,
@@ -113,6 +114,7 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
         },
         (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) => Some(Reach::Panel(w.clone())),
         (Slot::Bar(_), Act::ShowDesktop) => Some(Reach::Desktop),
+        (Slot::Pop | Slot::Sheet, Act::PreviewPage(page)) => Some(Reach::Page(*page)),
         (Slot::Pop | Slot::Sheet, Act::Window(w)) | (Slot::Bar(_) | Slot::Pop, Act::One(_, w)) => Some(Reach::Window(*w)),
         _ => None,
     }
@@ -365,7 +367,9 @@ impl App {
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        let (w, h) = crate::views::widgets::PREVIEW;
+                        let grip = ((px - r.x) * w / r.w, (py - r.y) * h / r.h);
+                        self.shown.cargo = Some(Cargo { win, at: self.last, grip, home, to: None });
                         self.haul();
                     }
                     _ => {}
@@ -575,6 +579,7 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
+        self.drag_pager = self.drag_pager.filter(|(w, r)| self.dropping && *w == win && at.is_some_and(|(x, y)| r.contains(x, y)));
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let edge = hit.zip(at).and_then(|((h, s, _), (x, y))| self.screens[n].edge(s, x, y).map(|(list, _)| (h, s, list)));
@@ -778,7 +783,7 @@ impl App {
         }
         if self.dropping {
             let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].m.id, slot, &s.0));
-            if to.is_some() {
+            if to.is_some() && self.drag_pager.is_none() {
                 self.after(Tick::Tip, 450);
             }
             return;
@@ -900,6 +905,10 @@ impl App {
             // It comes forward, so that the file can be dropped there. Nothing is started or put away.
             match reach(&self.st, mon, slot, &s.act) {
                 Some(Reach::Panel(w)) => self.open_soft(w, mon, r),
+                Some(Reach::Page(page)) => {
+                    self.drag_pager = Some((win, r));
+                    self.turn_preview(page);
+                }
                 // The same button brings the windows back, so not a second time.
                 Some(Reach::Desktop) => {
                     if !self.run.hands_off && self.st.wins.iter().any(|w| !w.minimized) && wins::behind_desktop().is_empty() {
@@ -1338,6 +1347,7 @@ impl App {
             Slide::Colour => self.set(|c| c.look.colour = (100.0 * v).round() as u8),
             Slide::BarShadow => self.set(|c| c.bar.shadow = (100.0 * v).round() as u8),
             Slide::PreviewDelay => self.set(|c| c.bar.preview_delay = (Bar::PREVIEW_DELAY_MAX as f32 * v / 50.0).round() as u16 * 50),
+            Slide::PreviewSize => self.set(|c| c.bar.preview_size = 50 + (250.0 * v).round() as u16),
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
@@ -1505,7 +1515,7 @@ impl App {
                     windows.iter().position(|win| win.hwnd == h)
                 }
             };
-            let cols = crate::views::widgets::preview_grid(ctx, windows.len()).0;
+            let cols = crate::views::widgets::preview_grid(&self.st, ctx, windows.len()).0;
             current.map_or(page * count, |at| preview_neighbor(key, at, cols, windows.len()))
         };
         let Some(h) = windows.get(target).map(|win| win.hwnd) else { return false };
@@ -3514,6 +3524,11 @@ mod tests {
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Panel(What::Windows("a".into()))));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::Window(2)), Some(Reach::Window(2)));
         assert_eq!(reach(&st, 1, Slot::Pop, &Act::CloseWindow(2)), None);
+        for slot in [Slot::Pop, Slot::Sheet] {
+            assert_eq!(reach(&st, 1, slot, &Act::PreviewPage(3)), Some(Reach::Page(3)));
+            assert_eq!(reach(&st, 1, slot, &Act::Minimize(2, 1)), None);
+        }
+        assert_eq!(reach(&st, 1, bar, &Act::PreviewPage(1)), None);
         st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
         assert_eq!(reach(&st, 1, bar, &app), Some(Reach::Window(1)));
         // Those without room on the bar come out, and the desktop.

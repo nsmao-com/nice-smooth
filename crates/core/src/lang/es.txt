@@ -498,6 +498,7 @@ In order = En orden
 Smart selection = Selección inteligente
 Balance = Saldo
 Preview delay = Retardo de vista previa
+Preview size = Tamaño de vista previa
 Close buttons in Alt+Tab = Botones de cierre en Alt+Tab
 Front first = Al frente
 Oldest first = Más antiguas

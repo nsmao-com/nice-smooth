@@ -464,6 +464,8 @@ pub struct App {
     pub deferred_preview: bool,
     /// Another program's file or text hangs on it, over our windows.
     pub dropping: bool,
+    /// A file resting on a preview arrow turns just one page until it leaves.
+    pub drag_pager: Option<(isize, Rect)>,
     /// The list whose edge it is at.
     pub edge: Option<(isize, Slot, crate::surface::ScrollList)>,
     /// The window that is shown whole while pointing at its preview, or 0 for the desktop.
@@ -708,6 +710,7 @@ impl App {
             deferred_preview: false,
             edge: None,
             dropping: false,
+            drag_pager: None,
             peeked: None,
             corner_peek: None,
             pointer: None,
@@ -3955,7 +3958,7 @@ impl App {
                 self.st.now = util::local_now();
                 self.st.day = self.st.today();
                 self.st.year = None;
-                self.st.unfolded = None;
+                self.st.unfolded.clear();
                 self.st.reading_id = None;
             }
             What::Quick(q) => {
@@ -3989,7 +3992,7 @@ impl App {
             }
             What::Widget(Island::Notifications | Island::Todos) => {
                 self.st.reading_id = None;
-                self.st.unfolded = None;
+                self.st.unfolded.clear();
             }
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;

@@ -496,6 +496,7 @@ In order = Theo thứ tự
 Smart selection = Chọn thông minh
 Balance = Số dư
 Preview delay = Độ trễ xem trước
+Preview size = Kích thước xem trước
 Close buttons in Alt+Tab = Nút đóng trong Alt+Tab
 Front first = Trên cùng
 Oldest first = Cũ trước
