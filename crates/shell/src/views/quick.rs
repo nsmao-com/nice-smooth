@@ -969,8 +969,10 @@ fn click(st: &State, w: &Wifi) -> Option<Act> {
 /// What a click on the tile does: with a single VPN there is nothing to choose.
 fn dial(st: &State) -> Act {
     let all = &st.net.vpns;
-    match (all.iter().find(|v| v.connected), all.as_slice()) {
+    let mut active = all.iter().filter(|v| v.connected);
+    match (active.next(), all.as_slice()) {
         _ if st.net.dialing.is_some() => Act::Open(What::Quick(Quick::Vpn)),
+        (Some(_), _) if active.next().is_some() => Act::Open(What::Quick(Quick::Vpn)),
         (Some(v), _) => Act::Vpn(v.name.clone(), false),
         (_, [v]) => Act::Vpn(v.name.clone(), true),
         (_, []) => page(Tile::Vpn),
@@ -1434,6 +1436,17 @@ mod tests {
         assert_eq!(st.cfg, before);
         toggle(&mut st, 1, 1080.);
         assert!(st.cfg.bar.screens["desk"].private_previews && st.cfg.bar.screens["tv"].private_previews);
+    }
+
+    #[test]
+    fn the_vpn_tile_never_picks_between_active_connections() {
+        let mut st = crate::ui::tests::state();
+        st.net.vpns = ["Office", "Personal"].map(|name| vpn::Vpn { name: name.into(), connected: true }).into();
+        assert!(matches!(dial(&st), Act::Open(What::Quick(Quick::Vpn))));
+        st.net.vpns[0].connected = false;
+        assert!(matches!(dial(&st), Act::Vpn(name, false) if name == "Personal"));
+        st.net.vpns.pop();
+        assert!(matches!(dial(&st), Act::Vpn(name, true) if name == "Office"));
     }
 
     #[test]

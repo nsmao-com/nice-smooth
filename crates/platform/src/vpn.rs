@@ -36,15 +36,38 @@ pub(crate) fn try_list() -> Option<Vec<Vpn>> {
         }
     }
     // WinRT may omit personal L2TP and SSTP profiles, especially when running elevated.
-    let Some(entries) = phone_book() else { return (!out.is_empty()).then_some(out) };
-    if !entries.is_empty() {
-        let active = connections().unwrap_or_default();
-        for entry in entries {
-            let connected = active.iter().any(|c| entry.matches(c));
-            merge(&mut out, Vpn { name: entry.name, connected });
+    let book = phone_book();
+    let readable = available && book.is_some();
+    let active = connections().unwrap_or_default();
+    for entry in book.into_iter().flatten() {
+        let connected = active.iter().any(|c| entry.matches(c));
+        merge(&mut out, Vpn { name: entry.name, connected });
+    }
+    // A live system VPN can be absent from both profile lists. Do not
+    // mistake a similarly named Store profile for that connection.
+    for name in active.iter().filter_map(own_vpn) {
+        if !out.iter().any(|v| v.name.eq_ignore_ascii_case(&name)) {
+            out.push(Vpn { name, connected: true });
         }
     }
-    (available || !out.is_empty()).then_some(out)
+    (readable || !out.is_empty()).then_some(out)
+}
+
+/// With no profile GUID or phone book to check, only Windows' positive
+/// identification of a named VPN owned by this user is sufficient.
+fn own_vpn(c: &RASCONNW) -> Option<String> {
+    let owner = RASCF_OwnerKnown | RASCF_OwnerMatch;
+    if c.dwFlags & owner != owner || !text(&c.szDeviceType).eq_ignore_ascii_case("vpn") {
+        return None;
+    }
+    let name = text(&c.szEntryName);
+    (!name.trim().is_empty() && !name.starts_with('.')).then_some(name)
+}
+
+fn unlisted_connection(active: &[RASCONNW], name: &str) -> Option<HRASCONN> {
+    let mut matching = active.iter().filter(|c| own_vpn(c).is_some_and(|n| n.eq_ignore_ascii_case(name)));
+    let first = matching.next()?;
+    matching.next().is_none().then_some(first.hrasconn)
 }
 
 fn merge(out: &mut Vec<Vpn>, item: Vpn) {
@@ -67,10 +90,15 @@ pub fn switch(name: &str, on: bool) -> bool {
         }
     }
     // Resolve again at click time. Leave ambiguous profiles to Windows settings.
-    let Some(entries) = phone_book() else { return false };
-    let mut choices = entries.into_iter().filter(|e| e.name.eq_ignore_ascii_case(name));
-    let (Some(entry), None) = (choices.next(), choices.next()) else { return false };
     let Some(all) = connections() else { return false };
+    let mut choices = phone_book().into_iter().flatten().filter(|e| e.name.eq_ignore_ascii_case(name));
+    let Some(entry) = choices.next() else {
+        // Never dial a name inferred from a previous connection.
+        return !on && unlisted_connection(&all, name).is_some_and(disconnect);
+    };
+    if choices.next().is_some() {
+        return false;
+    }
     let mut active = all.iter().filter(|c| entry.matches(c));
     match (on, active.next(), active.next()) {
         (true, None, _) => {
@@ -204,6 +232,27 @@ mod tests {
         merge(&mut out, item("Home", false));
         merge(&mut out, item("Work", false));
         assert_eq!(out, [item("Work", true), item("Store", true), item("Home", false)]);
+    }
+
+    #[test]
+    fn an_unlisted_vpn_needs_a_unique_connection_owned_by_this_user() {
+        let mut c = RASCONNW::default();
+        c.szEntryName[..4].copy_from_slice(&[87, 111, 114, 107]);
+        c.szDeviceType[..3].copy_from_slice(&[86, 80, 78]);
+        for flags in [0, RASCF_OwnerKnown, RASCF_OwnerMatch] {
+            c.dwFlags = flags;
+            assert!(own_vpn(&c).is_none());
+        }
+        c.dwFlags = RASCF_OwnerKnown | RASCF_OwnerMatch;
+        assert_eq!(own_vpn(&c).as_deref(), Some("Work"));
+        assert!(unlisted_connection(&[c], "work").is_some());
+        assert!(unlisted_connection(&[c, c], "Work").is_none());
+        assert!(unlisted_connection(&[c], "Personal").is_none());
+        c.szEntryName[0] = b'.' as u16;
+        assert!(own_vpn(&c).is_none());
+        c.szEntryName[0] = b'W' as u16;
+        c.szDeviceType.fill(0);
+        assert!(own_vpn(&c).is_none());
     }
 
     #[test]
