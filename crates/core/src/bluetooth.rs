@@ -12,6 +12,12 @@ pub enum DeviceKind {
     Phone,
 }
 
+impl DeviceKind {
+    pub fn input(self) -> bool {
+        matches!(self, Self::Keyboard | Self::Mouse | Self::Gamepad)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bluetooth {
     pub name: String,
@@ -85,6 +91,12 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
     }
     for (d, ways) in &mut all {
         let numbers = || ways.iter().map(|p| p.container).filter(|n| *n != 0);
+        // A controller may have a headphone jack. A silent audio endpoint does
+        // not disconnect the controller, nor can it connect it as a headset.
+        if d.kind.input() {
+            d.container = ways.iter().find(|p| p.connected && p.container != 0).map(|p| p.container).or(numbers().next()).unwrap_or(0);
+            continue;
+        }
         let ends: Vec<_> = sound.iter().filter(|e| numbers().any(|n| n == e.0)).collect();
         d.container = ends.first().map(|e| e.0).or(numbers().next()).unwrap_or(0);
         d.audio = !ends.is_empty();
@@ -97,8 +109,29 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
         let here = |(d, ways): &(Bluetooth, Vec<Paired>)| d.connected && ways.iter().any(|p| l.container != 0 && p.container == l.container);
         // Some are only known by a name that begins like that of the device.
         let at = all.iter().position(here).or_else(|| {
-            let like = all.iter().enumerate().filter(|(_, (d, _))| d.connected && d.battery.is_none() && l.name.starts_with(&d.name));
-            like.max_by_key(|(_, (d, _))| d.name.len()).map(|(i, _)| i)
+            // A stale battery of a disconnected device must not be assigned to
+            // another one of the same model. Consider both Classic and LE names.
+            if l.container != 0 && all.iter().any(|(_, ways)| ways.iter().any(|p| p.container == l.container)) {
+                return None;
+            }
+            let name = l.name.trim().to_lowercase();
+            let mut best = None;
+            let mut longest = 0;
+            for (i, (d, ways)) in all.iter().enumerate().filter(|(_, (d, _))| d.connected) {
+                for way in ways {
+                    let prefix = way.name.trim().to_lowercase();
+                    if prefix.is_empty() || !name.starts_with(&prefix) {
+                        continue;
+                    }
+                    if prefix.len() > longest {
+                        longest = prefix.len();
+                        best = d.battery.is_none().then_some(i);
+                    } else if prefix.len() == longest && best != Some(i) {
+                        best = None;
+                    }
+                }
+            }
+            best
         });
         if let Some(i) = at {
             all[i].0.battery = Some(l.percent);
@@ -155,6 +188,20 @@ mod tests {
         let all = || vec![paired("Desk", 0, false, true), paired("Desk Mouse", 0, true, true), paired("Headphones", 5, false, true), paired("Old", 6, false, false)];
         let v = found(all(), &[level("Desk Mouse HID", 0, 30), level("Anything Hands-Free", 5, 80), level("Old", 6, 50), level("Desk", 0, 255)]);
         assert_eq!(v, [("Desk".into(), true, None), ("Desk Mouse".into(), true, Some(30)), ("Headphones".into(), true, Some(80)), ("Old".into(), false, None)]);
+        let dual = vec![paired("Keys", 2, false, true), paired("LE Keys", 2, true, true)];
+        assert_eq!(found(dual, &[level("le KEYS Battery", 0, 0)])[0].2, Some(0));
+        let twins = vec![paired("Pad", 1, false, true), paired("Pad", 2, false, true), paired("Pad", 3, false, false)];
+        let levels = [level("Pad", 1, 80), level("Pad", 0, 70), level("Pad", 3, 10)];
+        assert_eq!(found(twins, &levels), [("Pad".into(), true, Some(80)), ("Pad".into(), true, None), ("Pad".into(), false, None)]);
+    }
+    #[test]
+    fn a_controller_does_not_go_away_when_the_headphone_jack_is_empty() {
+        for kind in [DeviceKind::Gamepad, DeviceKind::Mouse, DeviceKind::Keyboard] {
+            let pad = Paired { kind, ..paired("Controller", 4, true, true) };
+            let v = devices(vec![pad], &[level("", 4, 26)], &[(4, false)]);
+            assert!(!v[0].audio);
+            assert_eq!(rings(&v), [(&v[0], 26)]);
+        }
     }
     #[test]
     fn headphones_are_connected_when_their_sound_is() {

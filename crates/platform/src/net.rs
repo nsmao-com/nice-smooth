@@ -483,20 +483,36 @@ fn paired() -> Vec<Bluetooth> {
         Ok(all.into_iter().filter_map(one).collect())
     };
     let all: Vec<Paired> = sorts().into_iter().flat_map(|(le, s)| ask(le, s).unwrap_or_default()).collect();
-    let levels = if all.iter().any(|d| d.connected) { levels().unwrap_or_default() } else { vec![] };
+    let batteries = if all.iter().any(|d| d.connected) { levels(BTH_NODES).unwrap_or_default() } else { vec![] };
     let sound: Vec<_> = headset::ends().iter().map(|e| (e.of, e.open)).collect();
-    devices(all, &levels, &sound)
+    let mut list = devices(all, &batteries, &sound);
+    fill_input_levels(&mut list, || levels(HID_NODES).unwrap_or_default());
+    list
+}
+const BTH_NODES: &HSTRING = h!("System.Devices.DeviceInstanceId:~<\"BTH\"");
+const HID_NODES: &HSTRING = h!("System.Devices.DeviceInstanceId:~<\"HID\"");
+
+/// HID children can carry the reading instead of the Bluetooth parent. Only
+/// accept an exact container match; a USB mouse can have the same display name.
+fn fill_input_levels(list: &mut [Bluetooth], read: impl FnOnce() -> Vec<Level>) {
+    let missing = |d: &Bluetooth| d.connected && d.battery.is_none() && d.container != 0 && (d.kind.input() || d.kind == smooth_core::bluetooth::DeviceKind::Other);
+    if !list.iter().any(missing) {
+        return;
+    }
+    let levels = read();
+    for d in list.iter_mut().filter(|d| missing(d)) {
+        d.battery = levels.iter().find(|l| l.container == d.container && l.percent <= 100).map(|l| l.percent);
+    }
 }
 /// What Windows knows about batteries hangs on the devices its drivers have made: of headsets, and of what has the battery
 /// service, which it reads by itself. Nothing is asked of the device.
-fn levels() -> Result<Vec<Level>> {
+fn levels(selector: &HSTRING) -> Result<Vec<Level>> {
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     const DEVICE: &HSTRING = h!("System.Devices.ContainerId");
-    let all =
-        DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &names(&[BATTERY, DEVICE]), DeviceInformationKind::Device)?.join()?;
+    let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(selector, &names(&[BATTERY, DEVICE]), DeviceInformationKind::Device)?.join()?;
     let one = |d: DeviceInformation| {
         let p = d.Properties().ok()?;
-        Some(Level { percent: property(&p, BATTERY)?, name: d.Name().ok()?.to_string(), container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()) })
+        Some(Level { percent: property(&p, BATTERY)?, name: d.Name().unwrap_or_default().to_string(), container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()) })
     };
     Ok(all.into_iter().filter_map(one).collect())
 }
@@ -760,6 +776,25 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hid_is_only_consulted_for_missing_input_batteries() {
+        use smooth_core::bluetooth::DeviceKind;
+        let mouse = |container, battery| Bluetooth { container, name: "Mouse".into(), connected: true, kind: DeviceKind::Mouse, battery, ..Default::default() };
+        let mut list = [mouse(0, None), mouse(1, Some(88)), Bluetooth { connected: false, ..mouse(2, None) }, mouse(3, None), mouse(4, None)];
+        fill_input_levels(&mut list[..3], || panic!("no eligible device"));
+        fill_input_levels(&mut list, || [(1, 12), (2, 22), (3, 255), (3, 0), (5, 64)].map(|(container, percent)| Level { container, name: "Mouse".into(), percent }).into());
+        assert_eq!(list.map(|d| d.battery), [None, Some(88), None, Some(0), None]);
+    }
+    #[test]
+    #[ignore = "reads the Windows device catalog"]
+    fn battery_selectors_are_accepted_by_windows() {
+        let (tx, rx) = channel();
+        crate::util::thread("battery selectors", move || {
+            let _ = tx.send([BTH_NODES, HID_NODES].map(|selector| levels(selector).is_ok()));
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(30)).unwrap(), [true, true]);
+    }
 
     #[test]
     fn an_older_attempt_leaves_a_newer_one_alone() {
