@@ -2542,6 +2542,7 @@ impl App {
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
+            Key::BarProfile => self.set(|c| c.bar.select_layout(!c.bar.focus_layout)),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 if self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {

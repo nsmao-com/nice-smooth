@@ -3123,6 +3123,8 @@ impl App {
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
         keys::DESK_KEYS.store(on && g.desk_keys, Relaxed);
+        let profile = if on { keys::profile_vk(g.profile_key) } else { 0 };
+        keys::PROFILE_KEY.store(profile, Relaxed);
         keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
@@ -3136,7 +3138,7 @@ impl App {
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes && self.st.cfg.pill.visible;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.desk_keys || volume || clips || locks) {
+        if win_only || alt_tab || profile != 0 || on && (g.win_key || g.desk_keys || volume || clips || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -4948,7 +4950,7 @@ impl App {
             if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush {
                 self.reserve();
             }
-            if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible {
+            if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible || was.general.profile_key != now.general.profile_key {
                 self.take_keys();
             }
         }

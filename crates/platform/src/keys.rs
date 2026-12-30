@@ -21,6 +21,7 @@ pub enum Key {
     AppMenu(usize),
     /// Ctrl+Win+1…9, counted from 0.
     Desktop(usize),
+    BarProfile,
     Quick,
     /// Win+X: the tools of the system.
     System,
@@ -57,6 +58,16 @@ pub enum Key {
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static DESK_KEYS: AtomicBool = AtomicBool::new(false);
+pub static PROFILE_KEY: AtomicU8 = AtomicU8::new(0);
+pub fn profile_vk(key: smooth_core::config::ProfileKey) -> u8 {
+    use smooth_core::config::ProfileKey;
+    match key {
+        ProfileKey::Off => 0,
+        ProfileKey::F9 => VK_F9.0 as u8,
+        ProfileKey::F10 => VK_F10.0 as u8,
+        ProfileKey::F11 => VK_F11.0 as u8,
+    }
+}
 /// Win alone and Ctrl+Esc open the Start menu of Windows, so they are left to it.
 pub static THEIR_START: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
@@ -154,6 +165,7 @@ struct Verdict {
 }
 struct On {
     desk_keys: bool,
+    profile_key: u8,
     win_only: bool,
     win: bool,
     their_start: bool,
@@ -249,6 +261,10 @@ impl Machine {
             }
         }
         let was = std::mem::replace(&mut self.down[i], down);
+        // If Ctrl or Win was released first, don't send the held F-key to the foreground app.
+        if down && was && self.eaten[i] && (VK_F9.0..=VK_F11.0).contains(&vk) {
+            return Verdict { swallow: true, ..Default::default() };
+        }
         // The modifiers can be released before the digit.
         if (0x31..=0x39).contains(&vk) {
             let digit = &mut self.held_digits[i - 0x31];
@@ -382,6 +398,10 @@ impl Machine {
             if ctrl && !self.alt && self.shift && on.win && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppAdmin((vk - 0x31) as usize)) };
+            }
+            if ctrl && !self.alt && !self.shift && on.profile_key != 0 && vk == u16::from(on.profile_key) && down && !was {
+                self.kept = true;
+                return Verdict { swallow: true, mask: true, key: Some(Key::BarProfile) };
             }
             if ctrl && !self.alt && !self.shift && on.desk_keys && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
@@ -578,6 +598,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let mut on = On {
                     desk_keys: DESK_KEYS.load(Relaxed),
+                    profile_key: PROFILE_KEY.load(Relaxed),
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),
                     their_start: THEIR_START.load(Relaxed),
@@ -735,6 +756,7 @@ mod tests {
     use super::*;
     const ALL: On = On {
         desk_keys: false,
+        profile_key: 0,
         win_only: false,
         win: true,
         their_start: false,
@@ -759,6 +781,26 @@ mod tests {
             assert_eq!(lock_hint(VK_SCROLL, h), None);
             assert_eq!(lock_hint(VK_CAPITAL, h), Some("Caps Lock"));
             assert_eq!(lock_hint(VK_NUMLOCK, h), Some("Num Lock"));
+        }
+    }
+    #[test]
+    fn profile_shortcut_only_takes_its_selected_chord_once() {
+        use smooth_core::config::ProfileKey;
+        assert_eq!(profile_vk(ProfileKey::Off), 0);
+        for option in [ProfileKey::F9, ProfileKey::F10, ProfileKey::F11] {
+            let vk = u16::from(profile_vk(option));
+            let on = On { win: false, profile_key: profile_vk(option), ..ALL };
+            for (a, b) in [(VK_LCONTROL.0, LWIN), (LWIN, VK_RCONTROL.0)] {
+                let chord = [(a, true), (b, true), (vk, true), (vk, true), (a, false), (b, false), (vk, true), (vk, false), (vk, true)];
+                let v = run(&mut Machine::default(), &on, &chord);
+                assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::BarProfile]);
+                assert!(v[2].mask && v[2].swallow && v[3].swallow && v[6].swallow && v[7].swallow && !v[8].swallow);
+                assert!(!run(&mut Machine::default(), &ALL, &chord)[2].swallow);
+            }
+            for modifier in [VK_LSHIFT, VK_LMENU] {
+                let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LCONTROL.0, true), (modifier.0, true), (vk, true)]);
+                assert!(!v[3].swallow);
+            }
         }
     }
     #[test]

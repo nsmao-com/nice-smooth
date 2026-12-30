@@ -576,7 +576,17 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.desk_keys", "general.alt_tab", "general.switch_close", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Keys => &[
+            "general.win_key",
+            "general.desk_keys",
+            "general.profile_key",
+            "general.alt_tab",
+            "general.switch_close",
+            "general.media_keys",
+            "general.clips_key",
+            "general.search_key",
+            "switcher.same_app",
+        ],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.gemini", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"],
         Page::Feeds => &["weather.units", "weather.air", "weather.model"],
         Page::Privacy => &["feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
@@ -1646,6 +1656,12 @@ fn keys(l: &mut List) {
     l.section(tr("Taken over from Windows"));
     l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
     l.toggle("Ctrl+Win+1–9", tr("Switch directly to a desktop"), cfg.general.desk_keys, |c| c.general.desk_keys ^= true);
+    let profile_hint = format!("Ctrl+Win+F9–F11 · {} / {}", tr("Standard"), tr("Focus layout"));
+    l.pick(
+        tr("Bar profile"),
+        &profile_hint,
+        picks!(cfg.general.profile_key, general.profile_key; tr("Off") => ProfileKey::Off, "F9" => ProfileKey::F9, "F10" => ProfileKey::F10, "F11" => ProfileKey::F11),
+    );
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
     if cfg.general.alt_tab {
         l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
@@ -2129,6 +2145,23 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::BorderWidth))));
         let reset = st.cfg.reset(keys_of(Page::Look));
         assert_eq!((reset.look, reset.bar.island_gap), (Look::default(), 8));
+    }
+    #[test]
+    fn profile_shortcut_round_trips_and_resets_without_switching_layouts() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.bar.select_layout(true);
+        let spots = easel.draw(&st, screen(900.), (612., 1800.), |ui| body(ui, Page::Keys)).spots;
+        for (label, expected) in [("F9", ProfileKey::F9), ("F10", ProfileKey::F10), ("F11", ProfileKey::F11), (tr("Off"), ProfileKey::Off)] {
+            let choice = spots.iter().find(|s| s.detail == tr("Bar profile") && s.label == label).unwrap();
+            let Act::Set(set) = &choice.act else { panic!() };
+            set(&mut st.cfg);
+            let saved = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(saved.general.profile_key, expected);
+            let reset = saved.reset(keys_of(Page::Keys));
+            assert_eq!(reset.general.profile_key, ProfileKey::Off);
+            assert!(reset.bar.focus_layout);
+        }
     }
     #[test]
     fn music_progress_choices_round_trip_and_reset_with_islands() {

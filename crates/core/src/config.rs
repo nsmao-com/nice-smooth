@@ -19,6 +19,7 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(LevelAt { Pill, Top, Bottom, Left, Right });
+choice!(ProfileKey { Off, F9, F10, F11 });
 choice!(HotAction { Off, Desktop, Peek, Start, Notes, Quick, TaskView, Previous, Next });
 choice!(DeskScope { System, Current, All });
 impl DeskScope {
@@ -491,6 +492,8 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub desk_keys: bool,
+    /// With Ctrl+Win, switch between the standard and focus bar profiles.
+    pub profile_key: ProfileKey,
     pub alt_tab: bool,
     pub switch_close: bool,
     pub media_keys: bool,
@@ -1709,6 +1712,7 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             desk_keys: false,
+            profile_key: ProfileKey::Off,
             alt_tab: true,
             switch_close: false,
             media_keys: true,
