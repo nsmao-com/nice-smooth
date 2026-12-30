@@ -1,5 +1,6 @@
 //! Which programs are using the microphone or the camera right now, and whether others see the screen.
 use crate::audio::Ears;
+use crate::util::{Event, WatchKey};
 use crate::Post;
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -150,20 +151,22 @@ impl Drop for Eyes {
 /// Reports now and on every change - sleeps in between.
 pub fn watch(post: Post<InUse>) {
     crate::util::thread("privacy", move || unsafe {
-        let (Ok(cam), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
+        let (Some(cam), Some(mic)) = (Event::new(), Event::new()) else { return };
+        // A callback in flight can outlive its registration. Keep its event alive until it finishes.
+        let (cam, mic) = (Arc::new(cam), Arc::new(mic));
+        let signal = |event: Arc<Event>| move || drop(SetEvent(event.0));
         // Not every version of Windows writes down who uses the microphone or a camera, so we ask those who know.
-        let mut ears = Ears::new(move || drop(SetEvent(mic))).ok();
-        let eyes = Eyes::new(move || drop(SetEvent(cam))).ok();
-        let mut k = HKEY::default();
+        let mut ears = Ears::new(signal(mic.clone())).ok();
+        let eyes = Eyes::new(signal(cam.clone())).ok();
         // Next to it is written down who asks for the place and much else, all the time.
         let store = [format!(r"{STORE}\webcam"), STORE.into()];
-        let listed = eyes.is_none() && store.iter().any(|p| RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(p), None, KEY_NOTIFY | KEY_READ, &mut k).is_ok());
+        let listed = if eyes.is_none() { store.iter().find_map(|p| WatchKey::open(p, KEY_NOTIFY | KEY_READ)) } else { None };
         let (mut now, mut last) = (InUse::default(), InUse::default());
         // What has changed since the last look. The microphones are only opened when they have something to say.
         let (mut seen, mut heard) = (true, true);
         loop {
             if seen {
-                if listed && RegNotifyChangeKeyValue(k, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(cam), true).is_err() {
+                if listed.as_ref().is_some_and(|k| RegNotifyChangeKeyValue(k.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(cam.0), true).is_err()) {
                     return;
                 }
                 now.camera = eyes.as_ref().map_or_else(|| using("webcam"), Eyes::watching);
@@ -179,7 +182,7 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now.clone());
             }
-            let woke = WaitForMultipleObjects(&[cam, mic], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[cam.0, mic.0], false, INFINITE);
             if woke == WAIT_FAILED {
                 return;
             }

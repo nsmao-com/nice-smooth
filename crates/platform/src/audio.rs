@@ -339,15 +339,21 @@ impl Ears {
         unsafe { ears.e.RegisterEndpointNotificationCallback(&ears.listener.to_interface::<IMMNotificationClient>())? };
         Ok(ears)
     }
-    /// Register before reading so we don't miss any events.
-    pub fn recording(&mut self) -> Vec<String> {
+    fn stop_listening(&mut self) {
         let (on_new, on_state): (IAudioSessionNotification, IAudioSessionEvents) = (self.listener.to_interface(), self.listener.to_interface());
-        let mut out = vec![];
         unsafe {
             for (m, list) in self.held.drain(..) {
                 let _ = m.UnregisterSessionNotification(&on_new);
                 list.iter().for_each(|c| drop(c.0.UnregisterAudioSessionNotification(&on_state)));
             }
+        }
+    }
+    /// Register before reading so we don't miss any events.
+    pub fn recording(&mut self) -> Vec<String> {
+        self.stop_listening();
+        let (on_new, on_state): (IAudioSessionNotification, IAudioSessionEvents) = (self.listener.to_interface(), self.listener.to_interface());
+        let mut out = vec![];
+        unsafe {
             let Ok(all) = self.e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return out };
             let all: Vec<_> = (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).filter_map(|d| Some((d.GetId().map(take).ok()?, d))).collect();
             self.refused.retain(|r| all.iter().any(|d| d.0 == *r));
@@ -379,6 +385,15 @@ impl Ears {
         out.sort();
         out.dedup();
         out
+    }
+}
+
+impl Drop for Ears {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.e.UnregisterEndpointNotificationCallback(&self.listener.to_interface::<IMMNotificationClient>());
+        }
+        self.stop_listening();
     }
 }
 
