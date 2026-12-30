@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.24
+
+### Nice Smooth
+
+- With key and token filtering on, clipboard history now checks passwords in connection addresses using the same rules as other passwords. Ordinary links and SSH addresses without a password still work (upstream #1988).
+- Paste a GitHub repository, issue or clone address in Settings to follow its owner instead of the repository name (upstream #1987).
+- AI limits show tenths of a percent near empty and full. Small amounts no longer look like zero usage or a completely untouched allowance (upstream #1986).
+- When several Windows notifications arrive together, the pill or corner card now shows them in turn. Up to six can wait for 30 seconds. Muted and dismissed messages are skipped (upstream #1864).
+- Phone Link can alert you to a new message even when it replaces the last one in the same conversation. Ordinary progress updates stay quiet (upstream #1864).
+- Notifications can find an app icon even when the shortcut name uses different capitalization. Without an icon, the initial comes from the display name (upstream #1882).
+- Under Islands, Show battery changes tells you about plugging in, unplugging, a full or low battery and battery saver. Click the pill reminder to open Power (upstream #1981).
+- Smooth also looks for battery readings on paired Bluetooth input devices' HID nodes. A silent headset jack no longer makes a controller appear disconnected (upstream #1973).
+- Earbuds that Windows groups as one device share one row in Bluetooth. When both report a charge, the lower reading is shown (upstream #1832).
+- When switching out of a borderless game, Smooth hands focus to the chosen window before hiding the switcher so the game is less likely to cover it (upstream #1979).
+- The colour picker no longer copies white when Windows cannot read the pixel. File pickers release their Windows resources even on cancellation (upstream #1887).
+- Clock times just before midnight wrap to the previous day instead of showing negative minutes (upstream #1852).
+- Bracketed labels before links stay intact in the update notes (upstream #1843).
+
 ## 0.6.23
 
 ### Nice Smooth
