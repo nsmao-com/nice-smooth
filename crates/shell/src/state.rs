@@ -201,6 +201,7 @@ pub enum Field {
     Accent,
     BorderColour,
     ShadowColour,
+    LyricColour,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
@@ -233,6 +234,7 @@ pub enum Slide {
     Shadows,
     ShadowSize,
     ShadowOffset,
+    LyricOffset,
     Corners,
     IconSize,
     IconSpacing,
@@ -1640,7 +1642,12 @@ impl State {
         Ok(p)
     }
     pub fn sync_accent(&mut self) {
-        for (field, value) in [(Field::Accent, &self.cfg.look.accent), (Field::BorderColour, &self.cfg.look.border_colour), (Field::ShadowColour, &self.cfg.look.shadow_colour)] {
+        for (field, value) in [
+            (Field::Accent, &self.cfg.look.accent),
+            (Field::BorderColour, &self.cfg.look.border_colour),
+            (Field::ShadowColour, &self.cfg.look.shadow_colour),
+            (Field::LyricColour, &self.cfg.pill.lyric_colour),
+        ] {
             let hex = Color::parse(value).map(Color::hex).unwrap_or_default();
             self.drafts.insert(field, TextBox::new(&hex));
         }
@@ -2292,14 +2299,28 @@ impl State {
         let pill = &self.cfg.pill;
         pill.music && if pill.only_selected { pill.selected.contains(&t.app) } else { !pill.quiet.contains(&t.app) }
     }
+    fn lyric_time(&self) -> Option<f64> {
+        Some(self.music()?.lyric_time() + f64::from(self.cfg.pill.lyric_offset) / 1000.)
+    }
+    pub fn lyric_ink(&self, pal: Palette) -> Color {
+        if let Some(mut ink) = Color::parse(&self.cfg.pill.lyric_colour).filter(|_| pal.edge.is_none()) {
+            for _ in 0..10 {
+                if ink.contrast(pal.solid) >= 4.5 {
+                    return ink;
+                }
+                ink = ink.mix(pal.text, 0.15);
+            }
+        }
+        pal.text
+    }
     /// The number of the line that is being sung.
     pub fn line(&self) -> Option<usize> {
-        lyrics::line_at(self.lyrics.as_ref()?, self.music()?.lyric_time())
+        lyrics::line_at(self.lyrics.as_ref()?, self.lyric_time()?)
     }
     /// Wake just after the next displayed lyric boundary.
     pub fn next_line(&self) -> Option<u64> {
         let lines = self.lyrics.as_ref()?;
-        let now = self.music()?.lyric_time();
+        let now = self.lyric_time()?;
         let next = lines.get(lines.partition_point(|l| l.at <= now))?;
         Some(((next.at - now) * 1000.0) as u64 + 5)
     }
@@ -3660,6 +3681,26 @@ pub mod tests {
         assert!(!next.seekable(selected));
         playing.can_seek = false;
         assert!(!playing.seekable(selected));
+    }
+    #[test]
+    fn lyric_adjustments_affect_only_the_display_and_its_next_wakeup() {
+        let mut st = crate::ui::tests::state();
+        let mut song = track("AppleMusic.exe", false);
+        song.position = 2.;
+        st.track = Some(song);
+        st.lyrics = Some([3., 5.].map(|at| Line { at, text: String::new() }).into());
+        for (ms, line, next) in [(-250, None, 255), (0, Some(0), 2005), (500, Some(0), 1505)] {
+            st.cfg.pill.lyric_offset = ms;
+            assert_eq!((st.line(), st.next_line()), (line, Some(next)));
+            assert_eq!(st.music().unwrap().now(), 2.);
+        }
+        st.cfg.pill.lyric_colour = st.pal.solid.hex();
+        st.cfg.pill.lyric_offset = 9000;
+        st.cfg = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!(st.cfg.pill.lyric_offset, 3000);
+        st.sync_accent();
+        assert_eq!(st.draft(Field::LyricColour), st.pal.solid.hex());
+        assert!(st.lyric_ink(st.pal).contrast(st.pal.solid) >= 4.5);
     }
     #[test]
     fn apple_music_highlight_and_timer_share_a_lead_without_moving_the_track() {

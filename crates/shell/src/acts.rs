@@ -1532,7 +1532,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Accent | Field::BorderColour | Field::ShadowColour | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Accent | Field::BorderColour | Field::ShadowColour | Field::LyricColour | Field::Engine | Field::Github => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1547,7 +1547,7 @@ impl App {
             }
             Field::Name => self.set(|c| c.general.name = t),
             Field::Words => self.set(|c| c.pill.words = t),
-            Field::Accent | Field::BorderColour | Field::ShadowColour => {
+            Field::Accent | Field::BorderColour | Field::ShadowColour | Field::LyricColour => {
                 let digits = t.strip_prefix('#').unwrap_or(&t);
                 let colour = smooth_core::color::Color::parse(digits).filter(|_| digits.bytes().all(|b| b.is_ascii_hexdigit()));
                 if t.is_empty() || colour.is_some() {
@@ -1556,6 +1556,8 @@ impl App {
                         self.set(|c| c.look.border_colour = hex);
                     } else if f == Field::ShadowColour {
                         self.set(|c| c.look.shadow_colour = hex);
+                    } else if f == Field::LyricColour {
+                        self.set(|c| c.pill.lyric_colour = hex);
                     } else if !hex.is_empty() || self.st.cfg.look.accent != "windows" {
                         // Windows and Automatic both have an empty field. Focusing it alone changes nothing.
                         self.set(|c| c.look.accent = hex);
@@ -1564,6 +1566,8 @@ impl App {
                     self.say(tr("Border colour"), tr("Enter #RRGGBB or clear to use the accent"));
                 } else if f == Field::ShadowColour {
                     self.say(tr("Shadow colour"), tr("Enter #RRGGBB or clear to use black"));
+                } else if f == Field::LyricColour {
+                    self.say(tr("Lyric colour"), tr("Enter #RRGGBB or clear for normal text"));
                 } else {
                     self.say(tr("Custom colour"), tr("Enter #RRGGBB or clear to follow the wallpaper"));
                 }

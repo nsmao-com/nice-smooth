@@ -1786,17 +1786,27 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
+fn playback_width(t: &smooth_platform::media::Track) -> f32 {
+    if t.can_next {
+        3. * KEY
+    } else if t.can_prev {
+        2. * KEY
+    } else {
+        KEY
+    }
+}
+
 fn playback_keys(f: &mut Flow, t: &smooth_platform::media::Track) {
-    let solo = !t.can_prev && !t.can_next;
+    // Keep Pause in place at the start of a playlist, never pad after the last button.
+    if !t.can_prev && t.can_next {
+        f.gap(KEY);
+    }
     let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
     for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
         if can {
             f.add(KEY, |ui, r| {
                 ui.icon_button(r.center(30.0, 30.0), glyph, label, Act::Media(cmd));
             });
-        } else if !solo {
-            // Keep Pause in place across playlist boundaries.
-            f.gap(KEY);
         }
     }
 }
@@ -1820,10 +1830,11 @@ fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 const LYRIC: f32 = 300.0;
 /// Whether the pill shows the words of the song.
 pub fn singing(st: &State) -> bool {
-    st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
+    st.cfg.pill.pill_lyrics && st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| st.lyrics.as_ref()?.get(i)).map(|l| l.text.as_str()).filter(|l| !l.trim().is_empty());
+    let ink = if line.is_some() { st.lyric_ink(ui.c) } else { ui.c.text };
     let (line, below) = match line {
         Some(l) => (l, ""),
         None => (t.title.as_str(), t.artist.as_str()),
@@ -1831,7 +1842,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     // A long line is written smaller before it is cut short.
     let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, r.cy() - 18.0, r.w, 20.0) };
-    ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
+    ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ink, Align::Center)));
     if !below.is_empty() {
         ui.center(below, rect(r.x, r.cy() + 1.0, r.w, 15.0), 11.0, 400, ui.c.dim);
     }
@@ -2005,12 +2016,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
             // A folded cover has no title space to borrow. Reserve it once, before lyrics arrive.
-            let width = if cover { COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. } } else { keys.width };
+            let width = if cover { COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics && st.cfg.pill.pill_lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. } } else { keys.width };
             let room = width - COVER;
-            let solo = !t.can_prev && !t.can_next;
-            let keys = if solo { KEY } else { 3.0 * KEY } + 8.0;
+            let keys = playback_width(t) + 8.0;
             let left = room - keys - 6.0;
-            if left >= 84.0 {
+            let min_w = if t.can_prev && !t.can_next { 60.0 } else { 84.0 };
+            if left >= min_w {
                 f.add(left, |ui, r| if cover && singing(st) { sung(ui, st, t, r) } else { song(ui, st, t, r) });
                 f.gap(6.0);
             } else {
@@ -2437,6 +2448,20 @@ mod tests {
         assert_eq!(change(&plain, &page(&st)), Change::InPlace);
         st.keys = None;
         st.cfg.pill.waveform = false;
+        st.cfg.pill.pill_lyrics = false;
+        assert!(view(&st).3.is_none());
+        assert!(st.lyrics.is_some());
+        st.cfg.pill.pill_lyrics = true;
+        st.track.as_mut().unwrap().can_next = false;
+        let last = view(&st);
+        assert_eq!(last.1.len(), 2);
+        assert_eq!(last.0 .0 - last.1.last().unwrap().right(), 8.);
+        st.cfg.pill.always_keys = false;
+        st.keys = Some(Keys { monitor: ctx.monitor, width: last.0 .0, hold: false });
+        let hovered = view(&st);
+        assert_eq!(hovered.1, last.1);
+        st.keys = None;
+        st.cfg.pill.always_keys = true;
         st.track.as_mut().unwrap().can_prev = false;
         st.track.as_mut().unwrap().can_next = false;
         let solo = view(&st);
@@ -2645,11 +2670,13 @@ mod tests {
         st.track = Some(crate::state::tests::track("music", true));
         let e = Easel::new();
         let area = rect(0., 0., 300., 48.);
+        st.cfg.pill.lyric_colour = "#029c65".into();
         for (time, words, active) in [(0., "Line", true), (0., " ", false), (120., "Later", false)] {
             st.lyrics = Some([smooth_core::lyrics::Line { at: time, text: words.into() }].into());
             let t = st.track.as_ref().unwrap();
             let out = e.draw(&st, screen(768.), (area.w, area.h), |ui| sung(ui, &st, t, area));
-            let (r, label, _) = out.verse.unwrap();
+            let (r, label, style) = out.verse.unwrap();
+            assert_eq!(style.color, if active { st.lyric_ink(st.pal) } else { st.pal.text });
             assert_eq!(r.cy() == area.cy(), active);
             assert_eq!(label, if active { words } else { &t.title });
         }

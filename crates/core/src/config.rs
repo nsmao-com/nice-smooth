@@ -1446,6 +1446,10 @@ pub struct PillCfg {
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
     pub lyrics: bool,
+    pub pill_lyrics: bool,
+    pub lyric_colour: String,
+    /// Milliseconds of display lead, in addition to the player's correction.
+    pub lyric_offset: i16,
 }
 
 /// A deliberate switch, not a rule to run when an endpoint reconnects.
@@ -1921,6 +1925,9 @@ impl Default for PillCfg {
             progress_fill: false,
             player: false,
             lyrics: false,
+            pill_lyrics: true,
+            lyric_colour: String::new(),
+            lyric_offset: 0,
         }
     }
 }
@@ -2260,6 +2267,10 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.pill.lyric_offset = self.pill.lyric_offset.clamp(-3000, 3000);
+        if Color::parse(&self.pill.lyric_colour).is_none() {
+            self.pill.lyric_colour.clear();
+        }
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.focus_rounds = self.home.focus_rounds.clamp(1, 6);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);

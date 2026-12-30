@@ -476,6 +476,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.progress_fill",
             "pill.player",
             "pill.lyrics",
+            "pill.pill_lyrics",
+            "pill.lyric_colour",
+            "pill.lyric_offset",
             "home.new_songs",
         ],
         Page::Apps => &[
@@ -1264,6 +1267,13 @@ fn pill(l: &mut List) {
             l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
         }
         l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
+        if cfg.pill.lyrics {
+            if !cfg.pill.compact {
+                l.toggle(tr("Lyrics in the pill"), tr("Turn off to keep the song title"), cfg.pill.pill_lyrics, |c| c.pill.pill_lyrics ^= true);
+            }
+            l.field(tr("Lyric colour"), tr("Enter #RRGGBB or clear for normal text"), Field::LyricColour, "#RRGGBB");
+            l.amount(tr("Lyric timing"), &format!("{:+} ms", cfg.pill.lyric_offset), (cfg.pill.lyric_offset as f32 + 3000.) / 6000., Slide::LyricOffset);
+        }
     }
     if st.bright.is_some() {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);

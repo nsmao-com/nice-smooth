@@ -718,7 +718,7 @@ fn lyric_layout(ui: &mut Ui, width: f32, paint: bool) -> f32 {
             if let Some(key) = seek {
                 ui.spot(row.inset(0., 1.), words, 10., Act::Seek(key, line.at));
             }
-            let (size, weight, color, h) = if now == Some(i) { (14.5, 600, ui.c.text, active) } else { (13.5, 400, ui.c.dim, normal) };
+            let (size, weight, color, h) = if now == Some(i) { (14.5, 600, ui.st.lyric_ink(ui.c), active) } else { (13.5, 400, ui.c.dim, normal) };
             ui.p.text(words, rect(12., row.cy() - h * 0.5, text_w, h + 1.), smooth_compose::TextStyle { size, weight, align: Align::Left, color, wrap: true });
         }
         y = row.bottom();
