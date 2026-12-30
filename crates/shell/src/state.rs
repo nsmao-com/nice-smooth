@@ -2487,7 +2487,7 @@ impl State {
         use smooth_core::config::TellOn;
         let alerts = &self.cfg.alerts;
         let mut items = Vec::new();
-        for (mode, label) in [(TellOn::All, tr("All screens")), (TellOn::Main, tr("Main screen")), (TellOn::Used, tr("The one in use"))] {
+        for (mode, label) in [(TellOn::All, tr("All screens")), (TellOn::Main, tr("Main screen")), (TellOn::Used, tr("Follow the active window")), (TellOn::Pointer, tr("The one the pointer is on"))] {
             let act = Act::Set(Rc::new(move |c| {
                 c.alerts.display.clear();
                 c.alerts.screen = mode;

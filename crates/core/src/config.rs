@@ -80,8 +80,8 @@ choice!(
     Hide { Never, Covered, Always, Active }
 );
 choice!(
-    /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.
-    TellOn { All, Main, Used }
+    /// Used follows the foreground window; Pointer follows the mouse even without a click.
+    TellOn { All, Main, Used, Pointer }
 );
 choice!(
     /// Placement of a notification separate from the bar. Off uses the bar's pill.

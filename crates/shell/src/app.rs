@@ -3087,8 +3087,10 @@ impl App {
         if !self.st.cfg.bar.screen_pins.is_empty() {
             self.later(Tick::Windows, 0);
         }
-        // The one that told may be gone.
-        self.st.told_on = None;
+        // A display change must not turn a single-screen notice into a broadcast.
+        if self.st.told_on.is_some_and(|id| !self.st.bars.contains(&id)) || self.st.cfg.alerts.screen == TellOn::Main {
+            self.st.told_on = self.teller();
+        }
         let px = if self.screens.iter().any(|s| s.scale > 1.55) || self.st.cfg.bar.follows_active() && crate::icons::SIZE.load(Relaxed) == 96 { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
@@ -4674,22 +4676,20 @@ impl App {
     }
     /// The screen that tells about what has just come; none if all of them do.
     fn teller(&self) -> Option<isize> {
-        let on = match self.st.cfg.alerts.screen {
-            TellOn::All => return None,
-            TellOn::Main => self.st.main,
-            TellOn::Used => {
+        notice_target(
+            self.st.cfg.alerts.screen,
+            &self.st.bars,
+            || {
                 // What is in front may be the desktop, which is on all of them.
                 let front = wins::foreground();
                 let window = self.st.wins.iter().any(|w| w.hwnd == front) || self.screens.iter().any(|s| s.input == front);
-                let at = self.pointer();
-                if window {
-                    wins::monitor_of(front)
-                } else {
-                    util::monitor_at(at.0, at.1)
-                }
-            }
-        };
-        self.screens.iter().any(|s| s.m.id == on).then_some(on)
+                window.then(|| wins::monitor_of(front))
+            },
+            || {
+                let (x, y) = self.pointer();
+                util::monitor_at(x, y)
+            },
+        )
     }
     pub(crate) fn confirm_copy(&mut self) {
         if self.st.cfg.feeds.copy_hint && self.st.cfg.pill.visible && self.visible && !self.game && !self.quiet() {
@@ -5657,6 +5657,18 @@ fn cpu_interval((idle, total): (u64, u64), (next_idle, next_total): (u64, u64)) 
     }
 }
 
+/// Choose once when showing a notice. Only All should broadcast when a
+/// window or the pointer is on a monitor without a bar.
+fn notice_target(mode: TellOn, bars: &[isize], focused: impl FnOnce() -> Option<isize>, pointer: impl FnOnce() -> isize) -> Option<isize> {
+    let target = match mode {
+        TellOn::All => return None,
+        TellOn::Main => return bars.first().copied(),
+        TellOn::Used => focused().unwrap_or_else(pointer),
+        TellOn::Pointer => pointer(),
+    };
+    bars.contains(&target).then_some(target).or_else(|| bars.first().copied())
+}
+
 fn avoids_window(mode: Hide, active: isize, mut visible: impl Iterator<Item = isize>, reaches: impl Fn(isize) -> bool) -> bool {
     match mode {
         Hide::Covered => visible.any(reaches),
@@ -6038,6 +6050,17 @@ mod tests {
         assert_eq!(next_minute(3612, 700), 47_320);
     }
 
+    #[test]
+    fn notices_can_follow_the_pointer_without_a_focus_change() {
+        let bars = &[10, 20, 30];
+        assert_eq!(notice_target(TellOn::Pointer, bars, || unreachable!(), || 20), Some(20));
+        assert_eq!(notice_target(TellOn::Used, bars, || Some(30), || unreachable!()), Some(30));
+        assert_eq!(notice_target(TellOn::Used, bars, || None, || 20), Some(20));
+        for mode in [TellOn::Used, TellOn::Pointer, TellOn::Main] {
+            assert_eq!(notice_target(mode, bars, || Some(40), || 40), Some(10));
+        }
+        assert_eq!(notice_target(TellOn::All, bars, || unreachable!(), || unreachable!()), None);
+    }
     #[test]
     fn cpu_alert_uses_only_valid_intervals() {
         assert_eq!(cpu_interval((0, 0), (1, 100)), (0, 0));
