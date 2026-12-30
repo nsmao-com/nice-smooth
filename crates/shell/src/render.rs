@@ -103,6 +103,17 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if matches!(name, "search" | "start") {
+            let until = Instant::now() + Duration::from_secs(60);
+            if let Some(v) = val("volume").and_then(|n| n.parse::<u8>().ok()) {
+                st.sound.volume = f32::from(v.min(100)) / 100.;
+                st.sound.muted = has("muted");
+                st.volume_until = Some(until);
+            }
+            if let Some(v) = val("brightness").and_then(|n| n.parse::<u8>().ok()) {
+                st.light = Some((f32::from(v.min(100)) / 100., until));
+            }
+        }
         if let Some(q) = val("query").filter(|_| name == "search") {
             st.drafts.insert(Field::Search, TextBox::new(q));
             st.results = crate::search::results(&st, q);
@@ -156,6 +167,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-task-view" => {
+            st.cfg.bar.move_to(Island::TaskView, smooth_core::config::Zone::Middle, Some(Island::Pill));
+            return Some(vec![]);
+        }
         "meters" => What::Meters,
         "menu-meters" => What::Menu(Menu::Meters),
         "hidden-clock" => What::Island(Island::Clock),

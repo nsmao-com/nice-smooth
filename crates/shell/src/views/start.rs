@@ -176,6 +176,19 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
 }
 
+/// Show feedback here only when Start has replaced the pill on this screen.
+fn level_hint(st: &State, monitor: isize) -> Option<(char, String)> {
+    if crate::overlay::grows_from(st, &What::Start, monitor) != Some(smooth_core::config::Island::Pill) {
+        return None;
+    }
+    let (glyph, level) = match st.pill(monitor) {
+        Pill::Volume => (super::bar::volume_glyph(st), if st.sound.muted { 0. } else { st.sound.volume }),
+        Pill::Light => (g::SUN, st.light?.0),
+        _ => return None,
+    };
+    Some((glyph, super::bar::percent(level)))
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
@@ -189,6 +202,16 @@ pub fn draw(ui: &mut Ui) {
         ui.icon_button(save_rect, g::CHECK, tr("Save"), Act::Submit(Field::AppName)).tip = Some(tr("Save").into());
         ui.icon_button(cancel_rect, g::CLOSE, tr("Cancel"), Act::CancelAppName).tip = Some(tr("Cancel").into());
     } else {
+        let hint = level_hint(st, ui.ctx.monitor).filter(|_| top.w >= 282.);
+        if let Some((glyph, label)) = hint {
+            let r = top.cut_right(94.);
+            top.cut_right(8.);
+            ui.p.fill(r, 14., c.track);
+            let mut b = r.inset(12., 0.);
+            ui.p.icon(glyph, b.cut_left(20.), 16., c.text);
+            b.cut_left(4.);
+            ui.center(&label, b, 14., 600, c.text);
+        }
         ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     }
     a.cut_top(12.0);
@@ -786,6 +809,44 @@ mod tests {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
 
+    #[test]
+    fn levels_leave_the_query_and_result_targets_in_place() {
+        use crate::ui::tests::{screen, Easel};
+        use std::time::{Duration, Instant};
+        let mut st = state(Config::default());
+        st.cfg.search.start_at = StartAt::Pill;
+        st.field = Some(Field::Search);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+        st.results = crate::search::results(&st, "notes");
+        let e = Easel::new();
+        let ctx = screen(768.);
+        let spots = |st: &State| e.draw(st, ctx, size(st, ctx), draw).spots.into_iter().map(|s| s.r).collect::<Vec<_>>();
+        let before = spots(&st);
+        let until = Instant::now() + Duration::from_secs(60);
+        st.volume_until = Some(until);
+        st.sound.volume = 0.72;
+        st.sound.muted = false;
+        let hint = |st: &State| level_hint(st, ctx.monitor);
+        assert_eq!(hint(&st).unwrap().1, super::super::bar::percent(0.72));
+        let during = spots(&st);
+        assert_eq!(before[0].w - during[0].w, 102.);
+        assert_eq!(before[1..], during[1..]);
+        st.sound.muted = true;
+        assert_eq!(hint(&st), Some((g::MUTE, super::super::bar::percent(0.))));
+        st.cfg.bar.floating_panels = true;
+        assert!(hint(&st).is_none());
+        st.cfg.bar.floating_panels = false;
+        st.cfg.search.start_at = StartAt::Apps;
+        assert!(hint(&st).is_none());
+        st.cfg.search.start_at = StartAt::Pill;
+        st.volume_until = Some(Instant::now());
+        st.light = Some((0.45, until));
+        assert_eq!(hint(&st), Some((g::SUN, super::super::bar::percent(0.45))));
+        st.light = None;
+        assert_eq!(spots(&st), before);
+        assert_eq!(st.draft(Field::Search), "notes");
+        assert_eq!(st.field, Some(Field::Search));
+    }
     #[test]
     fn named_sections_keep_real_tile_indices_and_make_empty_rows_drop_targets() {
         use crate::ui::tests::{screen, Easel};

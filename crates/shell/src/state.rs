@@ -1734,7 +1734,7 @@ impl State {
             ScreenLayout::Follow => zone,
             ScreenLayout::Center => Zone::Middle,
             ScreenLayout::Edges => match i {
-                Island::Apps => Zone::Left,
+                Island::Apps | Island::TaskView => Zone::Left,
                 Island::ShowDesktop if self.cfg.bar.desktop_by_apps => Zone::Left,
                 Island::Pill => Zone::Middle,
                 _ => Zone::Right,

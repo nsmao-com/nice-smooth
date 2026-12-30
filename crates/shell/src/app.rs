@@ -1053,7 +1053,8 @@ impl App {
             self.cancel(Tick::HotCorner);
             self.corner = None;
         }
-        if !desk_actions && !self.st.cfg.general.desk_keys && self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
+        let desk_menu = [Island::Desktops, Island::TaskView].iter().any(|i| self.st.cfg.bar.zone(*i).is_some());
+        if !desk_actions && !self.st.cfg.general.desk_keys && !desk_menu && self.st.cfg.bar.scrolling != Scrolling::Desktops {
             self.to.desks = None;
         } else if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));

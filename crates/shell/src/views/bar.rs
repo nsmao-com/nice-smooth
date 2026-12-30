@@ -101,7 +101,11 @@ pub fn draw(ui: &mut Ui, i: Island) {
             }
         }
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), a.h), whole.1);
-        s.alt = Act::Open(What::Menu(if i == Island::RecycleBin { Menu::RecycleBin } else { Menu::BarIsland(i) }));
+        s.alt = Act::Open(What::Menu(match i {
+            Island::RecycleBin => Menu::RecycleBin,
+            Island::TaskView => Menu::Desktops,
+            _ => Menu::BarIsland(i),
+        }));
         s.detail = detail(st, i, ctx.monitor);
         s.take = match st.pill(ctx.monitor) {
             Pill::Shot if i == Island::Pill => st.shot.map(|s| s.id),
@@ -111,7 +115,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
+            Island::TaskView | Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             Island::Pill if matches!(s.act, Act::RestoreOutput(_)) => Some(s.label.clone()),
@@ -297,6 +301,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Wallpaper => w("Wallpaper"),
         Island::RecycleBin => Some((tr("Recycle Bin").into(), Act::Url(BIN.into()))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::TaskView => Some((tr("Task View").into(), Act::TaskView)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -782,6 +787,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::TaskView => {
+            return f.add(H, |ui, r| {
+                if c.edge.is_some() {
+                    ui.p.icon(g::TASK_VIEW, r, 18.0, c.text);
+                } else {
+                    let (x, y) = (r.cx() - 10.0, r.cy() - 8.0);
+                    ui.p.fill(rect(x, y + 4.0, 14.0, 12.0), 3.0, c.dim);
+                    ui.p.fill(rect(x + 4.5, y - 1.5, 17.0, 15.0), 4.0, c.solid);
+                    ui.p.fill(rect(x + 6.0, y, 14.0, 12.0), 3.0, c.text);
+                }
+            })
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::TouchKeyboard => return f.add(H, |ui, r| ui.p.icon(g::KEYBOARD, r, 18.0, c.text)),
         Island::Microphone => {
@@ -2116,6 +2133,21 @@ mod tests {
         st.now += 86400;
         assert_eq!(detail(&st, Island::ScreenTime, 0), span(600));
         assert_eq!(st.screen.total(st.today().add(-1)), 7200);
+    }
+    #[test]
+    fn task_view_button_opens_the_desktop_menu_on_right_click() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let ctx = screen(768.);
+        let dims = size(&st, &e.gfx.shared, ctx, Island::TaskView);
+        assert_eq!(dims, (H, H));
+        let out = e.draw(&st, ctx, dims, |ui| draw(ui, Island::TaskView));
+        let spot = &out.spots[0];
+        assert!(matches!(spot.act, Act::TaskView));
+        assert!(matches!(spot.alt, Act::Open(What::Menu(Menu::Desktops))));
+        assert_eq!(spot.tip.as_deref(), Some(tr("Task View")));
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

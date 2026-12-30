@@ -255,6 +255,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     Desktops,
+    TaskView,
     ShowDesktop,
     RecycleBin,
     Microphone,
@@ -274,6 +275,7 @@ impl Island {
         Island::Music,
         Island::Batteries,
         Island::Pill,
+        Island::TaskView,
         Island::Apps,
         Island::Memory,
         Island::Cpu,
@@ -780,7 +782,7 @@ impl Bar {
             return self.edge;
         }
         match island {
-            Island::Apps | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
+            Island::Apps | Island::TaskView | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
             _ => Edge::Top,
         }
     }
@@ -921,16 +923,17 @@ impl Bar {
         };
         let before = SavedLayout { layout: other, rows: Self::ZONES.map(|z| self.row(z).clone()) };
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | RecycleBin | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | TaskView | RecycleBin | ShowDesktop));
+        let apps = [TaskView, Apps].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         let corner = [RecycleBin, ShowDesktop].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
-                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
+                let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill]).chain(apps).chain(widgets().filter(|i| *i == Ai));
                 (vec![], row.collect(), corner.collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain(corner).collect()),
+            Layout::Windows => (apps.collect(), vec![Pill], widgets().chain(status).chain(corner).collect()),
         };
         self.alternate = Some(before);
         if let Some(mut prior) = saved {
@@ -1484,7 +1487,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             split: false,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, TaskView, Apps, Ai],
             left: vec![],
             right: vec![],
             middle_align: Zone::Middle,
@@ -2338,13 +2341,13 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!((c.bar.shadow, c.bar.preview_order), (0, PreviewOrder::Oldest));
         c.bar.arrange(Layout::Windows);
         c.repair();
-        assert_eq!(c.bar.left, [Apps, ShowDesktop]);
+        assert_eq!(c.bar.left, [TaskView, Apps, ShowDesktop]);
         assert_eq!(c.bar.islands().filter(|i| *i == ShowDesktop).count(), 1);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.put(ShowDesktop, Some(Zone::Left));
         c.bar.put(Apps, Some(Zone::Middle));
         c.repair();
-        assert_eq!(c.bar.left, [ShowDesktop]);
+        assert_eq!(c.bar.left, [TaskView, ShowDesktop]);
         c.bar.desktop_by_apps = true;
         c.repair();
         c.bar.move_to(ShowDesktop, Zone::Right, None);
@@ -2356,6 +2359,23 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!((b.shadow, b.preview_order, b.desktop_by_apps), (100, PreviewOrder::Front, false));
     }
     #[test]
+    fn task_view_is_optional_and_preserves_saved_orders() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\norder = ['status','apps','pill']");
+        assert_eq!(c.bar.order, [Status, Apps, Pill]);
+        c.bar.arrange(Layout::Windows);
+        assert_eq!(c.bar.left, [Apps]);
+        c.bar.reset_layout();
+        assert!(c.bar.order.windows(2).any(|p| p == [TaskView, Apps]));
+        c.bar.split = true;
+        assert_eq!(c.bar.edge_for(TaskView), Edge::Bottom);
+        c.bar.move_to(TaskView, Zone::Right, None);
+        let mut c = Config::parse(&c.text().unwrap());
+        assert_eq!(c.bar.zone(TaskView), Some(Zone::Right));
+        c.bar.put(TaskView, None);
+        assert_eq!(Config::parse(&c.text().unwrap()).bar.zone(TaskView), None);
+    }
+    #[test]
     fn a_ready_made_layout_moves_what_is_there() {
         use Island::*;
         let mut b = Bar::default();
@@ -2364,7 +2384,7 @@ resized = ["hotspot","unknown","hotspot"]"#,
         b.toggle_tray_pin("app:chat:1");
         let middle = b.order.clone();
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[TaskView, Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
@@ -2376,7 +2396,7 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(b.layout(), None);
         b.reset_layout();
         assert!(b.alternate.is_none());
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, TaskView, Apps, Ai][..], &[][..]));
     }
     #[test]
     fn middle_alignment_is_saved_and_reset_independently_of_group_membership() {

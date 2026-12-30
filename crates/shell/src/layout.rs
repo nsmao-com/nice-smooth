@@ -125,7 +125,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::RecycleBin | Island::ShowDesktop | Island::TouchKeyboard), from_pill(i));
+        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::TaskView | Island::RecycleBin | Island::ShowDesktop | Island::TouchKeyboard), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -938,7 +938,7 @@ mod tests {
             st.cfg.bar.backing = Backing::Off;
             st.cfg.bar.hide = Hide::Always;
             st.cfg.bar.on_screen("side", |s| {
-                s.without.push(Island::Apps);
+                s.without.extend([Island::Apps, Island::TaskView]);
                 s.hide = Some(Hide::Covered);
             });
             let single = islands(&st, &sh, &mut ctx, None);
@@ -952,7 +952,10 @@ mod tests {
             let apps = |places: &[(Island, Rect)]| places.iter().find(|p| p.0 == Island::Apps).unwrap().1;
             let lower = apps(&both);
             assert!(lower.y >= h - strip(&st));
-            for (i, r) in both.iter().filter(|p| p.0 != Island::Apps) {
+            let view = both.iter().find(|p| p.0 == Island::TaskView).unwrap().1;
+            assert_eq!(view.y, lower.y);
+            assert!(view.right() + GAP <= lower.x);
+            for (i, r) in both.iter().filter(|p| !matches!(p.0, Island::Apps | Island::TaskView)) {
                 assert!(r.bottom() <= strip(&st), "{i:?} {r:?}");
                 let panel = popover(&st, ctx, *r, (384., 900.));
                 assert!(panel.y >= strip(&st) && panel.bottom() < lower.y);
