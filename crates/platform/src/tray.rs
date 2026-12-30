@@ -249,7 +249,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
-                o.callback = r.callback;
+                // Only application messages can serve as icon callbacks. A bad
+                // replacement must also disarm the old callback.
+                o.callback = if (WM_USER..=0xbfff).contains(&r.callback) { r.callback } else { 0 };
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
@@ -837,6 +839,7 @@ pub fn refresh(icons: Vec<Icon>) -> bool {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
+            WM_COPYDATA if l.0 == 0 => LRESULT(0),
             WM_COPYDATA => {
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
@@ -1218,6 +1221,19 @@ mod tests {
         b
     }
     #[test]
+    fn malformed_tray_data_does_not_install_a_system_callback() {
+        assert_eq!(unsafe { proc(HWND::default(), WM_COPYDATA, WPARAM(0), LPARAM(0)) }, LRESULT(0));
+        let mut icons = vec![];
+        let mut request = parse(&wire(ADD, 7, NIF_MESSAGE.0 | NIF_TIP.0, "Mail")).unwrap();
+        for (number, kept) in [(WM_USER, WM_USER), (WM_CLOSE, 0), (WM_APP + 8, WM_APP + 8), (0xbfff, 0xbfff), (0xc000, 0), (u32::MAX, 0)] {
+            request.callback = number;
+            apply(&mut icons, &request, |_| None, drop);
+            assert_eq!(icons[0].callback, kept);
+            assert_eq!(icons[0].tip, "Mail");
+            request.what = MODIFY;
+        }
+    }
+    #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
         let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
@@ -1355,10 +1371,20 @@ mod tests {
         assert!(!restart.recovered(false, true, now + Duration::from_secs(70)));
         let icon = Icon { hwnd: 2, image: Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into()), ..Default::default() };
         let icons = [
-            icon.clone(), Icon { uid: 1, ..icon.clone() }, Icon { hwnd: 3, hidden: true, ..icon.clone() },
-            Icon { hwnd: 4, ..icon.clone() }, Icon { hwnd: 5, ..icon.clone() }, Icon { hwnd: 6, ..icon },
+            icon.clone(),
+            Icon { uid: 1, ..icon.clone() },
+            Icon { hwnd: 3, hidden: true, ..icon.clone() },
+            Icon { hwnd: 4, ..icon.clone() },
+            Icon { hwnd: 5, ..icon.clone() },
+            Icon { hwnd: 6, ..icon },
         ];
-        let pid = |w| match w { 1..=3 => 1_000_001, 4 => 0, 5 => std::process::id(), 6 => 1_000_002, _ => 1_000_003 };
+        let pid = |w| match w {
+            1..=3 => 1_000_001,
+            4 => 0,
+            5 => std::process::id(),
+            6 => 1_000_002,
+            _ => 1_000_003,
+        };
         let candidates = || Owners { windows: (1..=7).collect(), messages: HashSet::new(), shell: Some(pid(6)) };
         let mut asked = Asked::default();
         assert_eq!(asked.unanswered(candidates(), &icons, pid), [7]);
