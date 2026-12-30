@@ -5,8 +5,9 @@ use crate::{util, Post};
 use std::sync::Arc;
 use std::time::Duration;
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_EVENT, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_F4, VK_LCONTROL, VK_LEFT, VK_LWIN, VK_RIGHT, VK_TAB};
 
@@ -36,19 +37,31 @@ fn guid(b: &[u8; 16]) -> String {
     let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02X}")).collect::<String>();
     format!("{{{a:08X}-{b:04X}-{c:04X}-{}-{}}}", hex(&d[..2]), hex(&d[2..]))
 }
-/// `ids` holds one after the other, `shown` one of them.
-fn sort_out(ids: &[u8], shown: &[u8], name: impl Fn(&str) -> String) -> Desks {
+/// Windows 10 keeps the selection under the logon session, but names and
+/// order are shared. Windows 11 uses the shared key even after an upgrade.
+fn session_place() -> Option<String> {
+    if util::win11() {
+        return None;
+    }
+    let mut session = 0;
+    unsafe { ProcessIdToSessionId(std::process::id(), &mut session) }.ok()?;
+    Some(format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{session}"))
+}
+
+fn sort_out(ids: &[u8], session: &[u8], shared: &[u8], name: impl Fn(&str) -> String) -> Desks {
     let ids = ids.as_chunks::<16>().0;
     let all: Vec<Desk> = ids.iter().map(guid).map(|id| Desk { name: name(&id), id }).collect();
     if all.is_empty() {
         return Desks::default();
     }
-    Desks { all, shown: ids.iter().position(|i| i == shown).unwrap_or(0) }
+    let shown = [session, shared].into_iter().find_map(|selected| ids.iter().position(|i| i == selected)).unwrap_or(0);
+    Desks { all, shown }
 }
-fn read() -> Desks {
+fn read(session: Option<&str>) -> Desks {
     let bytes = |name| util::reg_bytes(HKEY_CURRENT_USER, PLACE, name).unwrap_or_default();
+    let selected = session.and_then(|path| util::reg_bytes(HKEY_CURRENT_USER, &format!(r"{path}\VirtualDesktops"), "CurrentVirtualDesktop")).unwrap_or_default();
     let name = |id: &str| util::reg_text(HKEY_CURRENT_USER, &format!(r"{PLACE}\Desktops\{id}"), "Name").unwrap_or_default().trim().into();
-    sort_out(&bytes("VirtualDesktopIDs"), &bytes("CurrentVirtualDesktop"), name)
+    sort_out(&bytes("VirtualDesktopIDs"), &selected, &bytes("CurrentVirtualDesktop"), name)
 }
 
 struct Event(HANDLE);
@@ -66,6 +79,31 @@ impl Drop for Event {
         }
     }
 }
+struct Changes {
+    key: HKEY,
+    event: Event,
+}
+impl Changes {
+    fn start(path: &str) -> Option<Self> {
+        let event = Event::new()?;
+        let mut key = HKEY::default();
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_NOTIFY, &mut key) }.is_err() {
+            return None;
+        }
+        let changes = Self { key, event };
+        changes.arm().then_some(changes)
+    }
+    fn arm(&self) -> bool {
+        unsafe { RegNotifyChangeKeyValue(self.key, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.event.0), true).is_ok() }
+    }
+}
+impl Drop for Changes {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.key);
+        }
+    }
+}
 /// Reports the desktops as long as it is kept.
 pub struct Watch(Arc<Event>);
 impl Drop for Watch {
@@ -80,25 +118,28 @@ pub fn watch(post: Post<Desks>) -> Option<Watch> {
     let stop = Arc::new(Event::new()?);
     let watch = Watch(stop.clone());
     util::thread("desks", move || unsafe {
-        let mut key = HKEY::default();
-        let Some(changed) = Event::new() else { return };
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(PLACE), None, KEY_NOTIFY, &mut key).is_err() {
-            return;
-        }
+        let session = session_place();
+        // The session's VirtualDesktops subkey may not exist until the first switch.
+        let mut changes: Vec<_> = std::iter::once(PLACE).chain(session.as_deref()).filter_map(Changes::start).collect();
         let mut last = None;
         loop {
-            // Before looking, or what changes in between would be missed.
-            let armed = RegNotifyChangeKeyValue(key, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(changed.0), true).is_ok();
-            let now = read();
+            let now = read(session.as_deref());
             if last.as_ref() != Some(&now) {
                 last = Some(now.clone());
                 post(now);
             }
-            if !armed || WaitForMultipleObjects(&[stop.0, changed.0], false, INFINITE) != WAIT_EVENT(WAIT_OBJECT_0.0 + 1) {
+            if changes.is_empty() {
                 break;
             }
+            let handles: Vec<_> = std::iter::once(stop.0).chain(changes.iter().map(|c| c.event.0)).collect();
+            let result = WaitForMultipleObjects(&handles, false, INFINITE);
+            let Some(index) = result.0.checked_sub(WAIT_OBJECT_0.0 + 1) else { break };
+            let Some(changed) = changes.get(index as usize) else { break };
+            // Rearm only the signalled key, before reading the new value.
+            if !changed.arm() {
+                changes.swap_remove(index as usize);
+            }
         }
-        let _ = RegCloseKey(key);
     });
     Some(watch)
 }
@@ -141,12 +182,24 @@ mod tests {
         let two = [0x40, 0x21, 0x34, 0xC8, 0xF0, 0x4C, 0xD0, 0x47, 0xA2, 0xB2, 0x6C, 0xA1, 0x17, 0x0E, 0xB8, 0x86];
         let name = |id: &str| if id.starts_with("{C8") { "Work".to_string() } else { String::new() };
         // Something half written at the end does no harm.
-        let d = sort_out(&[&one[..], &two, &[0xAA, 0xBB]].concat(), &two, name);
+        let d = sort_out(&[&one[..], &two, &[0xAA, 0xBB]].concat(), &[], &two, name);
         assert_eq!(d.all[0], Desk { id: "{1EC47DE9-7FD0-4908-BB01-0D64AB0AFC7A}".into(), name: String::new() });
         assert_eq!(d.all[1], Desk { id: "{C8342140-4CF0-47D0-A2B2-6CA1170EB886}".into(), name: "Work".into() });
         assert_eq!((d.all.len(), d.shown), (2, 1));
-        assert_eq!(sort_out(&one, &[], name).shown, 0);
-        assert_eq!(sort_out(&[], &two, name), Desks::default(), "nobody has made a second one yet");
+        assert_eq!(sort_out(&one, &[], &[], name).shown, 0);
+        assert_eq!(sort_out(&[], &[], &two, name), Desks::default(), "nobody has made a second one yet");
+    }
+    #[test]
+    fn session_selection_must_still_be_a_desktop() {
+        let (one, two) = ([1; 16], [2; 16]);
+        let ids = [one, two].concat();
+        let shown = |session: &[u8], shared: &[u8]| sort_out(&ids, session, shared, |_| String::new()).shown;
+        assert_eq!(shown(&two, &one), 1);
+        assert_eq!(shown(&one, &two), 0);
+        assert_eq!(shown(&two, &[]), 1);
+        for stale in [&[][..], &[1; 15], &[1; 17], &[3; 16]] {
+            assert_eq!(shown(stale, &two), 1);
+        }
     }
     #[test]
     fn watching_ends_when_nobody_cares() {

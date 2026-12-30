@@ -385,11 +385,11 @@ impl Asked {
     }
     #[cfg(test)]
     fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
-        self.unanswered(Owners { windows, messages: HashSet::new() }, icons, pid)
+        self.unanswered(Owners { windows, messages: HashSet::new(), shell: None }, icons, pid)
     }
-    /// Normal windows hear the broadcast. A message-only window does not,
-    /// even when another window in the same process already registered.
-    fn unanswered(&mut self, Owners { windows, messages }: Owners, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
+    /// Message-only windows miss broadcasts. Explorer also hosts unrelated
+    /// senders: a volume icon is not an answer from the Bluetooth window.
+    fn unanswered(&mut self, Owners { windows, messages, shell }: Owners, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
         let there: HashSet<isize> = windows.iter().copied().collect();
         self.0.retain(|w, _| there.contains(w));
         // Don't make healthy programs delete and re-add their icons. When only the image
@@ -401,7 +401,7 @@ impl Asked {
             .into_iter()
             .filter(|w| {
                 let owner = pid(*w);
-                let missed = messages.contains(w) && !registered.contains(w);
+                let missed = (messages.contains(w) || Some(owner) == shell) && !registered.contains(w);
                 (!known.contains(&owner) || missed || retry.contains(w)) && self.again(*w, owner)
             })
             .collect()
@@ -695,10 +695,11 @@ const CALL: usize = 2;
 const CALLS: [u32; 3] = [3, 12, 40];
 
 /// Windows of other programs that may have an icon. Many keep it in a window that only takes messages, which no broadcast
-/// reaches. Explorer has none that we would miss.
+/// reaches. Exclude Explorer's taskbars, not its other windows.
 struct Owners {
     windows: Vec<isize>,
     messages: HashSet<isize>,
+    shell: Option<u32>,
 }
 fn owners() -> Owners {
     let mut all = crate::wins::all();
@@ -715,9 +716,10 @@ fn owners() -> Owners {
             break;
         }
     }
-    let shell = explorer().map(crate::wins::pid);
-    let windows = all.into_iter().filter(|h| Some(crate::wins::pid(*h)) != shell).map(id).collect();
-    Owners { windows, messages }
+    let bars = crate::taskbar::explorer_bars();
+    let shell = bars.first().copied().map(crate::wins::pid);
+    let windows = all.into_iter().filter(|h| !bars.contains(h)).map(id).collect();
+    Owners { windows, messages, shell }
 }
 /// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
 fn call(owners: Vec<isize>) {
@@ -1239,7 +1241,7 @@ mod tests {
     }
     #[test]
     fn a_message_window_needs_its_own_invitation() {
-        let candidates = || Owners { windows: vec![1, 2, 3, 4], messages: HashSet::from([3, 4]) };
+        let candidates = || Owners { windows: vec![1, 2, 3, 4], messages: HashSet::from([3, 4]), shell: None };
         let mut icons = vec![Icon { hwnd: 1, ..Default::default() }, Icon { hwnd: 4, hidden: true, ..Default::default() }];
         let mut asked = Asked::default();
         let ask = |asked: &mut Asked, icons: &[Icon]| asked.unanswered(candidates(), icons, |_| 1_000_001);
@@ -1251,6 +1253,21 @@ mod tests {
             assert_eq!(ask(&mut asked, &icons), [3]);
         }
         assert!(ask(&mut asked, &icons).is_empty());
+    }
+    #[test]
+    fn explorer_volume_does_not_answer_for_bluetooth() {
+        let owner = |w| if w <= 3 { 1_000_001 } else { 1_000_002 };
+        let candidates = || Owners { windows: vec![1, 2, 3, 4, 5], messages: HashSet::new(), shell: Some(owner(1)) };
+        let mut icons = vec![Icon { hwnd: 1, guid: 0x7820_AE73, ..Default::default() }, Icon { hwnd: 3, hidden: true, ..Default::default() }, Icon { hwnd: 4, ..Default::default() }];
+        let mut asked = Asked::default();
+        assert_eq!(asked.unanswered(candidates(), &icons, owner), [2]);
+        icons.push(Icon { hwnd: 2, ..Default::default() });
+        assert!(asked.unanswered(candidates(), &icons, owner).is_empty());
+        icons.pop();
+        for _ in 1..TRIES {
+            assert_eq!(asked.unanswered(candidates(), &icons, owner), [2]);
+        }
+        assert!(asked.unanswered(candidates(), &icons, owner).is_empty());
     }
     #[test]
     fn retry_failed_picture_only_until_it_arrives() {
