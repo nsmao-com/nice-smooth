@@ -158,15 +158,14 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     *a = rect(a.x, t.y, a.w, t.h);
 }
 
-fn traffic_chart(ui: &Ui, r: Rect) -> f32 {
+pub(super) fn traffic_chart(ui: &Ui, r: Rect, count: usize, width: f32) -> f32 {
     let (st, c) = (ui.st, ui.c);
-    let peak = st.traffic.iter().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
+    let samples = st.traffic.iter().skip(st.traffic.len().saturating_sub(count));
+    let peak = samples.clone().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
     for (k, col) in [(0, c.accent), (1, c.good)] {
-        let mut h: Vec<f32> = st.traffic.iter().map(|t| if k == 0 { t.0 } else { t.1 } / peak).collect();
-        while h.len() < 60 {
-            h.insert(0, 0.0);
-        }
-        ui.p.chart(r, &h, 2.0, col, k == 0);
+        let mut h = vec![0.; count - samples.len()];
+        h.extend(samples.clone().map(|t| if k == 0 { t.0 } else { t.1 } / peak));
+        ui.p.chart(r, &h, width, col, k == 0);
     }
     peak
 }
@@ -179,7 +178,7 @@ fn meter_plot(ui: &Ui, m: Island, r: Rect) {
             curve(ui, r, &st.gpu, 60, 2.0);
         }
         Island::Network => {
-            traffic_chart(ui, r);
+            traffic_chart(ui, r, 60, 2.);
         }
         _ => {
             let (_, load) = meter_gauge(st, m);
@@ -298,7 +297,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let r = a.cut_top(138.0);
             a.cut_top(12.0);
             ui.card(r);
-            let peak = traffic_chart(ui, r.inset(12., 16.));
+            let peak = traffic_chart(ui, r.inset(12., 16.), 60, 2.);
             ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
             for (r, (l, v, col)) in a.cut_top(66.).columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);

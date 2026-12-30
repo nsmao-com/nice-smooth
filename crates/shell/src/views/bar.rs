@@ -139,8 +139,8 @@ pub fn meters(st: &State) -> [(u32, String); 5] {
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
-        Meters::Full if matches!(gpu(st).1, GpuShows::Load | GpuShows::All) => CPU | GPU,
-        Meters::Full => CPU,
+        Meters::Full if matches!(gpu(st).1, GpuShows::Load | GpuShows::All) => CPU | GPU | TRAFFIC,
+        Meters::Full => CPU | TRAFFIC,
         _ => 0,
     }
 }
@@ -698,11 +698,16 @@ fn filled(f: &mut Flow, form: Meters, glyph: char, used: u64, total: u64) {
     }
     gauge(f, v, glyph);
     f.gap(8.0);
-    f.sized(&percent(v), &percent(1.0), 13.0, 600, c.text);
-    f.gap(6.0);
-    // As wide as with a digit after the point, which is not always there.
+    let top = percent(v);
+    let bottom = bytes(used);
+    // Reserve space for a fractional reading even when the current value is whole.
     const GB: u64 = 1 << 30;
-    f.sized(&bytes(used), &bytes(total / GB * GB + GB * 4 / 5), 12.5, 400, c.dim);
+    let w_top = f.wide(&top, 12.5, 600).max(f.wide(&percent(1.0), 12.5, 600));
+    let w_bottom = f.wide(&bottom, 11.5, 400).max(f.wide(&bytes(total / GB * GB + GB * 4 / 5), 11.5, 400));
+    f.add(w_top.max(w_bottom).ceil() + 1., |ui, r| {
+        ui.text(&top, rect(r.x, r.cy() - 14.5, r.w, 14.), 12.5, 600, c.text);
+        ui.text(&bottom, rect(r.x, r.cy() + 0.5, r.w, 14.), 11.5, 400, c.dim);
+    });
 }
 /// How hard something works, now and lately. `None`: nobody knows.
 fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std::collections::VecDeque<f32>) {
@@ -1205,13 +1210,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         // One above the other, and the one that comes in at the bottom.
-        Island::Network if form != Meters::Full => compact_network(f, st),
         Island::Network => {
-            for (glyph, v) in [('↓', st.stats.down), ('↑', st.stats.up)] {
-                f.text(&glyph.to_string(), 13.0, 600, c.accent);
-                f.gap(4.0);
-                f.sized(&speed(&st.cfg.bar, v), &wide_speed(&st.cfg.bar), 12.5, 400, c.text);
-                f.gap(if glyph == '↓' { 8.0 } else { 0.0 });
+            compact_network(f, st);
+            if form == Meters::Full {
+                f.gap(8.0);
+                f.add(48.0, |ui, r| {
+                    super::widgets::traffic_chart(ui, r.center(48., 20.), 30, 1.5);
+                });
             }
         }
         Island::Ai => {
@@ -2680,6 +2685,24 @@ mod tests {
         st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
         st.stats.gpus[0] = Gpu { load: 0.43, used: 2 << 30, total: 8 << 30, celsius: Some(50.0), ..Default::default() };
         assert_eq!(detail(&st, Island::Gpu, 1), format!("{} · {} · 122 °F", percent(0.43), bytes(2 << 30)));
+    }
+    #[test]
+    fn full_meters_keep_space_for_changing_digits_and_advance_traffic() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.meters = Meters::Full;
+        st.stats.mem_total = 32 << 30;
+        let widths = |st: &State| [Island::Memory, Island::Network].map(|i| size(st, &sh, ctx, i).0);
+        let idle = widths(&st);
+        st.stats.mem_used = 27 << 30;
+        st.stats.up = 1.4e6;
+        st.stats.down = 9.2e4;
+        assert_eq!(widths(&st), idle);
+        assert_ne!(curves(&st) & crate::views::topic::TRAFFIC, 0);
+        st.cfg.bar.meters = Meters::Compact;
+        assert_eq!(curves(&st) & crate::views::topic::TRAFFIC, 0);
     }
     #[test]
     fn less_to_say_takes_less_room() {
