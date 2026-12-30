@@ -85,6 +85,11 @@ impl Frame {
     }
     /// Glides when it can be seen, otherwise appears in place.
     pub fn go(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.go_from(None, r, radius, on, time)
+    }
+    /// An explicit start avoids inheriting a previous frame's position when
+    /// several targets are submitted before the compositor presents a frame.
+    pub fn go_from(&self, from: Option<Rect>, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
         let (was, shown) = (self.seen(), self.at().is_some());
         self.at.set(Some((r, None)));
         if !shown {
@@ -98,7 +103,7 @@ impl Frame {
         let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         self.geo.SetCornerRadius(v2(q, q))?;
         match on.filter(|_| was.is_some()) {
-            Some(k) => self.shape_to(a, k)?,
+            Some(k) => self.shape_to(from.map(|p| p.inset(i, i)), a, k)?,
             None => {
                 self.geo.SetOffset(v2(a.x, a.y))?;
                 self.geo.SetSize(v2(a.w, a.h))?;
@@ -107,8 +112,9 @@ impl Frame {
         }
         Ok(())
     }
-    fn shape_to(&self, a: Rect, on: Spring) -> Result<()> {
-        Self::parts(a).into_iter().try_for_each(|(n, v)| go(&self.geo, n, None, v, Some(on), Duration::ZERO))
+    fn shape_to(&self, from: Option<Rect>, a: Rect, on: Spring) -> Result<()> {
+        let start = from.map(Self::parts);
+        Self::parts(a).into_iter().enumerate().try_for_each(|(i, (n, v))| spring_to(&self.geo, n, start.map(|p| p[i].1), v, on, Duration::ZERO, start.map(|_| 0.)))
     }
     fn parts(a: Rect) -> [(&'static HSTRING, f32); 4] {
         [(h!("Offset.X"), a.x), (h!("Offset.Y"), a.y), (h!("Size.X"), a.w), (h!("Size.Y"), a.h)]
@@ -117,7 +123,7 @@ impl Frame {
     pub fn squeeze(&self, by: f32, on: Option<Spring>) -> Result<()> {
         let i = self.line / 2.0 + by;
         match (self.at(), on) {
-            (Some(r), Some(s)) => self.shape_to(r.inset(i, i), s),
+            (Some(r), Some(s)) => self.shape_to(None, r.inset(i, i), s),
             _ => Ok(()),
         }
     }

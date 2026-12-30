@@ -489,9 +489,16 @@ pub struct Page {
     pub out: Out,
 }
 
-/// Live window pictures are drawn above our visuals, so a gliding ring would pass behind them.
-fn ring_spring(follow: Option<Spring>, has_thumbs: bool) -> Option<Spring> {
-    follow.filter(|_| !has_thumbs)
+/// DWM draws live pictures above our visuals. Start just inside the selected
+/// tile instead of gliding behind another picture on the way there.
+fn ring_motion(at: Option<Rect>, target: Rect, k: f32, has_thumbs: bool, follow: Option<Spring>) -> (Option<Rect>, Option<Spring>) {
+    if !has_thumbs {
+        return (None, follow);
+    }
+    if follow.is_none() || at.is_none() || at == Some(target) || target.w.min(target.h) <= 10. * k {
+        return (None, None);
+    }
+    (Some(target.inset(3. * k, 3. * k)), follow)
 }
 
 impl Page {
@@ -667,8 +674,10 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                let spring = ring_spring(cx.motion.follow(), !self.out.thumbs.is_empty());
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, spring, Duration::ZERO)?;
+                let frame = self.ring.as_ref().unwrap();
+                let target = px(r, k);
+                let (from, spring) = ring_motion(frame.at(), target, k, !self.out.thumbs.is_empty(), cx.motion.follow());
+                frame.go_from(from, target, q * k, spring, Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
@@ -1601,11 +1610,31 @@ mod tests {
     }
 
     #[test]
-    fn ring_skips_glide_when_live_thumbnails_are_present() {
+    fn rapid_preview_selection_retargets_and_settles_the_compositor_frame() {
+        use smooth_compose::glass::settle_springs;
+        let easel = crate::ui::tests::Easel::new();
+        let frame = Frame::new(&easel.gfx, (900., 600.), 2., crate::ui::tests::state().pal.accent).unwrap();
+        let first = rect(20., 20., 320., 220.);
+        let second = first.offset(330., 0.);
+        let follow = Motion::default().follow();
+        for target in [first, second, first, second] {
+            let (from, spring) = ring_motion(frame.at(), target, 1., true, follow);
+            frame.go_from(from, target, 16., spring, Duration::ZERO).unwrap();
+            assert_eq!(frame.at(), Some(target));
+        }
+        assert!(settle_springs(Instant::now()).is_some());
+        assert!(settle_springs(Instant::now() + Duration::from_secs(5)).is_none());
+    }
+    #[test]
+    fn ring_moves_inside_the_selected_tile_without_crossing_live_previews() {
         let s = Some(Spring::new(18.0, 0.9));
-        assert_eq!(ring_spring(s, false), s);
-        assert_eq!(ring_spring(s, true), None);
-        assert_eq!(ring_spring(None, false), None);
-        assert_eq!(ring_spring(None, true), None);
+        let prev = Some(rect(50., 40., 300., 200.));
+        let next = rect(400., 40., 300., 200.);
+        assert_eq!(ring_motion(prev, next, 1.5, false, s), (None, s));
+        assert_eq!(ring_motion(prev, next, 1.5, true, s), (Some(next.inset(4.5, 4.5)), s));
+        assert_eq!(ring_motion(prev, next, 1., true, None), (None, None));
+        assert_eq!(ring_motion(None, next, 1., true, s), (None, None));
+        assert_eq!(ring_motion(Some(next), next, 1., true, s), (None, None));
+        assert_eq!(ring_motion(prev, rect(0., 0., 8., 8.), 1., true, s), (None, None));
     }
 }
