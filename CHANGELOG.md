@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.41
+
+### Nice Smooth
+
+- Choose Double-click to launch apps in Apps and windows. A single click still switches between open windows. Pen and touch keep their usual tap behavior (upstream #2182).
+- Turn off the background behind the app icon under the pointer without losing magnification, click feedback or keyboard focus (upstream #2184).
+- After sleep, the bar restores the position and scale of visible islands, app icons and running marks instead of leaving them squeezed (upstream #1307, #1928, #2181).
+- When Smooth regains the tray from Explorer, it asks apps to refresh existing icons and tooltips too. You can also use Refresh in the tray panel (upstream #2193).
+- Desktop apps and shortcuts launched through Explorer pick up changes to Windows environment variables without restarting Smooth (upstream #2190).
+- Brightness notifications now follow the desktop process even when Smooth replaces the Windows taskbar (upstream #2131).
+- The pill can report brightness keys even without a visible flyout and recognizes the older Windows brightness indicator (upstream #2131).
+- Ignore malformed tray messages and invalid callbacks instead of crashing or sending a click to the wrong handler (upstream #2192).
+- Stop searching for taskbars if Explorer keeps rearranging the same windows, avoiding a hang during display changes (upstream #2192).
+- Canceled or postponed actions no longer run at their old time when several timers expire together (upstream #2192).
+- Reject incomplete HTTPS addresses before fetching a calendar, feed or update (upstream #2192).
+
 ## 0.6.40
 
 ### Nice Smooth
