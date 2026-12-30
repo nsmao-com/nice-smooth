@@ -46,12 +46,15 @@ fn wrapping_desktops_is_optional_and_preserves_direct_jumps() {
     assert_eq!(desk_target(4, -3, 6, true), 1);
 }
 
+pub(crate) fn wechat(target: &str) -> bool {
+    let path = std::path::Path::new(target);
+    path.is_absolute() && path.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe"))
+}
+
 /// A normal click on WeChat should reopen its background instance, not start a new login.
 /// Never guess an account from the icon's title or from a matching file name alone.
 fn chat_icon(target: &str, icons: impl Iterator<Item = (usize, String)>) -> Option<usize> {
-    let path = std::path::Path::new(target);
-    let name = path.file_name()?.to_str()?;
-    if !path.is_absolute() || !(name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe")) {
+    if !wechat(target) {
         return None;
     }
     let mut matches = icons.filter(|(_, exe)| exe.eq_ignore_ascii_case(target));
@@ -623,7 +626,7 @@ impl App {
                 self.dirty |= topic::NOTES;
             }
             Act::ReadNote(id) => {
-                if at.slot == Slot::Note {
+                if matches!(at.slot, Slot::Note | Slot::Bar(Island::Pill)) {
                     let Some(id) = id.filter(|id| self.st.notes.iter().any(|n| n.id == *id)) else { return };
                     if !self.st.read_banner(id) {
                         return;

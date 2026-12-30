@@ -525,7 +525,10 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// The title of a notification, and the website it comes from. A website writes the title itself, but not its address, so
     /// a long title never pushes that out.
     pub fn headline(&self, title: &str, site: Option<&str>, r: Rect, size: f32) {
-        let Some(site) = site else { return self.text(title, r, size, 600, self.c.text) };
+        self.headline_styled(title, site, r, size, 600, self.c.text);
+    }
+    pub fn headline_styled(&self, title: &str, site: Option<&str>, r: Rect, size: f32, weight: u16, color: Color) {
+        let Some(site) = site else { return self.text(title, r, size, weight, color) };
         let wide = |s: &str| self.p.measure(s, 11.5, 400).ceil() + 2.0;
         let w = wide(site).min(r.w * 0.5);
         let mut site = site.to_string();
@@ -533,8 +536,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         while wide(&site) > w && !site.contains(' ') && site.chars().count() > 2 {
             site = format!("…{}", site.chars().skip(2).collect::<String>());
         }
-        let t = (self.p.measure(title, size, 600).ceil() + 2.0).min(r.w - w - 8.0);
-        self.text(title, rect(r.x, r.y, t, r.h), size, 600, self.c.text);
+        let t = (self.p.measure(title, size, weight).ceil() + 2.0).min(r.w - w - 8.0);
+        self.text(title, rect(r.x, r.y, t, r.h), size, weight, color);
         self.text(&site, rect(r.x + t + 8.0, r.y + 1.0, w, r.h), 11.5, 400, self.c.dim);
     }
     /// Who a notification is from: their picture with the app in the corner, or just the app.

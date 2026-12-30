@@ -1511,6 +1511,9 @@ pub struct Alerts {
     pub only_ours: bool,
     /// Tell about a window that flashes, too.
     pub flashing: bool,
+    /// WeChat can signal a message only by blinking its tray icon.
+    pub wechat_flash: bool,
+    pub message_first: bool,
     /// Outline the sender on the bar for the lifetime of its notification.
     pub highlight_sender: bool,
     /// Preview the next two queued messages under the top island.
@@ -1874,6 +1877,8 @@ impl Default for Alerts {
             card: Corner::Off,
             only_ours: false,
             flashing: false,
+            wechat_flash: false,
+            message_first: false,
             highlight_sender: false,
             stack: false,
             screen: TellOn::All,

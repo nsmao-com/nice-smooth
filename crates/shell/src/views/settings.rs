@@ -546,6 +546,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.card",
             "alerts.only_ours",
             "alerts.flashing",
+            "alerts.wechat_flash",
+            "alerts.message_first",
             "alerts.highlight_sender",
             "alerts.stack",
             "alerts.screen",
@@ -1535,6 +1537,9 @@ fn alerts(l: &mut List) {
         l.button(tr("Top island"), tr("Only appears for notifications"), tr("Preview"), Act::PreviewNotice);
         l.toggle(tr("Stack incoming notifications"), tr("Up to three at a time"), cfg.alerts.stack, |c| c.alerts.stack ^= true);
     }
+    if matches!(place, Some(Corner::Off | Corner::TopIsland)) {
+        l.toggle(tr("Show message first"), tr("Put the title below the message in the pill and top island"), cfg.alerts.message_first, |c| c.alerts.message_first ^= true);
+    }
     if st.notes_denied {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     } else if cfg.alerts.in_pill {
@@ -1572,6 +1577,7 @@ fn alerts(l: &mut List) {
     }
     if cfg.alerts.in_pill {
         l.toggle(tr("When a window flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
+        l.toggle(tr("WeChat flash alerts"), tr("When the WeChat window or tray icon flashes"), cfg.alerts.wechat_flash, |c| c.alerts.wechat_flash ^= true);
     }
 }
 
@@ -2031,6 +2037,23 @@ mod tests {
     }
 
     #[test]
+    fn music_progress_choices_round_trip_and_reset_with_islands() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg = Config::parse("[pill]\nprogress=true");
+        assert!(st.cfg.pill.progress && !st.cfg.pill.progress_fill);
+        let spots = easel.draw(&st, screen(900.), (612., 6400.), |ui| body(ui, Page::Islands)).spots;
+        for (label, expected) in [("Background", (true, true)), ("Thin line", (true, false)), ("Off", (false, false))] {
+            let choice = spots.iter().find(|s| s.detail == tr("How far the song is") && s.label == tr(label)).unwrap();
+            let Act::Set(set) = &choice.act else { panic!() };
+            set(&mut st.cfg);
+            let saved = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!((saved.pill.progress, saved.pill.progress_fill), expected);
+            let reset = saved.reset(keys_of(Page::Islands));
+            assert!(!reset.pill.progress && !reset.pill.progress_fill);
+        }
+    }
+    #[test]
     fn top_island_is_optional_and_all_corners_are_still_selectable() {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, easel) = (state(), Easel::new());
@@ -2046,7 +2069,10 @@ mod tests {
         assert!(!st.cfg.alerts.stack);
         select(&mut st, tr("Stack incoming notifications"));
         assert!(st.cfg.alerts.stack);
+        select(&mut st, tr("Show message first"));
+        assert!(st.cfg.alerts.message_first);
         select(&mut st, tr("Corner"));
+        assert!(!paint(&st).iter().any(|s| s.label == tr("Show message first")));
         assert!(!paint(&st).iter().any(|s| s.label == tr("Stack incoming notifications")));
         for (symbol, corner) in [("↖", Corner::TopLeft), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↘", Corner::BottomRight)] {
             select(&mut st, symbol);

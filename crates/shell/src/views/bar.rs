@@ -2015,12 +2015,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(16.0);
             f.add(32.0, |ui, r| super::note::face(ui, t, r));
             f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let lines = super::note::Summary::new(t, st.cfg.alerts.message_first, false);
+            let w = lines.width(f.sh, 13.5).clamp(152.0, 332.0);
             f.add(w, |ui, r| {
-                ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                lines.draw(ui, rect(r.x, 11.0, r.w, 20.0), rect(r.x, 31.0, r.w, 18.0), 13.5);
             });
             f.gap(8.0);
             if let Some(p) = file {
@@ -2031,6 +2029,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
                 f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
                 f.gap(6.0);
+            } else if super::note::can_read(st, t) {
+                f.add(32.0, |ui, r| {
+                    ui.icon_button(r.center(28.0, 28.0), g::DOWN, tr("Read full notification"), Act::ReadNote(Some(n.id)));
+                });
             }
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
@@ -2451,6 +2453,43 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn the_pill_can_read_a_saved_message_without_opening_the_sender() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        use std::time::{Duration, Instant};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        st.cfg.home.notifications = true;
+        let note = smooth_platform::notify::Note {
+            id: 8,
+            app: "Mail".into(),
+            aumid: "mail".into(),
+            title: "Subject".into(),
+            body: "Long message ".repeat(30),
+            at: 0,
+            face: None,
+            link: None,
+            source: Some("example.org".into()),
+            tray: None,
+            asks: false,
+        };
+        st.notes.push(note.clone());
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let paint = |st: &State| e.draw(st, ctx, size(st, &sh, ctx, Island::Pill), |ui| draw(ui, Island::Pill)).spots;
+        for first in [false, true] {
+            st.cfg.alerts.message_first = first;
+            let spots = paint(&st);
+            let read = spots.iter().find(|s| matches!(s.act, Act::ReadNote(Some(8)))).unwrap();
+            let close = spots.iter().find(|s| matches!(s.act, Act::NoteDismiss(8))).unwrap();
+            assert!(read.r.right() < close.r.x);
+            assert!(matches!(spots.iter().rfind(|s| s.r.contains(read.r.cx(), read.r.cy())).unwrap().act, Act::ReadNote(Some(8))));
+        }
+        st.notes.clear();
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ReadNote(_))));
+        assert!(!st.read_banner(7));
+        assert!(st.read_banner(8));
     }
     #[test]
     fn switching_ime_modes_keeps_the_same_slot_and_clock_position() {

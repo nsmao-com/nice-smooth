@@ -61,15 +61,51 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     }
 }
 
-fn can_read(st: &State, t: &Toast) -> bool {
+pub(super) fn can_read(st: &State, t: &Toast) -> bool {
     t.to == To::Sender && (st.cfg.home.notifications || st.cfg.bar.zone(Island::Notifications).is_some()) && st.notes.iter().any(|n| n.id == t.note.id)
 }
 
-fn summary(t: &Toast) -> (&str, Option<&str>, String) {
-    let n = &t.note;
-    let title = if n.title.trim().is_empty() { n.app.as_str() } else { n.title.as_str() };
-    let source = n.source.as_deref().or_else(|| (!n.app.is_empty() && n.app != title).then_some(n.app.as_str()));
-    (title, source, n.body.split_whitespace().collect::<Vec<_>>().join(" "))
+/// Keep the trusted origin next to the title, whichever line it occupies.
+pub(super) struct Summary<'a> {
+    title: &'a str,
+    source: Option<&'a str>,
+    body: String,
+    first: bool,
+}
+impl<'a> Summary<'a> {
+    pub(super) fn new(t: &'a Toast, first: bool, island: bool) -> Self {
+        let n = &t.note;
+        let title = if n.title.trim().is_empty() { n.app.as_str() } else { n.title.as_str() };
+        let source = n.source.as_deref().or_else(|| (island && !n.app.is_empty() && n.app != title).then_some(n.app.as_str()));
+        let first = first && !n.body.trim().is_empty() && matches!(t.to, To::Sender | To::Thread(_) | To::LocalSession(_) | To::Preview);
+        let body = if island {
+            n.body.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else if n.body.is_empty() {
+            n.app.clone()
+        } else {
+            n.body.replace('\n', " · ")
+        };
+        Self { title, source, body, first }
+    }
+    pub(super) fn width(&self, sh: &Shared, size: f32) -> f32 {
+        let (head, sub) = ((size, 600), (12.5, 400));
+        let ((ts, tw), (bs, bw)) = if self.first { (sub, head) } else { (head, sub) };
+        let title = sh.measure(self.title, ts, tw, None).0.ceil() + 2.0;
+        let line = self.source.map_or(title, |s| {
+            let site = sh.measure(s, 11.5, 400, None).0.ceil() + 2.0;
+            (title + 8.0 + site).max(2.0 * site)
+        });
+        line.max(sh.measure(&self.body, bs, bw, None).0.ceil() + 2.0)
+    }
+    pub(super) fn draw(&self, ui: &Ui, head: Rect, sub: Rect, size: f32) {
+        if self.first {
+            ui.text(&self.body, head, size, 600, ui.c.text);
+            ui.headline_styled(self.title, self.source, sub, 12.5, 400, ui.c.dim);
+        } else {
+            ui.headline(self.title, self.source, head, size);
+            ui.text(&self.body, sub, 12.5, 400, ui.c.dim);
+        }
+    }
 }
 
 fn stack(st: &State, ctx: Ctx) -> impl Iterator<Item = Toast> + '_ {
@@ -107,16 +143,9 @@ fn card(sh: &Shared, t: &Toast) -> Card {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.notice_corner() == Corner::TopIsland {
         let width = |t: &Toast| {
-            let (title, source, body) = summary(t);
+            let lines = Summary::new(t, st.cfg.alerts.message_first, true);
             let action = extra(sh, t).map_or_else(|| if matches!(t.to, To::File(_)) || can_read(st, t) { 36.0 } else { 0.0 }, |a| a.3.clamp(56.0, 128.0) + 8.0);
-            let title = sh.measure(title, 14.0, 600, None).0.ceil() + 2.0;
-            // Ui::headline reserves at most half of the line for the source.
-            let line = source.map_or(title, |s| {
-                let site = sh.measure(s, 11.5, 400, None).0.ceil() + 2.0;
-                (title + 8.0 + site).max(2.0 * site)
-            });
-            let body = sh.measure(&body, 12.5, 400, None).0.ceil() + 2.0;
-            (FACE_SLOT + CLOSE_SLOT + TEXT_GAP + action + line.max(body)).clamp(MIN_ISLAND, 468.0)
+            (FACE_SLOT + CLOSE_SLOT + TEXT_GAP + action + lines.width(sh, 14.0)).clamp(MIN_ISLAND, 468.0)
         };
         let mut w = st.toast.as_ref().map_or(MIN_ISLAND, width);
         let mut height = ISLAND_H;
@@ -223,16 +252,15 @@ fn island(ui: &mut Ui, t: &Toast, mut a: Rect) {
 
     a.cut_right(TEXT_GAP);
 
-    let (title, source, body) = summary(t);
+    let lines = Summary::new(t, ui.st.cfg.alerts.message_first, true);
 
-    if body.is_empty() {
+    if lines.body.is_empty() {
         let head_r = rect(a.x, a.y + (a.h - 20.0) * 0.5, a.w, 20.0);
-        ui.headline(title, source, head_r, 14.0);
+        ui.headline(lines.title, lines.source, head_r, 14.0);
     } else {
         let head_r = rect(a.x, a.y + 13.0, a.w, 20.0);
         let body_r = rect(a.x, head_r.bottom() + 2.0, a.w, 18.0);
-        ui.headline(title, source, head_r, 14.0);
-        ui.text(&body, body_r, 12.5, 400, c.dim);
+        lines.draw(ui, head_r, body_r, 14.0);
     }
 }
 
@@ -253,6 +281,12 @@ fn corner_card_keeps_text_clear_of_actions() {
         asks: false,
     };
     let mut t = Toast { note, to: To::Sender, until: std::time::Instant::now() };
+    assert!(!Summary::new(&t, true, true).first);
+    t.note.body = "First\nsecond".into();
+    let summary = Summary::new(&t, true, true);
+    assert!(summary.first && summary.title == "Mail" && summary.body == "First second");
+    assert!(!Summary::new(&t, false, true).first);
+    t.note.body.clear();
     let short = card(&sh, &t);
     assert!(!short.header);
     assert_eq!(short.title_y + 10., short.height / 2.);
@@ -263,6 +297,7 @@ fn corner_card_keeps_text_clear_of_actions() {
     assert_eq!(plain.body_h, MOST);
     t.note.app = "Calendar".into();
     t.to = To::Event(Some(String::new()));
+    assert!(!Summary::new(&t, true, true).first);
     let meeting = card(&sh, &t);
     assert!(meeting.header && meeting.body_y >= meeting.title_y + 20.);
     assert!(meeting.body_y + meeting.body_h < meeting.height - 42.);

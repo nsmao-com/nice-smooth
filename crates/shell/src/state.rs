@@ -1092,6 +1092,7 @@ pub struct State {
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_blink: Option<String>,
+    chat_pulse: Option<(String, Instant)>,
     pub tray_refreshing: bool,
     pub tray_drag: Option<TrayDrag>,
 
@@ -1382,6 +1383,7 @@ impl State {
             bright: None,
             tray: vec![],
             tray_blink: None,
+            chat_pulse: None,
             tray_refreshing: false,
             tray_drag: None,
             weather: None,
@@ -1822,6 +1824,12 @@ impl State {
     /// Windows may send many flashes for one message. Reset the gap on every pulse.
     pub fn flash_started(&mut self, h: isize, now: Instant) -> bool {
         h != self.active && self.attention.insert(h, now).is_none_or(|last| now.duration_since(last) >= Duration::from_millis(2500))
+    }
+    /// A single message may pulse both a window and its tray icon repeatedly.
+    pub fn new_chat_flash(&mut self, id: &str, now: Instant) -> bool {
+        let repeat = self.chat_pulse.as_ref().is_some_and(|(last, at)| last == id && now.duration_since(*at) < Duration::from_millis(3200));
+        self.chat_pulse = Some((id.to_owned(), now));
+        !repeat && self.toast.is_none() && self.code.is_none() && !self.waiting() && !self.sender_muted(id)
     }
     pub fn glow_on(&self, monitor: isize, windows: &[isize]) -> bool {
         self.cfg.bar.edge_glow_apps && self.wins.iter().any(|w| windows.contains(&w.hwnd) && self.can_alert(w, monitor))

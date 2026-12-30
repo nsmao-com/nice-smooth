@@ -1878,7 +1878,14 @@ impl App {
                     }
                     self.glow_edge(&[h]);
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
-                    self.flashes(id);
+                    let alerts = &self.st.cfg.alerts;
+                    if alerts.wechat_flash && alerts.in_pill && self.st.wins.iter().any(|w| w.hwnd == h && crate::acts::wechat(&w.exe)) {
+                        if self.st.new_chat_flash(&id, Instant::now()) {
+                            self.flashes(id);
+                        }
+                    } else if alerts.flashing {
+                        self.flashes(id);
+                    }
                 }
             }
             return;
@@ -4316,7 +4323,7 @@ impl App {
     /// Whoever only flashes says nothing, but can be named.
     fn flashes(&mut self, id: String) {
         let told = self.st.toast.as_ref().is_some_and(|t| self.st.sender(&t.note) == id);
-        if self.st.cfg.alerts.flashing && !told && !self.st.sender_muted(&id) {
+        if !told && !self.st.sender_muted(&id) {
             let app = self.st.app_name(&id);
             let body = tr("Wants your attention").into();
             self.toast(notify::Note { id: 0, app: app.clone(), aumid: id, title: app, body, at: util::now(), face: None, link: None, source: None, tray: None, asks: false });
@@ -4462,15 +4469,36 @@ impl App {
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(mut v) => {
-                if self.st.cfg.bar.reveal_alerts && !self.quiet() && !self.game {
-                    for icon in v.iter().filter(|i| i.blank && i.available() && !self.st.cfg.bar.tray_hidden.contains(&i.pin_key)) {
-                        if self.st.tray.iter().any(|old| old.hwnd == icon.hwnd && old.uid == icon.uid && !old.blank && old.available()) {
-                            let id = self.st.app_of(util::process_path(tray::owner_pid(icon)).unwrap_or_default());
-                            if !self.st.sender_muted(&id) {
-                                self.st.tray_blink = Some(id);
-                                self.after(Tick::TrayBlink, 3200);
-                                break;
+                let mut reveal = self.st.cfg.bar.reveal_alerts;
+                let chat = self.st.cfg.alerts.wechat_flash && self.st.cfg.alerts.in_pill;
+                if (reveal || chat) && !self.game {
+                    for icon in v.iter().filter(|i| i.blank && i.available()) {
+                        if self.st.cfg.bar.tray_hidden.contains(&icon.pin_key) || !self.st.tray.iter().any(|old| old.id() == icon.id() && !old.blank && old.available()) {
+                            continue;
+                        }
+                        if self.quiet() {
+                            break;
+                        }
+                        let process = tray::owner_pid(icon);
+                        let exe = util::process_path(process).unwrap_or_default();
+                        let wechat = chat && crate::acts::wechat(&exe);
+                        if !wechat && !reveal {
+                            continue;
+                        }
+                        let id = self.st.app_of(exe);
+                        if reveal && !self.st.sender_muted(&id) {
+                            self.st.tray_blink = Some(id.clone());
+                            self.after(Tick::TrayBlink, 3200);
+                            reveal = false;
+                        }
+                        if wechat && self.st.new_chat_flash(&id, Instant::now()) {
+                            let front = wins::foreground();
+                            if wins::foreground_app_pid(front) != process && !same_front_app(&self.st, &id, front, wins::foreground_app_pid) {
+                                self.flashes(id);
                             }
+                        }
+                        if !reveal && !chat {
+                            break;
                         }
                     }
                 }
@@ -5369,6 +5397,19 @@ mod tests {
         st.wins.push(window(20));
         st.owner.insert(20, "b".into());
         assert!(!same_front_app(&st, "a", 11, |_| 77));
+    }
+    #[test]
+    fn a_chat_flash_does_not_repeat_while_the_icon_keeps_blinking() {
+        let mut st = crate::ui::tests::state();
+        let now = Instant::now();
+        assert!(!st.cfg.alerts.wechat_flash);
+        assert!(st.new_chat_flash("chat", now));
+        for seconds in 1..10 {
+            assert!(!st.new_chat_flash("chat", now + Duration::from_secs(seconds)));
+        }
+        assert!(st.new_chat_flash("chat", now + Duration::from_secs(13)));
+        st.cfg.alerts.muted.push("chat".into());
+        assert!(!st.new_chat_flash("chat", now + Duration::from_secs(20)));
     }
     #[test]
     fn a_modal_flash_stays_quiet_but_a_separate_window_can_still_alert() {
