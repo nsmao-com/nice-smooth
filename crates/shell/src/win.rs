@@ -30,6 +30,14 @@ pub enum Button {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    Mouse,
+    Double,
+    /// A pen or touch gesture already resolved to a tap.
+    Tap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pen {
     Down(Button),
     Move,
@@ -63,7 +71,7 @@ pub enum Ev {
     LocalSession(Box<SessionEvent>),
     Move(isize, i32, i32),
     Leave(isize),
-    Press(isize, Button, i32, i32),
+    Press(isize, Button, i32, i32, Click),
     Release(isize, Button, i32, i32),
     /// The mouse was taken away in the middle of a drag.
     Lost,
@@ -292,15 +300,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Left, sx, sy));
+                let click = if m == WM_LBUTTONDBLCLK { Click::Double } else { Click::Mouse };
+                push(Ev::Press(me, Button::Left, sx, sy, click));
             }
             WM_RBUTTONDOWN => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Right, sx, sy));
+                push(Ev::Press(me, Button::Right, sx, sy, Click::Mouse));
             }
             WM_MBUTTONDOWN => {
                 let (sx, sy) = screen(x, y);
-                push(Ev::Press(me, Button::Middle, sx, sy));
+                push(Ev::Press(me, Button::Middle, sx, sy, Click::Mouse));
             }
             WM_LBUTTONUP => {
                 let (sx, sy) = screen(x, y);

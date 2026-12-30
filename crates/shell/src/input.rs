@@ -10,7 +10,7 @@ use crate::surface::{DragIcon, Place, Poke, Pull};
 use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
-use crate::win::{self, Button, Ev, Pen, Touch};
+use crate::win::{self, Button, Click, Ev, Pen, Touch};
 use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
@@ -36,6 +36,7 @@ pub enum Grab {
         /// Whether Shift was held.
         shift: bool,
         admin: bool,
+        wait_for_double: bool,
         x: f32,
         y: f32,
         drag: Option<String>,
@@ -87,7 +88,7 @@ fn pen_event(stroke: &mut Option<Stroke>, h: isize, id: u32, action: Pen, x: i32
     match action {
         Pen::Down(button) if stroke.is_none() => {
             *stroke = Some(Stroke { win: h, pointer: id, button });
-            Some(Ev::Press(h, button, x, y))
+            Some(Ev::Press(h, button, x, y, Click::Tap))
         }
         Pen::Move => Some(Ev::Move(h, x, y)),
         Pen::Up => Some(Ev::Release(h, stroke.take()?.button, x, y)),
@@ -236,7 +237,7 @@ impl App {
                     }
                 }
             }
-            Ev::Press(h, b, x, y) => self.press(h, b, x, y),
+            Ev::Press(h, b, x, y, click) => self.press(h, b, x, y, click),
             Ev::Release(h, b, x, y) => self.release(h, b, x, y),
             // Letting go ourselves also reports this, perhaps after the next press.
             Ev::Lost if !win::captured() => {
@@ -1006,7 +1007,8 @@ impl App {
         }
     }
 
-    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+    fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, click: Click) {
+        let previous = self.launch_click.take();
         let Some(n) = self.index(h) else { return };
         self.dropping = false;
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. }) {
@@ -1146,7 +1148,8 @@ impl App {
                 let target = press_target(&self.st, &spot.act, &spot.label);
                 let shift = win::held(VK_SHIFT);
                 let admin = shift && win::held(VK_CONTROL) && !win::held(VK_MENU);
-                Grab::Press { win: h, slot, place, target, button, shift, admin, x, y, drag, pin, take: spot.take }
+                let wait_for_double = button == Button::Left && !shift && slot == Slot::Bar(Island::Apps) && wait_for_launch(&self.st, &spot.act, self.screens[n].m.id, click, previous.as_ref());
+                Grab::Press { win: h, slot, place, target, button, shift, admin, wait_for_double, x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -1189,7 +1192,7 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, target, button: b, shift, admin, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, target, button: b, shift, admin, wait_for_double, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
@@ -1204,6 +1207,12 @@ impl App {
                 let at = At { monitor, slot, from, x, y };
                 match button {
                     Button::Left => {
+                        if wait_for_double {
+                            if let Act::App(id) = spot.act {
+                                self.launch_click = Some((monitor, id));
+                            }
+                            return;
+                        }
                         let opens = matches!(spot.act, Act::Toggle(_));
                         let act = if admin { admin_click(&self.st, &spot.act) } else { None };
                         self.act(act.unwrap_or_else(|| spot.act.app().filter(|_| shift).cloned().map_or(spot.act, Act::NewWindow)), at);
@@ -2866,7 +2875,7 @@ impl App {
                 match step {
                     Step::Nothing => {}
                     Step::Take => {
-                        self.press(h, Button::Left, from.0, from.1);
+                        self.press(h, Button::Left, from.0, from.1, Click::Tap);
                         self.moved(h, sx, sy);
                     }
                     Step::Follow => self.moved(h, sx, sy),
@@ -2937,7 +2946,7 @@ impl App {
         }
     }
     fn click(&mut self, h: isize, button: Button, (x, y): (i32, i32)) {
-        self.press(h, button, x, y);
+        self.press(h, button, x, y, Click::Tap);
         self.release(h, button, x, y);
         self.gone(h);
     }
@@ -3246,6 +3255,11 @@ pub(crate) enum PressTarget {
     Label(String),
 }
 
+fn wait_for_launch(st: &State, act: &Act, monitor: isize, click: Click, previous: Option<&(isize, String)>) -> bool {
+    let Act::App(id) = act else { return false };
+    st.cfg.bar.double_click_launch && click != Click::Tap && !(click == Click::Double && previous.is_some_and(|(m, app)| *m == monitor && app == id)) && st.windows_on(id, monitor).is_empty()
+}
+
 fn admin_click(st: &State, act: &Act) -> Option<Act> {
     match act {
         Act::App(id) | Act::One(id, _) | Act::NewWindow(id) | Act::Launch(id) | Act::StartTile(Tile::App(id)) if !id.starts_with("steam:") => Some(Act::Admin(id.clone())),
@@ -3369,16 +3383,36 @@ mod tests {
     }
 
     #[test]
+    fn only_a_double_click_on_the_same_closed_app_launches_it_when_enabled() {
+        let mut st = crate::ui::tests::state();
+        let app = Act::App("Mail".into());
+        let first = (1, "Mail".to_owned());
+        assert!(!wait_for_launch(&st, &app, 1, Click::Mouse, None));
+        st.cfg.bar.double_click_launch = true;
+        assert!(wait_for_launch(&st, &app, 1, Click::Mouse, None));
+        assert!(wait_for_launch(&st, &app, 1, Click::Mouse, Some(&first)));
+        assert!(wait_for_launch(&st, &app, 1, Click::Double, None));
+        assert!(wait_for_launch(&st, &app, 2, Click::Double, Some(&first)));
+        assert!(wait_for_launch(&st, &Act::App("Other".into()), 1, Click::Double, Some(&first)));
+        assert!(!wait_for_launch(&st, &app, 1, Click::Double, Some(&first)));
+        assert!(!wait_for_launch(&st, &app, 1, Click::Tap, None));
+        assert!(!wait_for_launch(&st, &Act::One("Mail".into(), 7), 1, Click::Mouse, None));
+        st.wins.push(wins::Win { hwnd: 7, pid: 42, title: String::new(), aumid: String::new(), exe: String::new(), topmost: false, minimized: false, monitor: 1 });
+        st.owner.insert(7, "Mail".into());
+        assert!(!wait_for_launch(&st, &app, 1, Click::Mouse, None));
+    }
+
+    #[test]
     fn pen_strokes_keep_their_button_and_do_not_complete_after_capture_loss() {
         let mut stroke = None;
         let mut send = |h, id, p| pen_event(&mut stroke, h, id, p, -175, 40);
         assert_eq!(send(8, 1, Pen::Move), Some(Ev::Move(8, -175, 40)));
-        assert_eq!(send(8, 1, Pen::Down(Button::Right)), Some(Ev::Press(8, Button::Right, -175, 40)));
+        assert_eq!(send(8, 1, Pen::Down(Button::Right)), Some(Ev::Press(8, Button::Right, -175, 40, Click::Tap)));
         assert_eq!(send(8, 2, Pen::Lost), None);
         assert_eq!(send(9, 1, Pen::Up), None);
         assert_eq!(send(8, 1, Pen::Up), Some(Ev::Release(8, Button::Right, -175, 40)));
         assert_eq!(send(8, 1, Pen::Up), None);
-        assert_eq!(send(8, 2, Pen::Down(Button::Left)), Some(Ev::Press(8, Button::Left, -175, 40)));
+        assert_eq!(send(8, 2, Pen::Down(Button::Left)), Some(Ev::Press(8, Button::Left, -175, 40, Click::Tap)));
         assert_eq!(send(8, 2, Pen::Move), Some(Ev::Move(8, -175, 40)));
         assert_eq!(send(8, 2, Pen::Lost), Some(Ev::Lost));
         assert_eq!(send(8, 2, Pen::Up), None);

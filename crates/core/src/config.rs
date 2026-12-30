@@ -636,6 +636,8 @@ pub struct Bar {
     /// Behind the apps.
     pub recycle_bin: bool,
     pub middle_click_closes: bool,
+    /// Wait for a mouse double-click before starting a closed app from the bar.
+    pub double_click_launch: bool,
     pub several: Several,
     pub wheel: Wheel,
     pub marks: Marks,
@@ -1653,6 +1655,7 @@ impl Default for Bar {
             round_icons: false,
             recycle_bin: false,
             middle_click_closes: false,
+            double_click_launch: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
             marks: Marks::Dots,
@@ -2341,12 +2344,16 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(Config::parse("[status]\nhidden = [\"toaster\"]\nseconds = true").status, Status { seconds: true, ..Default::default() });
     }
     #[test]
-    fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
+    fn app_buttons_keep_the_old_defaults_and_remember_the_choices() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
+        assert!(!c.bar.double_click_launch && c.bar.hover_background);
         c.bar.middle_click_closes = true;
+        c.bar.double_click_launch = true;
+        c.bar.hover_background = false;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
+        assert!(saved.bar.double_click_launch && !saved.bar.hover_background);
         assert!(!saved.bar.magnify);
     }
 

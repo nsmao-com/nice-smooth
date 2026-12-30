@@ -554,6 +554,8 @@ pub struct App {
     /// How often in a row not everything could be painted.
     unpainted: u32,
     pub tray_click: Option<(tray::IconId, Instant)>,
+    /// A successful first click, consumed on the next press. Windows times the pair.
+    pub launch_click: Option<(isize, String)>,
     pub tray_hover: tray::Hover,
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
@@ -763,6 +765,7 @@ impl App {
             failed: 0,
             unpainted: 0,
             tray_click: None,
+            launch_click: None,
             tray_hover: Default::default(),
             starting: vec![],
             switch_all: vec![],
