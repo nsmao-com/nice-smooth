@@ -261,12 +261,127 @@ fn month_events(st: &State, ctx: Ctx) -> (usize, f32) {
     (n, rest + n as f32 * EVENT)
 }
 pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.year.is_some() {
+        let room = crate::layout::room(st, ctx);
+        let width = (ctx.w - 24.0).min(648.0);
+        return (width, if width < 596.0 || room < 518.0 { room.min(308.0) } else { room.min(536.0) });
+    }
     (384.0, month_events(st, ctx).1)
 }
 /// The month on its own, for the clock.
 pub fn month(ui: &mut Ui) {
     let a = ui.p.area().inset(PAD, PAD);
+    if let Some(y) = ui.st.year {
+        return year(ui, a, y, &ui.st.year_marks);
+    }
     calendar(ui, a, month_events(ui.st, ui.ctx).0, Some(WEEKS));
+}
+
+fn year(ui: &mut Ui, mut a: Rect, year: i32, marks: &[u32; 12]) {
+    use smooth_core::date::Date;
+    ui.out.leaves = Some(a);
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    let mon_first = st.cfg.general.week_starts_monday;
+
+    let mut head = a.cut_top(34.0);
+    let title = year.to_string();
+    let mut t = head.cut_left(68.0).inset(0.0, 2.0);
+    ui.spot(t, &title, 6.0, Act::Day(st.day));
+    let ic = t.cut_right(16.0);
+    ui.p.icon(g::UP, ic, 10.0, c.dim);
+    ui.text(&title, t, 14.0, 600, c.text);
+
+    let next_r = head.cut_right(28.0).center(28.0, 28.0);
+    ui.icon_button(next_r, g::RIGHT, tr("Later"), Act::Year(year + 1));
+    head.cut_right(4.0);
+    let prev_r = head.cut_right(28.0).center(28.0, 28.0);
+    ui.icon_button(prev_r, g::LEFT, tr("Earlier"), Act::Year(year - 1));
+    head.cut_right(6.0);
+    let today_r = head.cut_right(58.0).center(58.0, 28.0);
+    ui.button(today_r, None, tr("Today"), Kind::Normal, Act::Day(today));
+
+    a.cut_top(6.0);
+    let compact = a.w < 560.0 || a.h < 442.0;
+    let gap = 6.0;
+    let row_h = ((a.h - gap * 2.0) / 3.0).max(28.0);
+    let base_wk = Date::new(year, 1, 1).week_start(mon_first);
+    let weekdays: [String; 7] = std::array::from_fn(|k| {
+        let label = weekday_short(base_wk.add(k as i64).weekday()).trim_end_matches('.');
+        label.trim_start_matches(['周', '週']).trim_start_matches("星期").chars().take(2).collect()
+    });
+
+    for row in 0..3usize {
+        let row_r = rect(a.x, a.y + row as f32 * (row_h + gap), a.w, row_h);
+        for (col, cell) in row_r.columns(4, 6.0).into_iter().enumerate() {
+            let i = row * 4 + col;
+            let m = (i + 1) as u8;
+            let first = Date::new(year, m, 1);
+            let on = st.day.y == year && st.day.m == m;
+            let label = smooth_core::i18n::month_year(first);
+            let target = st.month_in(year, m);
+
+            ui.spot(cell, &label, 10.0, Act::Day(target)).role = Role::Radio(on);
+            if on {
+                ui.p.stroke(cell, 10.0, 1.5, c.accent);
+            }
+
+            let name = capital(smooth_core::i18n::month(m));
+            let mark_bits = marks[i];
+
+            if compact {
+                let inner = cell.inset(4.0, 4.0);
+                if mark_bits != 0 {
+                    ui.p.circle(inner.cx(), inner.bottom() - 6.0, 2.0, c.accent);
+                }
+                ui.center(&name, inner, 13.0, if on { 600 } else { 500 }, if on { c.accent } else { c.text });
+                continue;
+            }
+
+            let mut inner = cell.inset(6.0, 4.0);
+            let m_head = inner.cut_top(16.0);
+            ui.text(&name, m_head, 12.0, 600, if today.y == year && today.m == m { c.accent } else { c.text });
+
+            let wk_row = inner.cut_top(13.0);
+            for (k, wc) in wk_row.columns(7, 0.0).into_iter().enumerate() {
+                ui.center(&weekdays[k], wc, 9.5, 500, c.faint);
+            }
+
+            let offset = (first.days() - first.week_start(mon_first).days()) as i32;
+            let len = first.month_len() as i32;
+            let dh = (inner.h / 6.0).max(12.0);
+
+            for r_idx in 0..6usize {
+                let dr = rect(inner.x, inner.y + r_idx as f32 * dh, inner.w, dh);
+                for (c_idx, dc) in dr.columns(7, 0.0).into_iter().enumerate() {
+                    let d = (r_idx * 7 + c_idx) as i32 - offset + 1;
+                    if d < 1 || d > len {
+                        continue;
+                    }
+                    let cur = Date::new(year, m, d as u8);
+                    let is_today = cur == today;
+                    let has_mark = (mark_bits & (1u32 << (d - 1))) != 0;
+
+                    let fg = if is_today {
+                        let rad = (dc.w.min(dc.h) * 0.46).clamp(6.5, 8.5);
+                        ui.p.circle(dc.cx(), dc.cy() - 0.5, rad, c.accent);
+                        c.on_accent
+                    } else {
+                        c.dim
+                    };
+
+                    let s = d.to_string();
+                    let tr_box = rect(dc.x, dc.y - 1.0, dc.w, dc.h);
+                    ui.center(&s, tr_box, 10.5, if is_today { 600 } else { 400 }, fg);
+
+                    if has_mark {
+                        let dot_c = if is_today { c.on_accent } else { c.accent };
+                        ui.p.circle(dc.cx(), dc.bottom() - 1.5, 1.3, dot_c);
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn player_target(st: &State, source: &str) -> Option<Act> {
@@ -693,6 +808,9 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     if fixed.is_none() {
         ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
         ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
+    } else {
+        ui.spot(t, &title, 6.0, Act::Year(st.day.y));
+        ui.p.icon(g::DOWN, t.cut_right(16.0), 10.0, c.dim);
     }
     ui.text(&title, t, 14.0, 600, c.text);
 
@@ -996,6 +1114,30 @@ mod tests {
         assert_eq!((list.h, total), (4.0 * EVENT, 7.0 * EVENT));
         let rows = easel.draw(&st, ctx, (list.w, total), day).spots;
         assert_eq!(rows.iter().filter(|s| matches!(s.act, Act::EventDelete(_))).count(), 7);
+    }
+    #[test]
+    fn the_clock_offers_twelve_named_months_without_changing_the_day() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.day = smooth_core::date::Date::new(2028, 1, 31);
+        for ctx in [screen(1080.), Ctx { w: 480., ..screen(540.) }] {
+            st.year = None;
+            let normal = easel.draw(&st, ctx, month_size(&st, ctx), month);
+            assert!(normal.spots.iter().any(|s| matches!(s.act, Act::Year(2028))));
+            st.year = Some(2028);
+            let bounds = month_size(&st, ctx);
+            assert!(bounds.0 <= ctx.w && bounds.1 <= crate::layout::room(&st, ctx));
+            let out = easel.draw(&st, ctx, bounds, month);
+            let months: Vec<_> = out.spots.iter().filter(|s| matches!(s.role, Role::Radio(_))).collect();
+            assert_eq!(months.len(), 12);
+            for (i, spot) in months.iter().enumerate() {
+                assert!(!spot.label.is_empty() && spot.r.bottom() <= bounds.1 && spot.r.right() <= bounds.0);
+                assert!(matches!(spot.act, Act::Day(d) if d == st.month_in(2028, i as u8 + 1)));
+            }
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Year(2027))));
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Year(2029))));
+            assert!(out.day.is_none());
+        }
     }
     #[test]
     fn the_month_of_the_clock_keeps_its_height() {

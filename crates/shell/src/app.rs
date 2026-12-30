@@ -2281,6 +2281,7 @@ impl App {
             }
             Msg::Events(_, v) => {
                 st.events = v;
+                st.refresh_year();
                 self.check_reminders();
                 self.dirty |= topic::AGENDA;
             }
@@ -3583,6 +3584,7 @@ impl App {
                 }
                 self.st.now = util::local_now();
                 self.st.day = self.st.today();
+                self.st.year = None;
                 self.st.unfolded = None;
                 self.st.reading_id = None;
             }
@@ -4468,6 +4470,7 @@ impl App {
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
+            self.st.refresh_year();
             jobs::CALENDARS.next();
             self.later(Tick::Calendars, 0);
         }

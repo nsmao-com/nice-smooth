@@ -129,6 +129,9 @@ Each of these can be handed back to Windows in the settings.
 Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
 If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
 
+In the clock calendar, select the month heading to see the year. Use the wheel or <kbd>Page Up</kbd> and <kbd>Page Down</kbd> to change years.
+Choose a month to return to the agenda on the same day of the month (or its last day). <kbd>Esc</kbd> returns without changing the date.
+
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*
 and *Islands* chooses one of them: whether it has a bar, when that hides, and which islands are left out there.

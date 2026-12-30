@@ -632,7 +632,19 @@ impl App {
                 }
             }
 
+            Act::Year(y) => {
+                if self.st.year.is_none() {
+                    self.set_field(None);
+                    self.show_focus(None);
+                }
+                self.st.year = Some(y.clamp(1, 9999));
+                self.st.refresh_year();
+                self.dirty |= topic::VIEW;
+            }
             Act::Day(d) => {
+                if self.st.year.take().is_some() {
+                    self.show_focus(None);
+                }
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
@@ -1256,6 +1268,7 @@ impl App {
         self.dirty |= topic::LISTS;
     }
     fn events_changed(&mut self) {
+        self.st.refresh_year();
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::AGENDA;

@@ -379,6 +379,7 @@ pub enum Act {
     NotesClear,
     CopyCode,
     Day(Date),
+    Year(i32),
     Forecast(usize),
     Month,
     EventDelete(usize),
@@ -1032,6 +1033,9 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    /// Browsing another year does not change the selected day or its agenda.
+    pub year: Option<i32>,
+    pub year_marks: [u32; 12],
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -1294,6 +1298,8 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            year: None,
+            year_marks: [0; 12],
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -2124,6 +2130,28 @@ impl State {
         }
         calendar_ink(self.pal, self.cfg.feeds.calendar_colour(event.calendar?))
     }
+    pub fn month_in(&self, year: i32, month: u8) -> Date {
+        self.day.add_months((year - self.day.y) * 12 + i32::from(month) - i32::from(self.day.m))
+    }
+    /// One bit per day. Build only when entering or paging the overview, or when events change.
+    pub fn refresh_year(&mut self) {
+        let Some(year) = self.year else { return };
+        let first = Date::new(year, 1, 1).days();
+        let end = Date::new(year + 1, 1, 1).days();
+        let mut marks = [0; 12];
+        let mut mark = |d: Date| marks[d.m as usize - 1] |= 1u32 << (d.d - 1);
+        for e in &self.events {
+            let from = Date::of(e.start).days().max(first);
+            let until = (Date::of(e.end.saturating_sub(1).max(e.start)).days() + 1).min(end);
+            for day in from..until {
+                mark(Date::from_days(day));
+            }
+        }
+        for d in self.own.iter().map(|e| Date::of(e.start)).filter(|d| d.y == year) {
+            mark(d);
+        }
+        self.year_marks = marks;
+    }
     /// The day view and month grid use the same source, even for recurring or multi-day events.
     pub fn marks(&self, day: Date) -> impl Iterator<Item = Option<Color>> + '_ {
         let (events, own) = self.planned(day);
@@ -2591,6 +2619,28 @@ pub mod tests {
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
         assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+    }
+    #[test]
+    fn year_overview_keeps_the_day_and_matches_the_agenda() {
+        let mut st = with(vec![]);
+        let day = Date::new(2025, 1, 31);
+        st.day = day;
+        st.year = Some(2024);
+        let first = Date::new(2024, 1, 1);
+        let leap = st.month_in(2024, 2);
+        assert_eq!(leap, Date::new(2024, 2, 29));
+        assert_eq!(st.month_in(2025, 2).d, 28);
+        st.events = vec![Event { calendar: None, title: "Holiday".into(), place: String::new(), start: first.add(-2).at(0), end: first.add(2).at(0), all_day: true, link: None }];
+        st.own = vec![OwnEvent { title: "Call".into(), start: leap.at(720), all_day: None }];
+        st.refresh_year();
+        for i in 0..366 {
+            let d = first.add(i);
+            assert_eq!(st.year_marks[d.m as usize - 1] & (1 << (d.d - 1)) != 0, st.marks(d).next().is_some());
+        }
+        assert_eq!(st.day, day);
+        st.events.clear();
+        st.refresh_year();
+        assert_eq!(st.year_marks[0], 0);
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

@@ -1445,6 +1445,9 @@ impl App {
             let steps = self.turned / 120;
             if steps != 0 {
                 self.turned -= steps * 120;
+                if let Some(y) = self.st.year.filter(|_| self.panel() == Some(&What::Calendar)) {
+                    return self.act(Act::Year(y - i32::from(steps)), self.keyboard());
+                }
                 self.st.day = self.st.leaf(-steps as i64, whole);
                 self.dirty |= topic::VIEW;
             }
@@ -1756,6 +1759,14 @@ impl App {
         }
         let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
+        if let Some(y) = self.st.year.filter(|_| !menu && self.panel() == Some(&What::Calendar)) {
+            match k {
+                VK_ESCAPE => return self.act(Act::Day(self.st.day), self.keyboard()),
+                VK_PRIOR => return self.act(Act::Year(y - 1), self.keyboard()),
+                VK_NEXT => return self.act(Act::Year(y + 1), self.keyboard()),
+                _ => {}
+            }
+        }
         let searching = self.panel() == Some(&What::Start) && self.st.edit_app.is_none() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,

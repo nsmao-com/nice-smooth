@@ -248,6 +248,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "calendar" => What::Calendar,
+        "calendar-year" => {
+            st.year = Some(st.day.y);
+            st.refresh_year();
+            What::Calendar
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
