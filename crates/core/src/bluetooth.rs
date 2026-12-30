@@ -74,21 +74,39 @@ pub fn kind(class: Option<(u16, u16)>, appearance: Option<u16>) -> DeviceKind {
 /// Every device once, those that are connected first. `sound` are the outputs and microphones that belong to one of them, and
 /// whether each is there right now.
 pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) -> Vec<Bluetooth> {
-    let mut all: Vec<(Bluetooth, Vec<Paired>)> = vec![];
+    // Group the physical endpoints first. A Classic headset can have a separate
+    // LE endpoint for each ear, even when their names differ.
+    let mut groups: Vec<Vec<Paired>> = vec![];
     for p in paired.into_iter().filter(|p| !p.name.is_empty()) {
-        // Two of the same name are one device only if each is of the other sort. Otherwise somebody has two of a model.
-        let same = |o: &Paired| p.container != 0 && o.container == p.container || o.name == p.name && o.low_energy != p.low_energy;
-        match all.iter_mut().find(|(_, ways)| ways.iter().any(same) && !ways.iter().any(|o| o.low_energy == p.low_energy)) {
-            Some((d, ways)) => {
-                d.connected |= p.connected;
-                if d.kind == DeviceKind::Other {
-                    d.kind = p.kind;
-                }
-                ways.push(p);
-            }
-            None => all.push((Bluetooth { name: p.name.clone(), connected: p.connected, kind: p.kind, ..Default::default() }, vec![p])),
+        match groups.iter_mut().find(|g| p.container != 0 && g[0].container == p.container) {
+            Some(g) => g.push(p),
+            None => groups.push(vec![p]),
         }
     }
+    // Some devices have a different number for each transport. Use a name
+    // only when there is one unambiguous pair, never ahead of a container.
+    for i in 0..groups.len() {
+        let Some(first) = groups[i].first() else { continue };
+        if !groups[i].iter().all(|p| p.low_energy == first.low_energy) {
+            continue;
+        }
+        let mut others = groups.iter().enumerate().filter(|(j, g)| *j != i && g.iter().any(|p| p.name == first.name));
+        let Some((j, g)) = others.next() else { continue };
+        if j > i && others.next().is_none() && g.iter().all(|p| p.low_energy != first.low_energy) {
+            let other = std::mem::take(&mut groups[j]);
+            groups[i].extend(other);
+        }
+    }
+    let mut all: Vec<_> = groups
+        .into_iter()
+        .filter(|g| !g.is_empty())
+        .map(|ways| {
+            let name = ways.iter().find(|p| !p.low_energy).unwrap_or(&ways[0]).name.clone();
+            let connected = ways.iter().any(|p| p.connected);
+            let kind = ways.iter().map(|p| p.kind).find(|k| *k != DeviceKind::Other).unwrap_or_default();
+            (Bluetooth { name, connected, kind, ..Default::default() }, ways)
+        })
+        .collect();
     for (d, ways) in &mut all {
         let numbers = || ways.iter().map(|p| p.container).filter(|n| *n != 0);
         // A controller may have a headphone jack. A silent audio endpoint does
@@ -105,10 +123,12 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
             d.connected = ends.iter().any(|e| e.1);
         }
     }
+    for (d, ways) in all.iter_mut().filter(|(d, _)| d.connected) {
+        d.battery = levels.iter().filter(|l| l.percent <= 100 && l.container != 0 && ways.iter().any(|p| p.container == l.container)).map(|l| l.percent).min();
+    }
     for l in levels.iter().filter(|l| l.percent <= 100) {
-        let here = |(d, ways): &(Bluetooth, Vec<Paired>)| d.connected && ways.iter().any(|p| l.container != 0 && p.container == l.container);
         // Some are only known by a name that begins like that of the device.
-        let at = all.iter().position(here).or_else(|| {
+        let at = || {
             // A stale battery of a disconnected device must not be assigned to
             // another one of the same model. Consider both Classic and LE names.
             if l.container != 0 && all.iter().any(|(_, ways)| ways.iter().any(|p| p.container == l.container)) {
@@ -132,8 +152,8 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
                 }
             }
             best
-        });
-        if let Some(i) = at {
+        };
+        if let Some(i) = at() {
             all[i].0.battery = Some(l.percent);
         }
     }
@@ -182,6 +202,19 @@ mod tests {
         assert_eq!(v, [("Buds".into(), true, None), ("Pen".into(), true, None)]);
         let two = found(vec![paired("Pad", 1, false, true), paired("Pad", 2, false, true)], &[level("Pad", 2, 40), level("Pad", 1, 90)]);
         assert_eq!(two, [("Pad".into(), true, Some(90)), ("Pad".into(), true, Some(40))], "two of the same model");
+    }
+    #[test]
+    fn both_ears_share_one_row_and_the_lower_charge() {
+        let mut paired = vec![paired("Buds", 2, false, true), paired("Buds", 1, true, true), paired("Right", 1, true, true), paired("Buds", 1, false, true)];
+        let mut levels = [level("Buds", 0, 1), level("Left", 1, 34), level("Right", 1, 72), level("Other", 1, 255)];
+        for _ in 0..2 {
+            let v = devices(paired.clone(), &levels, &[]);
+            assert_eq!(v.len(), 2);
+            assert_eq!(v.iter().find(|d| d.container == 1).unwrap().battery, Some(34));
+            assert_eq!(v.iter().find(|d| d.container == 2).unwrap().battery, None);
+            paired.reverse();
+            levels.reverse();
+        }
     }
     #[test]
     fn a_battery_finds_its_device() {
