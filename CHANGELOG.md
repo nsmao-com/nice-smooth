@@ -3,6 +3,26 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.47
+
+### Nice Smooth
+
+- Start opens Documents, Downloads and Pictures in your chosen file manager. Smooth asks Windows where those folders are, even if you moved them (#2247).
+- AI limits on the bar fit the digits shown instead of reserving space for 99.9% after every ring (#1641).
+- A window whose title fits two apps equally well stays with its current app instead of moving to the other taskbar button (#1600).
+- Leave volume keys held with Ctrl, Shift or Alt to Windows and other programs, including laptop brightness shortcuts (#1681).
+- Keep words from hidden XML comments out of notifications, including the source, picture and click destination (#1618).
+- A notification cannot start a Windows search or a diagnostic tool through a protocol link (#1635).
+- Updates use only the matching release file for this repository, version and processor. Smooth no longer looks for a command-line program on the system path (#1634).
+- Find songs whose title starts with Video, including when a VEVO channel runs the artist's name together (#1616).
+- Settings search understands ss for ß and accents typed separately from a letter (#1599).
+- The calculator can use its own results in scientific notation in the next calculation (#1594).
+- Large decimal results no longer show extra digits from rounding errors (#1596).
+- Quick reminders understand an evening time with minutes, such as “tonight at 8:30” (#1597).
+- Recognise a short weekday followed by a time, as in “Dentist wed at 3pm” (#1598).
+- Keep “à mon frère” in French reminder titles instead of interpreting “mon” as Monday (#1609).
+- Uninstall Windows Installer apps whose registered command leaves a space before the product code (#1606).
+
 ## 0.6.46
 
 ### Nice Smooth
