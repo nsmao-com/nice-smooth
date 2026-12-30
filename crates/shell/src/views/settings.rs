@@ -351,6 +351,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.corners",
             "look.border",
             "look.accent",
+            "look.auto_accent",
             "look.colour",
             "look.font",
             "look.animations",
@@ -643,8 +644,11 @@ fn look(l: &mut List) {
         picks!(cfg.look.saving, look.saving; tr("Like Windows") => Saving::Windows, tr("Always") => Saving::Always, tr("Never") => Saving::Never),
     );
     if own {
-        accent(l);
-        l.field(tr("Custom colour"), tr("Enter #RRGGBB or clear to follow the wallpaper"), Field::Accent, "#RRGGBB");
+        l.toggle(tr("Cycle accent colour"), tr("Change colour every minute"), cfg.look.auto_accent, |c| c.look.auto_accent ^= true);
+        if !cfg.look.auto_accent {
+            accent(l);
+            l.field(tr("Custom colour"), tr("Enter #RRGGBB or clear to follow the wallpaper"), Field::Accent, "#RRGGBB");
+        }
         l.amount(tr("Theme colour strength"), &percent(cfg.look.colour), cfg.look.colour as f32 / 100.0, Slide::Colour);
         l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
     }

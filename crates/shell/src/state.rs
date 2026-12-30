@@ -1187,6 +1187,11 @@ impl State {
             Theme::Auto => self.look.dark,
         };
         let accent = match look.accent.as_str() {
+            _ if look.auto_accent => {
+                let hue = self.now.div_euclid(60).rem_euclid(12) as f32 * 30.;
+                let c = Color::from_hsl(hue, 0.72, 0.60);
+                Some(if dark { readable(c) } else { c })
+            }
             "windows" => self.look.accent.map(|c| readable(rgb(c))),
             c => Color::parse(c).map(|c| if dark { readable(c) } else { c }),
         };
@@ -2389,6 +2394,32 @@ pub mod tests {
             assert_eq!(now(Animations::On, Saving::Always), (true, true));
             assert_eq!(now(Animations::Off, Saving::Never), (false, false));
         }
+    }
+    #[test]
+    fn accent_cycle_follows_the_minute_and_preserves_the_manual_colour() {
+        let mut st = with(vec![]);
+        assert!(!st.cfg.look.auto_accent);
+        st.cfg.look.accent = "#309883".into();
+        let original = st.palette().accent;
+        st.cfg.look.auto_accent = true;
+        for dark in [false, true] {
+            st.cfg.look.theme = if dark { smooth_core::config::Theme::Dark } else { smooth_core::config::Theme::Light };
+            let mut seen = vec![];
+            for minute in 0..12 {
+                st.now = 60 * minute;
+                let p = st.palette();
+                assert!(p.accent.contrast(p.solid) > 3.);
+                assert!(!seen.contains(&p.accent));
+                seen.push(p.accent);
+                st.now += 59;
+                assert_eq!(p.accent, st.palette().accent);
+            }
+            st.now = 720;
+            assert_eq!(st.palette().accent, seen[0]);
+        }
+        st.cfg.look.auto_accent = false;
+        st.cfg.look.theme = smooth_core::config::Theme::Auto;
+        assert_eq!(st.palette().accent, original);
     }
     #[test]
     fn overflow_swap_previews_both_places_and_cancels_without_saving() {

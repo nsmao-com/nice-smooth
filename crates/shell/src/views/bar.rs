@@ -94,6 +94,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
+        if i == Island::Pill && st.pill(ctx.monitor) == Pill::Media {
+            if let Some(tint) = cover_tint(st) {
+                let (top, bottom) = if c.dark { (0.21, 0.06) } else { (0.13, 0.03) };
+                ui.p.fill_gradient(a, super::radius(st, &What::Island(i), a.h), &[(0.0, tint.alpha(top)), (1.0, tint.alpha(bottom))], false);
+            }
+        }
         let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), a.h), whole.1);
         s.alt = Act::Open(What::Menu(if i == Island::RecycleBin { Menu::RecycleBin } else { Menu::BarIsland(i) }));
         s.detail = detail(st, i, ctx.monitor);
@@ -1427,7 +1433,16 @@ fn resting(st: &State) -> String {
 }
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none()).unwrap_or(st.pal.accent)
+    cover_tint(st).unwrap_or(st.pal.accent)
+}
+fn cover_tint(st: &State) -> Option<Color> {
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour && st.pal.edge.is_none())
+}
+fn song_colours(st: &State) -> (Color, Color) {
+    match cover_tint(st) {
+        Some(tint) => (st.pal.text.mix(tint, 0.10), st.pal.dim.mix(tint, 0.08)),
+        None => (st.pal.text, st.pal.dim),
+    }
 }
 
 /// Where the picture of a screenshot sits in the pill.
@@ -1442,17 +1457,17 @@ const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
-    let c = ui.c;
+    let (text, dim) = song_colours(st);
     let marquee = t.duration > 0.0 && st.cfg.look.marquee && st.moves() && !st.saving();
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, r.cy() - 17.0, r.w, 18.0), Some(rect(r.x, r.cy(), r.w, 16.0))) };
-    let style = Ui::style(13.0, 600, c.text, Align::Left);
+    let style = Ui::style(13.0, 600, text, Align::Left);
     if marquee && ui.p.measure(&t.title, 13.0, 600) > r.w {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
     }
     if let Some(a) = artist {
-        ui.text(&t.artist, a, 11.5, 400, c.dim);
+        ui.text(&t.artist, a, 11.5, 400, dim);
     }
 }
 

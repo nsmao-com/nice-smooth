@@ -1152,6 +1152,13 @@ impl App {
                 let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
                 self.st.now = util::to_local(now.as_secs() as i64);
                 self.after(Tick::Minute, next_minute(self.st.now, now.subsec_millis()));
+                if self.st.cfg.look.auto_accent && self.st.contrast.is_none() {
+                    let previous = self.st.pal.accent;
+                    self.st.colour();
+                    if self.st.pal.accent != previous {
+                        self.restyle();
+                    }
+                }
                 let was_day = std::mem::replace(&mut self.minute_day, self.st.now.div_euclid(86_400));
                 self.remind(self.st.now, now.as_secs() as i64);
                 self.dirty |= topic::CLOCK | topic::AGENDA;

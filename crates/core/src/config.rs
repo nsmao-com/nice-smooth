@@ -501,6 +501,8 @@ pub struct Look {
     pub border: Border,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    /// Rotate the accent once a minute without overwriting the manual choice.
+    pub auto_accent: bool,
     /// How far the accent spreads to the bar and panel surfaces, in per cent.
     pub colour: u8,
     pub font: String,
@@ -1461,6 +1463,7 @@ impl Default for Look {
             corners: 100.0,
             border: Border::Normal,
             accent: String::new(),
+            auto_accent: false,
             colour: 0,
             font: String::new(),
             animations: Animations::Windows,
