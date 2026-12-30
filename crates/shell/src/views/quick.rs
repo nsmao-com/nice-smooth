@@ -972,6 +972,7 @@ fn dial(st: &State) -> Act {
     let mut active = all.iter().filter(|v| v.connected);
     match (active.next(), all.as_slice()) {
         _ if st.net.dialing.is_some() => Act::Open(What::Quick(Quick::Vpn)),
+        (Some(v), _) if v.app => Act::Open(What::Quick(Quick::Vpn)),
         (Some(_), _) if active.next().is_some() => Act::Open(What::Quick(Quick::Vpn)),
         (Some(v), _) => Act::Vpn(v.name.clone(), false),
         (_, [v]) => Act::Vpn(v.name.clone(), true),
@@ -1203,6 +1204,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
             for v in &st.net.vpns {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let (sub, act) = match &st.net.dialing {
+                    _ if v.app => (tr("Active adapter · Managed by app"), None),
                     Some((name, connect)) if *name == v.name => (under_way(*connect), None),
                     _ => (if v.connected { tr("Connected") } else { tr("Not connected") }, Some(Act::Vpn(v.name.clone(), !v.connected))),
                 };
@@ -1439,9 +1441,31 @@ mod tests {
     }
 
     #[test]
+    fn app_vpn_has_no_disconnect_button_or_tile_shortcut() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(540.));
+        st.net.vpns = vec![vpn::Vpn { name: "Tunnel".into(), connected: true, app: true }];
+        assert!(matches!(dial(&st), Act::Open(What::Quick(Quick::Vpn))));
+        let buttons = |st: &State| {
+            let (area, h) = e.draw(st, ctx, size(st, ctx, Quick::Vpn), |ui| draw(ui, Quick::Vpn)).body.unwrap();
+            e.draw(st, ctx, (area.w, h), |ui| body(ui, Quick::Vpn))
+                .spots
+                .into_iter()
+                .filter_map(|s| match s.act {
+                    Act::Vpn(name, on) => Some((name, on)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(buttons(&st).is_empty());
+        st.net.vpns.push(vpn::Vpn { name: "Office".into(), ..Default::default() });
+        assert_eq!(buttons(&st), [("Office".to_string(), true)]);
+        assert!(matches!(dial(&st), Act::Open(What::Quick(Quick::Vpn))));
+    }
+    #[test]
     fn the_vpn_tile_never_picks_between_active_connections() {
         let mut st = crate::ui::tests::state();
-        st.net.vpns = ["Office", "Personal"].map(|name| vpn::Vpn { name: name.into(), connected: true }).into();
+        st.net.vpns = ["Office", "Personal"].map(|name| vpn::Vpn { name: name.into(), connected: true, app: false }).into();
         assert!(matches!(dial(&st), Act::Open(What::Quick(Quick::Vpn))));
         st.net.vpns[0].connected = false;
         assert!(matches!(dial(&st), Act::Vpn(name, false) if name == "Personal"));

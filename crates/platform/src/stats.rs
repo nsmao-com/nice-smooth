@@ -387,25 +387,33 @@ pub struct Adapter {
 }
 /// The network adapters there are to choose from, by name.
 pub fn adapters() -> Vec<Adapter> {
-    let mut table = std::ptr::null_mut();
     let mut all = vec![];
+    each_interface(|row| {
+        let name = text(&row.Alias);
+        // Windows marks the names of adapters it hides with a star.
+        let real = !matches!(row.Type, IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL) && row.OperStatus != IfOperStatusNotPresent;
+        if real && !name.is_empty() && !name.contains('*') {
+            all.push(Adapter { id: format!("{:?}", row.InterfaceGuid), name });
+        }
+    });
+    all.sort_by_key(|a| a.name.to_lowercase());
+    all
+}
+
+pub(crate) fn each_interface(mut visit: impl FnMut(&MIB_IF_ROW2)) {
+    let mut table = std::ptr::null_mut();
     unsafe {
         if GetIfTable2(&mut table).is_err() || table.is_null() {
-            return all;
+            return;
         }
         for row in std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_IF_ROW2>(), (*table).NumEntries as usize) {
-            let name = text(&row.Alias);
-            // Filters repeat what the adapter below them counts. Windows marks the names of those it hides with a star.
-            let filter = row.InterfaceAndOperStatusFlags._bitfield & 2 != 0;
-            let real = !matches!(row.Type, IF_TYPE_SOFTWARE_LOOPBACK | IF_TYPE_TUNNEL) && row.OperStatus != IfOperStatusNotPresent;
-            if real && !filter && !name.is_empty() && !name.contains('*') {
-                all.push(Adapter { id: format!("{:?}", row.InterfaceGuid), name });
+            // Filters repeat the adapter underneath.
+            if row.InterfaceAndOperStatusFlags._bitfield & 2 == 0 {
+                visit(row);
             }
         }
         FreeMibTable(table.cast());
     }
-    all.sort_by_key(|a| a.name.to_lowercase());
-    all
 }
 
 /// The part of the time between two readings of (idle time, clock) that was not idle.

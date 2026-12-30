@@ -308,6 +308,7 @@ Mode = 모드
 Plan = 전원 관리 옵션
 Power settings = 전원 설정
 Connected = 연결됨
+Active adapter · Managed by app = 어댑터 활성화됨 · 앱에서 관리
 Connect = 연결
 Password = 암호
 Show password = 암호 표시

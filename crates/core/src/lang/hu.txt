@@ -308,6 +308,7 @@ Mode = Mód
 Plan = Terv
 Power settings = Energiabeállítások
 Connected = Csatlakozva
+Active adapter · Managed by app = Aktív adapter · Az alkalmazás kezeli
 Connect = Csatlakozás
 Password = Jelszó
 Show password = Jelszó megjelenítése

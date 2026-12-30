@@ -315,6 +315,7 @@ Mode = Modo
 Plan = Plano
 Power settings = Configurações de energia
 Connected = Conectado
+Active adapter · Managed by app = Adaptador ativo · Gerenciado pelo aplicativo
 Connect = Conectar
 Password = Senha
 Show password = Mostrar senha

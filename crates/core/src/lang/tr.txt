@@ -311,6 +311,7 @@ Mode = Mod
 Plan = Plan
 Power settings = Güç ayarları
 Connected = Bağlı
+Active adapter · Managed by app = Bağdaştırıcı etkin · Uygulama yönetiyor
 Connect = Bağlan
 Password = Parola
 Show password = Parolayı göster

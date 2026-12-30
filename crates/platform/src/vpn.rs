@@ -1,8 +1,13 @@
-//! The VPN connections that are set up in Windows: which there are, and connecting them.
+//! Windows VPN profiles and active, read-only tunnels owned by other apps.
 use crate::util::text;
+use std::collections::HashSet;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use windows::core::{Interface, Result, GUID, HSTRING};
 use windows::Networking::Vpn::*;
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetUnicastIpAddressTable, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_PROP_VIRTUAL, MIB_IF_ROW2, MIB_UNICASTIPADDRESS_ROW};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::NetworkManagement::Rras::*;
+use windows::Win32::Networking::WinSock::{IpDadStatePreferred, AF_INET, AF_INET6, AF_UNSPEC};
 
 pub const PAGE: &str = "ms-settings:network-vpn";
 
@@ -10,6 +15,8 @@ pub const PAGE: &str = "ms-settings:network-vpn";
 pub struct Vpn {
     pub name: String,
     pub connected: bool,
+    /// The adapter is up. Only its app knows how to control it.
+    pub app: bool,
 }
 
 fn profiles() -> Result<(VpnManagementAgent, Vec<IVpnProfile>)> {
@@ -25,7 +32,7 @@ pub(crate) fn try_list() -> Option<Vec<Vpn>> {
     let one = |p: &IVpnProfile| {
         // Those of apps from the Store have a type of their own.
         let state = p.cast::<VpnNativeProfile>().and_then(|p| p.ConnectionStatus()).or_else(|_| p.cast::<VpnPlugInProfile>()?.ConnectionStatus());
-        Some(Vpn { name: p.ProfileName().ok()?.to_string(), connected: state == Ok(VpnManagementConnectionStatus::Connected) })
+        Some(Vpn { name: p.ProfileName().ok()?.to_string(), connected: state == Ok(VpnManagementConnectionStatus::Connected), app: false })
     };
     let mut out = vec![];
     let winrt = profiles();
@@ -41,16 +48,80 @@ pub(crate) fn try_list() -> Option<Vec<Vpn>> {
     let active = connections().unwrap_or_default();
     for entry in book.into_iter().flatten() {
         let connected = active.iter().any(|c| entry.matches(c));
-        merge(&mut out, Vpn { name: entry.name, connected });
+        merge(&mut out, Vpn { name: entry.name, connected, app: false });
     }
     // A live system VPN can be absent from both profile lists. Do not
     // mistake a similarly named Store profile for that connection.
     for name in active.iter().filter_map(own_vpn) {
         if !out.iter().any(|v| v.name.eq_ignore_ascii_case(&name)) {
-            out.push(Vpn { name, connected: true });
+            out.push(Vpn { name, connected: true, app: false });
+        }
+    }
+    let mut tunnels = vec![];
+    crate::stats::each_interface(|row| tunnels.extend(tunnel(row)));
+    if !tunnels.is_empty() {
+        if let Some(ids) = addressed() {
+            add_tunnels(&mut out, tunnels, &ids);
         }
     }
     (readable || !out.is_empty()).then_some(out)
+}
+
+/// An alias alone is not evidence: a regular network card can be renamed "VPN".
+fn tunnel(row: &MIB_IF_ROW2) -> Option<(u64, String)> {
+    if row.OperStatus != IfOperStatusUp || !matches!(row.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_ETHERNET_CSMACD) {
+        return None;
+    }
+    let driver = text(&row.Description).to_ascii_lowercase();
+    if !["wireguard", "wintun", "tailscale", "openvpn", "tap-windows", "protonvpn"].iter().any(|s| driver.contains(s)) {
+        return None;
+    }
+    let name = text(&row.Alias);
+    (!name.trim().is_empty() && !name.contains('*')).then_some((unsafe { row.InterfaceLuid.Value }, name))
+}
+
+fn usable(row: &MIB_UNICASTIPADDRESS_ROW) -> bool {
+    if row.DadState != IpDadStatePreferred || row.ValidLifetime == 0 {
+        return false;
+    }
+    // A disconnected virtual adapter can retain a self-assigned address.
+    unsafe {
+        match row.Address.si_family {
+            AF_INET => {
+                let ip = Ipv4Addr::from(row.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes());
+                !ip.is_unspecified() && !ip.is_link_local() && !ip.is_loopback()
+            }
+            AF_INET6 => {
+                let ip = Ipv6Addr::from(row.Address.Ipv6.sin6_addr.u.Byte);
+                !ip.is_unspecified() && !ip.is_unicast_link_local() && !ip.is_loopback()
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Keep only interface identifiers, never the addresses themselves.
+fn addressed() -> Option<HashSet<u64>> {
+    let mut table = std::ptr::null_mut();
+    unsafe {
+        if GetUnicastIpAddressTable(AF_UNSPEC, &mut table).is_err() || table.is_null() {
+            return None;
+        }
+        let rows = std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_UNICASTIPADDRESS_ROW>(), (*table).NumEntries as usize);
+        let ids = rows.iter().filter(|row| usable(row)).map(|row| row.InterfaceLuid.Value).collect();
+        FreeMibTable(table.cast());
+        Some(ids)
+    }
+}
+
+fn add_tunnels(out: &mut Vec<Vpn>, tunnels: Vec<(u64, String)>, addressed: &HashSet<u64>) {
+    for (id, name) in tunnels {
+        // Never turn an unrelated, disconnected Windows profile into a
+        // disconnect button just because it has the same name as a tunnel.
+        if addressed.contains(&id) && !out.iter().any(|v| v.connected && v.name.eq_ignore_ascii_case(&name)) {
+            out.push(Vpn { name, connected: true, app: true });
+        }
+    }
 }
 
 /// With no profile GUID or phone book to check, only Windows' positive
@@ -225,8 +296,50 @@ mod tests {
     }
 
     #[test]
+    fn only_addressed_app_tunnels_are_shown_and_cannot_change_profiles() {
+        let mut row = MIB_IF_ROW2 { Type: IF_TYPE_PROP_VIRTUAL, ..Default::default() };
+        row.InterfaceLuid.Value = 7;
+        for (dst, c) in row.Alias.iter_mut().zip("Office".encode_utf16()) {
+            *dst = c;
+        }
+        for (dst, c) in row.Description.iter_mut().zip("WireGuard Tunnel".encode_utf16()) {
+            *dst = c;
+        }
+        assert!(tunnel(&row).is_none());
+        row.OperStatus = IfOperStatusUp;
+        let candidate = tunnel(&row).unwrap();
+        assert_eq!(candidate, (7, "Office".to_string()));
+        row.Description.fill(0);
+        assert!(tunnel(&row).is_none());
+        let mut out = vec![Vpn { name: "OFFICE".into(), ..Default::default() }];
+        add_tunnels(&mut out, vec![candidate.clone()], &HashSet::new());
+        assert_eq!(out.len(), 1);
+        add_tunnels(&mut out, vec![candidate, (7, "office".into())], &HashSet::from([7]));
+        assert_eq!(out.len(), 2);
+        assert!(!out[0].connected && !out[0].app);
+        assert!(out[1].connected && out[1].app);
+    }
+
+    #[test]
+    fn a_tunnel_needs_more_than_a_link_local_address() {
+        let mut row = MIB_UNICASTIPADDRESS_ROW { DadState: IpDadStatePreferred, ValidLifetime: 300, ..Default::default() };
+        row.Address.Ipv4.sin_family = AF_INET;
+        for (bytes, expected) in [([0; 4], false), ([127, 0, 0, 1], false), ([169, 254, 10, 1], false), ([100, 64, 1, 2], true)] {
+            row.Address.Ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes(bytes);
+            assert_eq!(usable(&row), expected);
+        }
+        row.Address.Ipv6.sin6_family = AF_INET6;
+        for (address, expected) in [("::", false), ("::1", false), ("fe80::1", false), ("fd00::2", true)] {
+            row.Address.Ipv6.sin6_addr.u.Byte = address.parse::<Ipv6Addr>().unwrap().octets();
+            assert_eq!(usable(&row), expected);
+        }
+        row.ValidLifetime = 0;
+        assert!(!usable(&row));
+    }
+
+    #[test]
     fn personal_profiles_supplement_store_profiles_and_do_not_repeat_connections() {
-        let item = |name: &str, connected| Vpn { name: name.into(), connected };
+        let item = |name: &str, connected| Vpn { name: name.into(), connected, app: false };
         let mut out = vec![item("Work", false), item("Store", true)];
         merge(&mut out, item("WORK", true));
         merge(&mut out, item("Home", false));
@@ -277,5 +390,6 @@ mod tests {
     fn windows_can_enumerate_phone_books_and_connections() {
         assert!(entries().is_some());
         assert!(connections().is_some());
+        assert!(addressed().is_some());
     }
 }

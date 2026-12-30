@@ -311,6 +311,7 @@ Mode = Chế độ
 Plan = Chế độ nguồn
 Power settings = Cài đặt nguồn
 Connected = Đã kết nối
+Active adapter · Managed by app = Bộ điều hợp đang hoạt động · Do ứng dụng quản lý
 Connect = Kết nối
 Password = Mật khẩu
 Show password = Hiện mật khẩu

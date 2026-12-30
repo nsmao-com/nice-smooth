@@ -309,6 +309,7 @@ Mode = 電源模式
 Plan = 電源計劃
 Power settings = 電源設定
 Connected = 已連線
+Active adapter · Managed by app = 介面卡已啟用 · 由應用程式管理
 Connect = 連線
 Password = 密碼
 Show password = 顯示密碼

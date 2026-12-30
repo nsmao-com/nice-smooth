@@ -310,6 +310,7 @@ Mode = Režim
 Plan = Plán
 Power settings = Nastavení napájení
 Connected = Připojeno
+Active adapter · Managed by app = Aktivní adaptér · Spravuje aplikace
 Connect = Připojit
 Password = Heslo
 Show password = Zobrazit heslo

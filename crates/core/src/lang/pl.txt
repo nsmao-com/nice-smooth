@@ -309,6 +309,7 @@ Mode = Tryb
 Plan = Plan
 Power settings = Ustawienia zasilania
 Connected = Połączono
+Active adapter · Managed by app = Aktywna karta · Zarządzana przez aplikację
 Connect = Połącz
 Password = Hasło
 Show password = Pokaż hasło

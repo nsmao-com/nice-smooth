@@ -307,6 +307,7 @@ Mode = Mode
 Plan = Plan d'alimentation
 Power settings = Paramètres d'alimentation
 Connected = Connecté
+Active adapter · Managed by app = Carte active · Gérée par l’application
 Connect = Connecter
 Password = Mot de passe
 Show password = Afficher le mot de passe

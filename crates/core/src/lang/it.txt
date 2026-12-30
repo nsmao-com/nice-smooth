@@ -310,6 +310,7 @@ Mode = Modalità
 Plan = Piano
 Power settings = Impostazioni alimentazione
 Connected = Connesso
+Active adapter · Managed by app = Scheda attiva · Gestita dall’app
 Connect = Connetti
 Password = Password
 Show password = Mostra password
