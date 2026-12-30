@@ -2075,13 +2075,14 @@ impl App {
         let id = &self.used.0;
         let search = &self.st.cfg.search;
         if self.visible
-            && search.recent_grid()
+            && search.remember_apps()
             && !id.is_empty()
             && self.st.screen.recent_apps.first() != Some(id)
             && !search.hidden.contains(id)
             && self.st.apps.iter().any(|a| a.id == *id)
             && self.st.screen.visit(id)
         {
+            self.st.screen.trim_visits(search);
             self.unsaved.screen = true;
             self.after(Tick::Save, 60_000);
             self.dirty |= topic::APPS;

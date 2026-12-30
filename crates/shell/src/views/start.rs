@@ -77,7 +77,7 @@ fn row_height(r: &Row) -> f32 {
 }
 /// The letters all apps begin with, and how far down each of them is.
 pub fn letters(st: &State, monitor: isize) -> Vec<(char, f32)> {
-    let mut y = pins_height(st, usize::MAX) + files_height(st, monitor) + HEADING;
+    let mut y = pins_height(st, usize::MAX) + recent_height(st, monitor) + HEADING;
     match st.cfg.search.apps_as {
         AppsAs::Grid if recent_grid(st, monitor) => vec![],
         AppsAs::Grid => {
@@ -121,10 +121,13 @@ fn section_height(s: &Section, cols: usize, grouped: bool) -> f32 {
             rows.max(1) as f32 * TILE
         }
 }
-fn files_height(st: &State, monitor: isize) -> f32 {
-    match recent(st, monitor).len() {
-        0 => 0.0,
-        n => HEADING + n.div_ceil(2) as f32 * FILE,
+fn recent_height(st: &State, monitor: isize) -> f32 {
+    let files = recent(st, monitor).len().div_ceil(2) as f32 * FILE;
+    let apps = if recent_apps(st, monitor).is_empty() { 0. } else { TILE };
+    if files + apps > 0. {
+        HEADING + files + apps
+    } else {
+        0.
     }
 }
 fn hidden_header(st: &State) -> f32 {
@@ -140,12 +143,12 @@ fn list_height(st: &State, monitor: isize) -> f32 {
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
     };
-    pins_height(st, usize::MAX) + files_height(st, monitor) + apps
+    pins_height(st, usize::MAX) + recent_height(st, monitor) + apps
 }
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State, monitor: isize) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st, monitor) + if listed(st).is_empty() { hidden_header(st) } else { HEADING + apps * TILE }
+    pins_height(st, pins) + recent_height(st, monitor) + if listed(st).is_empty() { hidden_header(st) } else { HEADING + apps * TILE }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -250,6 +253,30 @@ pub fn draw(ui: &mut Ui) {
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
 }
+fn recent_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
+    let search = &st.cfg.search;
+    if !search.recent_apps || st.private_previews(monitor) {
+        return vec![];
+    }
+    let pins = search.pinned.then(|| st.start_pins());
+    let mut seen = std::collections::HashSet::new();
+    let mut row = Vec::new();
+    let visits = &st.screen.recent_apps;
+    let fallback = visits.is_empty().then(|| st.screen.lately());
+    for id in visits.iter().map(String::as_str).chain(fallback.into_iter().flatten()) {
+        if !seen.insert(id) || pins.as_ref().is_some_and(|p| p.contains(id)) || st.owner.values().any(|app| app == id) {
+            continue;
+        }
+        if let Some(app) = st.app(id).filter(|a| !search.hidden.contains(&a.id)) {
+            row.push(app);
+            if row.len() == cols(st, false) {
+                break;
+            }
+        }
+    }
+    row
+}
+
 fn recent(st: &State, monitor: isize) -> &[(String, String)] {
     if st.cfg.search.recent && !st.private_previews(monitor) {
         &st.recent[..st.recent.len().min(6)]
@@ -599,9 +626,13 @@ pub fn body(ui: &mut Ui) {
     if st.cfg.search.pinned {
         grid(ui, &mut a, None);
     }
+    let apps = recent_apps(st, ui.ctx.monitor);
     let files = recent(st, ui.ctx.monitor);
-    if !files.is_empty() {
+    if !apps.is_empty() || !files.is_empty() {
         ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        if !apps.is_empty() {
+            app_row(ui, a.cut_top(TILE), &apps);
+        }
         for row in files.chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(FILE).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);
@@ -654,15 +685,19 @@ pub fn body(ui: &mut Ui) {
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
-    let cols = cols(st, false);
-    for row in grid_apps(st, ui.ctx.monitor).chunks(cols) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
-            let q = r.inset(4.0, 3.0);
-            let name = st.cfg.search.name_for(&app.id, &app.name);
-            ui.spot(q, name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-            app_icon(ui, tile_icon(q, st.cfg.search.icon_size), &app.id);
-            tile_name(ui, r, name);
-        }
+    for row in grid_apps(st, ui.ctx.monitor).chunks(cols(st, false)) {
+        app_row(ui, a.cut_top(TILE), row);
+    }
+}
+
+fn app_row(ui: &mut Ui, area: Rect, apps: &[&smooth_platform::apps::App]) {
+    let st = ui.st;
+    for (app, r) in apps.iter().zip(area.columns(cols(st, false), 0.0)) {
+        let q = r.inset(4.0, 3.0);
+        let name = st.cfg.search.name_for(&app.id, &app.name);
+        ui.spot(q, name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+        app_icon(ui, tile_icon(q, st.cfg.search.icon_size), &app.id);
+        tile_name(ui, r, name);
     }
 }
 
@@ -1012,6 +1047,37 @@ mod tests {
         assert_eq!(headings(&st), ['W', 'Z', 'ま', 'ㅁ']);
         st.cfg.search.apps_as = AppsAs::List;
         assert_eq!(headings(&st), ['W', 'Z', 'ま', 'ㅁ']);
+    }
+    #[test]
+    fn recent_apps_skip_visible_pins_open_and_hidden_apps_and_share_the_files_heading() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        st.cfg.search.all_apps = false;
+        st.cfg.search.recent = false;
+        st.cfg.bar.pins = Some(vec!["Pin".into()]);
+        st.cfg.search.hidden.push("Hidden".into());
+        st.apps = ["Pin", "Open", "Hidden", "Last", "Older"].map(|id| smooth_platform::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into();
+        st.owner.insert(1, "Open".into());
+        for id in ["Older", "Last", "Missing", "Hidden", "Open", "Pin"] {
+            st.screen.visit(id);
+        }
+        assert_eq!(recent_height(&st, 1), 0.);
+        st.cfg.search.recent_apps = true;
+        assert_eq!(recent_height(&st, 1), HEADING + TILE);
+        assert_eq!(recent_apps(&st, 1).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["Last", "Older"]);
+        let out = Easel::new().draw(&st, Ctx { monitor: 1, ..screen(800.) }, (640., list_height(&st, 1)), body);
+        let spot = out.spots.iter().find(|s| matches!(&s.act, Act::Launch(id) if id == "Last")).unwrap();
+        assert!(matches!(&spot.alt, Act::Open(What::Menu(Menu::StartApp(id))) if id == "Last"));
+        st.owner.clear();
+        assert_eq!(recent_apps(&st, 1)[0].id, "Open");
+        st.cfg.search.pinned = false;
+        assert_eq!(recent_apps(&st, 1)[0].id, "Pin");
+        st.cfg.search.recent = true;
+        st.recent.push(("Doc".into(), "doc.txt".into()));
+        assert_eq!(recent_height(&st, 1), HEADING + TILE + FILE);
+        st.displays.push(Display { monitor: 2, key: "tv".into(), name: "TV".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        assert_eq!(recent_height(&st, 2), 0.);
     }
     #[test]
     fn recent_grid_tracks_foreground_order_and_keeps_private_screens_alphabetical() {

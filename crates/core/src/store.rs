@@ -285,9 +285,9 @@ impl ScreenTime {
 
     pub fn trim_visits(&mut self, search: &crate::config::SearchCfg) -> bool {
         let old = self.recent_apps.len();
-        if search.recent_grid() {
+        if search.remember_apps() {
             self.recent_apps.retain(|id| !search.hidden.contains(id));
-            self.recent_apps.truncate(Self::RECENT_LIMIT);
+            self.recent_apps.truncate(if search.recent_grid() { Self::RECENT_LIMIT } else { 40 });
         } else {
             self.recent_apps.clear();
         }
@@ -350,7 +350,14 @@ mod tests {
         let saved = serde_json::to_string(&s).unwrap();
         let mut loaded: ScreenTime = serde_json::from_str(&saved).unwrap();
         assert_eq!(loaded.recent_apps, s.recent_apps);
+        search.recent_apps = true;
+        assert!(!loaded.trim_visits(&search));
+        assert_eq!(loaded.recent_apps.len(), 255);
         search.recent_first = false;
+        assert!(loaded.trim_visits(&search));
+        assert_eq!(loaded.recent_apps.len(), 40);
+        assert_eq!(loaded.recent_apps[0], "299");
+        search.recent_apps = false;
         assert!(loaded.trim_visits(&search));
         assert_eq!(serde_json::to_value(loaded).unwrap(), old);
     }

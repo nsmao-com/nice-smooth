@@ -221,6 +221,9 @@ impl SearchCfg {
     pub fn recent_grid(&self) -> bool {
         self.all_apps && self.apps_as == AppsAs::Grid && self.recent_first
     }
+    pub fn remember_apps(&self) -> bool {
+        self.recent_apps || self.recent_grid()
+    }
     /// A display name in Smooth, never the Windows shortcut or its launch identity.
     pub fn name_for<'a>(&'a self, id: &str, original: &'a str) -> &'a str {
         self.aliases.get(id).map(String::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(original)
@@ -1405,6 +1408,7 @@ pub struct SearchCfg {
     pub icon_size: StartSize,
     pub pinned: bool,
     pub recent: bool,
+    pub recent_apps: bool,
     /// Buttons for the user's own folders at the bottom of Start.
     pub places: bool,
     /// Every app below the pins in Start; without it the search still finds them.
@@ -1758,6 +1762,7 @@ impl Default for SearchCfg {
             icon_size: StartSize::Normal,
             pinned: true,
             recent: true,
+            recent_apps: false,
             places: false,
             all_apps: true,
             apps_as: AppsAs::Grid,
