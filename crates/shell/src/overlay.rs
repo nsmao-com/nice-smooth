@@ -1610,6 +1610,11 @@ impl Overlay {
         let news = std::mem::replace(&mut self.kept_off, on) != on;
         if news {
             self.mask(st);
+            // Fullscreen and auto-hide can both be Gone. In that case no
+            // side transition wakes the input window after the game leaves.
+            if !on && self.side != Side::Here {
+                self.lift_up(self.input);
+            }
         }
         news
     }
@@ -2515,6 +2520,13 @@ mod tests {
         s.keep_off(&st, true);
         s.step_aside(&st, motion, Side::Gone, None);
         assert!(s.region.is_empty());
+        s.vanish(true);
+        s.vanish(false);
+        assert!(s.keep_off(&st, false));
+        assert_eq!(s.side, Side::Gone);
+        assert!(s.region.iter().any(|r| r.1 == 0 && r.3 == s.strip()));
+        assert!(s.region.iter().any(|r| r.1 == m.h - s.strip() && r.3 == m.h));
+        assert!(!s.keep_off(&st, false));
         Ok(())
     }
     #[test]

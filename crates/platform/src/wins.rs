@@ -723,8 +723,10 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     let resizable = style.contains(WS_THICKFRAME);
     let maximised = zoomed || style.contains(WS_MAXIMIZE);
     let framed = maximised && (resizable || style.contains(WS_CAPTION)) || resizable && !style.contains(WS_POPUP);
-    // Some games keep the frame of their window when they take the screen for themselves.
-    !framed || exclusive()
+    // The D3D notification state belongs to the desktop, not the foreground
+    // HWND. It can outlive an Alt+Tab to a maximised browser. Real browser
+    // fullscreen drops the frame; games such as Unity can keep theirs.
+    !framed || !matches!(class, "Chrome_WidgetWin_1" | "MozillaWindowClass") && exclusive()
 }
 
 /// Windows behind the desktop. There are none, until Win+D raises it over a game that does not let itself be minimised.
@@ -806,7 +808,7 @@ pub fn fullscreen_with(h: isize, exclusive: impl FnOnce() -> bool) -> Option<isi
     unsafe {
         let w = hwnd(h);
         // The property is how a window says itself that it is not one in full screen.
-        if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) || !GetPropW(w, w!("NonRudeHWND")).is_invalid() {
+        if h == 0 || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) || !GetPropW(w, w!("NonRudeHWND")).is_invalid() {
             return None;
         }
         let mut pid = 0;
@@ -837,7 +839,7 @@ pub fn fullscreen_with(h: isize, exclusive: impl FnOnce() -> bool) -> Option<isi
 pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> bool {
     unsafe {
         let w = hwnd(h);
-        if cloaked(w) {
+        if IsIconic(w).as_bool() || cloaked(w) {
             return false;
         }
         // A maximised window hangs a little over the edges, into the next monitor.
@@ -1457,6 +1459,15 @@ mod tests {
         assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen, || false));
         assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen, || false));
         assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen, || false));
+    }
+    #[test]
+    fn a_minimised_games_d3d_flag_does_not_take_the_edge_from_a_maximised_browser() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        for class in ["Chrome_WidgetWin_1", "MozillaWindowClass"] {
+            let framed = WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE;
+            assert!(!is_fullscreen_window(class, framed, true, screen, screen, || true));
+            assert!(is_fullscreen_window(class, WS_POPUP, false, screen, screen, || false));
+        }
     }
     #[test]
     fn a_game_that_keeps_its_frame_is_full_screen_when_windows_says_so() {
