@@ -507,6 +507,7 @@ Close buttons in Alt+Tab = Nút đóng trong Alt+Tab
 Front first = Trên cùng
 Oldest first = Cũ trước
 Newest first = Mới trước
+Left to right = Từ trái sang phải
 Virtual desktops = Màn hình nền ảo
 Desktop {} = Màn hình nền {}
 New desktop = Màn hình nền mới

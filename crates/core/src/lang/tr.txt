@@ -507,6 +507,7 @@ Close buttons in Alt+Tab = Alt+Tab içinde kapatma düğmeleri
 Front first = Öndekiler
 Oldest first = Önce eskiler
 Newest first = Önce yeniler
+Left to right = Soldan sağa
 Virtual desktops = Sanal masaüstleri
 Desktop {} = Masaüstü {}
 New desktop = Yeni masaüstü

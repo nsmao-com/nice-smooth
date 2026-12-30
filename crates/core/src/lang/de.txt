@@ -506,6 +506,7 @@ Close buttons in Alt+Tab = Schließen-Schaltflächen in Alt+Tab
 Front first = Vorn zuerst
 Oldest first = Älteste zuerst
 Newest first = Neueste zuerst
+Left to right = Von links nach rechts
 Virtual desktops = Virtuelle Desktops
 Desktop {} = Desktop {}
 New desktop = Neuer Desktop

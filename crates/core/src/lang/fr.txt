@@ -503,6 +503,7 @@ Close buttons in Alt+Tab = Boutons de fermeture dans Alt+Tab
 Front first = Premier plan
 Oldest first = Plus anciennes
 Newest first = Plus récentes
+Left to right = De gauche à droite
 Virtual desktops = Bureaux virtuels
 Desktop {} = Bureau {}
 New desktop = Nouveau bureau

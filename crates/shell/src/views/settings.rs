@@ -1382,11 +1382,10 @@ fn apps(l: &mut List) {
     let (w, h) = super::widgets::preview_size(&cfg.bar);
     l.amount(tr("Preview size"), &format!("{}% · {w}×{h}", cfg.bar.preview_size), (cfg.bar.preview_size - 50) as f32 / 250., Slide::PreviewSize);
     if cfg.bar.several != Several::Apart {
-        l.pick(
-            tr("Window preview order"),
-            "",
-            picks!(cfg.bar.preview_order, bar.preview_order; tr("Front first") => PreviewOrder::Front, tr("Oldest first") => PreviewOrder::Oldest, tr("Newest first") => PreviewOrder::Newest),
-        );
+        let choices = preview_orders(cfg);
+        let widest = choices.into_iter().map(|(name, ..)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
+        let label = choices.into_iter().find(|x| x.2).unwrap().0;
+        l.select(tr("Window preview order"), "", label, widest, Menu::PreviewOrder);
     }
     l.toggle(tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), cfg.bar.peek, |c| c.bar.peek ^= true);
     for id in &cfg.bar.hidden_apps {
@@ -1525,6 +1524,16 @@ fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
             l.ui.icon_button(b, glyph, label, action).detail = name.into();
         }
     }
+}
+
+pub(super) fn preview_orders(cfg: &Config) -> [(&'static str, PreviewOrder, bool); 4] {
+    [
+        (tr("Front first"), PreviewOrder::Front),
+        (tr("Oldest first"), PreviewOrder::Oldest),
+        (tr("Newest first"), PreviewOrder::Newest),
+        (tr("Left to right"), PreviewOrder::Position),
+    ]
+    .map(|(label, order)| (label, order, order == cfg.bar.preview_order))
 }
 
 pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, StartAt, bool)> {

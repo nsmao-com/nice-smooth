@@ -507,6 +507,7 @@ Close buttons in Alt+Tab = Кнопки закрытия в Alt+Tab
 Front first = По слоям
 Oldest first = Сначала старые
 Newest first = Сначала новые
+Left to right = Слева направо
 Virtual desktops = Виртуальные рабочие столы
 Desktop {} = Рабочий стол {}
 New desktop = Создать рабочий стол

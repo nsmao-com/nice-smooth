@@ -509,6 +509,7 @@ Close buttons in Alt+Tab = Botões de fechar no Alt+Tab
 Front first = Primeiro plano
 Oldest first = Mais antigas
 Newest first = Mais novas
+Left to right = Da esquerda para a direita
 Virtual desktops = Áreas de trabalho virtuais
 Desktop {} = Área de trabalho {}
 New desktop = Nova área de trabalho

@@ -506,6 +506,7 @@ Close buttons in Alt+Tab = Zavírací tlačítka v Alt+Tab
 Front first = Dle popředí
 Oldest first = Od nejstaršího
 Newest first = Od nejnovějšího
+Left to right = Zleva doprava
 Virtual desktops = Virtuální plochy
 Desktop {} = Plocha {}
 New desktop = Nová plocha

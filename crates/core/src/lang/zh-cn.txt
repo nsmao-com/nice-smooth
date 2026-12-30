@@ -505,6 +505,7 @@ Close buttons in Alt+Tab = 在 Alt+Tab 中显示关闭按钮
 Front first = 前台优先
 Oldest first = 先打开的在前
 Newest first = 后打开的在前
+Left to right = 从左到右
 Virtual desktops = 虚拟桌面
 Desktop {} = 桌面 {}
 New desktop = 新建桌面

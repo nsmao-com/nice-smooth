@@ -36,7 +36,7 @@ const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-righ
 
 choice!(
     /// How the cards in an app's window picker are arranged.
-    PreviewOrder { Front, Oldest, Newest }
+    PreviewOrder { Front, Oldest, Newest, Position }
 );
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the

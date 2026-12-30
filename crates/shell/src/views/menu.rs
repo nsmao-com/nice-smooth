@@ -398,6 +398,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             std::iter::once(item("", tr("Off"))).chain(st.sound.devices.iter().map(|d| item(&d.id, &d.name))).collect()
         }
+        Menu::PreviewOrder => super::settings::preview_orders(&st.cfg)
+            .into_iter()
+            .map(|(label, to, selected)| {
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.preview_order = to));
+                i(if selected { g::CHECK } else { NONE }, label, act)
+            })
+            .collect(),
         Menu::StartAt => super::settings::start_places(&st.cfg)
             .map(|(label, to, selected)| {
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.start_at = to));
@@ -957,6 +964,18 @@ mod tests {
         }
         assert!(menu(Menu::RecycleBin).iter().any(|a| matches!(a, Act::EmptyRecycleBin)));
         assert!(menu(Menu::Desktops).iter().any(|a| matches!(a, Act::TaskView)));
+    }
+    #[test]
+    fn preview_order_menu_round_trips_every_choice() {
+        let mut st = crate::ui::tests::state();
+        for (label, order, _) in super::super::settings::preview_orders(&st.cfg) {
+            let choices = items(&st, crate::ui::tests::screen(768.), &Menu::PreviewOrder);
+            assert_eq!(choices.iter().flatten().filter(|i| i.glyph == g::CHECK).count(), 1);
+            let Act::Set(select) = &choices.iter().flatten().find(|i| i.label == label).unwrap().act else { panic!() };
+            select(&mut st.cfg);
+            st.cfg = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(st.cfg.bar.preview_order, order);
+        }
     }
     #[test]
     fn start_place_menu_respects_the_floating_override_without_losing_the_choice() {

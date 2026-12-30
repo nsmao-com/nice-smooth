@@ -505,6 +505,7 @@ Close buttons in Alt+Tab = Przyciski zamykania w Alt+Tab
 Front first = Na wierzchu
 Oldest first = Od najstarszych
 Newest first = Od najnowszych
+Left to right = Od lewej do prawej
 Virtual desktops = Wirtualne pulpity
 Desktop {} = Pulpit {}
 New desktop = Nowy pulpit

@@ -504,6 +504,7 @@ Close buttons in Alt+Tab = Alt+Tab에 닫기 단추 표시
 Front first = 앞쪽부터
 Oldest first = 오래된 순
 Newest first = 최신순
+Left to right = 왼쪽부터
 Virtual desktops = 가상 데스크톱
 Desktop {} = 데스크톱 {}
 New desktop = 새 데스크톱

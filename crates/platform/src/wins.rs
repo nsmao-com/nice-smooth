@@ -859,6 +859,32 @@ fn seen(w: HWND) -> Option<RECT> {
     }
     Some(q)
 }
+/// Sort by screen, then by the visible top-left corner. Iconic windows have
+/// off-desktop coordinates, so use their restored position instead.
+pub fn preview_position(window: &Win) -> Option<(i32, i32, i32)> {
+    let w = hwnd(window.hwnd);
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool().then_some(())?;
+        let (x, y) = if !IsIconic(w).as_bool() {
+            let r = seen(w)?;
+            (r.left, r.top)
+        } else {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            let r = p.rcNormalPosition;
+            if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+                (m.rcWork.left, m.rcWork.top)
+            } else if WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_TOOLWINDOW) {
+                (r.left, r.top)
+            } else {
+                (r.left + (m.rcWork.left - m.rcMonitor.left), r.top + (m.rcWork.top - m.rcMonitor.top))
+            }
+        };
+        Some((m.rcMonitor.left, x, y))
+    }
+}
+
 /// Aspect of the visible frame, excluding the invisible resize borders.
 pub fn preview_aspect(window: &Win) -> Option<f32> {
     if window.minimized {

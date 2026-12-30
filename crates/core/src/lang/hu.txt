@@ -504,6 +504,7 @@ Close buttons in Alt+Tab = Bezárógombok az Alt+Tab nézetben
 Front first = Előtérben
 Oldest first = Régebbiek
 Newest first = Újabbak
+Left to right = Balról jobbra
 Virtual desktops = Virtuális asztalok
 Desktop {} = {}. asztal
 New desktop = Új asztal

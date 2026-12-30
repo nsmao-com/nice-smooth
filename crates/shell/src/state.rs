@@ -124,6 +124,7 @@ pub enum Menu {
     Engine,
     FileOrder,
     StartAt,
+    PreviewOrder,
     OutputRule,
     /// The drives the disk island can be about.
     Drive,
@@ -2246,9 +2247,17 @@ impl State {
         list
     }
     fn ordered_windows(&self, id: &str, monitor: isize, order: PreviewOrder) -> Vec<&os::wins::Win> {
+        self.ordered_by(id, monitor, order, os::wins::preview_position)
+    }
+    fn ordered_by(&self, id: &str, monitor: isize, order: PreviewOrder, position: impl Fn(&os::wins::Win) -> Option<(i32, i32, i32)>) -> Vec<&os::wins::Win> {
         let mut windows = self.windows_on(id, monitor);
-        if order != PreviewOrder::Front {
-            windows.sort_by_key(|w| self.opening_order.iter().position(|key| *key == (w.hwnd, w.pid)));
+        if order != PreviewOrder::Front && windows.len() > 1 {
+            // Read each position once per list. Equal positions (e.g. maximized
+            // windows) stay in opening order even when activation changes z-order.
+            windows.sort_by_cached_key(|w| {
+                let place = if order == PreviewOrder::Position { position(w) } else { None };
+                (place.is_none(), place, self.opening_order.iter().position(|key| *key == (w.hwnd, w.pid)))
+            });
             if order == PreviewOrder::Newest {
                 windows.reverse();
             }
@@ -3270,6 +3279,11 @@ pub mod tests {
         assert_eq!(previews(&st), [1, 2, 3]);
         st.cfg.bar.preview_order = PreviewOrder::Newest;
         assert_eq!(previews(&st), [3, 2, 1]);
+        let spatial = |st: &State, point: fn(isize) -> Option<(i32, i32, i32)>| {
+            st.ordered_by("a", 1, PreviewOrder::Position, |w| point(w.hwnd)).iter().map(|w| w.hwnd).collect::<Vec<_>>()
+        };
+        assert_eq!(spatial(&st, |h| Some(if h == 3 { (-1920, -100, 0) } else { (0, 0, 0) })), [3, 1, 2]);
+        assert_eq!(spatial(&st, |h| (h != 1).then_some((0, 20, -(h as i32)))), [3, 2, 1]);
         assert_eq!(st.windows_on("a", 1)[0].hwnd, 2);
         (st.main, st.bars, st.cfg.bar.apps_on) = (1, vec![1, 2], AppsOn::Own);
         assert_eq!(previews(&st), [3, 1]);
