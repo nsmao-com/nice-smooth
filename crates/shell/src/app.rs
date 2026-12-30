@@ -565,7 +565,7 @@ impl App {
         win::register()?;
         let host = win::host()?;
         let (link, rx) = Link::new(host);
-        let gfx = Gfx::new()?;
+        let gfx = initial_graphics(Gfx::new, std::thread::sleep)?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         jobs::user_name(&link, util::user_name);
@@ -718,10 +718,15 @@ impl App {
         crate::clips::sweep(&a.st.stash);
         a.look();
         a.windows();
-        a.build()?;
-        // take_over reserves space after asking Explorer to hide its bar. Reserving it
-        // in build would queue a strip helper per screen ahead of that request.
-        a.take_over();
+        if a.build().is_ok() {
+            // Reserve space only after asking Explorer to hide its bar.
+            a.take_over();
+        } else {
+            // At sign-in Windows may not yet have a display. Leave Explorer in
+            // charge and reuse the normal recovery path, without restarting workers.
+            a.failed = GIVE_BACK;
+            a.after(Tick::Display, 1000);
+        }
         // Everything else arrives while the bar is already there.
         a.banners();
         wins::watch(a.link.post(Msg::Windows));
@@ -742,10 +747,14 @@ impl App {
         }
         a.look_at_keyboard();
         a.arrived();
-        if !a.st.cfg.general.welcomed && !run.hands_off {
-            a.open(What::Welcome(0), None, None);
-        }
+        a.welcome();
         Ok(a)
+    }
+
+    fn welcome(&mut self) {
+        if !self.screens.is_empty() && !self.st.cfg.general.welcomed && !self.run.hands_off {
+            self.open(What::Welcome(0), None, None);
+        }
     }
 
     // Time.
@@ -2530,10 +2539,15 @@ impl App {
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
+        let mut screens = Vec::new();
         for m in self.monitors() {
             let game = self.game && taken(full.as_slice(), m.id);
-            self.screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
+            screens.push(Overlay::new(&self.gfx, &self.st, &m, full == Some(m.id), game)?);
         }
+        if screens.is_empty() {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        self.screens = screens;
         self.bind_bars();
         // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
@@ -2559,7 +2573,7 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            !now.is_empty() && now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
         };
         if same {
             for s in &self.screens {
@@ -2602,6 +2616,8 @@ impl App {
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
                 self.take_over();
+                self.banners();
+                self.welcome();
             } else {
                 self.reserve();
             }
@@ -2614,6 +2630,7 @@ impl App {
                 keys::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
+                self.banners();
             }
         }
         self.wallpaper();
@@ -2720,6 +2737,9 @@ impl App {
         }
     }
     fn take_keys(&self) {
+        if self.screens.is_empty() {
+            return;
+        }
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
         let win_only = !self.run.trial && self.game && g.win_key;
@@ -2747,6 +2767,9 @@ impl App {
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
+        if self.screens.is_empty() {
+            return;
+        }
         self.take_keys();
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
@@ -3788,7 +3811,7 @@ impl App {
     }
     /// What we show needs no banner of Windows. While we may not read it, there is only the banner.
     fn banners(&self) {
-        let off = self.st.cfg.hides_banners() && !self.st.notes_denied && !self.run.trial && !self.run.hands_off;
+        let off = !self.screens.is_empty() && self.st.cfg.hides_banners() && !self.st.notes_denied && !self.run.trial && !self.run.hands_off;
         if wins::NO_BANNERS.swap(off, Relaxed) && !off {
             wins::let_banner();
         }
@@ -4652,6 +4675,18 @@ fn taken(covered: &[isize], screen: isize) -> bool {
     covered.is_empty() || covered.contains(&screen)
 }
 
+// Before the first compositor there is no display tick to retry on. Retry only
+// the device, never the input hooks, app windows, or worker threads.
+fn initial_graphics<T>(mut make: impl FnMut() -> Result<T>, mut wait: impl FnMut(Duration)) -> Result<T> {
+    for ms in [150, 350, 750, 1500] {
+        if let Ok(gfx) = make() {
+            return Ok(gfx);
+        }
+        wait(Duration::from_millis(ms));
+    }
+    make()
+}
+
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -4676,6 +4711,26 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_graphics_device_is_retried_but_not_forever() {
+        let mut tries = 0;
+        let result = initial_graphics(
+            || {
+                tries += 1;
+                if tries < 3 {
+                    Err(windows::Win32::Foundation::E_FAIL.into())
+                } else {
+                    Ok(tries)
+                }
+            },
+            |_| {},
+        );
+        assert_eq!(result.unwrap(), 3);
+        let mut waits = 0;
+        assert!(initial_graphics::<()>(|| Err(windows::Win32::Foundation::E_FAIL.into()), |_| waits += 1).is_err());
+        assert_eq!(waits, 4);
+    }
 
     #[test]
     fn minute_checks_do_not_drift_by_the_subsecond_remainder() {

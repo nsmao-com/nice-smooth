@@ -5,7 +5,7 @@ use std::rc::Rc;
 use windows::core::*;
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::Win32::Foundation::{HMODULE, POINT};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HMODULE, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::*;
@@ -25,6 +25,7 @@ pub struct Gfx {
     pub shared: Rc<Shared>,
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
+    recreate: Cell<bool>,
     desk: RefCell<Option<Desk>>,
 }
 
@@ -71,6 +72,7 @@ impl Gfx {
                 d3d: RefCell::new(d3d),
                 surfaces,
                 generation: Cell::new(1),
+                recreate: Cell::new(false),
                 desk: RefCell::new(None),
             }))
         }
@@ -108,10 +110,17 @@ impl Gfx {
         }
         on(slot.as_ref().unwrap())
     }
+    // Direct2D can lose its target while the underlying WARP device still reports success.
+    fn drawing<T>(&self, result: Result<T>) -> Result<T> {
+        if result.as_ref().is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
+            self.recreate.set(true);
+        }
+        result
+    }
     /// Call when the display changes or painting fails. Returns true when everything must be repainted.
     pub fn recover(&self) -> bool {
         unsafe {
-            if self.d3d.borrow().GetDeviceRemovedReason().is_ok() {
+            if !self.recreate.get() && self.d3d.borrow().GetDeviceRemovedReason().is_ok() {
                 return false;
             }
             let made = (|| -> Result<()> {
@@ -123,6 +132,7 @@ impl Gfx {
                 Ok(())
             })();
             if made.is_ok() {
+                self.recreate.set(false);
                 self.generation.set(self.generation.get() + 1);
             }
             made.is_ok()
@@ -163,7 +173,7 @@ impl Gfx {
             dc.Clear(None);
             let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 };
             draw(&mut Painter::new(&dc, self, base, scale, (w as f32 / scale, h as f32 / scale)));
-            dc.EndDraw(None, None)?;
+            self.drawing(dc.EndDraw(None, None))?;
             read.CopyFromBitmap(None, &target, None)?;
             let m = read.Map(D2D1_MAP_OPTIONS_READ)?;
             let mut out = Vec::with_capacity((w * h * 4) as usize);
@@ -193,7 +203,11 @@ impl Layer {
         unsafe {
             let mut slot = self.surface.borrow_mut();
             if slot.is_none() {
-                let s = self.gfx.surfaces.CreateDrawingSurface(Size { Width: px.0 as f32, Height: px.1 as f32 }, DirectXPixelFormat::B8G8R8A8UIntNormalized, DirectXAlphaMode::Premultiplied)?;
+                let s = self.gfx.drawing(self.gfx.surfaces.CreateDrawingSurface(
+                    Size { Width: px.0 as f32, Height: px.1 as f32 },
+                    DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                    DirectXAlphaMode::Premultiplied,
+                ))?;
                 self.brush.SetSurface(&s)?;
                 self.brush.SetStretch(CompositionStretch::None)?;
                 self.brush.SetHorizontalAlignmentRatio(0.0)?;
@@ -204,18 +218,18 @@ impl Layer {
             }
             let interop: ICompositionDrawingSurfaceInterop = slot.as_ref().unwrap().cast()?;
             if self.size.get() != px {
-                interop.Resize(windows::Win32::Foundation::SIZE { cx: px.0, cy: px.1 })?;
+                self.gfx.drawing(interop.Resize(windows::Win32::Foundation::SIZE { cx: px.0, cy: px.1 }))?;
                 self.size.set(px);
             }
             self.visual.SetSize(Vector2 { X: px.0 as f32, Y: px.1 as f32 })?;
             let mut at = POINT::default();
-            let dc: ID2D1DeviceContext = interop.BeginDraw(None, &mut at)?;
+            let dc: ID2D1DeviceContext = self.gfx.drawing(interop.BeginDraw(None, &mut at))?;
             dc.SetDpi(96.0, 96.0);
             let base = Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: at.x as f32, M32: at.y as f32 };
             dc.SetTransform(&base);
             dc.Clear(None);
             draw(&mut Painter::new(&dc, &self.gfx, base, scale, (w, h)));
-            interop.EndDraw()?;
+            self.gfx.drawing(interop.EndDraw())?;
             self.painted.set(self.gfx.generation());
             Ok(())
         }
@@ -230,5 +244,28 @@ impl Layer {
     }
     pub fn brush(&self) -> &CompositionSurfaceBrush {
         &self.brush
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::WinRT::*;
+
+    #[test]
+    fn target_loss_invalidates_existing_surfaces_once() -> Result<()> {
+        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(options)? };
+        let gfx = Gfx::new()?;
+        let layer = gfx.layer()?;
+        layer.paint(32., 32., 1., |_| {})?;
+        assert!(!layer.stale());
+        assert!(gfx.drawing::<()>(Err(windows::Win32::Foundation::E_FAIL.into())).is_err());
+        assert!(!gfx.recover());
+        assert!(gfx.drawing::<()>(Err(D2DERR_RECREATE_TARGET.into())).is_err());
+        assert!(gfx.recover() && layer.stale());
+        layer.paint(48., 32., 1., |_| {})?;
+        assert!(!layer.stale() && !gfx.recover());
+        Ok(())
     }
 }
