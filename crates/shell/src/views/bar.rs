@@ -1369,7 +1369,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&smooth_core::i18n::percent(cfg.limit_number(w.used)), &smooth_core::i18n::percent(99.9), 13.0, 600, c.text);
+                f.text(&smooth_core::i18n::percent(cfg.limit_number(w.used)), 13.0, 600, c.text);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
@@ -2954,6 +2954,29 @@ mod tests {
         use super::*;
         let says = |count| limit(&Ai { count, ..Default::default() }, 62.0);
         assert_eq!((says(Count::Used), says(Count::Left)), ("62% used".into(), "38% left".into()));
+    }
+
+    #[test]
+    fn limit_width_tracks_the_displayed_digits_but_not_in_ring_mode() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::tests::screen(1280.);
+        let mut st = crate::ui::tests::state();
+        st.cfg.ai.count = Count::Used;
+        st.accounts = smooth_core::usage::own(r#"[{"name":"First","windows":[{"used":0}]}]"#, "file", 1);
+        for detail in [Detail::Numbers, Detail::Names, Detail::Icons, Detail::Rings] {
+            st.cfg.ai.detail = detail;
+            let [short, long] = [0., 99.9].map(|used| {
+                st.accounts[0].windows[0].used = used;
+                size(&st, &sh, ctx, Island::Ai).0
+            });
+            if detail == Detail::Rings {
+                assert_eq!(short, long);
+            } else {
+                let width = |v| sh.measure(&smooth_core::i18n::percent(st.cfg.ai.limit_number(v)), 13., 600, None).0.ceil();
+                assert_eq!(long - short, width(99.9) - width(0.));
+            }
+        }
     }
 
     #[test]
