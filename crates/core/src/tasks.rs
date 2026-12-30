@@ -350,9 +350,13 @@ pub struct Shortcut {
     pub with_args: bool,
 }
 
+pub fn link_path(path: &str) -> bool {
+    path.as_bytes().get(1..3) == Some(b":\\") && path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"))
+}
+
 impl Shortcut {
     fn parameterized(&self) -> bool {
-        self.with_args && self.file.as_bytes().get(1..3) == Some(b":\\") && self.file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"))
+        self.with_args && link_path(&self.file)
     }
 }
 
@@ -398,7 +402,8 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)], shar
 }
 
 pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> String {
-    if apps.is_empty() || p.is_empty() || apps.iter().any(|a| a.0 == p) {
+    // Never treat a saved link as a helper exe under an app's install folder.
+    if apps.is_empty() || p.is_empty() || apps.iter().any(|a| a.0 == p) || link_path(p) {
         return p.to_string();
     }
     // Keep exact identities, especially browser profiles. Only repair the
@@ -470,12 +475,12 @@ pub fn icon_file(icon: &str) -> &str {
 
 /// The pin an app is on the bar as. It can be the file of a shortcut that has the name of the app, and then its windows
 /// go there instead of next to it. Two such shortcuts, say of two profiles, leave open which one is meant.
-pub fn pinned_as<'a>(app: &'a str, pins: &'a [String], shortcuts: &[Shortcut]) -> &'a str {
+pub fn pinned_as<'a, 's>(app: &'a str, pins: &'a [String], shortcuts: impl IntoIterator<Item = &'s Shortcut>) -> &'a str {
     let pin = |id: &str| pins.iter().find(|p| p.eq_ignore_ascii_case(id));
     if let Some(p) = pin(app) {
         return p;
     }
-    let mut files = shortcuts.iter().filter(|s| !app.is_empty() && s.id.eq_ignore_ascii_case(app)).filter_map(|s| pin(&s.file));
+    let mut files = shortcuts.into_iter().filter(|s| !app.is_empty() && s.id.eq_ignore_ascii_case(app)).filter_map(|s| pin(&s.file));
     files.next().filter(|f| files.all(|o| o == *f)).map_or(app, |f| f)
 }
 
@@ -616,6 +621,9 @@ mod tests {
         assert_eq!(pin_file("hyperv", links), Some(link.file.as_str()));
         assert_eq!(pin_file("Other", links), None);
         assert_eq!(stands_for(&link, &apps, &[]), link.file);
+        let dropped = [stands_for(&link, &apps, &[])];
+        assert_eq!(pinned_as("HyperV", &dropped, links), link.file);
+        assert_eq!(mend_pin(r"C:\Tool\Profiles\Tool-work.lnk", &[], &[("Tool", r"C:\Tool\Tool.exe")], &[]), r"C:\Tool\Profiles\Tool-work.lnk");
         let host = Shortcut { id: apps[0].1.into(), ..link.clone() };
         assert_eq!(taskbar_ids(&[host]), std::slice::from_ref(&link.file));
         let other = Shortcut { file: r"C:\Pinned\Other.lnk".into(), ..link.clone() };

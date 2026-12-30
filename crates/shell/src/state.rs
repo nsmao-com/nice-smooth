@@ -949,6 +949,8 @@ pub struct State {
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    /// Only used to group windows, never to redirect app launches.
+    pub pin_links: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -1249,6 +1251,7 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
+            pin_links: vec![],
             icons: Default::default(),
             wanted: Default::default(),
             track: None,

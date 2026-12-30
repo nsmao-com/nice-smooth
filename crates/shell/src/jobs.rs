@@ -108,6 +108,8 @@ pub enum Msg {
     DataChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
+    /// App identities of shortcuts pinned directly to Smooth.
+    PinLinks(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),

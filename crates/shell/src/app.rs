@@ -803,6 +803,7 @@ impl App {
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         os::files::watch(&util::data_dir(), a.link.post(|()| Msg::DataChanged));
         a.refresh_apps();
+        a.refresh_pin_links();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
         a.power();
@@ -2367,6 +2368,15 @@ impl App {
                 self.mend_pins();
                 self.windows();
             }
+            Msg::PinLinks(links) => {
+                let pins = st.cfg.bar.pins.as_deref().unwrap_or_default();
+                for link in links {
+                    if pins.contains(&link.file) && !st.pin_links.iter().any(|s| s.file == link.file) {
+                        st.pin_links.push(link);
+                    }
+                }
+                self.windows();
+            }
             Msg::Name(exe, name) => {
                 st.names.insert(exe, name);
                 self.dirty |= topic::APPS | topic::STATS;
@@ -3024,6 +3034,27 @@ impl App {
         self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
     }
 
+    /// A link dropped from the desktop may never be in Explorer's taskbar
+    /// list. Recover its identity after restart without blocking the UI.
+    fn refresh_pin_links(&mut self) {
+        let pins = self.st.cfg.bar.pins.as_deref().unwrap_or_default();
+        self.st.pin_links.retain(|s| pins.contains(&s.file));
+        let missing: Vec<_> = pins.iter().filter(|p| smooth_core::tasks::link_path(p) && !self.st.pin_links.iter().any(|s| s.file == **p)).cloned().collect();
+        if !missing.is_empty() {
+            let link = self.link.clone();
+            util::thread("pin-links", move || {
+                let links = missing
+                    .into_iter()
+                    .map(|file| {
+                        let mut shortcut = os::apps::shortcut(&file);
+                        shortcut.file = file;
+                        shortcut
+                    })
+                    .collect();
+                link.send(Msg::PinLinks(links));
+            });
+        }
+    }
     /// Pin what was dropped between the apps to that place.
     fn pin_dropped(&mut self, all: &[smooth_core::tasks::Shortcut], after: Option<&str>) {
         let st = &mut self.st;
@@ -3036,6 +3067,10 @@ impl App {
             }
         }
         smooth_core::tasks::put(&mut st.order, &ids, after);
+        for link in all.iter().filter(|s| smooth_core::tasks::link_path(&s.file) && ids.contains(&s.file)) {
+            st.pin_links.retain(|s| s.file != link.file);
+            st.pin_links.push(link.clone());
+        }
         let pins = st.order.iter().filter(|o| ids.contains(o) || st.pins().contains(o)).cloned().collect();
         self.set(|c| {
             c.bar.pins = Some(pins);
@@ -3073,7 +3108,7 @@ impl App {
                     None if !w.exe.is_empty() => &w.exe,
                     None => &w.aumid,
                 };
-                smooth_core::tasks::pinned_as(app, &pins, &st.shortcuts).to_string()
+                smooth_core::tasks::pinned_as(app, &pins, st.shortcuts.iter().chain(&st.pin_links)).to_string()
             });
             owner.insert(w.hwnd, id);
         }
@@ -4727,6 +4762,9 @@ impl App {
             self.st.github.clear();
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
+        }
+        if was.bar.pins != now.bar.pins {
+            self.refresh_pin_links();
         }
         if was.bar.pins != now.bar.pins
             || was.bar.hidden_apps != now.bar.hidden_apps
