@@ -647,7 +647,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
-        "top-island" | "top-island-timer" | "top-island-preview" | "top-island-settings" => {
+        "top-island" | "top-island-short" | "top-island-timer" | "top-island-preview" | "top-island-settings" => {
             st.cfg.alerts.in_pill = true;
             st.cfg.alerts.card = smooth_core::config::Corner::TopIsland;
             st.code = None;
@@ -658,6 +658,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if name == "top-island" {
                     t.note = st.notes.first()?.clone();
                     t.to = To::Sender;
+                } else if name == "top-island-short" {
+                    t.note.title = tr("Finished").into();
+                    t.note.body.clear();
+                    t.to = To::Preview;
                 } else if name == "top-island-preview" {
                     t.note.title = tr("Top island").into();
                     t.note.body = tr("Only appears for notifications").into();
@@ -714,6 +718,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         let note = os::notify::Note { title: "win.ini".into(), body: format!("{} · 2.4 MB", tr("Downloaded")), aumid: String::new(), face: None, source: None, ..st.notes[0].clone() };
                         st.toast = Some(Toast { note, until: soon, to: To::File(r"C:\Windows\win.ini".into()) })
                     }
+                    "magpie" => st.live = Some("Magpie · 32 t/s".into()),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}

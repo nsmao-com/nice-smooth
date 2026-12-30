@@ -1639,7 +1639,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(12.);
             f.icon(g::BOLT, 14., c.accent);
             f.gap(6.);
-            let w = (f.wide(label, 12.5, 600) + 6.).clamp(156., 320.);
+            let w = (f.wide(label, 12.5, 600).ceil() + 2.).min(320.);
             f.add(w, |ui, r| ui.text(label, r, 12.5, 600, c.text));
             f.gap(12.);
         }

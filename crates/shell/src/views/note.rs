@@ -15,6 +15,10 @@ const WORDS: f32 = W - X - 18.0;
 const TOP: f32 = 54.0;
 /// Four lines.
 const MOST: f32 = 68.0;
+const FACE_SLOT: f32 = 62.0;
+const CLOSE_SLOT: f32 = 46.0;
+const TEXT_GAP: f32 = 6.0;
+const MIN_ISLAND: f32 = 176.0;
 
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
@@ -65,12 +69,17 @@ fn summary(t: &Toast) -> (&str, Option<&str>, String) {
 
 pub fn size(st: &State, sh: &Shared, screen_width: f32) -> (f32, f32) {
     if st.cfg.alerts.card == Corner::TopIsland {
-        let w = st.toast.as_ref().map_or(320.0, |t| {
+        let w = st.toast.as_ref().map_or(MIN_ISLAND, |t| {
             let (title, source, body) = summary(t);
             let action = extra(sh, t).map_or_else(|| if matches!(t.to, To::File(_)) || can_read(st, t) { 36.0 } else { 0.0 }, |a| a.3.clamp(56.0, 128.0) + 8.0);
-            let title = sh.measure(title, 14.0, 600, None).0 + source.map_or(0.0, |s| sh.measure(s, 11.5, 400, None).0 + 12.0);
-            let body = sh.measure(&body, 12.5, 400, None).0;
-            (118.0 + action + title.max(body)).ceil().clamp(320.0, 468.0)
+            let title = sh.measure(title, 14.0, 600, None).0.ceil() + 2.0;
+            // Ui::headline reserves at most half of the line for the source.
+            let line = source.map_or(title, |s| {
+                let site = sh.measure(s, 11.5, 400, None).0.ceil() + 2.0;
+                (title + 8.0 + site).max(2.0 * site)
+            });
+            let body = sh.measure(&body, 12.5, 400, None).0.ceil() + 2.0;
+            (FACE_SLOT + CLOSE_SLOT + TEXT_GAP + action + line.max(body)).clamp(MIN_ISLAND, 468.0)
         });
         return (w.min((screen_width - 16.0).max(0.0)), 68.0);
     }
@@ -104,13 +113,13 @@ pub fn draw(ui: &mut Ui) {
 fn island(ui: &mut Ui, t: &Toast) {
     let (c, mut a, n) = (ui.c, ui.p.area(), &t.note);
 
-    let left_slot = a.cut_left(62.0);
+    let left_slot = a.cut_left(FACE_SLOT);
     let icon_bg = left_slot.center(42.0, 42.0);
     ui.p.fill(icon_bg, 21.0, c.card);
     ui.p.stroke(icon_bg, 21.0, 1.0, c.line);
     face(ui, t, icon_bg.center(34.0, 34.0));
 
-    let close_slot = a.cut_right(46.0);
+    let close_slot = a.cut_right(CLOSE_SLOT);
     let dismiss = if t.to == To::Preview { Act::EndPreview } else { Act::NoteDismiss(n.id) };
     ui.icon_button(close_slot.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), dismiss);
 
@@ -127,7 +136,7 @@ fn island(ui: &mut Ui, t: &Toast) {
         ui.icon_button(slot.center(28.0, 28.0), g::DOWN, tr("Read full notification"), Act::ReadNote(Some(n.id)));
     }
 
-    a.cut_right(6.0);
+    a.cut_right(TEXT_GAP);
 
     let (title, source, body) = summary(t);
 
