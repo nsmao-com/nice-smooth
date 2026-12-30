@@ -1845,6 +1845,14 @@ impl App {
         const REDRAW: u32 = 6;
         const FLASH: u32 = 0x8006;
         const LANGUAGE: u32 = 8;
+        // Undocumented shell hook notification sent for display brightness keys.
+        const BRIGHTNESS_KEY: u32 = 55;
+        if code == BRIGHTNESS_KEY {
+            if self.tells_brightness() {
+                smooth_platform::indicator::pressed();
+            }
+            return;
+        }
         if code == LANGUAGE {
             return self.look_at_keyboard();
         }

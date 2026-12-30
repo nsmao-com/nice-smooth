@@ -7,7 +7,7 @@ use smooth_core::bubble::brightness;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -28,6 +28,7 @@ static VEIL: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(50);
 static VOLUME_ENDS: AtomicBool = AtomicBool::new(false);
 static TOLD: Mutex<Option<Instant>> = Mutex::new(None);
+static KEY: Mutex<Option<Instant>> = Mutex::new(None);
 thread_local! {
     static POST: RefCell<Option<Post<u8>>> = const { RefCell::new(None) };
     static TIMER: Cell<usize> = const { Cell::new(0) };
@@ -51,6 +52,34 @@ fn layer(h: HWND) -> Option<u32> {
 fn ours(h: HWND) -> bool {
     class(h) == ISLAND && layer(h) == Some(LAYER)
 }
+
+// The older flyout also hosts volume and media controls. Never leave a
+// transparent window here. Identify the visible Explorer host before hiding it.
+fn legacy(h: HWND) -> bool {
+    crate::util::build() < 22621
+        && class(h) == "NativeHWNDHost"
+        && layer(h) == Some(LAYER)
+        && unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && FindWindowExW(Some(h), None, w!("DirectUIHWND"), None).is_ok() }
+}
+
+fn recent(t: Option<Instant>, now: Instant) -> bool {
+    t.is_some_and(|t| now.saturating_duration_since(t) <= Duration::from_millis(400))
+}
+
+fn last_change_or_key() -> Option<Instant> {
+    let changed = *TOLD.lock().unwrap();
+    changed.max(*KEY.lock().unwrap())
+}
+
+fn take_legacy(h: HWND, now: Instant) -> bool {
+    if !legacy(h) || !recent(last_change_or_key(), now) {
+        return false;
+    }
+    let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
+    take(None);
+    true
+}
+
 fn all() -> Vec<HWND> {
     let (name, mut v, mut last) = (HSTRING::from(ISLAND), vec![], None);
     while let Ok(h) = unsafe { FindWindowExW(None, last, &name, None) } {
@@ -121,6 +150,13 @@ pub fn stop() {
     VEIL.store(false, Relaxed);
     wake();
 }
+/// The shell reports a key even at 0% or 100%, when no new level arrives.
+pub fn pressed() {
+    if VEIL.load(Relaxed) {
+        *KEY.lock().unwrap() = Some(Instant::now());
+        wake();
+    }
+}
 /// The brightness is now `level` percent; `changed` unless this is just how it was at the start.
 pub fn told(level: u8, changed: bool) {
     LEVEL.store(level.min(100), Relaxed);
@@ -142,7 +178,7 @@ fn about(h: HWND) -> bool {
     };
     let ago = |t: Option<Instant>| t.map(|t| t.elapsed());
     let ends = matches!(LEVEL.load(Relaxed), 0 | 100) && !VOLUME_ENDS.load(Relaxed);
-    brightness(ago(*TOLD.lock().unwrap()), ago(TAKEN.get()), ends, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k))
+    brightness(ago(last_change_or_key()), ago(TAKEN.get()), ends, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k))
 }
 /// The pill says it. Closed, the window opens anew with the next key, and that can be heard.
 fn take(h: Option<HWND>) {
@@ -159,7 +195,13 @@ fn take(h: Option<HWND>) {
 }
 
 unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-    if obj != OBJID_WINDOW.0 || child != 0 || !VEIL.load(Relaxed) || !ours(h) {
+    if obj != OBJID_WINDOW.0 || child != 0 || !VEIL.load(Relaxed) {
+        return;
+    }
+    if !ours(h) {
+        if ev == EVENT_OBJECT_SHOW {
+            take_legacy(h, Instant::now());
+        }
         return;
     }
     // Also when it closes, for the next time.
@@ -175,10 +217,8 @@ unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, chi
 /// Listen to the Explorer that is there now, and to nobody else.
 fn listen(on: bool) {
     unsafe {
-        let mut pid = 0;
-        if on {
-            GetWindowThreadProcessId(FindWindowW(w!("Shell_TrayWnd"), None).unwrap_or_default(), Some(&mut pid));
-        }
+        // The first Shell_TrayWnd is usually Smooth itself while replacing the bar.
+        let pid = if on { crate::wins::pid(GetShellWindow()) } else { 0 };
         if HOOK.get().map_or(0, |h| h.1) == pid {
             return;
         }
@@ -186,15 +226,45 @@ fn listen(on: bool) {
             let _ = UnhookWinEvent(h);
         }
         if pid != 0 {
-            HOOK.set(Some((SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, None, Some(hook), pid, 0, WINEVENT_OUTOFCONTEXT), pid)));
+            let handle = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, None, Some(hook), pid, 0, WINEVENT_OUTOFCONTEXT);
+            if !handle.is_invalid() {
+                HOOK.set(Some((handle, pid)));
+            }
         }
     }
 }
+fn key_pending(key: Option<Instant>, taken: Option<Instant>, now: Instant) -> bool {
+    key > taken && recent(key, now)
+}
+
+#[test]
+#[ignore = "needs a running Explorer desktop"]
+fn brightness_hook_tracks_the_desktop_not_the_tray_replacement() {
+    listen(true);
+    let owner = HOOK.get().map(|(_, pid)| pid);
+    listen(false);
+    assert!(HOOK.get().is_none());
+    let owner = owner.unwrap();
+    assert_ne!(owner, 0);
+    assert_ne!(owner, std::process::id());
+    assert!(crate::wins::is_shell(owner));
+}
+
 fn look() {
     let on = VEIL.load(Relaxed);
     listen(on);
     if !on {
+        *KEY.lock().unwrap() = None;
         return restore();
+    }
+    let now = Instant::now();
+    // The old window may already have opened before the change arrived.
+    if crate::util::build() < 22621 {
+        if let Ok(h) = unsafe { FindWindowW(w!("NativeHWNDHost"), None) } {
+            if HOOK.get().is_some_and(|(_, pid)| pid == crate::wins::pid(h)) && take_legacy(h, now) {
+                return;
+            }
+        }
     }
     let open = open();
     if let Some(h) = open.iter().find(|h| about(**h)) {
@@ -203,9 +273,21 @@ fn look() {
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
     // While a key is held down it may get brighter and brighter without another window.
     let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < smooth_core::bubble::GOES_ON);
-    if open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
+    let key = *KEY.lock().unwrap();
+    if key_pending(key, TAKEN.get(), now) || open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
         take(None);
     }
+}
+
+#[test]
+fn brightness_keys_can_report_without_a_flyout_but_do_not_replay() {
+    let now = Instant::now();
+    assert!(!key_pending(None, None, now));
+    assert!(key_pending(Some(now), None, now));
+    assert!(key_pending(Some(now), None, now + Duration::from_millis(400)));
+    assert!(!key_pending(Some(now), None, now + Duration::from_millis(401)));
+    assert!(!key_pending(Some(now), Some(now), now));
+    assert!(key_pending(Some(now + Duration::from_millis(5)), Some(now), now + Duration::from_millis(10)));
 }
 fn run() {
     let mut m = MSG::default();
