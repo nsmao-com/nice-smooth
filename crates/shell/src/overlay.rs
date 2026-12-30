@@ -1334,7 +1334,8 @@ impl Overlay {
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The first and the last one
     /// have all of their corner.
     fn to_the_edge(&self, st: &State, r: Rect) -> Rect {
-        let margin = st.cfg.bar.distance + 1.0;
+        // The corner target must still reach the screen edge on the inward step.
+        let margin = st.cfg.bar.distance + 1.0 + st.pixel_shift(self.m.id).0.abs();
         let left = if r.x < margin { 0.0 } else { r.x };
         let right = if r.right() > self.ctx.w - margin { self.ctx.w } else { r.right() };
         let r = rect(left, r.y, right - left, r.h);
@@ -1960,6 +1961,35 @@ mod tests {
             s.refresh(&st, motion, &shown, views::topic::VIEW)?;
             assert!(s.surface(Slot::Sheet).is_none() && s.wanted_pictures().is_empty());
             assert_eq!(s.hit(&st, x, y), Some((Slot::Pop, Some(place))));
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn oled_clock_ticks_move_the_hit_map_and_keep_both_corners_clickable() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.pixel_shift = true;
+        st.cfg.bar.order = vec![Island::Pill, Island::Apps];
+        st.cfg.bar.left = vec![Island::Status];
+        st.cfg.bar.right = vec![Island::ShowDesktop];
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let refresh = |s: &mut Overlay, st: &State, dirty| s.refresh(st, Motion { reduced: true, ..Default::default() }, &Shown::default(), dirty);
+        refresh(&mut s, &st, views::topic::ALL)?;
+        let start = s.island(Island::Apps).unwrap();
+        for step in 1..=8 {
+            st.pixel_step = step;
+            refresh(&mut s, &st, views::topic::CLOCK | views::topic::AGENDA)?;
+            let (x, y) = st.pixel_shift(1);
+            assert_eq!(s.island(Island::Apps), Some(start.offset(x, y)));
+            for (x, i) in [(0., Island::Status), (s.ctx.w - 0.5, Island::ShowDesktop)] {
+                assert_eq!(s.hit(&st, x, s.ctx.h - 0.5).map(|p| p.0), Some(Slot::Bar(i)));
+            }
         }
         Ok(())
     }

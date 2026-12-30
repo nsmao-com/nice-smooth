@@ -210,7 +210,26 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { ctx.h - (inset + h) } else { inset }, p.w, h))
     };
-    placed.into_iter().map(place).collect()
+    let mut row: Vec<_> = placed.into_iter().map(place).collect();
+    if grown.is_none() {
+        let (dx, toward) = st.pixel_shift(ctx.monitor);
+        if dx != 0. || toward != 0. {
+            // Use only spare space; a full-width bar can still move towards its edge.
+            let dx = row.iter().fold(dx, |step, (_, r)| step.clamp(-r.x.max(0.), (ctx.w - r.right()).max(0.)));
+            let dy = if flush {
+                0.
+            } else if bottom {
+                toward.min(gap)
+            } else {
+                -toward.min(gap)
+            };
+            for (_, r) in &mut row {
+                r.x += dx;
+                r.y += dy;
+            }
+        }
+    }
+    row
 }
 
 /// Expand only the glass. Keep every icon under the same pointer, even
@@ -516,6 +535,52 @@ mod tests {
         assert!(!shown(&st, None));
         assert!(shown(&st, Some((bell, (440., 330.)))));
         assert!(!no_room(&st, &sh, ctx).contains(&bell));
+    }
+    #[test]
+    fn oled_motion_is_bounded_per_screen_and_preserves_capacity_and_work_area() {
+        use crate::state::Display;
+        let (mut ctx, mut st) = screen(1280., 800.);
+        st.displays = [(0, "desk"), (1, "oled")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        let sh = shared();
+        st.cfg.bar.order = vec![Island::Apps];
+        st.cfg.bar.left = vec![Island::Pill];
+        st.cfg.bar.right = vec![Island::Status];
+        st.cfg.bar.on_screen("oled", |o| o.pixel_shift = Some(true));
+        st.cfg = smooth_core::config::Config::parse(&st.cfg.text().unwrap());
+        ctx.monitor = 1;
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            for margin in [0., 1., 8.] {
+                st.cfg.bar.distance = margin;
+                st.pixel_step = 0;
+                let start = islands(&st, &sh, &mut ctx, None);
+                let work = reserved(&st, ctx, 1.5);
+                let count = ctx.apps;
+                for step in 1..=8 {
+                    st.pixel_step = step;
+                    assert_eq!(st.pixel_shift(0), (0., 0.));
+                    let moved = islands(&st, &sh, &mut ctx, None);
+                    assert_eq!(moved.len(), start.len());
+                    let dx = moved[0].1.x - start[0].1.x;
+                    let dy = moved[0].1.y - start[0].1.y;
+                    assert!(dx.abs() <= 2. && dy.abs() <= 2.);
+                    if margin >= 2. && step != 8 {
+                        assert_ne!((dx, dy), (0., 0.));
+                    }
+                    for ((i, r), (j, orig)) in moved.iter().zip(&start) {
+                        assert_eq!(i, j);
+                        assert_eq!(*r, orig.offset(dx, dy));
+                        assert!(r.x >= 0. && r.right() <= ctx.w && r.y >= 0. && r.bottom() <= ctx.h);
+                    }
+                    assert_eq!((ctx.apps, reserved(&st, ctx, 1.5)), (count, work));
+                }
+            }
+        }
+        st.cfg.bar.pixel_shift = true;
+        st.cfg.bar.on_screen("oled", |o| o.pixel_shift = Some(false));
+        st.pixel_step = 2;
+        assert_ne!(st.pixel_shift(0), (0., 0.));
+        assert_eq!(st.pixel_shift(1), (0., 0.));
     }
     #[test]
     fn changing_music_and_loading_lyrics_do_not_move_a_pointed_row() {

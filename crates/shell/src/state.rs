@@ -1002,6 +1002,7 @@ pub struct State {
     pub accent: Color,
     /// Local time in seconds.
     pub now: i64,
+    pub pixel_step: u8,
     pub user: String,
     /// The typefaces there are, as of when the list was opened.
     pub fonts: Vec<smooth_compose::painter::FontFamily>,
@@ -1333,6 +1334,7 @@ impl State {
             cleartype: false,
             accent,
             now,
+            pixel_step: 0,
             user: String::new(),
             fonts: vec![],
             user_picture: None,
@@ -2013,6 +2015,16 @@ impl State {
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
+    }
+    /// Horizontal displacement and distance towards the screen edge. One
+    /// small step at a time, always relative to the unshifted layout.
+    pub fn pixel_shift(&self, monitor: isize) -> (f32, f32) {
+        let bar = &self.cfg.bar;
+        if !bar.screens.get(self.key(monitor)).and_then(|s| s.pixel_shift).unwrap_or(bar.pixel_shift) {
+            return (0., 0.);
+        }
+        const STEPS: [(f32, f32); 8] = [(0., 0.), (1., 0.), (2., 1.), (1., 2.), (0., 2.), (-1., 2.), (-2., 1.), (-1., 0.)];
+        STEPS[self.pixel_step as usize % STEPS.len()]
     }
     pub fn screen_size(&self, monitor: isize) -> f32 {
         self.cfg.bar.screens.get(self.key(monitor)).map(|s| s.size).filter(|v| (70..=150).contains(v)).map_or(self.cfg.general.size, f32::from)

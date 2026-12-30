@@ -650,6 +650,8 @@ pub struct Bar {
     pub reserve_space: bool,
     /// Align floating islands to the inner edge of the reserved work area.
     pub flush: bool,
+    /// Move the islands a little every few minutes on idle OLED displays.
+    pub pixel_shift: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
     /// Space between neighbouring islands, independent of the screen edges.
@@ -789,6 +791,8 @@ pub struct OnScreen {
     /// None follows the global open-app policy, including "All on main".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_apps: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pixel_shift: Option<bool>,
     /// Islands that are left out there.
     pub without: Vec<Island>,
 }
@@ -1794,6 +1798,7 @@ impl Default for Bar {
             line: false,
             reserve_space: true,
             flush: false,
+            pixel_shift: false,
             distance: 8.0,
             island_gap: 8,
             strip_distance: None,

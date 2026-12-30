@@ -400,6 +400,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.line",
             "bar.reserve_space",
             "bar.flush",
+            "bar.pixel_shift",
             "bar.distance",
             "bar.strip_distance",
             "bar.middle_align",
@@ -853,6 +854,14 @@ fn bar(l: &mut List) {
             }
             let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
             l.pick(
+                tr("OLED pixel shift"),
+                "",
+                &[(tr("Automatic"), None), (tr("Off"), Some(false)), (tr("On"), Some(true))].map(|(n, v)| {
+                    let k = key.clone();
+                    (n, s.pixel_shift == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.pixel_shift = v)) as Change)
+                }),
+            );
+            l.pick(
                 tr("Open apps"),
                 "",
                 &[(tr("Automatic"), None), (tr("All"), Some(false)), (tr("Only its own"), Some(true))].map(|(n, v)| {
@@ -886,6 +895,7 @@ fn bar(l: &mut List) {
         l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
         l.amount(tr("Distance from the edge"), &format!("{} px", cfg.bar.distance as u32), cfg.bar.distance / Bar::DISTANCE_MAX, Slide::Distance);
     }
+    l.toggle(tr("OLED pixel shift"), tr("Move slightly every three minutes when not in use"), cfg.bar.pixel_shift, |c| c.bar.pixel_shift ^= true);
     l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
     if cfg.bar.all_screens {
         l.pick(

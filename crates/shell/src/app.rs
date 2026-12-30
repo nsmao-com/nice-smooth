@@ -1289,6 +1289,10 @@ impl App {
                 self.st.sessions.expire(now.as_secs() as i64);
                 self.st.now = util::to_local(now.as_secs() as i64);
                 self.after(Tick::Minute, next_minute(self.st.now, now.subsec_millis()));
+                // Reuse the clock wakeup. Never move a target under the pointer or during a drag.
+                if self.hover.is_none() && !self.interacting() {
+                    self.st.pixel_step = (now.as_secs() / 180 % 8) as u8;
+                }
                 if self.st.cfg.look.auto_accent && self.st.contrast.is_none() {
                     let previous = self.st.pal.accent;
                     self.st.colour();
