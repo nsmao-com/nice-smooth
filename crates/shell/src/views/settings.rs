@@ -460,6 +460,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.always_keys",
             "pill.waveform",
             "pill.progress",
+            "pill.progress_fill",
             "pill.player",
             "pill.lyrics",
             "home.new_songs",
@@ -1205,7 +1206,15 @@ fn pill(l: &mut List) {
             }
             l.toggle(tr("Music waveform"), "", cfg.pill.waveform, |c| c.pill.waveform ^= true);
         }
-        l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
+        let choices = [(tr("Off"), false, false), (tr("Thin line"), true, false), (tr("Background"), true, true)].map(|(label, show, fill)| {
+            let selected = cfg.pill.progress == show && (!show || cfg.pill.progress_fill == fill);
+            let set: Change = Rc::new(move |c| {
+                c.pill.progress = show;
+                c.pill.progress_fill = fill;
+            });
+            (label, selected, set)
+        });
+        l.pick(tr("How far the song is"), tr("A thin line or soft fill across the pill"), &choices);
         l.toggle(tr("Open the source app on click"), tr("Bring the playing app to the front"), cfg.pill.source, |c| c.pill.source ^= true);
         if !cfg.pill.compact && !cfg.pill.source {
             l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
@@ -1790,7 +1799,7 @@ fn ai(l: &mut List) {
     l.toggle(tr("Keep limit history"), tr("Save percentages and times on this PC for up to 32 days"), cfg.ai.history, |c| c.ai.history ^= true);
     let on = cfg.bar.zone(Island::Ai).is_some();
     let sub = l.room(Island::Ai);
-    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Middle)))));
+    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.set_visible(Island::Ai, !on))));
     l.section(tr("Notifications"));
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }

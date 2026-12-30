@@ -752,6 +752,36 @@ fn visible_bounds(w: HWND, frame: RECT, window: Option<RECT>, ex: WINDOW_EX_STYL
     }
 }
 
+/// A snip may have one frozen picture per monitor. Only one has focus;
+/// the others can be layered tool windows that fullscreen() intentionally ignores.
+pub fn capture_above(show: isize, m: &crate::util::Monitor) -> bool {
+    if show == 0 {
+        return false;
+    }
+    let screen = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
+    let above = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDPREV).ok() };
+    // Bound the walk in case the Z order changes underneath us.
+    std::iter::successors(Some(hwnd(show)), above).skip(1).take(128).any(|w| unsafe {
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if !ex.contains(WS_EX_TOPMOST) || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+            return false;
+        }
+        let mut frame = RECT::default();
+        if GetWindowRect(w, &mut frame).is_err() || !covers(frame, screen) {
+            return false;
+        }
+        let owner = pid(w);
+        if owner == 0 || owner == GetCurrentProcessId() || cloaked(w) {
+            return false;
+        }
+        capture_covers(screen, visible_bounds(w, frame, Some(frame), ex), || process_path(owner))
+    })
+}
+
+fn capture_covers(screen: RECT, visible: Option<RECT>, program: impl FnOnce() -> Option<String>) -> bool {
+    visible.is_some_and(|r| covers(r, screen)) && program().is_some_and(|p| smooth_core::stash::is_shot(&p, None))
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     fullscreen_with(h, game_running)
@@ -1336,6 +1366,20 @@ mod tests {
                 assert_eq!(visible_bounds(w, frame, Some(frame), WS_EX_LAYERED), (alpha > 0).then_some(frame));
             }
             DestroyWindow(w).unwrap();
+        }
+    }
+    #[test]
+    fn only_a_capture_covering_this_display_blocks_a_raise() {
+        let left = RECT { left: -1920, top: -180, right: 0, bottom: 900 };
+        let main = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let snip = || Some(r"C:\Windows\System32\SnippingTool.exe".into());
+        assert!(capture_covers(left, Some(left), snip));
+        assert!(capture_covers(main, Some(RECT { left: -1920, top: -180, ..main }), || Some("ScreenClippingHost.exe".into())));
+        for other in [Some(main), None, Some(RECT { top: 0, ..left })] {
+            assert!(!capture_covers(left, other, || panic!("no process lookup for a partial picture")));
+        }
+        for app in ["game.exe", "explorer.exe", "ShellExperienceHost.exe", "smooth.exe"] {
+            assert!(!capture_covers(left, Some(left), || Some(app.into())));
         }
     }
     #[test]

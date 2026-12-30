@@ -1873,13 +1873,25 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         Pill::Media => {
             let Some(t) = &st.track else { return };
             let folded = st.folded_cover(ctx.monitor);
-            if !folded && st.cfg.pill.progress && t.duration > 0.0 {
+            if !folded && st.cfg.pill.progress && t.duration.is_finite() && t.duration > 0.0 {
                 f.add(0.0, |ui, _| {
-                    // Along the straight part of the edge.
                     let a = ui.p.area();
-                    let line = rect(a.h / 2.0, a.h - if st.cfg.pill.equal { 3.0 } else { 4.5 }, a.w - a.h, 2.0);
-                    ui.p.fill(line, 1.0, c.track);
-                    ui.p.fill(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), 1.0, music_color(st));
+                    let played = (t.now() / t.duration).clamp(0.0, 1.0) as f32;
+                    if st.cfg.pill.progress_fill && c.edge.is_none() {
+                        let fill_w = a.w * played;
+                        if fill_w > 0.5 {
+                            let alpha = if c.dark { 0.22 } else { 0.15 };
+                            let r = super::radius(st, &What::Island(Island::Pill), a.h);
+                            ui.p.clip(rect(a.x, a.y, fill_w, a.h));
+                            ui.p.fill(a, r, music_color(st).alpha(alpha));
+                            ui.p.unclip();
+                        }
+                    } else {
+                        // Keep the solid line in high contrast.
+                        let line = rect(a.h / 2.0, a.h - if st.cfg.pill.equal { 3.0 } else { 4.5 }, a.w - a.h, 2.0);
+                        ui.p.fill(line, 1.0, c.track);
+                        ui.p.fill(rect(line.x, line.y, (line.w * played).max(2.0), line.h), 1.0, music_color(st));
+                    }
                 });
             }
             let pad = (f.h - 30.0) * 0.5;

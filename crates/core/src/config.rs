@@ -554,6 +554,12 @@ pub struct SavedLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedPlace {
+    zone: Zone,
+    before: Vec<Island>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
@@ -568,6 +574,8 @@ pub struct Bar {
     /// Anchor the middle group to the pill while the whole group fits.
     pub center_pill: bool,
     pub alternate: Option<SavedLayout>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub taken_off: BTreeMap<Island, SavedPlace>,
     /// Keep Show desktop immediately after the apps, including when the layout changes.
     pub desktop_by_apps: bool,
     /// Keep the hit target even when the button is transparent.
@@ -906,6 +914,18 @@ impl Bar {
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
+    /// A visibility switch, unlike the row selector, does not request a move.
+    pub fn set_visible(&mut self, i: Island, show: bool) {
+        if self.zone(i).is_some() == show {
+            return;
+        }
+        let to = show.then(|| match self.taken_off.get(&i) {
+            Some(place) => place.zone,
+            None if self.layout() == Some(Layout::Windows) => Zone::Right,
+            None => Zone::Middle,
+        });
+        self.put(i, to);
+    }
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
@@ -913,16 +933,26 @@ impl Bar {
             self.recycle_bin = false;
         }
         let detach = i == Island::ShowDesktop && self.desktop_by_apps;
-        if !detach && self.zone(i) == to {
+        let from = self.zone(i);
+        if !detach && from == to {
             return;
         }
         if detach {
             self.desktop_by_apps = false;
         }
+        if let (Some(zone), None) = (from, to) {
+            let before = self.row(zone).iter().copied().take_while(|x| *x != i).collect();
+            self.taken_off.insert(i, SavedPlace { zone, before });
+        }
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
         let Some(z) = to else { return };
+        if let Some(place) = self.taken_off.remove(&i).filter(|p| p.zone == z) {
+            let after = place.before.into_iter().rev().find(|x| self.row(z).contains(x));
+            self.place_after(i, z, after);
+            return;
+        }
         let row = self.row_mut(z);
         let at = match (z, i) {
             (Zone::Right, Island::RecycleBin) => row.iter().position(|&x| x == Island::ShowDesktop).unwrap_or(row.len()),
@@ -971,6 +1001,7 @@ impl Bar {
         self.place_after(i, to, after);
     }
     fn place_after(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        self.taken_off.remove(&i);
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
@@ -991,6 +1022,7 @@ impl Bar {
         if self.layout() == Some(to) {
             return;
         }
+        self.taken_off.clear();
         use Island::*;
         let saved = self.alternate.take();
         // A custom arrangement has no preset name. Keep it under the other
@@ -1045,6 +1077,7 @@ impl Bar {
         self.middle_align = new.middle_align;
         self.center_pill = new.center_pill;
         self.alternate = None;
+        self.taken_off.clear();
         self.desktop_by_apps = false;
         (self.left, self.order, self.right) = (new.left, new.order, new.right);
         self.place_tray();
@@ -1122,6 +1155,7 @@ impl Bar {
         if seen.contains(&Island::RecycleBin) {
             self.recycle_bin = false;
         }
+        self.taken_off.retain(|i, _| !i.fixed() && !seen.contains(i));
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
@@ -1305,8 +1339,9 @@ pub struct PillCfg {
     pub always_keys: bool,
     /// Animate the five audio bands on the full music pill.
     pub waveform: bool,
-    /// A line that shows how far the song is.
+    /// Show playback progress. Older configurations draw the thin line.
     pub progress: bool,
+    pub progress_fill: bool,
     /// A click on the music opens the player alone, not all of Home.
     pub player: bool,
     /// The words of the song, line by line. They come from the internet.
@@ -1614,6 +1649,7 @@ impl Default for Bar {
             middle_align: Zone::Middle,
             center_pill: false,
             alternate: None,
+            taken_off: BTreeMap::new(),
             desktop_by_apps: false,
             desktop_on_hover: false,
             mic_label: false,
@@ -1767,6 +1803,7 @@ impl Default for PillCfg {
             always_keys: false,
             waveform: true,
             progress: false,
+            progress_fill: false,
             player: false,
             lyrics: false,
         }
@@ -2141,6 +2178,7 @@ impl Config {
         let mut c = Config::parse(&t.to_string());
         if keys.contains(&"bar.order") {
             c.bar.alternate = None;
+            c.bar.taken_off.clear();
             // What is pinned stays, and has to be somewhere.
             c.bar.place_tray();
         }
@@ -2631,6 +2669,39 @@ resized = ["hotspot","unknown","hotspot"]"#,
         b.reset_layout();
         assert!(b.alternate.is_none());
         assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, TaskView, Apps, Ai][..], &[][..]));
+    }
+    #[test]
+    fn islands_return_to_their_neighbours_until_moved_or_reset() {
+        use Island::*;
+        let mut c = Config::default();
+        c.bar.arrange(Layout::Windows);
+        let original = c.bar.right.clone();
+        c.bar.set_visible(Ai, false);
+        let mut c = Config::parse(&c.text().unwrap());
+        c.bar.set_visible(Ai, true);
+        assert_eq!(c.bar.right, original);
+        c.bar.set_visible(Ai, false);
+        c.bar.move_to(Cpu, Zone::Left, None);
+        c.bar.put(Memory, None);
+        c.bar.set_visible(Ai, true);
+        assert_eq!(c.bar.right, [Disk, Ai, Status]);
+        c.bar.put(Memory, Some(Zone::Left));
+        assert_eq!(c.bar.left.last(), Some(&Memory));
+        c.bar.set_visible(Ai, false);
+        c.bar.move_to(Ai, Zone::Left, Some(Cpu));
+        assert!(c.bar.taken_off.is_empty());
+        c.bar.set_visible(Ai, false);
+        assert!(c.reset(&["bar.order", "bar.left", "bar.right"]).bar.taken_off.is_empty());
+        c.bar.arrange(Layout::Middle);
+        c.bar.set_visible(Ai, true);
+        assert_eq!(c.bar.zone(Ai), Some(Zone::Middle));
+        c.bar.set_visible(Ai, false);
+        c.bar.arrange(Layout::Windows);
+        c.bar.set_visible(Ai, true);
+        assert_eq!(c.bar.zone(Ai), Some(Zone::Right));
+        c.bar.put(Disk, None);
+        c.bar.reset_layout();
+        assert!(c.bar.taken_off.is_empty());
     }
     #[test]
     fn middle_alignment_is_saved_and_reset_independently_of_group_membership() {
