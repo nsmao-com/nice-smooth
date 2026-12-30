@@ -543,6 +543,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// Start is waiting for the first character: input window, previous focus, button.
+    pub start_hover: Option<(isize, isize, Rect)>,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -772,6 +774,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            start_hover: None,
             before: 0,
             passing: None,
             active: false,
@@ -1704,6 +1707,9 @@ impl App {
                     return;
                 }
                 self.active = on;
+                if !on && self.start_hover.is_some_and(|(input, _, _)| input == h && wins::foreground() != h) {
+                    self.start_hover = None;
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -3005,6 +3011,7 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     fn start_over(&mut self) {
+        self.leave_start_hover();
         self.bar_toggle = BarToggle::default();
         if self.switch_button {
             self.clear_switch();
@@ -3976,6 +3983,7 @@ impl App {
             self.let_go();
         }
         if what != What::Start {
+            self.leave_start_hover();
             self.st.start_folder = None;
         }
         self.clear_tray_menu();
@@ -4121,7 +4129,13 @@ impl App {
                     self.to.picture_pending = true;
                     jobs::user_picture(&self.link);
                 }
-                self.set_field(Some(Field::Search));
+                if let Some((_, before, _)) = self.start_hover.take() {
+                    // Reinitializing IME here would cancel the first composition.
+                    self.before = before;
+                    self.st.field = Some(Field::Search);
+                } else {
+                    self.set_field(Some(Field::Search));
+                }
                 self.refresh_apps();
                 if self.st.cfg.search.windows_settings {
                     jobs::windows_settings(&self.link);
@@ -4209,6 +4223,7 @@ impl App {
 
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.leave_start_hover();
         self.close_more_preview();
         self.st.qr = None;
         self.st.preview_one = None;
@@ -4325,6 +4340,7 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.leave_start_hover();
         self.close_more_preview();
         self.close_flyout();
         self.panel_turn += 1;
@@ -5068,6 +5084,9 @@ impl App {
             self.reserve();
             self.wallpaper();
             self.after(Tick::Look, 0);
+        }
+        if !now.search.start_on_hover || now.search.windows_start {
+            self.leave_start_hover();
         }
         let g = |c: &Config| {
             let g = &c.general;

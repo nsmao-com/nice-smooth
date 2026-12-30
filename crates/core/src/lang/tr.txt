@@ -844,6 +844,7 @@ Picture… = Resim…
 No button = Yok
 The Windows key still opens Start = Windows tuşu Başlat’ı açmaya devam eder
 Use the Start menu of Windows = Windows’un Başlat menüsünü kullan
+Type to search while pointing at Start = Başlat düğmesinin üzerindeyken yazarak ara
 Win+S still opens this one = Win+S yine bunu açar
 Where Start opens = Başlat nerede açılsın
 At the pill = Kapsülde

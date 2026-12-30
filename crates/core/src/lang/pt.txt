@@ -846,6 +846,7 @@ Picture… = Imagem…
 No button = Nenhum
 The Windows key still opens Start = A tecla Windows continua abrindo o Iniciar
 Use the Start menu of Windows = Usar o menu Iniciar do Windows
+Type to search while pointing at Start = Digite para pesquisar ao apontar para Iniciar
 Win+S still opens this one = Win+S ainda abre este
 Where Start opens = Onde o Iniciar abre
 At the pill = Na pílula

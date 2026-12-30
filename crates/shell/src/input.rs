@@ -11,7 +11,7 @@ use crate::ui::{g, Role};
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Click, Ev, Pen, Touch};
-use smooth_core::config::{Bar, General, Island, Scrolling, TrayDrop, Wheel};
+use smooth_core::config::{Bar, General, Island, Scrolling, SearchCfg, TrayDrop, Wheel};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::finger::{self, Finger, Lift, Step, Under};
 use smooth_core::folders;
@@ -156,6 +156,10 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How long the pill shows the volume or the brightness.
 const LEVEL: Duration = Duration::from_millis(1500);
+
+fn hover_start(search: &SearchCfg, slot: Slot, act: &Act) -> bool {
+    search.start_on_hover && !search.windows_start && matches!(slot, Slot::Bar(Island::Apps | Island::Start)) && matches!(act, Act::Toggle(What::Start))
+}
 
 fn quick_hover(st: &State, slot: Slot, act: &Act) -> bool {
     st.cfg.quick.hover && slot == Slot::Bar(Island::Status) && matches!(act, Act::Toggle(What::Quick(Quick::Main)))
@@ -621,6 +625,7 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        self.leave_start_hover();
         self.notice_hover();
         if self.st.cfg.bar.desktop_on_hover {
             self.desktop_buttons();
@@ -846,7 +851,7 @@ impl App {
             (_, Some(_)) => delay,
             _ => 450,
         };
-        let quick = hit.zip(spot.as_ref()).is_some_and(|((_, slot, _), (act, _))| quick_hover(&self.st, slot, act));
+        let quick = hit.zip(spot.as_ref()).is_some_and(|((_, slot, _), (act, _))| quick_hover(&self.st, slot, act) || hover_start(&self.st.cfg.search, slot, act));
         if self.soft {
             let over_it = hit.is_some_and(|(win, slot, _)| {
                 self.index(win).is_some_and(|n| {
@@ -948,6 +953,27 @@ impl App {
             }
             return;
         }
+        if hover_start(&self.st.cfg.search, slot, &s.act)
+            && self.shown.panel.is_none()
+            && self.finger.is_none()
+            && !self.in_tray_menu()
+            && !self.game
+            && !self.fullscreen_game
+            && !self.run.trial
+            && !self.run.hands_off
+        {
+            // Recheck the actual hit after the dwell delay; the bar may have moved.
+            let (sx, sy) = self.pointer();
+            let (x, y) = self.screens[n].desktop_point(sx, sy);
+            let before = wins::foreground();
+            if self.screens[n].hit(&self.st, x, y) == Some((slot, Some(place))) && before != win && wins::fullscreen(before).is_none() {
+                win::focus(win);
+                if wins::foreground() == win {
+                    self.start_hover = Some((win, before, r));
+                }
+            }
+            return;
+        }
         if self.more_button(slot, mon) && self.finger.is_none() {
             if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
                 self.cancel(Tick::LeaveMorePreview);
@@ -1013,6 +1039,9 @@ impl App {
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32, click: Click) {
         let previous = self.launch_click.take();
         let Some(n) = self.index(h) else { return };
+        if let Some((_, before, _)) = self.start_hover.take() {
+            self.before = before;
+        }
         self.dropping = false;
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. }) {
             // Any other button means "never mind".
@@ -1852,6 +1881,21 @@ impl App {
             _ => None,
         }
     }
+    pub fn leave_start_hover(&mut self) {
+        if let Some((input, before, _)) = self.start_hover.take() {
+            if wins::foreground() == input && wins::exists(before) {
+                wins::activate(before);
+            }
+        }
+    }
+    fn open_start_on_input(&mut self) {
+        let Some((input, _, from)) = self.start_hover else { return };
+        if let Some(n) = self.index(input).filter(|_| wins::foreground() == input && self.shown.menu.is_none() && self.shown.panel.is_none()) {
+            self.open(What::Start, Some(self.screens[n].m.id), Some(from));
+        } else {
+            self.leave_start_hover();
+        }
+    }
     pub(crate) fn composing(&self) -> bool {
         self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
     }
@@ -1939,6 +1983,9 @@ impl App {
         if self.shown.menu.is_some() && !self.font_menu() {
             return;
         }
+        if matches!(&ime, win::Ime::Preedit(text, _) | win::Ime::Commit(text) if !text.is_empty()) {
+            self.open_start_on_input();
+        }
         if self.st.field.is_none() {
             self.set_field(self.home_field());
         }
@@ -1969,6 +2016,9 @@ impl App {
     pub fn typed(&mut self, c: char) {
         if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
+        }
+        if !c.is_whitespace() {
+            self.open_start_on_input();
         }
         if let Some(m) = self.shown.menu.as_ref().filter(|m| m.what != What::Menu(Menu::Fonts)) {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
@@ -2025,6 +2075,15 @@ impl App {
             return;
         }
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        if self.start_hover.is_some() {
+            if k == VK_ESCAPE {
+                self.leave_start_hover();
+                return;
+            }
+            if ctrl && k == VK_V && !win::held(VK_MENU) {
+                self.open_start_on_input();
+            }
+        }
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
@@ -3053,6 +3112,7 @@ impl App {
         match at {
             Some((sx, sy)) => {
                 if !self.dropping {
+                    self.leave_start_hover();
                     self.check_taskbar(true);
                 }
                 self.last = (sx, sy);
@@ -3436,6 +3496,20 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_typing_requires_an_opted_in_smooth_start_button() {
+        let start = Act::Toggle(What::Start);
+        let mut search = SearchCfg::default();
+        assert!(!hover_start(&search, Slot::Bar(Island::Apps), &start));
+        search.start_on_hover = true;
+        assert!(hover_start(&search, Slot::Bar(Island::Apps), &start));
+        assert!(hover_start(&search, Slot::Bar(Island::Start), &start));
+        assert!(!hover_start(&search, Slot::Menu, &start));
+        assert!(!hover_start(&search, Slot::Bar(Island::Apps), &Act::Toggle(What::Home)));
+        search.windows_start = true;
+        assert!(!hover_start(&search, Slot::Bar(Island::Start), &start));
+    }
 
     #[test]
     fn previews_can_park_settings_but_not_an_edit_or_an_open_panel() {

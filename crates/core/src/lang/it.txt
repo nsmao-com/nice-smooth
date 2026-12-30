@@ -843,6 +843,7 @@ Picture… = Immagine…
 No button = Nessuno
 The Windows key still opens Start = Il tasto Windows apre ancora Start
 Use the Start menu of Windows = Usa il menu Start di Windows
+Type to search while pointing at Start = Digita per cercare mentre punti su Start
 Win+S still opens this one = Win+S apre ancora questo
 Where Start opens = Dove si apre Start
 At the pill = Dalla pillola

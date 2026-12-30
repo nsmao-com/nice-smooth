@@ -844,6 +844,7 @@ Picture… = Картинка…
 No button = Без кнопки
 The Windows key still opens Start = «Пуск» по-прежнему открывается клавишей Windows
 Use the Start menu of Windows = Использовать меню «Пуск» Windows
+Type to search while pointing at Start = Печатать для поиска при наведении на кнопку «Пуск»
 Win+S still opens this one = Win+S по-прежнему открывает это меню
 Where Start opens = Где открывается «Пуск»
 At the pill = У капсулы

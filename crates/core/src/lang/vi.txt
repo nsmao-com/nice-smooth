@@ -844,6 +844,7 @@ Picture… = Hình ảnh…
 No button = Không có
 The Windows key still opens Start = Phím Windows vẫn mở Start
 Use the Start menu of Windows = Dùng menu Start của Windows
+Type to search while pointing at Start = Gõ để tìm kiếm khi trỏ vào nút Bắt đầu
 Win+S still opens this one = Win+S vẫn mở menu này
 Where Start opens = Nơi mở Start
 At the pill = Tại nút trung tâm

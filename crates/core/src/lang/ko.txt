@@ -841,6 +841,7 @@ Picture… = 그림…
 No button = 없음
 The Windows key still opens Start = Windows 키로 시작을 열 수 있습니다
 Use the Start menu of Windows = Windows 시작 메뉴 사용
+Type to search while pointing at Start = 시작 버튼 위에서 입력하여 검색
 Win+S still opens this one = Win+S는 계속 이 메뉴를 엽니다
 Where Start opens = 시작이 열리는 위치
 At the pill = 캡슐 위치

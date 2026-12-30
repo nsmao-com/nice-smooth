@@ -842,6 +842,7 @@ Picture… = 画像…
 No button = なし
 The Windows key still opens Start = Windows キーでスタートを開けます
 Use the Start menu of Windows = Windows のスタート メニューを使う
+Type to search while pointing at Start = スタートをポイントして入力すると検索
 Win+S still opens this one = Win+S では引き続きこちらを開きます
 Where Start opens = スタートを開く場所
 At the pill = ピル

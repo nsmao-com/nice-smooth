@@ -843,6 +843,7 @@ Picture… = Obrázek…
 No button = Bez tlačítka
 The Windows key still opens Start = Start dál otevírá klávesa Windows
 Use the Start menu of Windows = Používat nabídku Start systému Windows
+Type to search while pointing at Start = Pište pro hledání, když je ukazatel na tlačítku Start
 Win+S still opens this one = Win+S dál otevírá tuto
 Where Start opens = Kde se otevírá Start
 At the pill = U pilulky

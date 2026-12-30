@@ -842,6 +842,7 @@ Picture… = Obraz…
 No button = Brak
 The Windows key still opens Start = Start nadal otwiera klawisz Windows
 Use the Start menu of Windows = Używaj menu Start systemu Windows
+Type to search while pointing at Start = Pisz, aby wyszukać, gdy wskaźnik jest na przycisku Start
 Win+S still opens this one = Win+S nadal otwiera to tutaj
 Where Start opens = Gdzie otwiera się Start
 At the pill = Przy pigułce

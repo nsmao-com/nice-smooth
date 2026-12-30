@@ -546,6 +546,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.everything",
             "search.file_order",
             "search.windows_start",
+            "search.start_on_hover",
             "search.start_at",
             "search.start_y",
             "search.start_size",
@@ -1595,6 +1596,9 @@ fn search(l: &mut List) {
     }
     l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
     l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
+    if !cfg.search.windows_start {
+        l.toggle(tr("Type to search while pointing at Start"), "", cfg.search.start_on_hover, |c| c.search.start_on_hover ^= true);
+    }
     let choices = start_places(cfg);
     let widest = choices.map(|(name, ..)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
     let label = start_places(cfg).find(|x| x.2).unwrap().0;

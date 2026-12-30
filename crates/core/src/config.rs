@@ -1626,6 +1626,7 @@ pub struct SearchCfg {
     pub file_order: FileOrder,
     /// The Windows key and the button open the Start menu of Windows.
     pub windows_start: bool,
+    pub start_on_hover: bool,
     pub start_at: StartAt,
     /// Signed percentage of the space above or below the centred Start panel.
     pub start_y: i8,
@@ -2025,6 +2026,7 @@ impl Default for SearchCfg {
             everything: false,
             file_order: FileOrder::Modified,
             windows_start: false,
+            start_on_hover: false,
             start_at: StartAt::Pill,
             start_y: 0,
             start_size: StartSize::Normal,

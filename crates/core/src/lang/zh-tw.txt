@@ -842,6 +842,7 @@ Picture… = 圖片…
 No button = 無
 The Windows key still opens Start = Windows 鍵仍可開啟「開始」
 Use the Start menu of Windows = 使用 Windows 的「開始」功能表
+Type to search while pointing at Start = 指向開始按鈕時輸入以搜尋
 Win+S still opens this one = Win+S 仍會開啟這裡的選單
 Where Start opens = 「開始」在哪裡開啟
 At the pill = 膠囊列處

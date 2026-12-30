@@ -841,6 +841,7 @@ Picture… = Kép…
 No button = Nincs
 The Windows key still opens Start = A Windows billentyű továbbra is megnyitja a Startot
 Use the Start menu of Windows = A Windows Start menüjének használata
+Type to search while pointing at Start = Keresés gépeléssel, amikor a mutató a Start gombon van
 Win+S still opens this one = A Win+S továbbra is ezt nyitja meg
 Where Start opens = Hol nyíljon meg a Start
 At the pill = A pirulánál

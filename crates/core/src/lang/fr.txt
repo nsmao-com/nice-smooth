@@ -840,6 +840,7 @@ Picture… = Image…
 No button = Aucun
 The Windows key still opens Start = La touche Windows ouvre toujours Démarrer
 Use the Start menu of Windows = Utiliser le menu Démarrer de Windows
+Type to search while pointing at Start = Taper pour rechercher en pointant sur Démarrer
 Win+S still opens this one = Win+S ouvre toujours celui-ci
 Where Start opens = Où s’ouvre Démarrer
 At the pill = À la pilule
