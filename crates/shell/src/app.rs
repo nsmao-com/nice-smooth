@@ -204,6 +204,7 @@ pub enum Tick {
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
+    CheckChoice,
     Apps,
     Files,
     Towns,
@@ -430,6 +431,7 @@ pub struct App {
     pub opened: Option<((i32, i32), Instant)>,
     /// The screen the windows to choose from were gathered for.
     pub switch_on: isize,
+    choice: Option<wins::Activation>,
     /// The finger on a touch screen.
     pub finger: Option<crate::input::Touching>,
     pub pen: Option<crate::input::Stroke>,
@@ -648,6 +650,7 @@ impl App {
             switch_cursor: None,
             opened: None,
             switch_on: 0,
+            choice: None,
             finger: None,
             pen: None,
             touched: None,
@@ -1309,6 +1312,11 @@ impl App {
             Tick::Hold => self.finger_held(),
             Tick::Hop => self.hop(),
             Tick::Switcher => self.open_switcher(),
+            Tick::CheckChoice => {
+                if let Some(choice) = self.choice.take().filter(|_| self.switch_all.is_empty()) {
+                    choice.check();
+                }
+            }
             Tick::Apps => {
                 self.apps_at = None;
                 self.refresh_apps();
@@ -3633,7 +3641,8 @@ impl App {
     pub(crate) fn activate_choice(&mut self, h: isize) {
         self.end_peek();
         if !self.run.hands_off {
-            wins::activate(h);
+            self.choice = Some(wins::Activation::choose(h));
+            self.later(Tick::CheckChoice, 100);
         }
     }
 

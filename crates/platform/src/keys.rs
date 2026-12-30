@@ -894,6 +894,18 @@ mod tests {
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
     }
     #[test]
+    fn alt_release_after_an_explicit_choice_does_not_switch_again() {
+        let mut m = Machine::default();
+        let on = On { switching: true, ..ALL };
+        run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
+        let choice = run(&mut m, &on, &[(TAB, false), (VK_RETURN.0, true)]);
+        assert_eq!(choice[1].key, Some(Key::SwitchKey(VK_RETURN.0)));
+        // The explicit choice has already closed the switcher.
+        let released = run(&mut m, &ALL, &[(VK_RETURN.0, false), (ALT, false)]);
+        assert!(released.iter().all(|v| v.key.is_none()));
+        assert!(released[1].mask);
+    }
+    #[test]
     fn alt_tab_is_left_to_windows_where_only_it_can_switch() {
         let mut m = Machine::default();
         let locked = On { locked: true, ..ALL };

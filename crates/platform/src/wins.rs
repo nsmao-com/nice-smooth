@@ -338,13 +338,85 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
+fn usable_popup(ex: WINDOW_EX_STYLE, modal: bool) -> bool {
+    !ex.contains(WS_EX_NOACTIVATE) && !click_through(ex) && (modal || (ex & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW)).0 == 0)
+}
+
+fn activation_target(main: HWND) -> HWND {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    unsafe {
+        let popup = GetLastActivePopup(main);
+        if popup.is_invalid() || popup == main || !IsWindowVisible(popup).as_bool() || !IsWindowEnabled(popup).as_bool() || IsIconic(popup).as_bool() || cloaked(popup) {
+            return main;
+        }
+        // A toolbar or a separate app window must not steal this choice. A
+        // modal dialog, however, may be the only window that accepts input.
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(popup, GWL_EXSTYLE) as u32);
+        if usable_popup(ex, !IsWindowEnabled(main).as_bool()) && GetAncestor(popup, GA_ROOTOWNER) == GetAncestor(main, GA_ROOTOWNER) {
+            popup
+        } else {
+            main
+        }
+    }
+}
+
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
-    // The last dialog may already be hidden even though it still exists.
-    let main = hwnd(h);
-    let popup = unsafe { GetLastActivePopup(main) };
-    let target = if popup != main && unsafe { IsWindowVisible(popup).as_bool() } { popup } else { main };
-    crate::util::foreground(target);
+    crate::util::foreground(activation_target(hwnd(h)));
+}
+
+/// Keyboard focus can arrive a little before the window is raised. Keep
+/// only the identity of the user's last choice, never a foreground lock.
+pub struct Activation {
+    window: isize,
+    process: u32,
+}
+
+fn ordinary(ex: WINDOW_EX_STYLE) -> bool {
+    (ex & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)).0 == 0 && !click_through(ex)
+}
+
+impl Activation {
+    pub fn choose(window: isize) -> Self {
+        let process = pid(hwnd(window));
+        activate(window);
+        Self { window, process }
+    }
+
+    fn still_chosen(&self, front: isize, process: u32) -> bool {
+        self.window == front && self.process != 0 && self.process == process
+    }
+
+    /// One check after the switcher has gone. Never retry focus, change the
+    /// topmost band, or raise a parent over a dialog that needs an answer.
+    pub fn check(self) {
+        let w = hwnd(self.window);
+        let style = |h| WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32);
+        if !self.still_chosen(foreground(), pid(w)) || !ordinary(style(w)) || !stays(self.window) || minimized(self.window) || activation_target(w) != w {
+            return;
+        }
+        let Some(r) = seen(w) else { return };
+        let monitor = monitor_of(self.window);
+        let mut above = w;
+        // Bound the walk even if windows move while we are looking.
+        for _ in 0..64 {
+            let Ok(other) = (unsafe { GetWindow(above, GW_HWNDPREV) }) else { return };
+            let ex = style(other);
+            if other == w || ex.contains(WS_EX_TOPMOST) {
+                return;
+            }
+            above = other;
+            if !ordinary(ex) || !stays(id(other)) || minimized(id(other)) || !reaches(id(other), monitor, (r.left, r.top, r.right, r.bottom)) {
+                continue;
+            }
+            if root_owner(id(other)) == root_owner(self.window) || !self.still_chosen(foreground(), pid(w)) {
+                return;
+            }
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;
+            let _ = unsafe { SetWindowPos(w, Some(HWND_TOP), 0, 0, 0, 0, flags) };
+            return;
+        }
+    }
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.
@@ -1046,6 +1118,30 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_later_choice_and_topmost_windows_are_left_alone() {
+        let chosen = Activation { window: 1, process: 32 };
+        assert!(chosen.still_chosen(1, 32));
+        assert!(!chosen.still_chosen(2, 32));
+        assert!(!chosen.still_chosen(1, 33));
+        assert!(!Activation { window: 1, process: 0 }.still_chosen(1, 0));
+        assert!(ordinary(WS_EX_APPWINDOW));
+        for style in [WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
+            assert!(!ordinary(style | WS_EX_APPWINDOW));
+        }
+    }
+    #[test]
+    fn only_a_usable_dialog_can_take_a_window_choice() {
+        assert!(usable_popup(WINDOW_EX_STYLE(0), false));
+        for style in [WS_EX_TOOLWINDOW, WS_EX_APPWINDOW] {
+            assert!(!usable_popup(style, false));
+            assert!(usable_popup(style, true));
+        }
+        for style in [WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
+            assert!(!usable_popup(style, false) && !usable_popup(style, true));
+        }
+    }
 
     #[test]
     fn banner_show_and_cloak_events_follow_only_the_banner_window() {
