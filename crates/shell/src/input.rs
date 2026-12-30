@@ -163,6 +163,18 @@ fn hover_content(panel: &Panel, monitor: isize, content: &What) -> bool {
     panel.monitor == monitor && panel.what == *content
 }
 
+/// A floating screenshot leaves its trigger in the pill. During the resize
+/// the old trigger can also briefly be outside the new input region.
+fn shot_trigger(panel: &Panel, monitor: isize, slot: Option<Slot>, x: f32, y: f32) -> bool {
+    panel.monitor == monitor
+        && panel.what == What::Shot
+        && match slot {
+            Some(Slot::Bar(Island::Pill)) => true,
+            None => panel.from.contains(x, y),
+            _ => false,
+        }
+}
+
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
@@ -763,8 +775,16 @@ impl App {
         let (sx, sy) = self.pointer();
         let screen = &self.screens[n];
         let (x, y) = screen.desktop_point(sx, sy);
-        if !screen.hit(&self.st, x, y).is_some_and(|(slot, _)| self.in_hover_panel(n, slot)) {
-            return false;
+        let slot = screen.hit(&self.st, x, y).map(|hit| hit.0);
+        if !slot.is_some_and(|slot| self.in_hover_panel(n, slot)) {
+            if !shot_trigger(panel, screen.m.id, slot, x, y) {
+                return false;
+            }
+            if slot.is_none() {
+                // No input window here to report a later mouse leave.
+                self.after(Tick::Unhover, 260);
+                return true;
+            }
         }
         self.point(n, Some((x, y)));
         true
@@ -3396,6 +3416,16 @@ mod tests {
         assert!(!quick_hover(&st, status, &Act::Toggle(What::Quick(Quick::Bluetooth))));
     }
 
+    #[test]
+    fn a_stationary_screenshot_trigger_survives_a_resize_leave() {
+        let p = Panel { what: What::Shot, monitor: 2, from: rect(380., 710., 200., 42.) };
+        assert!(shot_trigger(&p, 2, Some(Slot::Bar(Island::Pill)), 450., 730.));
+        assert!(shot_trigger(&p, 2, None, 450., 730.));
+        assert!(!shot_trigger(&p, 2, None, 350., 730.));
+        assert!(!shot_trigger(&p, 1, None, 450., 730.));
+        assert!(!shot_trigger(&p, 2, Some(Slot::Bar(Island::Apps)), 450., 730.));
+        assert!(!shot_trigger(&Panel { what: What::Player, ..p }, 2, None, 450., 730.));
+    }
     #[test]
     fn tips_on_screenshot_tools_and_tray_buttons_belong_to_the_open_panel() {
         use crate::ui::tests::{screen, state, Easel};
