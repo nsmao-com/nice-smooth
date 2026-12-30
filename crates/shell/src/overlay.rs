@@ -190,6 +190,11 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub fn window_preview(&self) -> Option<(&str, isize)> {
+        let Panel { what: What::Windows(id), monitor, .. } = self.panel.as_ref()? else { return None };
+        Some((id, *monitor))
+    }
+
     pub fn settings(&self) -> Option<&Panel> {
         self.parked.as_ref().or_else(|| self.panel.as_ref().filter(|p| matches!(p.what, What::Settings(_))))
     }

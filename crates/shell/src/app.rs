@@ -935,15 +935,35 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, dirty: u32) {
-        let preview = self.preview_controls();
-        // Remember the page actually drawn when closing the last window on a page.
-        if self.st.preview_page != 0 && dirty & (topic::APPS | topic::PLAYERS | topic::VIEW) != 0 {
-            if let Some(Panel { what: What::Windows(id), monitor, .. }) = &self.shown.panel {
-                if let Some(s) = self.screen(*monitor) {
-                    self.st.preview_page = crate::views::widgets::preview_range(&self.st, s.ctx, id).0;
+    fn measure_previews(&mut self) -> bool {
+        let Some((id, monitor)) = self.shown.window_preview() else {
+            self.st.preview_aspects.clear();
+            return false;
+        };
+        let Some(screen) = self.screen(monitor) else { return false };
+        let list = self.st.previews_on(id, monitor);
+        let (page, _, count) = views::widgets::preview_range_for(&self.st, screen.ctx, id, list.len());
+        let mut aspects = HashMap::new();
+        if !self.st.private_previews(monitor) {
+            for w in list.into_iter().skip(page * count).take(count) {
+                if let Some(ratio) = wins::preview_aspect(w) {
+                    aspects.insert(w.hwnd, ratio);
                 }
             }
+        }
+        self.st.preview_page = page;
+        if aspects == self.st.preview_aspects {
+            return false;
+        }
+        self.st.preview_aspects = aspects;
+        true
+    }
+
+    fn refresh(&mut self, mut dirty: u32) {
+        let preview = self.preview_controls();
+        // Remember the page actually drawn when closing the last window on a page.
+        if dirty & (topic::APPS | topic::PLAYERS | topic::VIEW) != 0 && self.measure_previews() {
+            dirty |= topic::APPS;
         }
         let mut failed = false;
         let mut whole = dirty == topic::ALL;
@@ -1334,6 +1354,9 @@ impl App {
             Tick::Windows => {
                 self.windows();
                 self.follow_active();
+                if self.dirty & topic::APPS == 0 && self.measure_previews() {
+                    self.dirty |= topic::APPS;
+                }
                 for s in &mut self.screens {
                     s.check_thumbs();
                 }

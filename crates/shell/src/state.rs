@@ -940,6 +940,8 @@ pub struct State {
     pub opening_order: Vec<(isize, u32)>,
     pub preview_one: Option<isize>,
     pub preview_page: usize,
+    /// Only the windows on the current preview page, measured outside paint.
+    pub preview_aspects: HashMap<isize, f32>,
     pub style_island: Island,
     /// Windows on other virtual desktops not shown on this taskbar.
     pub away: Vec<isize>,
@@ -1254,6 +1256,7 @@ impl State {
             opening_order: vec![],
             preview_one: None,
             preview_page: 0,
+            preview_aspects: HashMap::new(),
             style_island: Island::Apps,
             away: vec![],
             switcher_only: false,

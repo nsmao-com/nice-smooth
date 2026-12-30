@@ -31,6 +31,22 @@ pub(crate) fn preview_grid(ctx: Ctx, n: usize) -> (usize, f32) {
     (cols, width.min(avail / cols as f32))
 }
 
+/// Keep columns aligned across rows. On paged lists, changing pages must not
+/// move the navigation buttons, even when the last window is much narrower.
+fn preview_columns(st: &State, ctx: Ctx, list: &[&Win], step: f32, pages: usize) -> Vec<f32> {
+    let (cols, max) = preview_grid(ctx, list.len());
+    if pages > 1 || list.is_empty() || st.private_previews(ctx.monitor) {
+        return vec![max; cols];
+    }
+    let mut widths = vec![150.0_f32.min(max); cols];
+    for (i, w) in list.iter().enumerate() {
+        // 6 between cards, 42 for header and footer, 8 on either side of the image.
+        let width = st.preview_aspects.get(&w.hwnd).map_or(max, |ratio| (ratio * (step - 48.0) + 22.0).ceil().min(max));
+        widths[i % cols] = widths[i % cols].max(width);
+    }
+    widths
+}
+
 /// A crowded preview should never shrink until its title buttons cover another window.
 /// Keep the same number of rows on the last page so the navigation stays under the pointer.
 fn page_grid(st: &State, ctx: Ctx, n: usize, keys: f32) -> (usize, usize, usize) {
@@ -84,12 +100,17 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
         What::Windows(id) => {
-            let n = st.previews_on(id, ctx.monitor).len().max(1);
-            let (cols, width) = preview_grid(ctx, n);
+            let list = st.previews_on(id, ctx.monitor);
+            let n = list.len().max(1);
+            let (cols, _) = preview_grid(ctx, n);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             let (_, pages, count) = page_grid(st, ctx, n, keys);
             let pager = if pages > 1 { PAGER } else { 0.0 };
-            (cols as f32 * width + 20.0, ((count / cols) as f32 * 176.0 + 20.0 + keys + pager).min(preview_room(st, ctx)))
+            let rows = (count / cols) as f32;
+            let chrome = 20.0 + keys + pager;
+            let height = (rows * 176.0 + chrome).min(preview_room(st, ctx));
+            let widths = preview_columns(st, ctx, &list, (height - chrome) / rows, pages);
+            (widths.iter().sum::<f32>() + 20.0, height)
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
@@ -107,7 +128,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                (n.min(APP_COLS) as f32 * APP_W + 24.0, (n.div_ceil(APP_COLS) as f32 * APP_H + 24.0).min(max))
             }
             _ => (300.0, 200.0),
         },
@@ -322,32 +343,55 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
-            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(5) as f32 * 86.0));
+            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(APP_COLS) as f32 * APP_H));
         }
         _ => {}
     }
 }
 
 /// The apps there was no room for on the bar.
+const APP_W: f32 = 42.0;
+const APP_H: f32 = 40.0;
+const APP_COLS: usize = 5;
+
 fn more_apps(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let tasks = st.tasks_on(ui.ctx.monitor);
     let mut a = ui.p.area();
-    for row in tasks[ui.ctx.apps.min(tasks.len())..].chunks(5) {
-        let mut line = a.cut_top(86.0);
+    let isz = st.cfg.bar.icon_size;
+    for row in tasks[ui.ctx.apps.min(tasks.len())..].chunks(APP_COLS) {
+        let mut line = a.cut_top(APP_H);
         for t in row {
-            let r = line.cut_left(84.0).inset(2.0, 2.0);
+            let r = line.cut_left(APP_W).inset(2.0, 2.0);
             let AppButton { name, act, menu, .. } = button(st, t, ui.ctx.monitor);
-            ui.spot(r, &name, 14.0, act).alt = menu;
-            let icon = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+            let active = t.windows.contains(&st.active);
+            let alert = st.alert(t);
+            if active {
+                ui.chosen(r, 9.0, 0.18);
+            } else if alert {
+                ui.p.fill(r, 9.0, c.warn.alpha(0.14));
+            }
+            let spot = ui.spot(r, &name, 9.0, act);
+            spot.alt = menu;
+            spot.tip = Some(name);
+            let icon = rect(r.cx() - isz * 0.5, r.cy() - isz * 0.5 - 1.5, isz, isz);
             ui.picture(&IconRef::Task(t.clone()), icon);
             if let Some(b) = st.badge(t) {
-                b.draw(ui.p, b.place(icon));
+                // The body clips exactly at the first row and the last column.
+                let mut badge = b.place(icon);
+                badge.x = badge.x.min(r.right() - badge.w);
+                badge.y = badge.y.max(r.y - 1.);
+                b.draw(ui.p, badge);
             }
-            ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
             if !t.windows.is_empty() {
-                let col = if st.alert(t) { c.warn } else { c.accent };
-                ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+                let (w, col) = if alert {
+                    (10.0, c.warn)
+                } else if active {
+                    (12.0, c.accent)
+                } else {
+                    (5.0, c.faint)
+                };
+                ui.p.fill(rect(r.cx() - w * 0.5, r.bottom() - 3.0, w, 2.5), 1.25, col);
             }
         }
     }
@@ -1077,13 +1121,16 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let (cols, width) = preview_grid(ui.ctx, list.len());
+    let (cols, _) = preview_grid(ui.ctx, list.len());
     let (page, pages, count) = page_grid(st, ui.ctx, list.len(), if player.is_some() { TRANSPORT } else { 0.0 });
     preview_pages(ui, &mut area, page, pages);
     let rows = count / cols;
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
+    let widths = preview_columns(st, ui.ctx, &list, step, pages);
     for (n, w) in list.iter().skip(page * count).take(count).enumerate() {
-        let r = rect(13.0 + (n % cols) as f32 * width, 13.0 + (n / cols) as f32 * step, width - 6.0, step - 6.0);
+        let col = n % cols;
+        let x = 13.0 + widths[..col].iter().sum::<f32>();
+        let r = rect(x, 13.0 + (n / cols) as f32 * step, widths[col] - 6.0, step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.chosen(r, 15.0, 0.18);
@@ -1132,10 +1179,17 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
         }
     }
     ui.text(label, h, 12.0, 400, ui.c.text);
-    let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
-    if shot.h <= 0.0 {
+    let frame = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    if frame.h < 1.0 || frame.w < 1.0 {
         return;
     }
+    let shot = match ui.st.preview_aspects.get(&w.hwnd).copied().filter(|_| closes && !ui.st.private_previews(ui.ctx.monitor)) {
+        Some(k) => {
+            let (sw, sh) = if frame.w / frame.h > k { (frame.h * k, frame.h) } else { (frame.w, frame.w / k) };
+            frame.center(sw.clamp(1., frame.w), sh.clamp(1., frame.h))
+        }
+        None => frame,
+    };
     ui.plate(shot, 9.0, ui.c.card);
     if ui.st.private_previews(ui.ctx.monitor) {
         return super::private_icon(ui, shot, w.hwnd);
@@ -1489,6 +1543,54 @@ mod tests {
         assert!(preview_player(&st, "Player").is_some());
     }
 
+    #[test]
+    fn compact_overflow_keeps_tooltips_actions_and_row_bounds() {
+        let mut st = example();
+        let ctx = Ctx { w: 720., h: 500., monitor: 1, apps: 1 };
+        let easel = Easel::new();
+        let panel = What::Widget(Island::Apps);
+        st.tasks = (0..8).map(|i| smooth_core::tasks::Task { id: format!("App {i}"), pinned: true, windows: vec![] }).collect();
+        let (w, h) = size(&st, ctx, &panel);
+        assert_eq!((w, h), (234., 104.));
+        let (area, height) = easel.draw(&st, ctx, (w, h), |ui| draw(ui, &panel)).body.unwrap();
+        assert_eq!(area.h, height);
+        let out = easel.draw(&st, ctx, (area.w, height), |ui| body(ui, &panel));
+        assert_eq!(out.spots.len(), 7);
+        for (i, s) in out.spots.iter().enumerate() {
+            assert_eq!(s.tip.as_ref(), Some(&s.label));
+            assert!(matches!(&s.act, Act::App(id) if *id == format!("App {}", i + 1)));
+            assert!(matches!(&s.alt, Act::Open(What::Menu(Menu::App(_)))));
+            assert_eq!((s.r.cx(), s.r.cy()), ((i % 5) as f32 * 42. + 21., (i / 5) as f32 * 40. + 20.));
+        }
+    }
+    #[test]
+    fn portrait_columns_fit_the_frame_and_keep_actions_reachable() {
+        let mut st = example();
+        let ctx = Ctx { w: 1024., h: 700., monitor: 1, apps: 1 };
+        let panel = What::Windows("Player".into());
+        let plain = size(&st, ctx, &panel);
+        st.preview_aspects.insert(1, 9. / 16.);
+        let portrait = size(&st, ctx, &panel);
+        assert!(portrait.0 < plain.0 && portrait.1 == plain.1);
+        let out = Easel::new().draw(&st, ctx, portrait, |ui| draw(ui, &panel));
+        let frame = out.thumbs[0].1;
+        assert!((frame.w / frame.h - 9. / 16.).abs() < 0.01);
+        assert_eq!(frame.cx(), portrait.0 * 0.5);
+        let controls: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Minimize(..) | Act::Topmost(..) | Act::CloseWindow(_))).collect();
+        assert_eq!(controls.len(), 3);
+        assert!(controls.iter().all(|b| b.r.x >= 0. && b.r.right() <= portrait.0 && b.r.bottom() < frame.y));
+        assert!(controls.windows(2).all(|b| b[1].r.right() < b[0].r.x));
+        st.owner.insert(2, "Player".into());
+        st.wins.push(Win { hwnd: 2, ..st.wins[0].clone() });
+        let both = size(&st, ctx, &panel);
+        assert_eq!(both.0, plain.0 + portrait.0 - 20.);
+        let cards = Easel::new().draw(&st, ctx, both, |ui| draw(ui, &panel));
+        assert!(cards.thumbs[0].1.right() < cards.thumbs[1].1.x && cards.thumbs[1].1.right() < both.0);
+        st.displays = vec![Display { monitor: 1, key: "private".into(), name: String::new(), mirrors: vec![] }];
+        st.cfg.bar.on_screen("private", |s| s.private_previews = true);
+        assert_eq!(size(&st, ctx, &panel).0, 2. * plain.0 - 20.);
+        assert!(Easel::new().draw(&st, ctx, both, |ui| draw(ui, &panel)).thumbs.is_empty());
+    }
     #[test]
     fn preview_cards_close_and_switch_the_window_under_the_pointer() {
         let easel = Easel::new();

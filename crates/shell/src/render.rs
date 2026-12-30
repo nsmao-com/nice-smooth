@@ -460,6 +460,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Switcher
         }
         "windows" => What::Windows("Notes".into()),
+        "windows-mixed" => {
+            st.preview_aspects.extend([(61, 9. / 16.), (62, 1.), (63, 16. / 9.)]);
+            What::Windows("Notes".into())
+        }
+        "more-apps" => What::Widget(Island::Apps),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
@@ -1082,7 +1087,8 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
 }
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: screen.0, h: screen.1 };
+    let apps = if list.first() == Some(&What::Widget(Island::Apps)) { 1 } else { 10 };
+    let mut ctx = Ctx { apps, monitor: 1, w: screen.0, h: screen.1 };
     let (w, h) = match list.first() {
         None => (screen.0, if st.cfg.bar.split { 260.0 } else { 130.0 }),
         Some(x) => {
