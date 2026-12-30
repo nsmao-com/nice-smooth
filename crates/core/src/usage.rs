@@ -375,7 +375,10 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let balance = amount(&v["balance"]);
         let maker = v["group"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 96 && !s.contains(char::is_control)).unwrap_or(&name).to_string();
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
-        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id: format!("{from}#{name}"), maker, name, windows, balance: balance.into(), daily: Daily::read(v), seen, ..Default::default() })
+        let key = v["id"].as_str().filter(|id| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')));
+        // Keep named accounts and explicit IDs in different namespaces even if the name equals the ID.
+        let id = key.map_or_else(|| format!("{from}#{name}"), |key| format!("custom:{from}#{key}"));
+        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id, maker, name, windows, balance: balance.into(), daily: Daily::read(v), seen, ..Default::default() })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -389,6 +392,21 @@ mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn custom_ids_are_source_local_and_survive_a_rename() {
+        let accounts = r#"[{"id":"team-1","name":"Work","balance":"$40"},{"id":"team_2","name":"Work","balance":"$20"},{"name":"team-1","balance":"$60"}]"#;
+        let mut plans = own(accounts, "a", 1);
+        let first = plans[0].id.clone();
+        assert_ne!(first, own(accounts, "b", 1)[0].id);
+        plans.extend(own(r#"{"id":"team-1","name":"Design","balance":"$30"}"#, "a", 2));
+        let merged = merge(plans);
+        assert_eq!(merged.len(), 3);
+        assert_eq!((&merged[0].id, merged[0].name.as_str(), merged[0].balance.as_str()), (&first, "Design", "$30"));
+        for id in ["", "a b", "a/b", "中文", &"x".repeat(129)] {
+            let json = serde_json::json!({"id":id,"name":"Budget","balance":"$10"});
+            assert_eq!(own(&json.to_string(), "a", 0)[0].id, "a#Budget");
+        }
     }
     #[test]
     fn custom_balances_can_share_a_group_without_changing_identity() {

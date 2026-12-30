@@ -286,6 +286,7 @@ can put a limit on the bar:
 ```json
 {
   "name": "Budget",
+  "id": "work-1",
   "currency": "USD",
   "days": { "2026-12-24": 0.40, "2026-12-25": 1.20 },
   "windows": [{ "label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200 }]
@@ -294,6 +295,10 @@ can put a limit on the bar:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+
+Give each account a unique `id` within its source to keep its visibility and history when you rename it.
+Use 1–128 ASCII letters, digits, hyphens or underscores. A missing or invalid ID keeps the old name-based identity.
+Adding an ID to an existing account starts a new history and may require choosing where to show it again.
 
 To see daily spending, put the amount for each local calendar date in `days`. Use nonnegative numbers, not cumulative
 totals. The chart shows up to 14 days ending today. Point at a bar for the date and amount. A dot means no reading;

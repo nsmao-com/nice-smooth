@@ -671,13 +671,13 @@ struct Page {
     /// When it came. `None` while somebody is still waiting for it.
     at: Option<Instant>,
 }
-/// A page, asked for at most every five minutes.
+/// Cache successful responses for about five minutes. A failed request can retry on the next refresh.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
-    kept(&KEPT, url, || os::web::get(url).unwrap_or_default())
+    kept(&KEPT, url, || os::web::get(url).ok())
 }
 /// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.
-fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> String {
+fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> Option<String>) -> String {
     {
         let mut pages = pages.lock().unwrap();
         match pages.iter_mut().find(|p| p.url == url) {
@@ -686,7 +686,10 @@ fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> String) -> St
             None => pages.push(Page { url: url.into(), text: String::new(), at: None }),
         }
     }
-    let text = get();
+    let Some(text) = get() else {
+        pages.lock().unwrap().retain(|p| p.url != url);
+        return String::new();
+    };
     if let Some(p) = pages.lock().unwrap().iter_mut().find(|p| p.url == url) {
         (p.text, p.at) = (text.clone(), Some(Instant::now()));
     }
@@ -888,13 +891,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
     #[test]
+    fn failed_limit_fetches_do_not_start_the_cache_timer() {
+        let pages = Mutex::new(vec![]);
+        assert_eq!(kept(&pages, "failed", || None), "");
+        assert_eq!(kept(&pages, "failed", || Some("fresh".into())), "fresh");
+        assert_eq!(kept(&pages, "failed", || unreachable!()), "fresh");
+        pages.lock().unwrap()[0].at = Instant::now().checked_sub(Duration::from_secs(300));
+        assert_eq!(kept(&pages, "failed", || None), "");
+        assert_eq!(kept(&pages, "failed", || Some("recovered".into())), "recovered");
+    }
+    #[test]
     fn a_slow_server_holds_up_nobody_else() {
         let pages = Mutex::new(vec![]);
         kept(&pages, "slow", || {
             // While this one is still on its way.
-            assert_eq!(kept(&pages, "quick", || "b".into()), "b");
+            assert_eq!(kept(&pages, "quick", || Some("b".into())), "b");
             assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "");
-            "a".into()
+            Some("a".into())
         });
         for (url, text) in [("slow", "a"), ("quick", "b")] {
             assert_eq!(kept(&pages, url, || unreachable!("asked for again too soon")), text);
@@ -903,7 +916,7 @@ mod tests {
         pages.lock().unwrap()[0].at = Instant::now().checked_sub(std::time::Duration::from_secs(300));
         let text = kept(&pages, "slow", || {
             assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "a");
-            "c".into()
+            Some("c".into())
         });
         assert_eq!(text, "c");
     }
