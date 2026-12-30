@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.28
+
+### Nice Smooth
+
+- In the All apps grid, choose Recent to put the apps you just used first. Choose By name to clear that order. Private screens always use names (upstream #2025).
+- Turn on Show “Copied” in the pill under Privacy for a confirmation without the copied content. Click it to open clipboard history (upstream #1997).
+- Turn on Reserve room for the pill under Islands to reduce movement when music or alerts appear. It uses only spare room after fitting your apps (upstream #2002).
+- On a top bar, app badges sit at the bottom right of each icon, away from the screen edge and progress marks (upstream #2035).
+- The music pill picks up a soft tint from the album cover. Turn off Colour from the album cover in Appearance to use the ordinary colours (upstream #1872).
+- Cycle accent colour in Appearance changes the accent every minute. Switching it off restores your previous choice (upstream #1865).
+- When Everything is enabled, Start accepts its wildcards, paths, filters and regular expressions. Try ext:pdf report or *.png | *.jpg (upstream #1921).
+- Choose how Everything sorts file results by name, path, size, run count or one of four dates. The file order survives refreshes of the app list (upstream #1921).
+- Hide the Free up space button under Islands → Disks if you only use the panel to check or open drives (upstream #2020).
+- Scroll the drive list on short screens. The heading and shortcuts stay within reach even with many drives connected (upstream #2020).
+
 ## 0.6.27
 
 ### Nice Smooth
