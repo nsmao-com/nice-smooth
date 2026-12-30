@@ -398,6 +398,12 @@ impl Machine {
             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
         if self.win {
+            // The projection flyout can take P down but leave P up to us. Let the release
+            // through, and mask Start on Win up just as for a shortcut we kept ourselves.
+            if !down && !was && !on.their_start && (on.win_only || on.win && !self.with) {
+                self.kept = true;
+                return out;
+            }
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if self.alt && !ctrl && !self.shift && on.win && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
@@ -867,6 +873,24 @@ mod tests {
         // Win+A is still ours, and must not open it.
         let v = run(&mut Machine::default(), &theirs, &[(LWIN, true), (0x41, true), (0x41, false), (LWIN, false)]);
         assert_eq!((v[1].key, v[3].mask, v[3].key), (Some(Key::Quick), true, None));
+    }
+    #[test]
+    fn projection_flyout_can_take_just_the_press_of_p() {
+        const P: u16 = 0x50;
+        for win in [LWIN, VK_RWIN.0] {
+            for on in [ALL, On { win_only: true, win: false, ..ALL }] {
+                let mut m = Machine::default();
+                m.step(win, true, &on, 13419, false);
+                assert_eq!(m.step(P, false, &on, 13560, false), Verdict::default());
+                assert_eq!(m.step(win, false, &on, 13565, false), Verdict { mask: true, ..Default::default() });
+                assert_eq!(run(&mut m, &on, &[(win, true), (win, false)])[1].key, Some(Key::Win));
+                assert_eq!(run(&mut m, &on, &[(P, true), (win, true), (P, false), (win, false)])[3].key, Some(Key::Win));
+            }
+            for on in [On { their_start: true, ..ALL }, On { win: false, ..ALL }] {
+                let v = run(&mut Machine::default(), &on, &[(win, true), (P, false), (win, false)]);
+                assert!(v.iter().all(|v| *v == Verdict::default()));
+            }
+        }
     }
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
