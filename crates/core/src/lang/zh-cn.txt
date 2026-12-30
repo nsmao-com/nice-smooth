@@ -567,6 +567,7 @@ Peek at desktop = 临时预览桌面
 Current desktop = 当前桌面
 Click the edge to show the bar = 点击屏幕边缘才显示任务栏
 Keep the clock visible = 隐藏任务栏时保留时钟
+gestures, three-finger tap, three finger tap = 手势, 触控板, 触摸板手势, 三指轻触, 三指点击
 Island spacing = 组件间距
 Coloured = 彩色
 Border width = 边框粗细

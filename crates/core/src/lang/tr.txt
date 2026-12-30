@@ -569,6 +569,7 @@ Peek at desktop = Masaüstünü önizle
 Current desktop = Geçerli
 Click the edge to show the bar = Çubuğu göstermek için kenara tıkla
 Keep the clock visible = Saati görünür tut
+gestures, three-finger tap, three finger tap = hareketler, üç parmakla dokunma
 Island spacing = Ada aralığı
 Coloured = Renkli
 Border width = Kenarlık kalınlığı

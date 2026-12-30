@@ -564,6 +564,7 @@ Peek at desktop = Náhled plochy
 Current desktop = Tato plocha
 Click the edge to show the bar = Zobrazit lištu kliknutím na okraj
 Keep the clock visible = Nechat hodiny viditelné
+gestures, three-finger tap, three finger tap = gesta, klepnutí třemi prsty
 Island spacing = Mezery mezi ostrůvky
 Coloured = Barevný
 Border width = Šířka okraje

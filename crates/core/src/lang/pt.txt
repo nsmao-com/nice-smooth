@@ -568,6 +568,7 @@ Peek at desktop = Pré-visualizar área de trabalho
 Current desktop = Atual
 Click the edge to show the bar = Mostrar a barra ao clicar na borda
 Keep the clock visible = Manter o relógio visível
+gestures, three-finger tap, three finger tap = gestos, toque com três dedos
 Island spacing = Espaço entre ilhas
 Coloured = Colorida
 Border width = Espessura da borda

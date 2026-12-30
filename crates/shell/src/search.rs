@@ -30,7 +30,7 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Power and sleep", "battery, screen timeout", "ms-settings:powersleep", g::POWER),
     ("Storage", "free up space, temporary files", "ms-settings:storagesense", g::DISK),
     ("Mouse", "", "ms-settings:mousetouchpad", g::SETTINGS),
-    ("Touchpad", "", "ms-settings:devices-touchpad", g::SETTINGS),
+    ("Touchpad", "gestures, three-finger tap, three finger tap", "ms-settings:devices-touchpad", g::SETTINGS),
     ("Keyboard", "on-screen keyboard, sticky keys", "ms-settings:easeofaccess-keyboard", g::KEYBOARD),
     ("Language and region", "add a language, keyboard layout", "ms-settings:regionlanguage", g::GLOBE),
     ("Date and time", "time zone", "ms-settings:dateandtime", g::CLOCK),
@@ -441,6 +441,13 @@ mod tests {
         let hits = results(&st, "wx");
         assert_eq!(habit(&hits[0]), Some("notion"));
         assert_eq!(hits.iter().filter(|h| habit(h) == Some("notepad")).count(), 1);
+    }
+    #[test]
+    fn gestures_find_touchpad_settings_without_the_windows_index() {
+        let st = state();
+        for q in ["gesture", "gestures", "three-finger tap", "three finger tap", "Windows gestures"] {
+            assert_eq!(habit(&results(&st, q)[0]), Some("ms-settings:devices-touchpad"), "{q}");
+        }
     }
     #[test]
     fn windows_clipboard_does_not_replace_smooth_clipboard() {

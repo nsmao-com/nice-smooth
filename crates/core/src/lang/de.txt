@@ -564,6 +564,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+gestures, three-finger tap, three finger tap = Gesten, Tippen mit drei Fingern
 Island spacing = Inselabstand
 Coloured = Farbig
 Border width = Randbreite

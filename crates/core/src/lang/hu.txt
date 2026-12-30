@@ -566,6 +566,7 @@ Peek at desktop = Asztal előnézete
 Current desktop = Jelenlegi
 Click the edge to show the bar = Sáv megjelenítése a szélre kattintva
 Keep the clock visible = Az óra maradjon látható
+gestures, three-finger tap, three finger tap = kézmozdulatok, háromujjas koppintás
 Island spacing = Szigetek távolsága
 Coloured = Színes
 Border width = Szegély vastagsága

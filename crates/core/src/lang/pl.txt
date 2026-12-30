@@ -563,6 +563,7 @@ Peek at desktop = Podejrzyj pulpit
 Current desktop = Bieżący
 Click the edge to show the bar = Kliknij krawędź, aby pokazać pasek
 Keep the clock visible = Zostaw zegar na ekranie
+gestures, three-finger tap, three finger tap = gesty, naciśnięcie trzema palcami
 Island spacing = Odstęp między wyspami
 Coloured = Kolorowe
 Border width = Grubość obramowania

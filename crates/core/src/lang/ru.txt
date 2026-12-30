@@ -565,6 +565,7 @@ Peek at desktop = Просмотр рабочего стола
 Current desktop = Текущий
 Click the edge to show the bar = Показывать панель по щелчку у края
 Keep the clock visible = Оставлять часы на экране
+gestures, three-finger tap, three finger tap = жесты, касание тремя пальцами
 Island spacing = Расстояние между островками
 Coloured = Цветная
 Border width = Толщина рамки

@@ -567,6 +567,7 @@ Peek at desktop = デスクトップをプレビュー
 Current desktop = 現在のみ
 Click the edge to show the bar = 画面の端をクリックしてバーを表示
 Keep the clock visible = バーを隠しても時計を表示
+gestures, three-finger tap, three finger tap = ジェスチャ, 3本指タップ, 三本指タップ
 Island spacing = アイランドの間隔
 Coloured = カラー
 Border width = 枠線の太さ

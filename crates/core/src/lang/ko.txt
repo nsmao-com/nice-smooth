@@ -566,6 +566,7 @@ Peek at desktop = 바탕 화면 미리 보기
 Current desktop = 현재만
 Click the edge to show the bar = 화면 가장자리를 클릭해야 표시
 Keep the clock visible = 작업 표시줄을 숨겨도 시계 표시
+gestures, three-finger tap, three finger tap = 제스처, 세 손가락 탭
 Island spacing = 아일랜드 간격
 Coloured = 컬러
 Border width = 테두리 두께

@@ -127,7 +127,8 @@ impl P {
             largest = largest.max(by.abs());
             v += sign * by;
             // `1-0.9-0.1` is a hair below zero, only because computers count in halves.
-            if v.abs() < largest * 1e-14 {
+            // Never let a large operand turn a visible remainder into zero.
+            if v.abs() < (largest * 1e-14).min(1e-10) {
                 // What comes next is compared with nothing: `5-5+1/10^15`.
                 (v, largest) = (0.0, 0.0);
             }
@@ -249,6 +250,11 @@ mod tests {
             ("(0.1+0.2-0.3)*10", "0"),
             ("cos(pi/2)", "0"),
             ("5-5+1/10^15", "1e-15"),
+            ("10^15 - 999999999999999", "1"),
+            ("999999999999999 - 10^15", "-1"),
+            ("10^15 - 999999999999999.5", "0.5"),
+            ("(10^15 - 999999999999999.875)*8", "1"),
+            ("10000.1-10000-0.1", "0"),
             ("0*5", "0"),
             ("0*-5", "0"),
         ] {
