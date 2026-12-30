@@ -569,6 +569,7 @@ Peek at desktop = Masaüstünü önizle
 Current desktop = Geçerli
 Click the edge to show the bar = Çubuğu göstermek için kenara tıkla
 Keep the clock visible = Saati görünür tut
+Hover background = Üzerine gelindiğinde arka plan
 Centered on the bar = Çubuğun ortasında
 Mute notifications = Bildirimleri sessize al
 Focus rounds = Odaklanma turları

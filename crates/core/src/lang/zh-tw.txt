@@ -567,6 +567,7 @@ Peek at desktop = 暫時預覽桌面
 Current desktop = 目前桌面
 Click the edge to show the bar = 按一下螢幕邊緣才顯示工作列
 Keep the clock visible = 隱藏工作列時保留時鐘
+Hover background = 懸停時顯示背景
 Centered on the bar = 沿工作列置中
 Mute notifications = 將此應用程式的通知靜音
 Focus rounds = 專注輪數

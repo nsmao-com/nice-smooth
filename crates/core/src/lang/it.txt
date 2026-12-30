@@ -563,6 +563,7 @@ Peek at desktop = Anteprima desktop
 Current desktop = Attuale
 Click the edge to show the bar = Mostra la barra con un clic sul bordo
 Keep the clock visible = Mantieni visibile l’orologio
+Hover background = Sfondo al passaggio del puntatore
 Centered on the bar = Al centro della barra
 Mute notifications = Silenzia notifiche
 Focus rounds = Cicli di concentrazione

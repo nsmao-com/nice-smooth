@@ -1098,7 +1098,15 @@ impl Page {
                 self.zoomed = key.map(str::to_owned);
             }
         }
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
+        let glow = p.and_then(|p| {
+            let s = self.spot(p)?;
+            // App buttons have both a draggable key and a picture. Keep the click
+            // ripple, keyboard focus and the outline in high contrast.
+            if !bar.hover_background && cx.st.pal.edge.is_none() && s.drag.is_some() && s.pic.is_some() {
+                return None;
+            }
+            Some((p, s.r, s.glow?))
+        });
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
@@ -1545,6 +1553,37 @@ mod tests {
         carrier.stow()?;
         carrier.settle()?;
         assert_eq!(carrier.visual.Opacity()?, 0.);
+        Ok(())
+    }
+
+    #[test]
+    fn app_hover_background_is_independent_of_zoom_and_focus() -> Result<()> {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        assert!(st.cfg.bar.hover_background);
+        st.cfg.bar.single_magnify = true;
+        st.cfg.bar.magnify = true;
+        st.tasks = vec![smooth_core::tasks::Task { id: "first".into(), pinned: true, ..Default::default() }];
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = Ctx { apps: 1, monitor: 1, ..screen(768.) };
+        let what = What::Island(Island::Apps);
+        let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, 1., (0., 0.), false)?;
+        for (background, contrast) in [(true, false), (false, false), (false, true)] {
+            st.cfg.bar.hover_background = background;
+            st.pal.edge = contrast.then_some(st.pal.text);
+            let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: 1., lens: &lens };
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+            let mut s = Surface::new(&cx, &style, (ctx.w, ctx.h), &what, rect(0., 0., w, h), (0.5, 0.5))?;
+            let first = s.page.sprites["first"].sprite.r;
+            let p = s.page.hit(first.cx(), first.cy()).unwrap();
+            s.page.hover(&cx, Some(p))?;
+            assert_eq!(s.page.hover.as_ref().and_then(Frame::at).is_some(), background || contrast);
+            assert_eq!(s.page.zoomed.as_deref(), Some("first"));
+            assert!(s.page.spot(p).unwrap().glow.is_some());
+            s.page.focus(&cx, &what, Some(p))?;
+            assert!(s.page.focus.as_ref().and_then(Frame::at).is_some());
+        }
         Ok(())
     }
 

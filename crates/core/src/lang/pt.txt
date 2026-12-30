@@ -568,6 +568,7 @@ Peek at desktop = Pré-visualizar área de trabalho
 Current desktop = Atual
 Click the edge to show the bar = Mostrar a barra ao clicar na borda
 Keep the clock visible = Manter o relógio visível
+Hover background = Fundo ao passar o ponteiro
 Centered on the bar = No centro da barra
 Mute notifications = Silenciar notificações
 Focus rounds = Ciclos de foco

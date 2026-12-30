@@ -622,6 +622,8 @@ pub struct Bar {
     pub icon_spacing: f32,
     /// Keep pinned buttons together before other open apps.
     pub separate_pins: bool,
+    /// Highlight the app button under the pointer, independently of magnification.
+    pub hover_background: bool,
     pub magnify: bool,
     /// Grow just the icon in the pointed-at slot, without a moving lens.
     pub single_magnify: bool,
@@ -1643,6 +1645,7 @@ impl Default for Bar {
             icon_size: 26.0,
             icon_spacing: Bar::SPACING_DEFAULT,
             separate_pins: false,
+            hover_background: true,
             magnify: true,
             single_magnify: false,
             growth: 1.4,
