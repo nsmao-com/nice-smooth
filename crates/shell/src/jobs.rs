@@ -319,7 +319,10 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
             };
             let now = s.sample(&ask);
             let list = match &ask.top {
-                Some((by, windows)) => Some((*by, s.top(6, *by, windows))),
+                Some((by, windows)) => {
+                    let limit = if *by == os::stats::By::Memory { usize::MAX } else { 6 };
+                    Some((*by, s.top(limit, *by, windows)))
+                }
                 None => {
                     s.clear_top();
                     None

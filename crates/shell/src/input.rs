@@ -2938,6 +2938,7 @@ pub(crate) enum PressTarget {
     Section(u32, isize),
     Preview(PreviewControl, Option<u32>),
     App(String, Option<isize>),
+    Program(String, Vec<smooth_core::stats::Instance>),
     Tray(smooth_platform::tray::IconId),
     Label(String),
 }
@@ -2946,6 +2947,8 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
     match act {
         Act::RemoveSection(id) => return PressTarget::Section(*id, 0),
         Act::ShiftSection(id, by) => return PressTarget::Section(*id, *by),
+        // A live ranking can reorder two programs with identical display names mid-click.
+        Act::Open(What::Menu(Menu::Program(p))) => return PressTarget::Program(p.exe.clone(), p.all.clone()),
         _ => {}
     }
     if let Some(control) = preview_control(act) {

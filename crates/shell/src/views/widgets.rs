@@ -14,6 +14,8 @@ use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
+const PROCESS_ROW: f32 = 38.0;
+const PROCESS_PAD: f32 = 8.0;
 const TRANSPORT: f32 = 44.0;
 const PAGER: f32 = 36.0;
 /// One window among those of an app.
@@ -83,8 +85,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols as f32 * width + 20.0, ((count / cols) as f32 * 176.0 + 20.0 + keys + pager).min(preview_room(st, ctx)))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
-            Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
+            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
+            Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0 + if st.cfg.bar.data_usage { 108.0 } else { 0.0 }),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
@@ -403,12 +405,23 @@ fn top(ui: &mut Ui, mut a: Rect, by: By) {
     };
     ui.text(head, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
-    for p in st.top.iter().take(TOP.min((a.h / 38.0) as usize)) {
-        let mut r = a.cut_top(38.0);
+    if by == By::Memory {
+        if !st.top.is_empty() && a.h > 0. {
+            ui.out.body = Some((a.inset(-PROCESS_PAD, 0.), st.top.len() as f32 * PROCESS_ROW));
+        }
+    } else {
+        process_rows(ui, a, by, TOP.min((a.h / PROCESS_ROW) as usize));
+    }
+}
+
+fn process_rows(ui: &mut Ui, mut a: Rect, by: By, limit: usize) {
+    let (st, c) = (ui.st, ui.c);
+    for p in st.top.iter().take(limit) {
+        let mut r = a.cut_top(PROCESS_ROW);
         let name = st.app_name(&p.exe);
         let act = super::menu::program(p);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
-        let all = rect(a.x - 8.0, r.y, a.w + 16.0, r.h);
+        let all = rect(a.x - PROCESS_PAD, r.y, a.w + 2. * PROCESS_PAD, r.h);
         r.cut_left(10.0);
         let says = match by {
             By::Memory => bytes(p.memory),
@@ -1099,6 +1112,10 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Memory) {
+        let a = ui.p.area().inset(PROCESS_PAD, 0.);
+        return process_rows(ui, a, By::Memory, ui.st.top.len());
+    }
     if *w == What::Widget(Island::Tray) {
         return super::quick::tray_body(ui);
     }
@@ -1148,6 +1165,28 @@ mod tests {
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
 
+    #[test]
+    fn memory_scrolls_to_the_last_program_and_keeps_both_menu_actions() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
+        let memory = What::Widget(Island::Memory);
+        st.top = (0..10).map(|i| smooth_platform::stats::Process { exe: format!(r"C:\app{i}.exe"), ..Default::default() }).collect();
+        let (a, h) = easel.draw(&st, ctx, size(&st, ctx, &memory), |ui| draw(ui, &memory)).body.unwrap();
+        assert_eq!((a.h, h), (6. * PROCESS_ROW, 10. * PROCESS_ROW));
+        let list = easel.draw(&st, ctx, (a.w, h), |ui| body(ui, &memory));
+        assert_eq!(list.spots.len(), 10);
+        let last = list.spots.last().unwrap();
+        assert_eq!(last.r.bottom(), h);
+        for act in [&last.act, &last.alt] {
+            assert!(matches!(act,Act::Open(What::Menu(Menu::Program(p))) if p == &st.top[9]));
+        }
+        for by in [By::Cpu, By::Gpu] {
+            let out = easel.draw(&st, ctx, (340., 500.), |ui| top(ui, ui.p.area(), by));
+            assert!(out.body.is_none());
+            assert_eq!(out.spots.len(), 6);
+        }
+    }
     #[test]
     fn rings_open_one_overview_with_only_this_displays_meters() {
         use crate::views::bar;
