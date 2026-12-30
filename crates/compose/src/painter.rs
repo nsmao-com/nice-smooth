@@ -65,8 +65,8 @@ pub struct Shared {
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
 
-/// The size of a line of text, by its text, size and weight.
-type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+/// Measurements of recurring labels and rows, including the wrapping width.
+type Widths = HashMap<(String, u32, u16, Option<u32>), (f32, f32)>;
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -192,14 +192,19 @@ impl Shared {
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
-        let key = (text.to_string(), (size * 100.0) as u32, weight);
-        if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
+        if wrap.is_some() {
+            return self.metrics(text, size, weight, wrap);
+        }
+        self.measure_cached(text, size, weight, wrap)
+    }
+    /// Repeated rows are measured for the viewport and again for each scroll tile.
+    pub fn measure_cached(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
+        let key = (text.to_string(), (size * 100.0) as u32, weight, wrap.map(f32::to_bits));
+        if let Some(m) = self.widths.borrow().get(&key) {
             return *m;
         }
-        let mut m = DWRITE_TEXT_METRICS::default();
-        let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
-        let out = (m.widthIncludingTrailingWhitespace, m.height);
-        if wrap.is_none() {
+        let out = self.metrics(text, size, weight, wrap);
+        if out.1 > 0. && (wrap.is_none() || text.len() <= 1024) {
             let mut w = self.widths.borrow_mut();
             if w.len() > 2000 {
                 w.clear();
@@ -207,6 +212,11 @@ impl Shared {
             w.insert(key, out);
         }
         out
+    }
+    fn metrics(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
+        (m.widthIncludingTrailingWhitespace, m.height)
     }
     /// How far below the middle of the line its letters stand.
     pub fn baseline(&self, text: &str, size: f32, weight: u16) -> f32 {

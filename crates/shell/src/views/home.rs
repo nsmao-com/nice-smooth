@@ -124,10 +124,7 @@ pub fn draw_player(ui: &mut Ui) {
     media(ui, a.cut_top(116.0), true);
     a.cut_top(10.0);
     if tab(ui.st) == Some(Tab::Lyrics) {
-        match rows(ui.st, Tab::Lyrics) {
-            0 => no_words(ui, a),
-            n => ui.out.body = Some((a, n as f32 * row_height(Tab::Lyrics))),
-        }
+        list(ui, a, Tab::Lyrics);
     }
 }
 fn no_words(ui: &mut Ui, list: Rect) {
@@ -258,7 +255,8 @@ pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
             Tab::Lyrics => no_words(ui, list),
         }
     } else {
-        ui.out.body = Some((list, rows as f32 * row_height(on)));
+        let total = if on == Tab::Lyrics { lyric_layout(ui, list.w, false) } else { rows as f32 * row_height(on) };
+        ui.out.body = Some((list, total));
     }
 }
 
@@ -701,6 +699,33 @@ fn reader_layout(ui: &Ui, n: &smooth_platform::notify::Note, width: f32, paint: 
     y + 14.0
 }
 
+/// Keep the same row bounds for painting, following the current line and seeking.
+/// A line becoming bold must not push its neighbours down.
+fn lyric_layout(ui: &mut Ui, width: f32, paint: bool) -> f32 {
+    let text_w = (width - 24.).max(1.);
+    let now = ui.st.line();
+    let seek = ui.st.track.as_ref().filter(|t| t.can_seek).map(|t| t.revision);
+    let mut y = 0.;
+    for (i, line) in ui.st.lyrics.as_deref().unwrap_or_default().iter().enumerate() {
+        let words = if line.text.is_empty() { "♪" } else { &line.text };
+        let height = |size, weight| ui.p.shared().measure_cached(words, size, weight, Some(text_w)).1.ceil();
+        let (active, normal) = (height(14.5, 600), height(13.5, 400));
+        let row = rect(0., y, width, (active.max(normal) + 14.).max(row_height(Tab::Lyrics)));
+        if paint {
+            if i == now.unwrap_or(0) {
+                ui.out.centre = Some(row);
+            }
+            if let Some(key) = seek {
+                ui.spot(row.inset(0., 1.), words, 10., Act::Seek(key, line.at));
+            }
+            let (size, weight, color, h) = if now == Some(i) { (14.5, 600, ui.c.text, active) } else { (13.5, 400, ui.c.dim, normal) };
+            ui.p.text(words, rect(12., row.cy() - h * 0.5, text_w, h + 1.), smooth_compose::TextStyle { size, weight, align: Align::Left, color, wrap: true });
+        }
+        y = row.bottom();
+    }
+    y
+}
+
 pub fn body(ui: &mut Ui) {
     if let Some(t) = tab(ui.st) {
         list_body(ui, t);
@@ -761,20 +786,7 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
             }
         }
         Tab::Lyrics => {
-            let now = st.line();
-            let seek = st.track.as_ref().filter(|t| t.can_seek).map(|t| t.revision);
-            for (i, l) in st.lyrics.iter().flat_map(|l| l.iter()).enumerate() {
-                let r = a.cut_top(h);
-                let words = if l.text.is_empty() { "♪" } else { &l.text };
-                if i == now.unwrap_or(0) {
-                    ui.out.centre = Some(r);
-                }
-                if let Some(key) = seek {
-                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(key, l.at));
-                }
-                let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
-                ui.text(words, r.inset(12.0, 0.0), size, weight, color);
-            }
+            lyric_layout(ui, a.w, true);
         }
         Tab::Notes => {
             if let Some(n) = st.reading() {
@@ -976,6 +988,34 @@ mod tests {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
     }
 
+    #[test]
+    fn wrapped_lyrics_keep_the_full_seek_target_and_stable_scroll_positions() {
+        use smooth_core::lyrics::Line;
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(1080.));
+        st.cfg.pill.lyrics = true;
+        st.track = Some(crate::state::tests::track("Player.exe", false));
+        st.tab = Tab::Lyrics;
+        let words = "A long line that needs more than one row. ".repeat(4);
+        st.lyrics = Some(vec![Line { at: 0., text: String::new() }, Line { at: 5., text: words.clone() }, Line { at: 12., text: "End".into() }].into());
+        let draw = |st: &State| {
+            let (area, total) = e.draw(st, ctx, player_size(st), draw_player).body.unwrap();
+            assert_eq!(e.draw(st, ctx, size(st, ctx), super::draw).body.unwrap().1, total);
+            let out = e.draw(st, ctx, (area.w, total), body);
+            let target = out.spots.iter().find(|s| matches!(s.act, Act::Seek(1, 5.))).unwrap();
+            assert_eq!(target.label, words);
+            assert!(target.r.h > row_height(Tab::Lyrics) * 2.);
+            assert!(out.spots.windows(2).all(|pair| pair[0].r.bottom() < pair[1].r.y));
+            assert_eq!(out.spots.last().unwrap().r.bottom() + 1., total);
+            (total, target.r, out.centre.unwrap())
+        };
+        let first = draw(&st);
+        st.track.as_mut().unwrap().position = 6.;
+        let second = draw(&st);
+        assert_eq!((first.0, first.1), (second.0, second.1));
+        assert_eq!(second.2.inset(0., 1.), second.1);
+        let sh = &e.gfx.shared;
+        assert!(sh.measure_cached(&words, 14.5, 600, Some(160.)).1 > sh.measure_cached(&words, 14.5, 600, Some(396.)).1);
+    }
     #[test]
     fn seeking_uses_the_gap_between_the_details_and_the_controls() {
         let mut st = state();
