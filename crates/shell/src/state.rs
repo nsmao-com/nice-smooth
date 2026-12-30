@@ -1480,10 +1480,27 @@ impl State {
     }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
-        let (id, name) = (&n.aumid, &n.app);
+        let (id, name) = (&n.aumid, n.app.trim());
+        let apps = self.apps.iter().filter(|a| !a.id.is_empty());
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
-        app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
+        if let Some(a) = apps.clone().find(|a| a.id == *id).or_else(|| apps.clone().filter(|a| under(&a.id)).max_by_key(|a| a.id.len())) {
+            return a.id.clone();
+        }
+        if !name.is_empty() {
+            // Never take a click to an arbitrary app with the same display name.
+            let mut matches = apps.clone().filter(|a| a.name == name);
+            if let Some(a) = matches.next() {
+                return if matches.next().is_none() { a.id.clone() } else { id.clone() };
+            }
+            let folded = name.to_lowercase();
+            let mut matches = apps.filter(|a| a.name.to_lowercase() == folded);
+            if let Some(a) = matches.next() {
+                if matches.next().is_none() {
+                    return a.id.clone();
+                }
+            }
+        }
+        id.clone()
     }
     /// The list of notifications: the newest of each sender with the others behind it. With one sender there is nothing
     /// to keep apart.
@@ -2281,6 +2298,31 @@ pub mod tests {
         for (exe, id) in [("", ""), (r"C:\Game\Bin\Game.exe", "Maker.Game"), (r"C:\Other\o.exe", r"C:\Other\o.exe")] {
             assert_eq!(st.app_of(exe.into()), id);
         }
+    }
+    #[test]
+    fn sender_prefers_an_id_to_a_unique_display_name() {
+        let app = |id: &str, name: &str| os::apps::App { id: id.into(), name: name.into(), ..Default::default() };
+        let mut st = with(vec![app("Music", "limusic"), app("Browser", "Web"), app("Browser.Work", "Work")]);
+        let mut n = os::notify::Note {
+            id: 1,
+            app: "Limusic".into(),
+            aumid: "com.limusic.native".into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        assert_eq!(st.sender(&n), "Music");
+        st.apps.push(app("Player", "limusic"));
+        assert_eq!(st.sender(&n), n.aumid);
+        n.aumid = "Browser.Work.Site".into();
+        assert_eq!(st.sender(&n), "Browser.Work");
+        n.aumid = "Browser".into();
+        assert_eq!(st.sender(&n), "Browser");
     }
     #[test]
     fn a_message_is_known_again_by_its_words_and_its_sender() {

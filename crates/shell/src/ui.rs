@@ -495,6 +495,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Draw an app or file picture, or its first letter until it arrives.
     pub fn picture(&self, i: &IconRef, r: Rect) {
+        self.named_picture(i, r, "");
+    }
+    fn named_picture(&self, i: &IconRef, r: Rect, name: &str) {
         // Out of sight there is no need to load anything either.
         if !self.p.sees(r) {
             return;
@@ -506,6 +509,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         };
         match b {
             Some(b) => self.p.image_fit(&b, r, 1.0),
+            None if !name.trim().is_empty() => letter(self.p, &self.c, name.trim(), r),
             None => letter(self.p, &self.c, &self.st.app_name(k), r),
         }
     }
@@ -532,10 +536,10 @@ impl<'a, 'p> Ui<'a, 'p> {
                 self.p.image(&b, r, if round { r.h / 2.0 } else { r.h * 0.26 }, 1.0);
                 if !n.aumid.is_empty() {
                     let s = (r.h * 0.5).round();
-                    self.picture(&app, rect(r.right() - s + 3.0, r.bottom() - s + 3.0, s, s));
+                    self.named_picture(&app, rect(r.right() - s + 3.0, r.bottom() - s + 3.0, s, s), &n.app);
                 }
             }
-            None => self.picture(&app, r),
+            None => self.named_picture(&app, r, &n.app),
         }
     }
     pub fn empty(&self, r: Rect, glyph: char, title: &str, sub: &str) {
