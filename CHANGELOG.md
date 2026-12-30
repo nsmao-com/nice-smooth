@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.25
+
+### Nice Smooth
+
+- Click a session or weekly AI limit to see how it changed. Point at a reading for its local time or zoom in on the last five hours. History stays in memory unless you turn on Keep limit history (upstream #1934).
+- Custom limits can include daily amounts in `days`. The chart shows up to two weeks and distinguishes zero spending from missing days (upstream #1985).
+- Compare two weeks of spending by provider in Magpie's Usage and cost view, using the same local report as before.
+- Older apps with monochrome icons can show their icons on the bar and in the tray. Empty or incomplete pictures no longer break resizing (upstream #1801).
+- Smooth can repaint after Direct2D loses its drawing surface even when Windows reports a healthy graphics device (upstream #1870).
+- If displays are not ready at sign-in, Smooth retries and waits for a working bar before taking over from Explorer (upstream #1895).
+- Keyboard language names in the pill and menu follow the language of Smooth when Windows can translate them (upstream #1765).
+- Win+R respects the default input override for keyboard layouts already loaded in Windows. It leaves input method profiles alone (upstream #1699).
+- Show desktop also works without Explorer's taskbar. A second click restores just the windows Smooth minimized on the current desktop (upstream #1752).
+- The airplane mode watcher releases its Windows registry handle when it stops (upstream #1761).
+
 ## 0.6.24
 
 ### Nice Smooth
