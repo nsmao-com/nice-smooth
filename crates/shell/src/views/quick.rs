@@ -871,19 +871,32 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
     let mut foot = a.cut_bottom(36.0);
-    if on {
+    if on && st.net.blocked {
+        ui.icon_button(foot.cut_left(36.0), g::REFRESH, tr("Refresh"), Act::RefreshWifi);
+        foot.cut_left(8.0);
+        let half = (foot.w - 8.0) * 0.5;
+        ui.button(foot.cut_left(half), None, tr("Windows networks"), Kind::Normal, Act::Url("ms-availablenetworks:".into()));
+        foot.cut_left(8.0);
+    } else if on {
         refresh_button(ui, &mut foot, st.net.scanning, Act::RefreshWifi);
     }
     ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
-    } else if st.net.blocked {
+    } else if st.net.blocked && st.net.networks.is_empty() {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
         ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
     } else if st.net.networks.is_empty() {
         ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
     } else {
+        if st.net.blocked {
+            let mut bar = a.cut_top(34.0);
+            let btn = bar.cut_right(30.0);
+            ui.icon_button(rect(btn.x, btn.cy() - 15.0, 30.0, 30.0), g::PLACE, tr("Allow location access for desktop apps"), Act::Url("ms-settings:privacy-location".into()));
+            bar.cut_right(8.0);
+            ui.text(tr("Saved networks"), bar, 13.0, 600, ui.c.dim);
+        }
         let more = st.wifi_ask.is_some() as usize + st.net.networks.iter().filter(|w| opened(st, w)).count();
         ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + more as f32 * 46.0));
     }
@@ -903,7 +916,7 @@ fn device(st: &State, d: &Bluetooth) -> Option<Act> {
 /// Its password may have changed, and Windows asks for the new one only after the old one is forgotten.
 fn opened(st: &State, w: &Wifi) -> bool {
     let is = |n: &Option<String>| n.as_deref() == Some(&w.ssid);
-    !is(&st.net.joining) && if w.connected { is(&st.wifi_open) } else { w.known && is(&st.net.failed) }
+    !is(&st.net.joining) && if w.connected || st.net.blocked { is(&st.wifi_open) } else { w.known && is(&st.net.failed) }
 }
 
 /// What a click on a network does. The one in use is not given up before somebody has seen what the button says,
@@ -911,7 +924,7 @@ fn opened(st: &State, w: &Wifi) -> bool {
 fn click(st: &State, w: &Wifi) -> Option<Act> {
     match () {
         _ if st.net.joining.as_deref() == Some(&w.ssid) => None,
-        _ if w.connected => Some(Act::Network(w.ssid.clone())),
+        _ if w.connected || st.net.blocked => Some(Act::Network(w.ssid.clone())),
         _ => Some(Act::Connect(w.ssid.clone(), w.secure && !w.known)),
     }
 }
@@ -1046,7 +1059,16 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
                 }
                 let mut r = r.inset(12.0, 0.0);
-                ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
+                let icon = if st.net.blocked {
+                    if w.connected {
+                        g::WIFI[4]
+                    } else {
+                        g::WIFI[0]
+                    }
+                } else {
+                    g::WIFI[(w.signal as usize / 25).clamp(1, 4)]
+                };
+                ui.p.icon(icon, r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
@@ -1076,6 +1098,10 @@ pub fn body(ui: &mut Ui, q: Quick) {
                         if w.connected {
                             let half = if w.known { (f.w - 8.0) / 2.0 } else { f.w };
                             ui.button(f.cut_left(half), None, tr("Disconnect"), Kind::Normal, Act::Disconnect);
+                            f.cut_left(8.0);
+                        } else if st.net.blocked {
+                            let half = (f.w - 8.0) * 0.5;
+                            ui.button(f.cut_left(half), None, tr("Connect"), Kind::Primary, Act::Connect(w.ssid.clone(), false));
                             f.cut_left(8.0);
                         }
                         if w.known {
@@ -1362,6 +1388,39 @@ mod tests {
         assert_eq!(st.cfg, before);
         toggle(&mut st, 1, 1080.);
         assert!(st.cfg.bar.screens["desk"].private_previews && st.cfg.bar.screens["tv"].private_previews);
+    }
+
+    #[test]
+    fn saved_wifi_rows_are_actionable_without_nearby_access() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel, ctx) = (state(), Easel::new(), screen(440.));
+        st.net.wifi = Some(true);
+        st.net.blocked = true;
+        let panel = |st: &State| easel.draw(st, ctx, size(st, ctx, Quick::Wifi), |ui| draw(ui, Quick::Wifi));
+        let empty = panel(&st);
+        assert!(empty.body.is_none());
+        assert!(empty.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u == "ms-availablenetworks:")));
+        st.net.networks = ["current", "other"].map(|name| Wifi { ssid: name.into(), profile: name.into(), known: true, connected: name == "current", ..Default::default() }).into();
+        let rows = |st: &State| {
+            let p = panel(st);
+            for link in ["ms-availablenetworks:", "ms-settings:network-wifi", "ms-settings:privacy-location"] {
+                assert!(p.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u == link)));
+            }
+            let (area, height) = p.body.unwrap();
+            let page = easel.draw(st, ctx, (area.w, height), |ui| body(ui, Quick::Wifi));
+            assert!(page.spots.iter().all(|s| s.r.bottom() <= height && s.r.right() <= area.w));
+            page.spots
+        };
+        assert_eq!(rows(&st).iter().filter(|s| matches!(s.act, Act::Network(_))).count(), 2);
+        st.wifi_open = Some("other".into());
+        assert!(rows(&st).iter().any(|s| matches!(&s.act, Act::Connect(name, false) if name == "other")));
+        assert!(!rows(&st).iter().any(|s| matches!(s.act, Act::Disconnect | Act::Forget(_))));
+        st.wifi_forget = st.wifi_open.clone();
+        assert!(rows(&st).iter().any(|s| matches!(&s.act, Act::Forget(name) if name == "other")));
+        st.wifi_open = Some("current".into());
+        assert!(rows(&st).iter().any(|s| matches!(s.act, Act::Disconnect)));
+        st.net.wifi = Some(false);
+        assert!(panel(&st).body.is_none());
     }
 
     #[test]

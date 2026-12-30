@@ -754,7 +754,8 @@ impl App {
                     self.dirty |= topic::VIEW;
                 } else {
                     self.st.wifi_ask = None;
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
+                    let cmd = if self.st.net.blocked { net::Cmd::ConnectProfile(ssid) } else { net::Cmd::Connect(ssid, None) };
+                    let _ = self.to.net.send(cmd);
                 }
             }
             Act::Network(ssid) => {
@@ -778,9 +779,14 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Forget(ssid) => {
+                if self.st.wifi_forget.as_ref() != Some(&ssid) {
+                    return;
+                }
                 (self.st.wifi_open, self.st.wifi_forget) = (None, None);
                 self.dirty |= topic::VIEW;
-                let _ = self.to.net.send(net::Cmd::Forget(ssid));
+                if let Some(row) = self.st.net.networks.iter().find(|w| w.known && w.ssid == ssid) {
+                    let _ = self.to.net.send(net::Cmd::Forget(ssid, row.profile.clone()));
+                }
             }
             Act::Output(id) => {
                 self.st.cancel_restore();

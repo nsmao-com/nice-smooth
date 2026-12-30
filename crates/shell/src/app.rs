@@ -1973,9 +1973,23 @@ impl App {
                     n.keep_switches(&st.net);
                 }
                 if st.net != n {
+                    let changed_list = st.net.blocked != n.blocked;
+                    if st.wifi_forget.as_ref().is_some_and(|ssid| {
+                        let profile = |net: &net::Net| net.networks.iter().find(|w| w.known && &w.ssid == ssid).map(|w| w.profile.clone());
+                        profile(&st.net) != profile(&n)
+                    }) {
+                        st.wifi_forget = None;
+                    }
                     st.net = n;
                     if st.forget_device.is_some_and(|id| !st.can_forget_device(id)) {
                         st.forget_device = None;
+                    }
+                    if changed_list {
+                        if st.field == Some(Field::WifiPassword) {
+                            self.set_field(None);
+                        }
+                        self.forget_password();
+                        self.dirty |= topic::VIEW;
                     }
                     self.dirty |= topic::NET;
                 }

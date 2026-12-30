@@ -171,11 +171,13 @@ pub enum Cmd {
     /// See whether it has done so; so many looks are left.
     Asked(u128, bool, u8),
     Connect(String, Option<String>),
+    /// Connect by the exact saved profile name, which need not be an SSID.
+    ConnectProfile(String),
     /// See whether joining this network has worked; so many looks are left, whether to forget on failure, and which attempt it was.
     Check(String, u8, bool, u32),
     Disconnect,
     /// Drop what Windows has saved about this network, and leave it.
-    Forget(String),
+    Forget(String, String),
 }
 
 fn radios() -> Vec<Radio> {
@@ -226,6 +228,19 @@ struct Entry {
     auth: DOT11_AUTH_ALGORITHM,
     cipher: DOT11_CIPHER_ALGORITHM,
 }
+fn profile_rows(names: impl IntoIterator<Item = String>, current: Option<&str>) -> Vec<Wifi> {
+    let mut rows = Vec::new();
+    for profile in names {
+        if profile.is_empty() {
+            continue;
+        }
+        let connected = current == Some(&profile);
+        rows.push(Wifi { ssid: profile.clone(), profile, known: true, connected, ..Default::default() });
+    }
+    rows.sort_by_key(|w| !w.connected);
+    rows
+}
+
 struct Wlan {
     handle: HANDLE,
     interface: GUID,
@@ -300,14 +315,43 @@ impl Wlan {
             Ok(out)
         }
     }
+    // The default Internet connection might be a VPN or Ethernet. Only a
+    // connected profile on this particular adapter can be disconnected here.
+    fn current_profile(&self) -> Option<String> {
+        NetworkInformation::GetConnectionProfiles().ok()?.into_iter().find_map(|profile| {
+            if !profile.IsWlanConnectionProfile().ok()?
+                || profile.GetNetworkConnectivityLevel().ok()? == NetworkConnectivityLevel::None
+                || profile.NetworkAdapter().ok()?.NetworkAdapterId().ok()? != self.interface
+            {
+                return None;
+            }
+            Some(profile.ProfileName().ok()?.to_string())
+        })
+    }
+    // Profile names only. No XML, passwords, scan results or signal estimates.
+    fn saved(&self) -> Vec<Wifi> {
+        let current = self.current_profile();
+        unsafe {
+            let mut list = std::ptr::null_mut();
+            if WlanGetProfileList(self.handle, &self.interface, None, &mut list) != 0 || list.is_null() {
+                return vec![];
+            }
+            let profiles = std::slice::from_raw_parts((*list).ProfileInfo.as_ptr(), (*list).dwNumberOfItems as usize);
+            let rows = profile_rows(profiles.iter().map(|p| crate::util::text(&p.strProfileName)), current.as_deref());
+            WlanFreeMemory(list.cast());
+            rows
+        }
+    }
     fn read(&self, net: &mut Net, seen: &mut Seen) {
         match self.entries() {
             Ok(l) => (net.networks, net.blocked) = (seen.update(l, Instant::now()), false),
-            Err(e) => net.blocked = e == ERROR_ACCESS_DENIED.0,
+            Err(e) if e == ERROR_ACCESS_DENIED.0 => {
+                seen.0.clear();
+                net.blocked = true;
+                net.networks = self.saved();
+            }
+            Err(_) => {}
         }
-    }
-    fn list(&self) -> std::result::Result<Vec<Wifi>, u32> {
-        self.entries().map(|v| v.into_iter().map(|e| e.wifi).collect())
     }
     /// `Some(forget_on_fail)` when a connection attempt started.
     fn connect(&self, ssid: &str, password: Option<&str>, seen: &Seen) -> Option<bool> {
@@ -336,15 +380,18 @@ impl Wlan {
             }
             None => return None,
         };
-        let name = HSTRING::from(name);
-        let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
-        if unsafe { WlanConnect(self.handle, &self.interface, &c, None) } != 0 {
+        if !self.join_profile(name) {
             if forget_on_fail {
                 self.forget(ssid);
             }
             return None;
         }
         Some(forget_on_fail)
+    }
+    fn join_profile(&self, name: &str) -> bool {
+        let name = HSTRING::from(name);
+        let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
+        unsafe { WlanConnect(self.handle, &self.interface, &c, None) == 0 }
     }
     /// `true` when it is gone.
     fn forget(&self, profile: &str) -> bool {
@@ -599,7 +646,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut attempts = Attempts::default();
         let mut cmd = Cmd::Refresh;
         loop {
-            let mut scan = matches!(cmd, Cmd::Scan);
+            let mut scan = matches!(cmd, Cmd::Scan) || net.blocked && matches!(cmd, Cmd::Refresh);
             let mut devices = matches!(cmd, Cmd::Devices);
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
@@ -674,6 +721,16 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         watchers = watch_devices(&changed);
                     }
                 }
+                Cmd::ConnectProfile(name) => {
+                    net.join(&name);
+                    let n = attempts.begin(&name);
+                    if Wlan::open().is_some_and(|w| w.saved().iter().any(|p| p.profile == name) && w.join_profile(&name)) {
+                        later(&own, 1500, Cmd::Check(name, 10, false, n));
+                    } else {
+                        net.joined(&name, false);
+                    }
+                    scan = true;
+                }
                 Cmd::Connect(ssid, pw) => {
                     net.join(&ssid);
                     let n = attempts.begin(&ssid);
@@ -687,7 +744,10 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                 Cmd::Check(ssid, _, _, n) if attempts.repeated(&ssid, n) => {}
                 Cmd::Check(ssid, left, forget_on_fail, n) => {
                     if let Some(w) = Wlan::open() {
-                        let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
+                        let on = match w.entries() {
+                            Ok(list) => list.iter().any(|e| e.wifi.connected && (e.wifi.ssid == ssid || e.wifi.profile == ssid)),
+                            Err(_) => w.current_profile().as_deref() == Some(&ssid),
+                        };
                         if !on && left > 0 {
                             later(&own, 1500, Cmd::Check(ssid, left - 1, forget_on_fail, n));
                         } else {
@@ -709,11 +769,15 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                     }
                     later(&own, 1000, Cmd::Scan);
                 }
-                Cmd::Forget(ssid) => {
+                Cmd::Forget(ssid, profile) => {
                     if let Some(w) = Wlan::open() {
-                        let list = w.list().unwrap_or_default();
-                        if let Some(n) = list.iter().find(|n| n.ssid == ssid && n.known) {
-                            if w.forget(&n.profile) {
+                        let current = match w.entries() {
+                            Ok(list) => list.into_iter().map(|e| e.wifi).collect(),
+                            Err(e) if e == ERROR_ACCESS_DENIED.0 => w.saved(),
+                            Err(_) => vec![],
+                        };
+                        if let Some(n) = current.iter().find(|n| n.ssid == ssid && n.known && !profile.is_empty() && n.profile == profile) {
+                            if w.forget(&profile) {
                                 net.forgotten(&ssid);
                                 seen.forgotten(&ssid);
                                 if n.connected {
@@ -742,6 +806,9 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             }
             if net.wifi != Some(true) {
                 pending = None;
+                if net.blocked {
+                    net.networks.clear();
+                }
             } else if scan && pending.is_none() {
                 if let Some(w) = Wlan::open() {
                     w.read(&mut net, &mut seen);
@@ -885,6 +952,16 @@ mod tests {
         // There a password can have any length, and Windows refuses anything else.
         assert_eq!(kind(&key, DOT11_AUTH_ALGO_WPA3_SAE), "passPhrase");
     }
+    #[test]
+    fn saved_networks_keep_exact_profile_names_and_do_not_claim_a_signal() {
+        let names = ["Office", "", "家里 2", "office"].map(String::from);
+        let rows = profile_rows(names.clone(), Some("家里 2"));
+        assert_eq!(rows.iter().map(|w| w.ssid.as_str()).collect::<Vec<_>>(), ["家里 2", "Office", "office"]);
+        assert!(rows[0].connected && !rows[1].connected && !rows[2].connected);
+        assert!(rows.iter().all(|w| w.known && w.profile == w.ssid && w.signal == 0 && !w.secure));
+        assert!(profile_rows(names, None).iter().all(|w| !w.connected));
+    }
+
     #[test]
     fn a_network_goes_only_when_it_is_missing_for_a_while() {
         let w = |ssid: &str, signal, connected| Wifi { ssid: ssid.into(), signal, connected, ..Default::default() };
