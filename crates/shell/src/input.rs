@@ -1506,7 +1506,8 @@ impl App {
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         // What has found no room on this screen keeps its place next to the others.
-        let mut rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.edge_for(b.0) == bar.edge_for(i) && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
+        let edge = self.st.edge_for(s.m.id, i);
+        let mut rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| self.st.edge_for(s.m.id, b.0) == edge && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
         crate::layout::reserve_pill(&self.st, s.ctx, rows.iter_mut().flatten());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
         let held = rows[now.0][now.1];

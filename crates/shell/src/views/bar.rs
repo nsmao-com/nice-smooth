@@ -675,7 +675,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if others {
         f.add(28.0, |ui, r| {
             let q = r.center(28.0, 32.0);
-            ui.p.icon(if st.cfg.bar.edge_for(Island::Tray) == Edge::Bottom { g::UP } else { g::DOWN }, q, 11.0, ui.c.dim);
+            ui.p.icon(if st.edge_for(ctx.monitor, Island::Tray) == Edge::Bottom { g::UP } else { g::DOWN }, q, 11.0, ui.c.dim);
             // The arrow owns the glass around it, but not the drag margin of the next icon.
             let hit = rect(0., r.y, r.right() + if visible == 0 { 5. } else { 0. }, r.h);
             ui.spot(hit, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
@@ -1459,7 +1459,7 @@ pub fn single_growth(bar: &Bar) -> f32 {
     bar.grows().min(room / bar.icon_size)
 }
 
-fn places(r: Rect, bar: &Bar) -> (Rect, f32) {
+fn places(r: Rect, bar: &Bar, edge: Edge) -> (Rect, f32) {
     let icon = bar.icon_size;
     let reserve = if bar.magnify && bar.single_magnify { icon * single_growth(bar) } else { icon };
     // First move the mark towards the edge, then move the icon just enough
@@ -1468,7 +1468,7 @@ fn places(r: Rect, bar: &Bar) -> (Rect, f32) {
     let space = reserve / 2. + MARK_GAP;
     let dot = (r.h - 6.).max(centre + space).min(r.h - MARK_HEIGHT - 1.);
     let cy = centre.min(dot - space);
-    let (cy, dot) = match bar.edge_for(Island::Apps) {
+    let (cy, dot) = match edge {
         Edge::Top => (r.bottom() - cy, r.bottom() - dot - MARK_HEIGHT),
         Edge::Bottom => (r.y + cy, r.y + dot),
     };
@@ -1653,7 +1653,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 (_, Some(Badge::Number(n))) => n.clone(),
                 _ => String::new(),
             };
-            let (icon, dot) = places(r, &st.cfg.bar);
+            let (icon, dot) = places(r, &st.cfg.bar, st.edge_for(ctx.monitor, Island::Apps));
             let draw = match teams.and_then(|button| st.teams_picture(t, button)).or_else(|| st.task_icon(t)) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
@@ -3366,14 +3366,12 @@ mod tests {
         let slot = rect(0.0, 0.0, Bar::SPACING_DEFAULT, H);
         for size in Bar::ICON_SIZE_MIN as u8..=Bar::ICON_SIZE_MAX as u8 {
             for single_magnify in [false, true] {
-                let mut bar = Bar { icon_size: size as f32, magnify: true, single_magnify, growth: Bar::GROWTH_MAX, ..Default::default() };
+                let bar = Bar { icon_size: size as f32, magnify: true, single_magnify, growth: Bar::GROWTH_MAX, ..Default::default() };
                 let extra = if single_magnify { (single_growth(&bar) - 1.) * bar.icon_size / 2. } else { 0. };
-                bar.edge = Edge::Bottom;
-                let (icon, dot) = places(slot, &bar);
+                let (icon, dot) = places(slot, &bar, Edge::Bottom);
                 assert!(icon.y >= extra && dot + MARK_HEIGHT <= H - 1.);
                 assert!(dot - icon.bottom() - extra >= MARK_GAP - 0.001);
-                bar.edge = Edge::Top;
-                let (top, mark) = places(slot, &bar);
+                let (top, mark) = places(slot, &bar, Edge::Top);
                 assert!(top.bottom() + extra <= H && mark >= 0.999);
                 assert!(top.y - extra - mark - MARK_HEIGHT >= MARK_GAP - 0.001);
                 assert!((top.y + icon.bottom() - H).abs() < 0.001);

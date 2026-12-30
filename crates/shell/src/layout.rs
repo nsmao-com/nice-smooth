@@ -41,7 +41,7 @@ pub fn reserved(st: &State, ctx: Ctx, scale: f32) -> i32 {
         return (strip(st) * scale).round() as i32;
     }
     let inner = st.cfg.bar.distance + bar::pill_rest(st);
-    match st.cfg.bar.edge {
+    match st.edge_for(ctx.monitor, Island::Apps) {
         Edge::Top => (inner * scale).round() as i32,
         Edge::Bottom => (ctx.h * scale).round() as i32 - ((ctx.h - inner) * scale).round() as i32,
     }
@@ -62,10 +62,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 /// One screen can show the strip while the others have floating islands.
 pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, whole: bool) -> Vec<(Island, Rect)> {
     ctx.apps = 0;
-    let bar = &st.cfg.bar;
     let mut places = Vec::new();
     for edge in st.edges_on(ctx.monitor) {
-        let grown = grown.filter(|(i, _)| bar.edge_for(*i) == edge);
+        let grown = grown.filter(|(i, _)| st.edge_for(ctx.monitor, *i) == edge);
         places.extend(place_row(st, sh, ctx, grown, whole, edge));
     }
     places
@@ -95,7 +94,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let bar = &st.cfg.bar;
     let margin = bar.distance;
     let layout = row_layout(st, *ctx);
-    let order: Vec<_> = st.islands_on(ctx.monitor).filter(|i| bar.edge_for(*i) == edge).collect();
+    let order: Vec<_> = st.islands_on(ctx.monitor).filter(|i| st.edge_for(ctx.monitor, *i) == edge).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
@@ -174,8 +173,15 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| st.zone_on(ctx.monitor, i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = layout.place_around([&left, &middle, &right], |i| bar.center_pill && i == Island::Pill);
     if let Some(w) = natural.filter(|_| !(panel_fitted && owner == Some(Island::Pill))) {
-        if let Some(p) = placed.iter_mut().find(|p| p.kind == Island::Pill) {
-            p.x += (p.w - w) * 0.5;
+        // At an outside edge, reserve space inwards, never in the screen margin.
+        let len = placed.len();
+        if let Some((idx, p)) = placed.iter_mut().enumerate().find(|(_, p)| p.kind == Island::Pill) {
+            let align = match anchor_zone(st, *ctx, Island::Pill) {
+                Some(Zone::Right) if idx + 1 == len => 1.0,
+                Some(Zone::Left) if idx == 0 => 0.0,
+                _ => 0.5,
+            };
+            p.x += (p.w - w) * align;
             p.w = w;
         }
     }
@@ -234,7 +240,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
 
 /// Expand only the glass. Keep every icon under the same pointer, even
 /// when the outside islands leave no room for horizontal growth.
-pub fn swell(bar: &Bar, width: f32, places: &mut [(Island, Rect)]) -> Option<Rect> {
+pub fn swell(bar: &Bar, edge: Edge, width: f32, places: &mut [(Island, Rect)]) -> Option<Rect> {
     // Split bars have a continuous background. Never push a status island for an app.
     if bar.split {
         return None;
@@ -271,7 +277,7 @@ pub fn swell(bar: &Bar, width: f32, places: &mut [(Island, Rect)]) -> Option<Rec
         (apps.x, apps.w)
     };
 
-    let y = if bar.edge == Edge::Bottom { apps.y - dy } else { apps.y };
+    let y = if edge == Edge::Bottom { apps.y - dy } else { apps.y };
     let h = apps.h + dy;
 
     Some(rect(x, y, w, h))
@@ -358,7 +364,8 @@ pub fn alone(st: &State, ctx: Ctx, w: f32) -> f32 {
 pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x: f32) {
     let zone = |k: Island| st.zone_on(ctx.monitor, k);
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| x - p.1.x).filter(|dx| *dx != 0.0) else { return };
-    let same_row = |k| st.cfg.bar.edge_for(k) == st.cfg.bar.edge_for(i);
+    let edge = st.edge_for(ctx.monitor, i);
+    let same_row = |k| st.edge_for(ctx.monitor, k) == edge;
     let row: Vec<_> = places.iter().filter(|(k, _)| same_row(*k)).map(|(k, r)| Placed { kind: *k, x: r.x + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, st.cfg.bar.island_gap as f32, st.cfg.bar.distance);
@@ -369,7 +376,7 @@ pub fn from_bottom(st: &State, ctx: Ctx, y: f32) -> bool {
     if st.cfg.bar.split {
         y >= ctx.h * 0.5
     } else {
-        st.cfg.bar.edge == Edge::Bottom
+        st.edge_for(ctx.monitor, Island::Apps) == Edge::Bottom
     }
 }
 
@@ -493,7 +500,7 @@ mod tests {
             assert_eq!(row.len(), 4);
             assert!(row.windows(2).all(|p| p[1].1.x - p[0].1.right() == gap as f32));
             let apps = row[1].1;
-            let glass = swell(&st.cfg.bar, ctx.w, &mut row).unwrap();
+            let glass = swell(&st.cfg.bar, st.edge_for(ctx.monitor, Island::Apps), ctx.w, &mut row).unwrap();
             assert_eq!(row[1].1, apps);
             assert!(row[0].1.right() + gap as f32 <= glass.x && glass.right() + gap as f32 <= row[2].1.x);
             st.cfg.pill.reserve_width = true;
@@ -510,7 +517,7 @@ mod tests {
         let row = [(Island::Cpu, rect(20., 400., 40., 40.)), (Island::Apps, apps), (Island::Memory, rect(176., 400., 40., 40.)), (Island::Clock, rect(244., 400., 40., 40.))];
         for width in [284., 320.] {
             let mut places = row;
-            let glass = swell(&st.cfg.bar, width, &mut places).unwrap();
+            let glass = swell(&st.cfg.bar, Edge::Bottom, width, &mut places).unwrap();
             assert_eq!(places[1].1, apps);
             assert_eq!(glass.cx(), apps.cx());
             assert!(places[0].1.right() + GAP <= glass.x);
@@ -518,7 +525,7 @@ mod tests {
             assert_eq!(places[3], row[3]);
         }
         let mut tight = row[..3].to_vec();
-        let glass = swell(&st.cfg.bar, 216., &mut tight).unwrap();
+        let glass = swell(&st.cfg.bar, Edge::Bottom, 216., &mut tight).unwrap();
         assert_eq!(tight, row[..3]);
         assert_eq!(glass.w, apps.w);
         assert!(glass.h > apps.h);
@@ -612,6 +619,26 @@ mod tests {
                 st.lyrics = None;
                 assert_eq!(islands(&st, &sh, &mut ctx, None), sung);
                 st.held_music = None;
+            }
+        }
+    }
+    #[test]
+    fn a_reserved_pill_at_the_outer_edge_keeps_the_configured_margin() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.pill.at_rest = smooth_core::config::AtRest::Dot;
+        st.cfg.pill.reserve_width = true;
+        st.cfg.bar.order = vec![Island::Apps, Island::Status];
+        for side in [Zone::Right, Zone::Left] {
+            st.cfg.bar.left.clear();
+            st.cfg.bar.right.clear();
+            st.cfg.bar.put(Island::Pill, Some(side));
+            for playing in [false, true] {
+                st.track = playing.then(|| crate::state::tests::track("player", true));
+                let row = islands(&st, &sh, &mut ctx, None);
+                let r = row.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+                assert_eq!(if side == Zone::Right { ctx.w - r.right() } else { r.x }, st.cfg.bar.distance);
+                assert_eq!(r.w, bar::size(&st, &sh, ctx, Island::Pill).0);
             }
         }
     }

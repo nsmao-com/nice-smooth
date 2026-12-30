@@ -839,12 +839,37 @@ fn hot_corners(l: &mut List, screen: Option<String>) {
     }
 }
 
+fn keep_visible(l: &mut List, key: Option<String>) {
+    let bar = &l.ui.st.cfg.bar;
+    let items = key.as_ref().map_or(Some(bar.keep_visible.as_slice()), |k| bar.screens.get(k)?.keep_visible.as_deref());
+    let count;
+    let label = match items {
+        None => tr("Automatic"),
+        Some([]) => tr("Off"),
+        Some([i]) => island_name(*i),
+        Some(v) => {
+            count = v.len().to_string();
+            &count
+        }
+    };
+    l.select(tr("Keep visible when hidden"), tr("Except over full-screen apps"), label, 148.0, Menu::KeepVisible(key));
+}
+
 fn bar(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     if let Some(key) = only(l) {
         if has_bar(l, &key) {
+            let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
             if !cfg.bar.split {
+                l.pick(
+                    tr("Place on the screen"),
+                    "",
+                    &[(tr("Automatic"), None), (tr("Bottom"), Some(Edge::Bottom)), (tr("Top"), Some(Edge::Top))].map(|(n, v)| {
+                        let k = key.clone();
+                        (n, s.edge == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.edge = v)) as Change)
+                    }),
+                );
                 let (now, all) = (cfg.bar.hide_on(&key), cfg.bar.hide);
                 // What is like on the other screens goes on following them.
                 hiding(l, now, |h| {
@@ -853,8 +878,10 @@ fn bar(l: &mut List) {
                 });
                 hiding_note(l, now);
                 hiding_delays(l, now, Some(&key));
+                if now != Hide::Never {
+                    keep_visible(l, Some(key.clone()));
+                }
             }
-            let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
             l.pick(
                 tr("OLED pixel shift"),
                 "",
@@ -922,16 +949,7 @@ fn bar(l: &mut List) {
     l.toggle(tr("Reveal the bar in full screen"), tr("Pause at the screen edge · Except in games"), cfg.bar.fullscreen_edge, |c| c.bar.fullscreen_edge ^= true);
     if !cfg.bar.split && (cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never)) {
         l.toggle(tr("Click the edge to show the bar"), "", cfg.bar.click_edge, |c| c.bar.click_edge ^= true);
-        let count;
-        let label = match cfg.bar.keep_visible.as_slice() {
-            [] => tr("Off"),
-            [i] => island_name(*i),
-            s => {
-                count = s.len().to_string();
-                &count
-            }
-        };
-        l.select(tr("Keep visible when hidden"), tr("Except over full-screen apps"), label, 148.0, Menu::KeepVisible);
+        keep_visible(l, None);
         if cfg.status.shows(Symbol::Clock) {
             l.toggle(tr("Keep the clock visible"), tr("Except over full-screen apps"), cfg.bar.keep_clock, |c| c.bar.keep_clock ^= true);
         }
@@ -2107,6 +2125,36 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn position_picker_changes_only_the_selected_screen_and_panels_follow() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.displays = [(0, "desk"), (1, "tv")].map(|(monitor, k)| Display { monitor, key: k.into(), name: k.into(), mirrors: vec![] }).into();
+        st.only = Some("tv".into());
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.on_screen("tv", |s| s.hide = Some(Hide::Always));
+        let ctx = screen(900.);
+        let paint = |st: &State| easel.draw(st, ctx, (612., 1800.), |ui| body(ui, Page::Bar)).spots;
+        let spots = paint(&st);
+        assert!(spots.iter().any(|s| matches!(&s.act, Act::Open(What::Menu(Menu::KeepVisible(Some(k)))) if k == "tv")));
+        let choose = |st: &mut State, label: &str| {
+            let pick = spots.iter().find(|s| s.detail == tr("Place on the screen") && s.label == label).unwrap();
+            let Act::Set(set) = &pick.act else { panic!() };
+            set(&mut st.cfg);
+        };
+        choose(&mut st, tr("Top"));
+        for monitor in [0, 1] {
+            let mut ctx = Ctx { monitor, ..ctx };
+            let row = crate::layout::islands(&st, &easel.gfx.shared, &mut ctx, None);
+            assert!(!row.is_empty() && row.iter().all(|(_, r)| (r.y < ctx.h / 2.) == (monitor == 1)));
+            assert_eq!(crate::layout::from_bottom(&st, ctx, row[0].1.y), monitor == 0);
+        }
+        st.cfg.bar.split = true;
+        assert!(!paint(&st).iter().any(|s| s.detail == tr("Place on the screen") || s.detail == tr("Keep visible when hidden")));
+        st.cfg.bar.split = false;
+        choose(&mut st, tr("Automatic"));
+        assert_eq!(st.edge_for(1, Island::Apps), Edge::Bottom);
+    }
     #[test]
     fn usage_period_switches_to_the_provider_trend_without_extra_reads() {
         use crate::ui::tests::{screen, state, Easel};

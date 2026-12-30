@@ -294,19 +294,33 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::KeepVisible => st
-            .cfg
-            .bar
-            .islands()
-            .chain(st.cfg.bar.keep_visible.iter().copied().filter(|i| st.cfg.bar.zone(*i).is_none()))
-            .map(|island| {
-                i(
-                    if st.cfg.bar.keep_visible.contains(&island) { g::CHECK } else { NONE },
+        Menu::KeepVisible(key) => {
+            let bar = &st.cfg.bar;
+            let mut v = vec![];
+            let kept = if let Some(k) = key {
+                let local = bar.screens.get(k).and_then(|s| s.keep_visible.as_deref());
+                for (label, value) in [(tr("Automatic"), None), (tr("Off"), Some(Vec::new()))] {
+                    let k = k.clone();
+                    let mark = if local == value.as_deref() { g::CHECK } else { NONE };
+                    v.push(i(mark, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.keep_visible = value.clone())))));
+                }
+                v.push(None);
+                bar.kept_on(k)
+            } else {
+                &bar.keep_visible
+            };
+            let enabled = bar.islands().filter(|i| key.as_ref().is_none_or(|k| bar.is_on(*i, k)));
+            let disabled = kept.iter().copied().filter(|i| key.is_none() && bar.zone(*i).is_none());
+            for island in enabled.chain(disabled) {
+                let key = key.clone();
+                v.push(i(
+                    if kept.contains(&island) { g::CHECK } else { NONE },
                     super::settings::island_name(island),
-                    Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_keep(island))),
-                )
-            })
-            .collect(),
+                    Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_keep_on(key.as_deref(), island))),
+                ));
+            }
+            v
+        }
         Menu::Bar | Menu::BarIsland(_) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
@@ -319,10 +333,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(configure(*island));
                 if !st.cfg.bar.split {
                     let island = *island;
+                    let screen = st.key(ctx.monitor);
+                    let key = st.cfg.bar.screens.get(screen).and_then(|s| s.keep_visible.as_ref()).map(|_| screen.to_owned());
                     v.push(i(
-                        if st.cfg.bar.keep_visible.contains(&island) { g::CHECK } else { NONE },
+                        if st.cfg.bar.kept_on(screen).contains(&island) { g::CHECK } else { NONE },
                         tr("Keep visible when hidden"),
-                        Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_keep(island))),
+                        Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_keep_on(key.as_deref(), island))),
                     ));
                 }
             }
@@ -1026,6 +1042,29 @@ mod tests {
         st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
         assert!(!draw_menu(&st).spots.iter().any(|s| matches!(s.act, Act::Jump(..))));
         assert!(st.wanted.borrow().is_empty());
+    }
+    #[test]
+    fn per_screen_keep_menu_distinguishes_inherit_and_off() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(900.);
+        st.displays = ["desk", "tv"].map(|k| Display { monitor: isize::from(k == "tv"), key: k.into(), name: k.into(), mirrors: vec![] }).into();
+        st.cfg.bar.keep_visible = vec![Island::Status];
+        st.cfg.bar.on_screen("tv", |s| s.without = vec![Island::Apps]);
+        let menu = Menu::KeepVisible(Some("tv".into()));
+        let press = |st: &mut State, label: &str| {
+            let options = items(st, ctx, &menu);
+            let Act::Set(set) = &options.iter().flatten().find(|i| i.label == label).unwrap().act else { panic!() };
+            set(&mut st.cfg);
+        };
+        let choices = items(&st, ctx, &menu);
+        assert!(!choices.iter().flatten().any(|i| i.label == super::super::settings::island_name(Island::Apps)));
+        press(&mut st, super::super::settings::island_name(Island::Pill));
+        assert_eq!(st.cfg.bar.kept_on("tv"), [Island::Status, Island::Pill]);
+        assert_eq!(st.cfg.bar.kept_on("desk"), [Island::Status]);
+        press(&mut st, tr("Off"));
+        assert!(st.cfg.bar.kept_on("tv").is_empty());
+        press(&mut st, tr("Automatic"));
+        assert_eq!(st.cfg.bar.kept_on("tv"), [Island::Status]);
     }
     #[test]
     fn hiding_a_pinned_app_is_reversible_and_never_uninstalls_it() {

@@ -179,6 +179,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-screen-reserved" => {
+            quiet(st);
+            st.cfg.pill.at_rest = AtRest::Dot;
+            st.cfg.pill.reserve_width = true;
+            st.cfg.bar.move_to(Island::Pill, smooth_core::config::Zone::Right, st.cfg.bar.right.last().copied());
+            st.cfg.bar.on_screen(&st.displays[0].key, |s| s.edge = Some(smooth_core::config::Edge::Top));
+            return Some(vec![]);
+        }
+        "settings-bar-hidden-screen" => {
+            let key = st.displays[1].key.clone();
+            st.cfg.bar.on_screen(&key, |s| {
+                s.edge = Some(smooth_core::config::Edge::Top);
+                s.hide = Some(smooth_core::config::Hide::Always);
+                s.keep_visible = Some(vec![Island::Status]);
+            });
+            st.only = Some(key);
+            What::Settings(Page::Bar)
+        }
         "bar-grouped" => {
             st.cfg.bar.separate_pins = true;
             st.tasks.retain(|t| t.pinned || !t.windows.is_empty());
@@ -1076,10 +1094,10 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, what: &What) {
+fn glass(p: &mut Painter, st: &State, ctx: Ctx, r: Rect, radius: f32, what: &What) {
     let (edge, amount) = match what {
-        What::Island(i) => (st.cfg.bar.edge_for(*i), st.cfg.bar.shadow as f32 / 100.0),
-        _ => (st.cfg.bar.edge, 1.0),
+        What::Island(i) => (st.edge_for(ctx.monitor, *i), st.cfg.bar.shadow as f32 / 100.0),
+        _ => (st.edge_for(ctx.monitor, Island::Apps), 1.0),
     };
     let shadow = if st.pal.edge.is_some() { 0.0 } else { amount * st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
     let offset = st.cfg.look.shadow_offset as f32 * if edge == smooth_core::config::Edge::Top { -1.0 } else { 1.0 };
@@ -1117,7 +1135,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         for s in out.sprites.iter().rev() {
             draw_sprite(p, &st.pal, &s.draw, s.r);
             if let Some(b) = &s.badge {
-                b.draw(p, b.place_on_bar(s.r, st.cfg.bar.edge_for(Island::Apps)));
+                b.draw(p, b.place_on_bar(s.r, st.edge_for(ctx.monitor, Island::Apps)));
             }
         }
         if let Some((r, c)) = out.wave {
@@ -1213,18 +1231,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     if i == Island::ShowDesktop && !st.cfg.bar.show_desktop_icon(false) {
                         continue;
                     }
-                    let bottom = st.cfg.bar.edge_for(i) == smooth_core::config::Edge::Bottom;
+                    let bottom = st.edge_for(ctx.monitor, i) == smooth_core::config::Edge::Bottom;
                     let r = r.offset(0.0, if bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
                     if !whole {
-                        glass(p, st, r, views::radius(st, &what, r.h), &what);
+                        glass(p, st, ctx, r, views::radius(st, &what, r.h), &what);
                     }
                     view(p, st, ctx, &what, r, 0.0);
                 }
             }
             Some(x) => {
                 let r = rect(margin, margin, w - 2.0 * margin, h - 2.0 * margin);
-                glass(p, st, r, views::radius(st, x, r.h), x);
+                glass(p, st, ctx, r, views::radius(st, x, r.h), x);
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
                     let sheet = What::StartFolder(f.id);
@@ -1232,7 +1250,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     let folder = r.center(w, h);
                     let radius = views::radius(st, &sheet, h);
                     p.fill(folder, radius, st.pal.tint.0.alpha(1.0));
-                    glass(p, st, folder, radius, x);
+                    glass(p, st, ctx, folder, radius, x);
                     view(p, st, ctx, &sheet, folder, scroll);
                 }
             }

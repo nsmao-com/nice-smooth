@@ -3184,8 +3184,12 @@ impl App {
         let c = &self.st.cfg;
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
         // leave the window in front its buttons.
-        let follow = |h: Hide| h == Hide::Covered || h == Hide::Always && c.bar.edge == Edge::Top;
-        wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(self.st.hide_on(s.m.id))), Relaxed);
+        let follow = |id| match self.st.hide_on(id) {
+            Hide::Covered => true,
+            Hide::Always => self.st.edge_for(id, Island::Apps) == Edge::Top,
+            Hide::Never => false,
+        };
+        wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
             s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
@@ -3468,7 +3472,7 @@ impl App {
             self.dirty |= topic::CLOCK;
         }
         for s in &mut self.screens {
-            let top = self.st.cfg.bar.edge == Edge::Top && self.st.hide_on(s.m.id) != Hide::Never;
+            let top = self.st.edge_for(s.m.id, Island::Apps) == Edge::Top && self.st.hide_on(s.m.id) != Hide::Never;
             let on = top && above_desktop(&self.st.wins, &behind).any(|w| wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
@@ -4932,7 +4936,7 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
-        let edges_changed = was.bar.split != now.bar.split || was.bar.edge != now.bar.edge || now.bar.split && self.st.displays.iter().any(|d| was.bar.edges_on(&d.key).ne(now.bar.edges_on(&d.key)));
+        let edges_changed = was.bar.split != now.bar.split || was.bar.edge != now.bar.edge || self.st.displays.iter().any(|d| was.bar.edges_on(&d.key).ne(now.bar.edges_on(&d.key)));
         if was.general.size != now.general.size || scales(&was) != scales(&now) || edges_changed || self.st.bar_screens(&was) != self.st.bar_screens(&now) {
             let open = self.shown.panel.clone().filter(|p| !matches!(p.what, What::Settings(_)));
             self.start_over();
@@ -4955,7 +4959,7 @@ impl App {
             self.take_over();
             self.look_around();
         } else {
-            if was.bar.fullscreen_edge != now.bar.fullscreen_edge {
+            if was.bar.fullscreen_edge != now.bar.fullscreen_edge || self.st.displays.iter().any(|d| was.bar.kept_on(&d.key) != now.bar.kept_on(&d.key)) {
                 self.look_around();
             }
             if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush {

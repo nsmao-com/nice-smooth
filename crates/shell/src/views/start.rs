@@ -223,8 +223,9 @@ fn vertical_bounds(st: &State, ctx: Ctx, height: f32) -> (f32, f32) {
     let bar = &st.cfg.bar;
     let space = (ctx.h - height - 24.).max(0.);
     let clearance = (crate::layout::strip(st) + 8. - 12.).min(if bar.split { space / 2. } else { space });
-    let low = if bar.split || bar.edge == Edge::Top { clearance } else { 0. };
-    let high = if bar.split || bar.edge == Edge::Bottom { clearance } else { 0. };
+    let edge = st.edge_for(ctx.monitor, smooth_core::config::Island::Apps);
+    let low = if bar.split || edge == Edge::Top { clearance } else { 0. };
+    let high = if bar.split || edge == Edge::Bottom { clearance } else { 0. };
     (12. + low, 12. + space - high)
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.

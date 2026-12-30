@@ -428,7 +428,7 @@ impl Live {
             self.badge = Some(v);
         }
         let Some(v) = &self.badge else { return Ok(()) };
-        let (k, at) = (cx.scale, b.place_on_bar(s.r, cx.st.cfg.bar.edge_for(Island::Apps)));
+        let (k, at) = (cx.scale, b.place_on_bar(s.r, cx.st.edge_for(cx.ctx.monitor, Island::Apps)));
         if new || self.sprite.badge != s.badge || self.sprite.r.w != s.r.w || v.stale() {
             v.paint(at.w, at.h, k * 2.0, |p| b.draw(p, p.area()))?;
             v.stretch()?;
@@ -913,7 +913,7 @@ impl Page {
 
     /// The side of a picture that is towards the edge of the screen.
     fn ground(&self, cx: &Cx, h: f32) -> f32 {
-        if cx.st.cfg.bar.edge_for(Island::Apps) == Edge::Bottom {
+        if cx.st.edge_for(cx.ctx.monitor, Island::Apps) == Edge::Bottom {
             h
         } else {
             0.0
@@ -922,7 +922,7 @@ impl Page {
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge_for(Island::Apps) == Edge::Bottom { cx.scale } else { -cx.scale };
+        let up = if cx.st.edge_for(cx.ctx.monitor, Island::Apps) == Edge::Bottom { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
@@ -955,7 +955,7 @@ impl Page {
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
-        let down = if cx.st.cfg.bar.edge_for(Island::Apps) == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
+        let down = if cx.st.edge_for(cx.ctx.monitor, Island::Apps) == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };
             let far = (l.sprite.r.cx() - x).abs();

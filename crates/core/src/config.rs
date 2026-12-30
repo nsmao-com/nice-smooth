@@ -785,6 +785,11 @@ pub struct OnScreen {
     /// There is no bar on it.
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
+    /// None inherits the global list; an empty list hides every island.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_visible: Option<Vec<Island>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_delay: Option<u16>,
@@ -914,12 +919,18 @@ impl Bar {
             _ => Edge::Top,
         }
     }
-    fn edges(&self) -> impl Iterator<Item = Edge> {
-        std::iter::once(self.edge_for(Island::Apps)).chain(self.split.then_some(Edge::Top))
+    pub fn edge_on(&self, screen: &str, island: Island) -> Edge {
+        if self.split {
+            self.edge_for(island)
+        } else {
+            self.screens.get(screen).and_then(|s| s.edge).unwrap_or(self.edge)
+        }
     }
     /// Keep reservations stable even when islands temporarily disappear.
     pub fn edges_on<'a>(&'a self, screen: &'a str) -> impl Iterator<Item = Edge> + 'a {
-        self.edges().filter(move |&edge| !self.split || self.islands().any(|i| self.edge_for(i) == edge && self.is_on(i, screen)))
+        std::iter::once(self.edge_on(screen, Island::Apps))
+            .chain(self.split.then_some(Edge::Top))
+            .filter(move |&edge| !self.split || self.islands().any(|i| self.edge_for(i) == edge && self.is_on(i, screen)))
     }
     pub fn effective_backing(&self) -> Backing {
         if self.split {
@@ -952,12 +963,24 @@ impl Bar {
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
         Self::ZONES.into_iter().flat_map(|z| self.row(z).iter().copied())
     }
-    pub fn toggle_keep(&mut self, island: Island) {
-        if self.keep_visible.contains(&island) {
-            self.keep_visible.retain(|i| *i != island);
+    pub fn kept_on(&self, screen: &str) -> &[Island] {
+        self.screens.get(screen).and_then(|s| s.keep_visible.as_deref()).unwrap_or(&self.keep_visible)
+    }
+    pub fn toggle_keep_on(&mut self, screen: Option<&str>, island: Island) {
+        let mut kept = screen.map_or(&self.keep_visible[..], |k| self.kept_on(k)).to_vec();
+        if kept.contains(&island) {
+            kept.retain(|i| *i != island);
         } else {
-            self.keep_visible.push(island);
+            kept.push(island);
         }
+        if let Some(key) = screen {
+            self.on_screen(key, |s| s.keep_visible = Some(kept));
+        } else {
+            self.keep_visible = kept;
+        }
+    }
+    pub fn toggle_keep(&mut self, island: Island) {
+        self.toggle_keep_on(None, island);
     }
     /// Which row an island is in, if it is on the bar at all.
     pub fn zone(&self, i: Island) -> Option<Zone> {
@@ -1272,6 +1295,10 @@ impl Bar {
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
+            if let Some(kept) = &mut s.keep_visible {
+                kept.sort_unstable();
+                kept.dedup();
+            }
             s.hide_delay = s.hide_delay.map(|ms| ms.min(Self::HIDE_DELAY_MAX));
             s.show_delay = s.show_delay.map(|ms| ms.min(Self::SHOW_DELAY_MAX));
         }
@@ -3025,6 +3052,28 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let cfg = Config::parse("[bar]\nhide_delay=5200\nshow_delay=2000\n[bar.screens.tv]\nhide_delay=6000\nshow_delay=3000");
         assert_eq!(cfg.bar.delays(None), (5000, 1000));
         assert_eq!(cfg.bar.delays(Some("tv")), (5000, 1000));
+    }
+    #[test]
+    fn screen_edges_and_explicit_empty_keep_lists_survive_a_restart() {
+        let mut c = Config::default();
+        c.bar.edge = Edge::Bottom;
+        c.bar.keep_visible = vec![Island::Status];
+        c.bar.on_screen("tv", |s| s.edge = Some(Edge::Top));
+        c.bar.toggle_keep_on(Some("tv"), Island::Status);
+        c.bar.on_screen("desk", |s| s.keep_visible = Some(vec![Island::Apps; 2]));
+        let mut c = Config::parse(&c.text().unwrap());
+        assert_eq!(c.bar.edges_on("tv").collect::<Vec<_>>(), [Edge::Top]);
+        assert_eq!(c.bar.edges_on("desk").collect::<Vec<_>>(), [Edge::Bottom]);
+        assert!(c.bar.kept_on("tv").is_empty());
+        assert_eq!(c.bar.kept_on("desk"), [Island::Apps]);
+        assert_eq!(c.bar.kept_on("new"), [Island::Status]);
+        c.bar.split = true;
+        assert_eq!(c.bar.edges_on("tv").collect::<Vec<_>>(), [Edge::Bottom, Edge::Top]);
+        c.bar.split = false;
+        assert_eq!(c.bar.edge_on("tv", Island::Apps), Edge::Top);
+        c.bar.on_screen("tv", |s| (s.edge, s.keep_visible) = (None, None));
+        assert!(!c.bar.screens.contains_key("tv"));
+        assert_eq!(c.bar.kept_on("tv"), [Island::Status]);
     }
     #[test]
     fn a_screen_differs_only_where_it_was_told_to() {

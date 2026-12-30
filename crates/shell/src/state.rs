@@ -95,7 +95,7 @@ pub enum Menu {
     File(String),
     Bar,
     BarIsland(Island),
-    KeepVisible,
+    KeepVisible(Option<String>),
     Notice(String),
     /// The tools of Windows, as under Win+X.
     System,
@@ -2016,6 +2016,9 @@ impl State {
     }
     pub fn hide_on(&self, monitor: isize) -> Hide {
         self.cfg.bar.hide_on(self.key(monitor))
+    }
+    pub fn edge_for(&self, monitor: isize, island: Island) -> smooth_core::config::Edge {
+        self.cfg.bar.edge_on(self.key(monitor), island)
     }
     /// Horizontal displacement and distance towards the screen edge. One
     /// small step at a time, always relative to the unshifted layout.
