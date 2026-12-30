@@ -3,6 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::config::HomeHeight;
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -90,8 +91,12 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
     // A longer list leaves the bar free, and a little air above the panel.
-    let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
-    p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
+    let limit = most - crate::layout::strip(st) - 16.0;
+    p.list = p.list.map(|_| match h.height {
+        HomeHeight::Compact => SHORT,
+        HomeHeight::Normal => most.min(LIST).max(needs(st).min(LIST_MOST).min(limit)).max(SHORT),
+        HomeHeight::Tall => most.min(LIST).max(limit).max(SHORT),
+    });
     p
 }
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
@@ -212,8 +217,20 @@ pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
     let rows = rows(st, on);
     let reading = st.reading().filter(|_| on == Tab::Notes);
     if on == Tab::Notes && rows > 0 && reading.is_none() {
-        ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+        ui.button(list.cut_bottom(28.0).center(200.0, 28.0), Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         list.cut_bottom(6.0);
+    }
+    if on == Tab::Stash && rows > 0 {
+        let row = list.cut_bottom(28.0);
+        list.cut_bottom(6.0);
+        let more = if st.stash.items.iter().any(|i| !i.pinned) {
+            let buttons = row.columns(2, 8.0);
+            ui.button(buttons[1], Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::StashClear);
+            buttons[0]
+        } else {
+            row.center(200.0, 28.0)
+        };
+        ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
     }
     if let Some(n) = reading {
         reader(ui, list, n);
@@ -230,8 +247,7 @@ pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
             Tab::Lyrics => no_words(ui, list),
         }
     } else {
-        let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-        ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+        ui.out.body = Some((list, rows as f32 * row_height(on)));
     }
 }
 
@@ -575,9 +591,6 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -902,6 +915,28 @@ mod tests {
     }
 
     #[test]
+    fn stash_actions_are_fixed_and_only_unpinned_items_can_be_cleared() {
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(660.));
+        st.tab = Tab::Stash;
+        st.cfg.home.height = HomeHeight::Compact;
+        let paint = |st: &State| e.draw(st, ctx, size(st, ctx), draw);
+        let clear = |out: &Out| out.spots.iter().find(|s| matches!(s.act, Act::StashClear)).map(|s| s.r);
+        assert!(clear(&paint(&st)).is_none());
+        for i in 0..24 {
+            st.stash.push(StashKind::Text(format!("Text {i}")), i, None);
+        }
+        let out = paint(&st);
+        let (area, total) = out.body.unwrap();
+        assert!(total > area.h && clear(&out).unwrap().y >= area.bottom());
+        assert!(clear(&e.draw(&st, ctx, (area.w, total), body)).is_none());
+        for item in &mut st.stash.items {
+            item.pinned = true;
+        }
+        let pinned = paint(&st);
+        assert!(clear(&pinned).is_none());
+        assert!(pinned.spots.iter().any(|s| matches!(s.act, Act::Open(What::Clips)) && s.r.y >= area.bottom()));
+    }
+    #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {
         let easel = Easel::new();
         let mut st = state();
@@ -944,6 +979,12 @@ mod tests {
         st.notes = notes(40);
         assert_eq!(list(&st, 1080.0), LIST_MOST);
         assert_eq!(list(&st, 680.0), LIST, "a low screen keeps it as it was");
+        st.cfg.home.height = HomeHeight::Compact;
+        assert_eq!(list(&st, 1080.), SHORT);
+        st.cfg.home.height = HomeHeight::Tall;
+        st.notes.clear();
+        assert!(list(&st, 1080.) > LIST_MOST);
+        assert!(size(&st, screen(680.)).1 <= crate::layout::room(&st, screen(680.)));
     }
     #[test]
     fn every_event_of_a_full_day_can_be_reached() {

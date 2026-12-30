@@ -212,6 +212,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}:{:?}", st.tab, st.reading().map(|n| n.id))),
+        // Mixer and tiles have unrelated scrolling lists and different controls.
+        What::Quick(Quick::Main) if st.mixer => ("mixer".into(), String::new()),
         What::Quick(Quick::Sound) => ("sound".into(), st.preset_draft.is_some().to_string()),
         What::Widget(I::Notifications) => ("notifications".into(), format!("{:?}", st.reading().map(|n| n.id))),
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
@@ -523,6 +525,9 @@ mod tests {
         st.start_folder = Some(1);
         assert_eq!(change(&start, &key(&st, &What::Start, 0)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main), 0), &key(&st, &What::Quick(Quick::Wifi), 0)), Change::Page);
+        let quick = key(&st, &What::Quick(Quick::Main), 0);
+        st.mixer = true;
+        assert_eq!(change(&quick, &key(&st, &What::Quick(Quick::Main), 0)), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0), 0), &key(&st, &What::Welcome(1), 0)), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General), 0)), Change::Page);
         let tip = |t: &str| What::Tip(t.into());

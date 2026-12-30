@@ -1593,10 +1593,14 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             // A folded cover has no title space to borrow. Reserve it once, before lyrics arrive.
             let width = if cover { COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. } } else { keys.width };
             let room = width - COVER;
-            let left = room - 3.0 * KEY - 14.0;
+            let solo = !t.can_prev && !t.can_next;
+            let left = room - if solo { KEY } else { 3.0 * KEY } - 14.0;
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| if cover && singing(st) { sung(ui, st, t, r) } else { song(ui, st, t, r) });
                 f.gap(6.0);
+                KEY
+            } else if solo {
+                f.gap((room - 8.0 - KEY).max(0.0));
                 KEY
             } else {
                 let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
@@ -1605,16 +1609,14 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             };
             let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
             for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
-                f.add(step, |ui, r| {
-                    let r = r.center(30.0, 30.0);
-                    if can {
-                        ui.icon_button(r, glyph, label, Act::Media(cmd));
-                    } else {
-                        // It keeps its place, so that the others keep theirs.
-                        ui.p.icon(glyph, r, 15.0, c.faint);
-                        ui.spot(r, label, 0.0, Act::None).glow = None;
-                    }
-                });
+                if can {
+                    f.add(step, |ui, r| {
+                        ui.icon_button(r.center(30.0, 30.0), glyph, label, Act::Media(cmd));
+                    });
+                } else if !solo {
+                    // Keep Pause in place across playlist boundaries.
+                    f.gap(step);
+                }
             }
             f.x = width;
         }
@@ -2046,6 +2048,15 @@ mod tests {
         st.lyrics = Some([smooth_core::lyrics::Line { at: 0., text: "First line".into() }].into());
         assert_eq!(width(&st), open);
         assert_eq!(paint(&st, Island::Pill).iter().filter(|s| matches!(s.act, Act::Media(_))).count(), 3);
+        let pause = |st: &State| paint(st, Island::Pill).iter().find(|s| matches!(s.act, Act::Media(Cmd::Toggle))).unwrap().r.x;
+        let middle = pause(&st);
+        st.track.as_mut().unwrap().can_prev = false;
+        assert_eq!(pause(&st), middle);
+        assert!(!paint(&st, Island::Pill).iter().any(|s| s.label == tr("Previous")));
+        st.track.as_mut().unwrap().can_next = false;
+        assert!(pause(&st) > middle);
+        assert_eq!(width(&st), open);
+        assert_eq!(paint(&st, Island::Pill).iter().filter(|s| matches!(s.act, Act::Media(_))).count(), 1);
         st.keys = None;
         st.song_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
         assert!(width(&st) > pill_rest(&st));

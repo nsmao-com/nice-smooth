@@ -41,8 +41,8 @@ pub enum Grab {
         pin: Option<Tile>,
         take: Option<u64>,
     },
-    /// The slider and its box, and whether it is one of the thick ones.
-    Slide(Slide, Rect, bool),
+    /// The slider and its hit box at the start of the drag.
+    Slide(Slide, Rect),
     Text(Field, Slot),
     /// A list by the mark at its edge, and how far down the mark.
     Scroll(Slot, f32),
@@ -336,9 +336,9 @@ impl App {
                     _ => {}
                 }
             }
-            Grab::Slide(s, r, thick) => {
-                let (s, r, thick) = (s.clone(), *r, *thick);
-                self.slide(&s, r, thick, x);
+            Grab::Slide(s, r) => {
+                let (s, r) = (s.clone(), *r);
+                self.slide_to(&s, slider_value(&s, r, x));
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -932,9 +932,8 @@ impl App {
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
-                let thick = spot.r.h > 26.0;
-                self.slide(s, r, thick, x);
-                Grab::Slide(s.clone(), r, thick)
+                self.slide_to(s, slider_value(s, r, x));
+                Grab::Slide(s.clone(), r)
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
@@ -1118,10 +1117,6 @@ impl App {
         }
     }
 
-    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
-        let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
-        self.slide_to(s, v.clamp(0.0, 1.0));
-    }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
         match s {
             Slide::Volume => {
@@ -1303,14 +1298,46 @@ impl App {
     fn preview_key(&mut self, key: VIRTUAL_KEY) -> bool {
         let Some(What::Windows(id)) = self.panel() else { return false };
         let Some((n, Slot::Pop)) = self.front() else { return false };
-        let (page, pages, _) = crate::views::widgets::preview_range(&self.st, self.screens[n].ctx, id);
-        let Some(to) = preview_destination(key, page, pages) else { return false };
+        let ctx = self.screens[n].ctx;
+        let windows = self.st.previews_on(id, ctx.monitor);
+        let (page, pages, count) = crate::views::widgets::preview_range_for(&self.st, ctx, id, windows.len());
+        let target = if let Some(to) = preview_destination(key, page, pages) {
+            if to == page && matches!(key, VK_PRIOR | VK_NEXT) {
+                return true;
+            }
+            if key == VK_END {
+                windows.len().saturating_sub(1)
+            } else {
+                to * count
+            }
+        } else {
+            let current = match self.focus {
+                None => None,
+                Some((w, slot, p)) => {
+                    // Tab still reaches each title button and the player controls.
+                    let Some(PreviewControl::Window(h)) = self.preview_control(w, slot, p) else { return false };
+                    windows.iter().position(|win| win.hwnd == h)
+                }
+            };
+            let cols = crate::views::widgets::preview_grid(ctx, windows.len()).0;
+            current.map_or(page * count, |at| preview_neighbor(key, at, cols, windows.len()))
+        };
+        let Some(h) = windows.get(target).map(|win| win.hwnd) else { return false };
+        let to = target / count;
         if to != page {
             self.show_focus(None);
             self.turn_preview(to);
-            self.focus_preview = true;
+            self.focus_preview = Some(h);
+        } else {
+            self.focus_card(n, h);
         }
         true
+    }
+    fn focus_card(&mut self, n: usize, h: isize) {
+        let Some(s) = self.screens[n].surface(Slot::Pop) else { return };
+        if let Some(place) = preview_place(s.page.out.spots.iter().map(|spot| &spot.act), PreviewControl::Window(h)) {
+            self.focus_on(n, Slot::Pop, place);
+        }
     }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -1445,10 +1472,14 @@ impl App {
     }
     /// The wheel over an app of the bar.
     fn wheel_over(&mut self, id: String, monitor: isize, from: Rect, delta: i32) {
-        let notch = if self.st.cfg.bar.wheel == Wheel::Windows { 120 } else { 60 };
-        self.turned += delta;
-        let steps = self.turned / notch;
-        self.turned -= steps * notch;
+        let steps = if self.st.cfg.bar.wheel == Wheel::Windows {
+            self.window_steps(delta)
+        } else {
+            self.turned += delta;
+            let steps = self.turned / 60;
+            self.turned %= 60;
+            steps
+        };
         let all = self.windows_of(&id, monitor);
         if steps == 0 || all.is_empty() {
             return;
@@ -1467,11 +1498,15 @@ impl App {
             return;
         }
         let now = last.filter(|l| l.1 < 600).map_or(self.st.active, |l| l.0);
-        let mut row = all.clone();
-        row.sort_by_key(|w| self.st.opened.iter().position(|o| o == w));
-        // An app that is not in use comes forward with the window used last.
-        let to = smooth_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
-        if to != now {
+        // A separate button can also be the only window of its app.
+        let to = if all.len() == 1 {
+            all[0]
+        } else if let Some(h) = self.st.wheel_from(&id, monitor, steps, now) {
+            h
+        } else {
+            return;
+        };
+        if to != now && !self.run.hands_off {
             self.park_settings();
             self.close(false);
             self.flipped = Some((to, Instant::now()));
@@ -1724,7 +1759,7 @@ impl App {
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
         let searching = self.panel() == Some(&What::Start) && self.st.edit_app.is_none() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
-            VK_PRIOR | VK_NEXT | VK_HOME | VK_END if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if fonts && !self.st.draft(Field::Font).is_empty() => {
                 self.show_focus(None);
@@ -2120,12 +2155,10 @@ impl App {
                 self.hover = None;
             }
         }
-        if std::mem::take(&mut self.focus_preview) && !self.soft && matches!(self.panel(), Some(What::Windows(_))) {
+        let target = self.focus_preview.take();
+        if let Some(h) = target.filter(|_| !self.soft && matches!(self.panel(), Some(What::Windows(_)))) {
             if let Some((n, Slot::Pop)) = self.front() {
-                let first = self.screens[n].surface(Slot::Pop).and_then(|s| s.page.out.spots.iter().position(|b| matches!(b.act, Act::Window(_))));
-                if let Some(i) = first {
-                    self.focus_on(n, Slot::Pop, Place::Chrome(i));
-                }
+                self.focus_card(n, h);
             }
         } else if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
@@ -2739,6 +2772,12 @@ pub(crate) struct PreviewControls {
     focus: Option<PreviewControl>,
 }
 
+fn slider_value(slide: &Slide, r: Rect, x: f32) -> f32 {
+    // Thin tracks use the full width, even with a tall touch target.
+    let inset = if matches!(slide, Slide::App(_) | Slide::Seek) { 0.0 } else { r.h / 2.0 };
+    ((x - r.x - inset) / (r.w - 2.0 * inset).max(1.0)).clamp(0.0, 1.0)
+}
+
 fn preview_owner(act: &Act) -> Option<(String, Option<isize>)> {
     match act {
         Act::App(id) => Some((id.clone(), None)),
@@ -2761,6 +2800,17 @@ fn preview_control(act: &Act) -> Option<PreviewControl> {
 
 fn preview_place<'a>(mut actions: impl Iterator<Item = &'a Act>, target: PreviewControl) -> Option<Place> {
     actions.position(|act| preview_control(act) == Some(target)).map(Place::Chrome)
+}
+
+/// Positions are in the whole sorted list, not the current page of buttons.
+fn preview_neighbor(key: VIRTUAL_KEY, at: usize, cols: usize, len: usize) -> usize {
+    match key {
+        VK_LEFT => at.saturating_sub(1),
+        VK_RIGHT if at + 1 < len => at + 1,
+        VK_UP if at >= cols => at - cols,
+        VK_DOWN if (at / cols + 1) * cols < len => (at + cols).min(len - 1),
+        _ => at,
+    }
 }
 
 fn preview_destination(key: VIRTUAL_KEY, page: usize, pages: usize) -> Option<usize> {
@@ -2913,6 +2963,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slider_handles_follow_the_pointer_regardless_of_touch_height() {
+        for scale in [1., 1.5, 2.] {
+            for (s, h, pad) in [(Slide::App(String::new()), 32., 0.), (Slide::App(String::new()), 18., 0.), (Slide::Seek, 20., 0.), (Slide::Volume, 32., 16.)] {
+                let r = rect(-40., 5., 200. * scale, h * scale);
+                for v in [-0.25_f32, 0., 0.25, 0.75, 1., 1.25] {
+                    let x = r.x + pad * scale + (r.w - 2. * pad * scale) * v;
+                    assert_eq!(slider_value(&s, r, x), v.clamp(0., 1.));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pen_strokes_keep_their_button_and_do_not_complete_after_capture_loss() {
         let mut stroke = None;
         let mut send = |h, id, p| pen_event(&mut stroke, h, id, p, -175, 40);
@@ -2974,6 +3037,9 @@ mod tests {
     }
     #[test]
     fn preview_keyboard_pages_stop_at_both_ends() {
+        for (key, at, to) in [(VK_LEFT, 0, 0), (VK_UP, 1, 1), (VK_RIGHT, 7, 8), (VK_LEFT, 8, 7), (VK_UP, 9, 5), (VK_DOWN, 7, 9), (VK_DOWN, 8, 8), (VK_RIGHT, 9, 9)] {
+            assert_eq!(preview_neighbor(key, at, 4, 10), to);
+        }
         for (key, page, to) in [(VK_PRIOR, 0, 0), (VK_NEXT, 5, 5), (VK_PRIOR, 5, 4), (VK_NEXT, 2, 3), (VK_HOME, 4, 0), (VK_END, 1, 5)] {
             assert_eq!(preview_destination(key, page, 6), Some(to));
         }

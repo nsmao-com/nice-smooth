@@ -795,7 +795,7 @@ pub struct State {
     /// The profiles of browsers that have had a window, by the id of their button.
     pub profiles: HashMap<String, Profile>,
     pub active: isize,
-    pub attention: HashSet<isize>,
+    pub attention: HashMap<isize, Instant>,
     /// Apps that were closed, the last one first.
     pub closed: Vec<String>,
     /// The windows in the order they came.
@@ -1481,6 +1481,10 @@ impl State {
     fn can_alert(&self, w: &os::wins::Win, monitor: isize) -> bool {
         self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.cfg.alerts.muted.contains(id))
     }
+    /// Windows may send many flashes for one message. Reset the gap on every pulse.
+    pub fn flash_started(&mut self, h: isize, now: Instant) -> bool {
+        h != self.active && self.attention.insert(h, now).is_none_or(|last| now.duration_since(last) >= Duration::from_millis(2500))
+    }
     pub fn glow_on(&self, monitor: isize, windows: &[isize]) -> bool {
         self.cfg.bar.edge_glow_apps && self.wins.iter().any(|w| windows.contains(&w.hwnd) && self.can_alert(w, monitor))
     }
@@ -1488,7 +1492,7 @@ impl State {
         if self.cfg.bar.reveal_alerts && monitor == self.main && self.tray_blink.as_ref().is_some_and(|id| !self.cfg.alerts.muted.contains(id) && self.owner.get(&self.active) != Some(id)) {
             return true;
         }
-        self.cfg.bar.reveal_alerts && !self.attention.is_empty() && self.wins.iter().any(|w| self.attention.contains(&w.hwnd) && self.can_alert(w, monitor))
+        self.cfg.bar.reveal_alerts && !self.attention.is_empty() && self.wins.iter().any(|w| self.attention.contains_key(&w.hwnd) && self.can_alert(w, monitor))
     }
     /// A work area change may arrive immediately after moving the bar. Keep the
     /// chosen screen across that refresh, but fall back if it was unplugged.
@@ -1716,6 +1720,9 @@ impl State {
     }
     /// Activating a window changes stacking order, so use a stable order even under "Front first".
     pub fn wheel_target(&self, id: &str, monitor: isize, steps: i32) -> Option<isize> {
+        self.wheel_from(id, monitor, steps, self.active)
+    }
+    pub fn wheel_from(&self, id: &str, monitor: isize, steps: i32, current: isize) -> Option<isize> {
         let order = match self.cfg.bar.preview_order {
             PreviewOrder::Front => PreviewOrder::Oldest,
             order => order,
@@ -1724,7 +1731,7 @@ impl State {
         if windows.len() < 2 || steps == 0 {
             return None;
         }
-        let at = windows.iter().position(|w| w.hwnd == self.active);
+        let at = windows.iter().position(|w| w.hwnd == current);
         let start = at.map_or(if steps > 0 { 0 } else { -1 }, |i| i as i32);
         let next = (start - steps).rem_euclid(windows.len() as i32) as usize;
         (at != Some(next)).then_some(windows[next].hwnd)
@@ -1958,7 +1965,7 @@ impl State {
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        t.windows.iter().any(|w| self.attention.contains_key(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
@@ -2268,6 +2275,12 @@ pub mod tests {
         assert_eq!(st.wheel_target("a", 1, -3), None);
         st.cfg.bar.preview_order = PreviewOrder::Newest;
         assert_eq!(st.wheel_target("a", 1, -1), Some(1));
+        // Separate buttons show one preview, but the wheel still traverses the app.
+        st.preview_one = Some(2);
+        assert_eq!(st.wheel_from("a", 1, -1, 1), Some(3));
+        assert_eq!(st.wheel_from("a", 1, -2, 1), Some(2));
+        assert_eq!(st.wheel_from("a", 1, 1, 2), Some(3));
+        assert_eq!(st.wheel_from("a", 1, 3, 2), None);
         (st.main, st.bars, st.cfg.bar.apps_on) = (1, vec![1, 2], AppsOn::Own);
         assert_eq!(st.wheel_target("a", 2, 1), None);
         assert_eq!(st.wheel_target("a", 1, -1), Some(3));
@@ -2281,7 +2294,13 @@ pub mod tests {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor });
             st.owner.insert(hwnd, id.into());
         }
-        st.attention.insert(11);
+        let now = Instant::now();
+        assert!(!st.flash_started(st.active, now));
+        assert!(st.attention.is_empty());
+        assert!(st.flash_started(11, now));
+        assert!(!st.flash_started(11, now + Duration::from_millis(2000)));
+        assert!(!st.flash_started(11, now + Duration::from_millis(4499)));
+        assert!(st.flash_started(11, now + Duration::from_millis(6999)));
         assert!(!st.glow_on(2, &[11]));
         st.cfg.bar.edge_glow_apps = true;
         assert!(st.glow_on(2, &[11]) && !st.glow_on(1, &[11]));

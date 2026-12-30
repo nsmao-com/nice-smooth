@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.23
+
+### Nice Smooth
+
+- Click to keep window previews open, then use the arrow keys to move between cards, even across pages. Home and End select the first and last window. Tab still reaches the buttons.
+- When each window has its own taskbar button, scrolling to switch windows now respects the same oldest-first or newest-first order as grouped previews.
+- The volume handles in the music card and mixer follow the pointer all the way to both ends of the track (upstream #1980).
+- Open the mixer in Quick settings to keep master volume at the top and see up to six apps before scrolling. The panel shrinks for shorter lists (upstream #1977).
+- The music pill leaves out unavailable track buttons. With neither previous nor next, the title gets more room (upstream #1972).
+- An app can hop again for a new message after 2.5 seconds without a flash. Continuous flashing still causes only one hop (upstream #1929).
+- Choose Compact, Normal or Tall under Home panel to change how much room its lists get. Normal keeps the automatic height (upstream #1917).
+- Show everything and Clear everything stay below the Stash list in Home. If only pinned items remain, there is no clear button (upstream #1910).
+- Under Islands, the notification bell can now hide when its list is empty. An open list stays in place when you clear it (upstream #1953).
+- Smooth ignores empty Windows power messages instead of trying to read missing brightness, display or energy saver values (upstream #1904).
+
 ## 0.6.22
 
 ### Nice Smooth

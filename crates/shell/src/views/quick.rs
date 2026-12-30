@@ -219,13 +219,7 @@ fn tiles_height(n: usize, (cols, h): (usize, f32)) -> f32 {
     }
 }
 fn small_height(st: &State) -> f32 {
-    let h = tiles_height(tiles(st, false).len(), SMALL);
-    // The mixer takes their place, and has to fit into it.
-    if st.mixer {
-        h.max(tiles_height(8, SMALL))
-    } else {
-        h
-    }
+    tiles_height(tiles(st, false).len(), SMALL)
 }
 
 /// The icons in the background, and the last row.
@@ -238,6 +232,7 @@ fn foot_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let h = match q {
+        Quick::Main if st.mixer => (PAD * 2. + 48. + 28. + session_height(st).min(6. * 56.) + 12. + foot_height(st)).min(620.),
         Quick::Main => {
             let sliders = if st.screens.is_empty() { 1.0 } else { 2.0 };
             let base = PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
@@ -711,6 +706,11 @@ fn wide_tiles(ui: &mut Ui, a: &mut Rect) {
 /// Let wide tiles scroll with small tiles first, then include the tray if
 /// pinning it leaves less than one row. Keep the volume and footer fixed.
 fn scrolling(st: &State, ctx: Ctx) -> (bool, bool) {
+    if st.mixer {
+        let foot = foot_height(st);
+        let room = size(st, ctx, Quick::Main).1 - 2. * PAD - 48. - foot;
+        return (false, foot > 36. && room < 28. + 56. + 12.);
+    }
     let sliders = if st.screens.is_empty() { 48.0 } else { 96.0 };
     let shortcuts = if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
     let foot = foot_height(st);
@@ -734,10 +734,10 @@ fn tray_section(ui: &mut Ui, a: &mut Rect) {
 fn main(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let (together, scroll_tray) = scrolling(st, ui.ctx);
-    if !together {
+    if !st.mixer && !together {
         wide_tiles(ui, &mut a);
     }
-    if !st.screens.is_empty() {
+    if !st.mixer && !st.screens.is_empty() {
         let mut r = a.cut_top(38.);
         let displays = Act::Open(What::Quick(Quick::Displays));
         if let Some(s) = brightness(st, ui.ctx) {
@@ -765,9 +765,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     toggle.role = Role::Toggle(st.mixer);
     toggle.tip = Some(label.into());
 
-    // Use the tile area so the volume control and the tray stay under the pointer.
+    // In the mixer keep master volume above the scrolling sessions.
     let shortcuts = &st.cfg.quick.shortcuts;
-    if !shortcuts.is_empty() {
+    if !st.mixer && !shortcuts.is_empty() {
         for (path, r) in shortcuts.iter().zip(a.cut_top(36.0).columns(shortcuts.len(), 6.0)) {
             let name = std::path::Path::new(path).file_stem().and_then(|n| n.to_str()).unwrap_or(path);
             ui.button(r, None, name, Kind::Normal, Act::Url(path.clone())).tip = Some(path.clone());
@@ -778,8 +778,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let privacy = privacy(st, ui.ctx.monitor);
     let room = a.h - foot_height(st);
     // Don't push an otherwise complete row of shortcuts below the fold.
-    let full = privacy.is_some() && room >= all + PRIVACY_ROW;
-    let available = if scroll_tray { a.h - 36. } else { all.min(room - if full { PRIVACY_ROW } else { 0.0 }) };
+    let full = !st.mixer && privacy.is_some() && room >= all + PRIVACY_ROW;
+    let available = if scroll_tray {
+        a.h - 36.
+    } else if st.mixer {
+        room
+    } else {
+        all.min(room - if full { PRIVACY_ROW } else { 0.0 })
+    };
     let mut area = a.cut_top(available.max(0.));
     if scroll_tray {
         let content = if st.mixer { 28. + session_height(st) } else { all };
@@ -1247,12 +1253,13 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
         let mut top = r.cut_top(24.0);
         ui.right(&if s.muted { tr("Muted").to_string() } else { percent(s.volume) }, top.cut_right(64.0), 11.5, 400, c.dim);
         ui.text(&name, top, 12.5, 600, c.text);
-        let line = r.cut_top(18.0);
-        let v = if s.muted { 0.0 } else { s.volume };
+        let mut line = r.cut_top(18.0);
+        line.cut_right(3.0);
+        let v = if s.muted { 0.0 } else { s.volume.clamp(0.0, 1.0) };
         let b = rect(line.x, line.cy() - 3.0, line.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(6.0), 6.0), 3.0, c.accent);
-        ui.p.circle(b.x + 6.0 + (b.w - 12.0) * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
+        ui.p.circle(b.x + b.w * v, b.cy(), 7.0, c.accent.mix(c.text, 0.35));
         let s = ui.spot(line, &name, 0.0, Act::Slide(Slide::App(s.exe.clone())));
         s.role = Role::Slider;
         s.glow = None;
@@ -1502,17 +1509,25 @@ mod tests {
         }
     }
     #[test]
-    fn mixer_keeps_volume_and_tray_in_place() {
+    fn mixer_pins_master_volume_and_expands_the_session_list() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
         st.mixer = true;
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        assert!(size(&st, ctx, Quick::Main).1 < closed.1);
         assert_eq!(session_height(&st), 56.0);
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
-        assert_eq!(size(&st, ctx, Quick::Main), closed);
+        let open = size(&st, ctx, Quick::Main);
         assert_eq!(session_height(&st), 560.0);
+        let e = crate::ui::tests::Easel::new();
+        let out = e.draw(&st, ctx, open, |ui| draw(ui, Quick::Main));
+        let (area, total) = out.body.unwrap();
+        let volume = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap();
+        assert_eq!(volume.r.y, PAD);
+        assert!(area.y > volume.r.bottom() && area.h > small_height(&st) && area.h < total);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Mixer)));
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Mute | Act::Slide(Slide::Brightness(_)))));
     }
     #[test]
     fn compact_sound_still_opens_details_and_wide_hotspot_keeps_its_switch() {

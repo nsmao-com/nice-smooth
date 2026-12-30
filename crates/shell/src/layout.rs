@@ -80,6 +80,9 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    if hide_notifications(st) && grown.is_none_or(|g| g.0 != Island::Notifications) {
+        items.retain(|i| i.kind != Island::Notifications);
+    }
     // A panel that grows out of the pill brings it back while it is open.
     let shield = bar::shield_on(st, ctx.monitor);
     if st.pill_away(ctx.monitor) && shield != Some(Island::Pill) && grown.is_none_or(|g| g.0 != Island::Pill) {
@@ -241,10 +244,19 @@ pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
     places.iter().find(|p| p.0 == island).map_or(from, |p| p.1)
 }
 
+fn hide_notifications(st: &State) -> bool {
+    st.cfg.bar.hide_empty_notifications && st.unread() == 0
+}
+
 /// Islands that are switched on and find no room on a screen.
 pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
-    let empty = |i: Island| i == Island::Tray && bar::size(st, sh, ctx, i).0 == 0.0 || i == Island::Pill && st.pill_away(ctx.monitor);
+    let empty = |i: Island| match i {
+        Island::Tray => bar::size(st, sh, ctx, i).0 == 0.0,
+        Island::Pill => st.pill_away(ctx.monitor),
+        Island::Notifications => hide_notifications(st),
+        _ => false,
+    };
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()
 }
 /// Where a pill of that width goes when it comes out without the others: into the middle, or to its end of the bar.
@@ -368,6 +380,19 @@ mod tests {
         assert_eq!(tight, row[..3]);
         assert_eq!(glass.w, apps.w);
         assert!(glass.h > apps.h);
+    }
+    #[test]
+    fn an_empty_bell_can_hide_without_dismissing_its_list() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        let bell = Island::Notifications;
+        st.cfg.bar.put(bell, Some(Zone::Right));
+        let mut shown = |st: &State, grown| islands(st, &sh, &mut ctx, grown).iter().any(|i| i.0 == bell);
+        assert!(shown(&st, None));
+        st.cfg.bar.hide_empty_notifications = true;
+        assert!(!shown(&st, None));
+        assert!(shown(&st, Some((bell, (440., 330.)))));
+        assert!(!no_room(&st, &sh, ctx).contains(&bell));
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {

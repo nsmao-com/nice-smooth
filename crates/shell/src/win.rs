@@ -389,17 +389,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
-                    let s = &*(l.0 as *const POWERBROADCAST_SETTING);
-                    if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
-                        push(Ev::Visible(s.Data[0] != 0));
-                    } else if s.PowerSetting == GUID_ACTIVE_POWERSCHEME {
-                        push(Ev::Plan);
-                    } else if s.PowerSetting == GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS {
-                        push(Ev::Brightness(s.Data[0]));
-                    } else if s.PowerSetting == GUID_POWER_SAVING_STATUS {
-                        push(Ev::Saver(1, s.Data[0] != 0));
-                    } else if s.PowerSetting == ENERGY_SAVER {
-                        push(Ev::Saver(2, s.Data[0] != 0));
+                    if let Some(event) = power_event(l.0 as *const POWERBROADCAST_SETTING) {
+                        push(event);
                     }
                 }
                 _ => push(Ev::Power),
@@ -437,6 +428,29 @@ pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
 /// GUID_ENERGY_SAVER_STATUS of winnt.h: off, on, or on and strict.
 const ENERGY_SAVER: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
+
+/// Windows supplies a header followed by DataLength bytes, not necessarily a full
+/// POWERBROADCAST_SETTING. Do not borrow the variable-length tail before checking it.
+unsafe fn power_event(s: *const POWERBROADCAST_SETTING) -> Option<Ev> {
+    if s.is_null() {
+        return None;
+    }
+    let setting = unsafe { (*s).PowerSetting };
+    if setting == GUID_ACTIVE_POWERSCHEME {
+        return Some(Ev::Plan);
+    }
+    if unsafe { (*s).DataLength } == 0 {
+        return None;
+    }
+    let value = unsafe { (*s).Data[0] };
+    match setting {
+        GUID_CONSOLE_DISPLAY_STATE => Some(Ev::Visible(value != 0)),
+        GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS => Some(Ev::Brightness(value)),
+        GUID_POWER_SAVING_STATUS => Some(Ev::Saver(1, value != 0)),
+        ENERGY_SAVER => Some(Ev::Saver(2, value != 0)),
+        _ => None,
+    }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -789,6 +803,26 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn power_changes_only_read_present_values() {
+        let mut s = POWERBROADCAST_SETTING { PowerSetting: ENERGY_SAVER, DataLength: 0, Data: [2] };
+        unsafe {
+            assert_eq!(power_event(std::ptr::null()), None);
+            assert_eq!(power_event(&s), None);
+            s.PowerSetting = GUID_ACTIVE_POWERSCHEME;
+            assert_eq!(power_event(&s), Some(Ev::Plan));
+            s.DataLength = 1;
+            for (id, ev) in [
+                (ENERGY_SAVER, Ev::Saver(2, true)),
+                (GUID_POWER_SAVING_STATUS, Ev::Saver(1, true)),
+                (GUID_CONSOLE_DISPLAY_STATE, Ev::Visible(true)),
+                (GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, Ev::Brightness(2)),
+            ] {
+                s.PowerSetting = id;
+                assert_eq!(power_event(&s), Some(ev));
+            }
+        }
+    }
     #[test]
     fn pen_hover_tip_barrel_and_cancellation_are_distinct() {
         let primary = POINTER_MESSAGE_FLAG_PRIMARY;

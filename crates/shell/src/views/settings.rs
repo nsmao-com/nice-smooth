@@ -402,6 +402,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.meters",
             "bar.combine",
             "bar.memory_alert",
+            "bar.hide_empty_notifications",
             "bar.screen_session",
             "bar.hide_screen_icons",
             "bar.styles",
@@ -472,6 +473,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "switcher.desktops",
         ],
         Page::Home => &[
+            "home.height",
             "home.greeting",
             "home.media",
             "home.timer",
@@ -915,6 +917,9 @@ fn islands(l: &mut List) {
         if i == Island::Memory && now.is_some() {
             l.toggle(tr("Show memory only on alert"), tr("Above 85% for 10s · Below 75% for 30s"), cfg.bar.memory_alert, |c| c.bar.memory_alert ^= true);
         }
+        if i == Island::Notifications && now.is_some() {
+            l.toggle(tr("Hide when there are no notifications"), "", cfg.bar.hide_empty_notifications, |c| c.bar.hide_empty_notifications ^= true);
+        }
         if i == Island::Microphone && now.is_some() {
             l.toggle(tr("Show microphone status text"), "", cfg.bar.mic_label, |c| c.bar.mic_label ^= true);
         }
@@ -1231,6 +1236,7 @@ fn home(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("What the pill opens"));
     l.toggle(tr("Greeting"), "", cfg.home.greeting, |c| c.home.greeting ^= true);
+    l.pick(tr("Panel height"), "", picks!(cfg.home.height, home.height; tr("Compact") => HomeHeight::Compact, tr("Normal") => HomeHeight::Normal, tr("Tall") => HomeHeight::Tall));
     l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
     l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
     l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);

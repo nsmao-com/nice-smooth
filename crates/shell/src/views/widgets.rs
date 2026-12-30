@@ -19,7 +19,7 @@ const PAGER: f32 = 36.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
-fn grid(ctx: Ctx, n: usize) -> (usize, f32) {
+pub(crate) fn preview_grid(ctx: Ctx, n: usize) -> (usize, f32) {
     let avail = (ctx.w - 48.0).max(120.0);
     let width = PREVIEW.0 + 6.0;
     let cols = n.max(1).min(((avail / width).floor() as usize).clamp(1, 4));
@@ -29,7 +29,7 @@ fn grid(ctx: Ctx, n: usize) -> (usize, f32) {
 /// A crowded preview should never shrink until its title buttons cover another window.
 /// Keep the same number of rows on the last page so the navigation stays under the pointer.
 fn page_grid(st: &State, ctx: Ctx, n: usize, keys: f32) -> (usize, usize, usize) {
-    let (cols, _) = grid(ctx, n);
+    let (cols, _) = preview_grid(ctx, n);
     let available = preview_room(st, ctx) - 20.0 - keys;
     let rows = n.div_ceil(cols).max(1);
     let per_page = if available >= rows as f32 * 112.0 { rows } else { (((available - PAGER) / 112.0).floor() as usize).max(1) };
@@ -46,8 +46,12 @@ fn preview_room(st: &State, ctx: Ctx) -> f32 {
 }
 
 pub fn preview_range(st: &State, ctx: Ctx, id: &str) -> (usize, usize, usize) {
+    preview_range_for(st, ctx, id, st.previews_on(id, ctx.monitor).len())
+}
+
+pub(crate) fn preview_range_for(st: &State, ctx: Ctx, id: &str, n: usize) -> (usize, usize, usize) {
     let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-    page_grid(st, ctx, st.previews_on(id, ctx.monitor).len(), keys)
+    page_grid(st, ctx, n, keys)
 }
 
 const METER_H: f32 = 182.;
@@ -72,7 +76,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Weather => (400.0, WEATHER + forecast(st, max) as f32 * FORECAST),
         What::Windows(id) => {
             let n = st.previews_on(id, ctx.monitor).len().max(1);
-            let (cols, width) = grid(ctx, n);
+            let (cols, width) = preview_grid(ctx, n);
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             let (_, pages, count) = page_grid(st, ctx, n, keys);
             let pager = if pages > 1 { PAGER } else { 0.0 };
@@ -827,7 +831,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
     }
-    let (cols, width) = grid(ui.ctx, list.len());
+    let (cols, width) = preview_grid(ui.ctx, list.len());
     let (page, pages, count) = page_grid(st, ui.ctx, list.len(), if player.is_some() { TRANSPORT } else { 0.0 });
     preview_pages(ui, &mut area, page, pages);
     let rows = count / cols;

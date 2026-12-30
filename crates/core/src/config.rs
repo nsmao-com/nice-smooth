@@ -177,6 +177,7 @@ choice!(
     StartButton { Smooth, Squares, Picture, Hidden }
 );
 choice!(StartSize { Small, Normal, Large });
+choice!(HomeHeight { Compact, Normal, Tall });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Baidu, Sogou, So, Own });
 
 impl Engine {
@@ -602,6 +603,7 @@ pub struct Bar {
     pub hide_screen_icons: bool,
     pub combine: bool,
     pub memory_alert: bool,
+    pub hide_empty_notifications: bool,
     pub styles: BTreeMap<Island, IslandStyle>,
     pub previews: Previews,
     /// Show a window whole while pointing at its preview.
@@ -1252,6 +1254,7 @@ impl QuickCfg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Home {
+    pub height: HomeHeight,
     pub greeting: bool,
     pub media: bool,
     /// The pill shows a new song for a moment, whatever else it has to say.
@@ -1496,6 +1499,7 @@ impl Default for Bar {
             hide_screen_icons: false,
             combine: false,
             memory_alert: false,
+            hide_empty_notifications: false,
             styles: BTreeMap::new(),
             previews: Previews::Always,
             peek: false,
@@ -1586,6 +1590,7 @@ impl Default for PillCfg {
 impl Default for Home {
     fn default() -> Self {
         Self {
+            height: HomeHeight::Normal,
             greeting: true,
             media: true,
             new_songs: false,

@@ -443,7 +443,7 @@ pub struct App {
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
-    pub focus_preview: bool,
+    pub focus_preview: Option<isize>,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
@@ -650,7 +650,7 @@ impl App {
             flipped: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
-            focus_preview: false,
+            focus_preview: None,
             focus: None,
             focus_name: String::new(),
             soft: false,
@@ -1610,7 +1610,7 @@ impl App {
         if code == FLASH {
             // Remember early flashes, but a hidden helper with no icon has
             // nothing to repaint. Listing a new window already paints the bar.
-            if h != self.st.active && self.st.attention.insert(h) {
+            if self.st.flash_started(h, Instant::now()) {
                 if let Some(id) = self.st.owner.get(&h).cloned() {
                     self.glow_edge(&[h]);
                     self.dirty |= topic::APPS;
@@ -2895,7 +2895,7 @@ impl App {
             st.left_out = left_out;
             self.dirty |= topic::VIEW;
         }
-        st.attention.retain(|h| owner.contains_key(h));
+        st.attention.retain(|h, _| owner.contains_key(h));
         st.opened.retain(|h| owner.contains_key(h));
         // Older windows are at the back.
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
