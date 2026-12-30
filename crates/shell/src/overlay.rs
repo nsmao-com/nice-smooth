@@ -1477,6 +1477,14 @@ impl Overlay {
     pub fn island(&self, i: Island) -> Option<Rect> {
         self.bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)
     }
+    pub fn pointed_music_width(&self, st: &State, slot: Slot) -> Option<(isize, f32)> {
+        let cfg = &st.cfg.pill;
+        if cfg.compact || cfg.cover_only || !self.side.shows(Island::Pill) || !matches!(self.surface(slot)?.what, What::Island(_)) || st.pill(self.m.id) != Pill::Media {
+            return None;
+        }
+        let pill = self.surface(Slot::Bar(Island::Pill)).filter(|p| p.what == What::Island(Island::Pill))?;
+        Some((self.m.id, st.music_width(self.m.id).unwrap_or(pill.rect.w)))
+    }
     /// Where an island goes once no panel is open on the bar.
     pub fn resting_island(&self, st: &State, i: Island) -> Option<Rect> {
         let mut ctx = self.ctx;
@@ -1953,6 +1961,41 @@ mod tests {
             assert!(s.surface(Slot::Sheet).is_none() && s.wanted_pictures().is_empty());
             assert_eq!(s.hit(&st, x, y), Some((Slot::Pop, Some(place))));
         }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn song_changes_hold_the_pointed_app_until_the_pointer_leaves() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        st.cfg.pill.lyrics = true;
+        st.track = Some(crate::state::tests::track("player", true));
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let refresh = |s: &mut Overlay, st: &State, dirty| s.refresh(st, Motion::default(), &Shown::default(), dirty);
+        refresh(&mut s, &st, views::topic::ALL)?;
+        let apps = s.surface(Slot::Bar(Island::Apps)).unwrap();
+        let before = apps.rect;
+        let x = before.x + apps.page.out.spots[0].r.cx();
+        let target = s.hit(&st, x, before.cy()).unwrap();
+        assert!(matches!(target, (Slot::Bar(Island::Apps), Some(_))));
+        st.held_music = s.pointed_music_width(&st, target.0);
+        assert!(st.held_music.is_some());
+        st.track.as_mut().unwrap().title = "Long title ".repeat(10);
+        refresh(&mut s, &st, views::topic::MEDIA)?;
+        assert_eq!(s.island(Island::Apps), Some(before));
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0., text: "Line".into() }].into());
+        refresh(&mut s, &st, views::topic::MEDIA)?;
+        assert_eq!(s.hit(&st, x, before.cy()), Some(target));
+        assert_eq!(s.island(Island::Apps), Some(before));
+        st.held_music = None;
+        refresh(&mut s, &st, views::topic::PILL)?;
+        assert_ne!(s.island(Island::Apps), Some(before));
         Ok(())
     }
     #[test]

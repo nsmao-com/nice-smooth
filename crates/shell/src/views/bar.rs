@@ -1979,10 +1979,17 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                     f.gap(16.);
                     return;
-                } else if singing(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+                }
+                // Keep the cover, wave and buttons in the same slots as lyrics arrive.
+                let locked = st.music_width(ctx.monitor).map(|width| {
+                    let wave = if st.cfg.pill.waveform { 40. } else { 0. };
+                    let tail = if stay { 14. + playback_width(t) } else { 16. };
+                    (width - COVER - wave - tail).max(16.)
+                });
+                if singing(st) {
+                    f.add(locked.unwrap_or(LYRIC.min(ctx.w * 0.16)), |ui, r| sung(ui, st, t, r));
                 } else {
-                    f.add(shown, |ui, r| song(ui, st, t, r));
+                    f.add(locked.unwrap_or(shown), |ui, r| song(ui, st, t, r));
                 }
                 if st.cfg.pill.waveform {
                     f.gap(14.0);

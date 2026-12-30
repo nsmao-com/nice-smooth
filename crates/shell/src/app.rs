@@ -2890,6 +2890,7 @@ impl App {
         (self.hover, self.pointer, self.edge, self.focus, self.revealed, self.corner) = Default::default();
         self.shown.level = None;
         self.st.keys = None;
+        self.st.held_music = None;
         self.screens[0] = next;
         self.bind_bars();
         self.reserve();
@@ -2970,6 +2971,7 @@ impl App {
         self.end_peek();
         (self.shown, self.hover, self.edge, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None, None);
         self.st.keys = None;
+        self.st.held_music = None;
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
@@ -3066,8 +3068,20 @@ impl App {
         let pill = &self.st.cfg.pill;
         ((pill.cover_only || pill.keys && !pill.compact) && self.st.pill(s.m.id) == Pill::Media).then_some((s.m.id, f.rect.w))
     }
+    fn pointed_music_width(&self) -> Option<(isize, f32)> {
+        let (win, slot @ Slot::Bar(_), _) = self.hover? else { return None };
+        let screen = self.screens.iter().find(|s| s.input == win)?;
+        screen.pointed_music_width(&self.st, slot)
+    }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
+        let held = self.pointed_music_width();
+        if self.st.held_music != held {
+            if self.st.held_music.is_some() {
+                self.dirty |= topic::PILL;
+            }
+            self.st.held_music = held;
+        }
         match (self.over_music(), self.st.keys) {
             (Some(o), Some(k)) if o.0 == k.monitor => {}
             (None, None) => self.cancel(Tick::Keys),

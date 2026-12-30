@@ -518,6 +518,39 @@ mod tests {
         assert!(!no_room(&st, &sh, ctx).contains(&bell));
     }
     #[test]
+    fn changing_music_and_loading_lyrics_do_not_move_a_pointed_row() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1600., 900.);
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        st.cfg.pill.lyrics = true;
+        let mut song = crate::state::tests::track("player", true);
+        song.title = "Short".into();
+        song.artist.clear();
+        for keys in [false, true] {
+            st.cfg.pill.always_keys = keys;
+            for wave in [true, false] {
+                st.cfg.pill.waveform = wave;
+                st.lyrics = None;
+                st.track = Some(song.clone());
+                let before = islands(&st, &sh, &mut ctx, None);
+                let width = before.iter().find(|a| a.0 == Island::Pill).unwrap().1.w;
+                st.held_music = Some((ctx.monitor, width));
+                st.track.as_mut().unwrap().title = "Long title ".repeat(10);
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                st.lyrics = Some([smooth_core::lyrics::Line { at: 0., text: "Line".into() }].into());
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                assert_eq!(st.music_width(ctx.monitor + 1), None);
+                st.held_music = None;
+                let sung = islands(&st, &sh, &mut ctx, None);
+                assert_ne!(sung, before);
+                st.held_music = Some((ctx.monitor, bar::size(&st, &sh, ctx, Island::Pill).0));
+                st.lyrics = None;
+                assert_eq!(islands(&st, &sh, &mut ctx, None), sung);
+                st.held_music = None;
+            }
+        }
+    }
+    #[test]
     fn a_pill_slot_holds_neighbours_without_hiding_any_apps_or_enlarging_the_dot() {
         use smooth_core::config::AtRest;
         let sh = shared();

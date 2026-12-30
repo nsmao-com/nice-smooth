@@ -1126,6 +1126,8 @@ pub struct State {
     pub light: Option<(f32, Instant)>,
     pub hint: Option<Hint>,
     pub keys: Option<Keys>,
+    /// Hold the music pill steady while any island on its screen is pointed at.
+    pub held_music: Option<(isize, f32)>,
     /// How bright the panel is in percent, if Windows tells.
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
@@ -1419,6 +1421,7 @@ impl State {
             light: None,
             hint: None,
             keys: None,
+            held_music: None,
             bright: None,
             tray: vec![],
             tray_blink: None,
@@ -2287,6 +2290,9 @@ impl State {
     /// The music, if the pill is to show it.
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| self.heard(t))
+    }
+    pub fn music_width(&self, monitor: isize) -> Option<f32> {
+        self.held_music.filter(|&(id, _)| id == monitor).map(|(_, width)| width)
     }
     pub fn music_panel(&self) -> What {
         if self.cfg.pill.player || self.cfg.pill.compact {
