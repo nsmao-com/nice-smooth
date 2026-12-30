@@ -467,7 +467,7 @@ pub struct App {
     pub desk_key: Option<(usize, Instant)>,
     pub game: bool,
     /// A full-screen game, even if the user wants the bar shortcuts to stay active.
-    fullscreen_game: bool,
+    pub(crate) fullscreen_game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
     visible: bool,
@@ -3564,6 +3564,15 @@ impl App {
             _ => {}
         }
     }
+    /// Finish Peek first, but hand the keyboard to the chosen window before
+    /// hiding our input window. Otherwise Windows briefly reactivates the game.
+    pub(crate) fn activate_choice(&mut self, h: isize) {
+        self.end_peek();
+        if !self.run.hands_off {
+            wins::activate(h);
+        }
+    }
+
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
         self.st.qr = None;

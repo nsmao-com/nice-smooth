@@ -768,10 +768,8 @@ impl App {
                     }
                 }
                 Some(Reach::Window(w)) => {
+                    self.activate_choice(w);
                     self.close(false);
-                    if !self.run.hands_off {
-                        wins::activate(w);
-                    }
                 }
                 None => {}
             }
@@ -1375,10 +1373,8 @@ impl App {
                     if let Some(w) = self.st.wheel_target(id, self.screens[n].m.id, steps) {
                         self.hide_tip();
                         self.park_settings();
+                        self.activate_choice(w);
                         self.close(false);
-                        if !self.run.hands_off {
-                            wins::activate(w);
-                        }
                     }
                     return;
                 }
@@ -1508,9 +1504,9 @@ impl App {
         };
         if to != now && !self.run.hands_off {
             self.park_settings();
+            self.activate_choice(to);
             self.close(false);
             self.flipped = Some((to, Instant::now()));
-            wins::activate(to);
         }
     }
     /// Where a slider stands, if the wheel may turn it.
@@ -2295,10 +2291,10 @@ impl App {
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
-                self.end_switch(to.is_none());
                 if let Some(h) = to {
-                    wins::activate(h);
+                    self.activate_choice(h);
                 }
+                self.end_switch(to.is_none());
             }
         }
     }
@@ -2348,8 +2344,13 @@ impl App {
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
-        // A quick press switches at once, without showing anything.
-        self.after(Tick::Switcher, 90);
+        // Give a borderless game time to lower its window before Alt comes up.
+        // Elsewhere a quick tap still switches without drawing a panel.
+        if self.fullscreen_game && !self.run.hands_off && !self.switch_all.is_empty() {
+            self.open_switcher();
+        } else {
+            self.after(Tick::Switcher, 90);
+        }
     }
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
