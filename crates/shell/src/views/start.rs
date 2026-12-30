@@ -164,19 +164,36 @@ fn hidden_header(st: &State) -> f32 {
         0.
     }
 }
+fn category_height(st: &State, monitor: isize, mut rows: usize) -> f32 {
+    let (mut h, c) = (HEADING, cols(st, false));
+    for (_, apps) in categories(st, monitor) {
+        if rows == 0 {
+            break;
+        }
+        let n = apps.len().div_ceil(c).min(rows);
+        h += HEADING + n as f32 * TILE;
+        rows -= n;
+    }
+    h
+}
 fn list_height(st: &State, monitor: isize) -> f32 {
     let apps = match st.cfg.search.apps_as {
         _ if listed(st).is_empty() => hidden_header(st),
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
-        AppsAs::Categories => HEADING + categories(st, monitor).iter().map(|(_, apps)| HEADING + apps.len().div_ceil(cols(st, false)) as f32 * TILE).sum::<f32>(),
+        AppsAs::Categories => category_height(st, monitor, usize::MAX),
     };
     pins_height(st, usize::MAX) + recent_height(st, monitor) + apps
 }
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
 fn shown_height(st: &State, monitor: isize) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + recent_height(st, monitor) + if listed(st).is_empty() { hidden_header(st) } else { HEADING + apps * TILE }
+    let shown = match st.cfg.search.apps_as {
+        _ if listed(st).is_empty() => hidden_header(st),
+        AppsAs::Categories => category_height(st, monitor, apps as usize),
+        _ => HEADING + apps * TILE,
+    };
+    pins_height(st, pins) + recent_height(st, monitor) + shown
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -1113,6 +1130,11 @@ mod tests {
         assert!(letters(&st, 1).is_empty());
         let h = list_height(&st, 1);
         assert_eq!(h, HEADING + 3. * (HEADING + TILE));
+        for (size, rows) in [(StartSize::Small, 1.), (StartSize::Normal, 2.), (StartSize::Large, 3.)] {
+            st.cfg.search.start_size = size;
+            assert_eq!(shown_height(&st, 1), HEADING + rows * (HEADING + TILE));
+        }
+        st.cfg.search.start_size = StartSize::Normal;
         let out = Easel::new().draw(&st, screen(900.), (604., h), body);
         let targets = out.spots.iter().filter(|s| matches!(s.act, Act::Launch(_))).collect::<Vec<_>>();
         assert_eq!(targets.len(), 5);
