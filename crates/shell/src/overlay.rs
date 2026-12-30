@@ -340,6 +340,8 @@ impl Overlay {
         let touch = Touch::new(gfx, (620.0 * scale, 150.0 * scale), Self::glow(st))?;
         let feeler = c.CreateSpriteVisual()?;
         feeler.SetSize(Vector2 { X: 1.0, Y: 1.0 })?;
+        // Keep the blur sample active but below half an 8-bit colour step.
+        feeler.SetOpacity(1.0 / 1024.0)?;
         desk.Children()?.InsertAtTop(&feeler)?;
         desk.Children()?.InsertAtTop(&touch.visual)?;
         desk.Children()?.InsertAtTop(&bars)?;
@@ -1812,7 +1814,11 @@ mod tests {
         for edge in [Edge::Bottom, Edge::Top] {
             st.cfg.bar.edge = edge;
             let mut shown = Shown::default();
+            s.restyle(&st, motion, false, None)?;
             s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            let opacity = s.feeler.Opacity()?;
+            assert!(s.feeler.IsVisible()? && opacity > 0. && opacity * 255. < 0.5);
+            assert!(s.feeler.Brush().is_ok());
             let apps = s.surface(slot).unwrap();
             let before = apps.rect;
             let start = apps.page.out.spots[0].r;

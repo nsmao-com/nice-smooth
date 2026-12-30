@@ -3177,7 +3177,7 @@ impl App {
         }
         for s in &mut self.screens {
             // What is full screen has no bar next to it.
-            let filled = self.st.cfg.bar.effective_backing() == Backing::Filled && !covered.contains(&s.m.id) && self.st.wins.iter().any(|w| !w.minimized && wins::fills(w.hwnd, s.m.id));
+            let filled = self.st.cfg.bar.effective_backing() == Backing::Filled && !covered.contains(&s.m.id) && above_desktop(&self.st.wins, &behind).any(|w| wins::fills(w.hwnd, s.m.id));
             if std::mem::replace(&mut s.filled, filled) != filled {
                 self.dirty |= topic::VIEW;
             }
@@ -3205,7 +3205,7 @@ impl App {
         }
         for s in &mut self.screens {
             let top = self.st.cfg.bar.edge == Edge::Top && self.st.hide_on(s.m.id) != Hide::Never;
-            let on = top && self.st.wins.iter().any(|w| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.corner()));
+            let on = top && above_desktop(&self.st.wins, &behind).any(|w| wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
         let watch = self.st.cfg.bar.fullscreen_edge && self.visible && !self.run.hands_off && !self.run.trial && !game && !front_is_game && !covered.is_empty();
@@ -4903,8 +4903,13 @@ pub fn start(run: Run) -> Result<()> {
 }
 
 /// The windows that can cover something. `behind`: those the desktop was raised over.
+fn above_desktop<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
+    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd))
+}
+
+// Geometry queries (fills, reaches) already exclude cloaked windows.
 fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
-    wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd))
+    above_desktop(wins, behind).filter(|w| !wins::elsewhere(w.hwnd))
 }
 
 fn foreground_flash(window: isize, front: isize, root: impl Fn(isize) -> isize) -> bool {
@@ -5205,6 +5210,9 @@ mod tests {
         let all = [win(1, true), win(2, false), win(3, false)];
         let seen = |behind: &[isize]| in_sight(&all, behind).map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!((seen(&[]), seen(&[2])), (vec![2, 3], vec![3]));
+        let maximised = |behind: &[isize]| above_desktop(&all, behind).any(|w| w.hwnd == 2);
+        assert!(maximised(&[]));
+        assert!(!maximised(&[2]), "Win+D leaves no visible maximised window to colour the bar");
     }
 
     #[test]

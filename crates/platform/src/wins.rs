@@ -807,7 +807,11 @@ pub fn fills(h: isize, monitor: isize) -> bool {
     unsafe {
         let w = hwnd(h);
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
-        if m.0 as isize != monitor || IsIconic(w).as_bool() || cloaked(w) {
+        if m.0 as isize != monitor || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || cloaked(w) {
+            return false;
+        }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if ex.contains(WS_EX_LAYERED) && crate::taskbar::is_clear(w) {
             return false;
         }
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
