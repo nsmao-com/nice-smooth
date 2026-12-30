@@ -2223,7 +2223,7 @@ impl App {
             && !id.is_empty()
             && self.st.screen.recent_apps.first() != Some(id)
             && !search.hidden.contains(id)
-            && self.st.apps.iter().any(|a| a.id == *id)
+            && self.st.apps.iter().any(|a| a.id == *id && !a.uninstall_only)
             && self.st.screen.visit(id)
         {
             self.st.screen.trim_visits(search);

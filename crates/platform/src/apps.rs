@@ -31,11 +31,30 @@ pub struct App {
     pub target: String,
     /// That program starts other apps too, and only the arguments of the shortcut say which.
     pub shared: bool,
+    /// Excluded from All apps, but still searchable and pinnable.
+    pub uninstall_only: bool,
     /// The folder of a package or a game.
     pub place: String,
     /// The folder it is in, in the Start menu of Windows. Only found out when asked for.
     pub folder: String,
     pub remove: Remove,
+}
+
+// Inspect the command before own_targets clears shared Windows launchers.
+// The label may be translated, or belong to a tool such as Revo Uninstaller.
+fn uninstall_only(target: &str, args: &str) -> bool {
+    let exe = target.rsplit(['\\', '/']).next().unwrap_or_default().to_ascii_lowercase();
+    if matches!(exe.as_str(), "msiexec.exe" | "msiexec") {
+        return args.split_ascii_whitespace().any(|arg| {
+            let flag = arg.trim_matches('"').to_ascii_lowercase();
+            matches!(flag.as_str(), "/x" | "-x" | "/uninstall" | "-uninstall") || flag.starts_with("/x{") || flag.starts_with("-x{")
+        });
+    }
+    let Some(stem) = exe.strip_suffix(".exe") else { return false };
+    matches!(stem, "uninstall" | "uninst" | "unins")
+        || stem.ends_with("-uninst")
+        || stem.ends_with("-uninstall")
+        || stem.strip_prefix("unins").is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn prop(i: &IShellItem2, k: &PROPERTYKEY) -> String {
@@ -96,7 +115,11 @@ fn on_desktop() -> Vec<(App, bool)> {
         let target = prop(&i, &PKEY_Link_TargetParsingPath);
         // Asking for a file on the network could wake a computer that sleeps.
         let program = target.to_lowercase().ends_with(".exe") && !target.starts_with("\\\\") && Path::new(&target).is_file();
-        program.then(|| (App { id, target, ..app }, !prop(&i, &PKEY_Link_Arguments).is_empty()))
+        program.then(|| {
+            let args = prop(&i, &PKEY_Link_Arguments);
+            let uninstall_only = uninstall_only(&target, &args);
+            (App { id, target, uninstall_only, ..app }, !args.is_empty())
+        })
     });
     found.collect()
 }
@@ -266,7 +289,9 @@ pub fn installed() -> Vec<App> {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
                 }
-                out.push((a, !get(&PKEY_Link_Arguments).is_empty()));
+                let args = get(&PKEY_Link_Arguments);
+                a.uninstall_only = !a.id.contains('!') && uninstall_only(&a.target, &args);
+                out.push((a, !args.is_empty()));
             }
             Ok(out)
         }
@@ -1088,6 +1113,19 @@ mod tests {
         ]);
         assert_eq!(v.iter().map(|a| a.shared).collect::<Vec<_>>(), [true, true, false, false, false, false, false]);
         assert_eq!(v[0].target, launcher, "it can still be shown in its folder");
+    }
+    #[test]
+    fn uninstall_shortcuts_are_identified_by_the_command_not_their_caption() {
+        for exe in [r"C:\Tools\Unins000.EXE", "Uninstall.exe", "uninst.exe", "vcd-uninst.exe"] {
+            assert!(uninstall_only(exe, ""));
+        }
+        for args in ["/quiet /X {ABC}", "/x{ABC}", "/UNINSTALL app.msi"] {
+            assert!(uninstall_only(r"C:\Windows\System32\MsiExec.exe", args));
+        }
+        for exe in ["RevoUninstaller.exe", r"D:\Uninstall\manager.exe", "UninstallTool.exe", "uninsabc.exe", "app.exe"] {
+            assert!(!uninstall_only(exe, "/x"));
+        }
+        assert!(!uninstall_only("msiexec.exe", "/i app.msi"));
     }
     #[test]
     fn the_desktop_adds_only_what_is_new() {

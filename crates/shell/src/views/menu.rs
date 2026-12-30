@@ -273,7 +273,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             if st.cfg.search.hidden.contains(id) {
                 v.push(i(g::APPS, tr("Show again"), visibility(id, true)));
-            } else if st.cfg.search.all_apps && st.app(id).is_some() {
+            } else if st.cfg.search.all_apps && st.app(id).is_some_and(|a| !a.uninstall_only) {
                 v.push(i(g::HIDE, tr("Hide from All apps"), visibility(id, false)));
             }
             if !gone.is_empty() {

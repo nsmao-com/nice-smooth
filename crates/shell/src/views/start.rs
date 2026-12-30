@@ -44,7 +44,7 @@ pub fn cols(st: &State, folder: bool) -> usize {
 /// The apps listed below the pins.
 fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
-    st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
+    st.apps.iter().filter(|a| s.all_apps && !a.uninstall_only && !s.hidden.contains(&a.id)).collect()
 }
 fn recent_grid(st: &State, monitor: isize) -> bool {
     st.cfg.search.recent_grid() && !st.private_previews(monitor)
@@ -331,7 +331,7 @@ fn recent_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
         if !seen.insert(id) || pins.as_ref().is_some_and(|p| p.contains(id)) || st.owner.values().any(|app| app == id) {
             continue;
         }
-        if let Some(app) = st.app(id).filter(|a| !search.hidden.contains(&a.id)) {
+        if let Some(app) = st.app(id).filter(|a| !a.uninstall_only && !search.hidden.contains(&a.id)) {
             row.push(app);
             if row.len() == cols(st, false) {
                 break;
@@ -1215,6 +1215,15 @@ mod tests {
         choose(&by_recent, &mut st.cfg, tr("By name"));
         assert_eq!(ids(&st, 1), ids(&st, 2));
         assert!(!letters(&st, 1).is_empty());
+    }
+    #[test]
+    fn uninstall_links_stay_pinned_and_searchable_but_out_of_all_apps() {
+        let mut st = state(Config::default());
+        st.apps = vec![smooth_platform::apps::App { id: "remove".into(), name: "Remove Editor".into(), uninstall_only: true, ..Default::default() }];
+        st.cfg.bar.start_pins = Some(smooth_core::start::StartPins::from_bar(&["remove".into()]));
+        assert!(listed(&st).is_empty() && grid_apps(&st, 1).is_empty() && categories(&st, 1).is_empty());
+        assert!(st.start_pins().contains("remove"));
+        assert!(crate::search::results(&st, "Remove Editor").iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "remove")));
     }
     #[test]
     fn all_apps_keeps_the_restore_button_even_when_every_app_is_hidden() {
