@@ -600,7 +600,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.gemini", "ai.opencode", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"],
         Page::Feeds => &["weather.units", "weather.air", "weather.model"],
-        Page::Privacy => &["feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+        Page::Privacy => &["feeds.mic_sessions", "feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
 }
@@ -2048,6 +2048,7 @@ fn privacy(l: &mut List) {
     l.section(tr("What stays here"));
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
     l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+    l.toggle(tr("Check microphone sessions"), tr("When off, use Windows activity records only. Some apps may be missing."), cfg.feeds.mic_sessions, |c| c.feeds.mic_sessions ^= true);
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
@@ -2417,6 +2418,17 @@ mod tests {
         let Act::Set(remove) = &spots.iter().find(|s| s.detail == "1. example.org/…" && s.label == tr("Remove")).unwrap().act else { panic!() };
         remove(&mut st.cfg);
         assert_eq!(st.cfg.feeds.calendar_colour(0), "#4ade80");
+    }
+    #[test]
+    fn the_microphone_session_switch_is_independent_of_the_clipboard() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        st.cfg.feeds.clipboard = false;
+        let page = Easel::new().draw(&st, screen(900.), (612., 1100.), |ui| body(ui, Page::Privacy));
+        let Act::Set(toggle) = &page.spots.iter().find(|s| s.label == tr("Check microphone sessions")).unwrap().act else { panic!() };
+        toggle(&mut st.cfg);
+        assert!(!st.cfg.feeds.mic_sessions);
+        assert!(st.cfg.reset(&reset(Page::Privacy).1).feeds.mic_sessions);
     }
     #[test]
     fn clipboard_exclusions_are_removable_by_name_and_survive_a_settings_reset() {

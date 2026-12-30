@@ -387,6 +387,7 @@ pub struct Services {
     pub badges: Option<Sender<notify::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
     pub desks: Option<os::desks::Watch>,
+    privacy: Option<std::sync::Arc<os::privacy::Sessions>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
@@ -715,6 +716,7 @@ impl App {
             badges: st.show_badges().then(|| badges::start(link.post(Msg::Numbers))),
             keyboard: None,
             desks: None,
+            privacy: None,
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -865,7 +867,7 @@ impl App {
         a.banners();
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
-        os::privacy::watch(a.link.post(Msg::InUse));
+        a.to.privacy = os::privacy::watch_with_sessions(a.link.post(Msg::InUse), a.st.cfg.feeds.mic_sessions);
         if a.st.cfg.alerts.downloads {
             os::downloads::watch(a.link.post(Msg::Downloaded));
         }
@@ -5284,6 +5286,9 @@ impl App {
             if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible || was.general.profile_key != now.general.profile_key {
                 self.take_keys();
             }
+        }
+        if let Some(privacy) = &self.to.privacy {
+            privacy.set(now.feeds.mic_sessions);
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();

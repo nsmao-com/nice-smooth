@@ -2,6 +2,7 @@
 use crate::audio::Ears;
 use crate::util::{Event, WatchKey};
 use crate::Post;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -148,15 +149,60 @@ impl Drop for Eyes {
     }
 }
 
+pub struct Sessions {
+    enabled: AtomicBool,
+    changed: Event,
+}
+impl Sessions {
+    pub fn set(&self, enabled: bool) {
+        if self.enabled.swap(enabled, Ordering::AcqRel) != enabled {
+            let _ = unsafe { SetEvent(self.changed.0) };
+        }
+    }
+}
+
+fn signal(event: Arc<Event>) -> impl Fn() {
+    move || unsafe { drop(SetEvent(event.0)) }
+}
+
+struct Microphone {
+    ears: Option<Ears>,
+    records: Option<WatchKey>,
+    event: Arc<Event>,
+}
+impl Microphone {
+    fn new(sessions: bool) -> Option<Self> {
+        // Each subscription owns its event. A late callback cannot signal the next one.
+        let event = Arc::new(Event::new()?);
+        let ears = sessions.then(|| Ears::new(signal(event.clone())).ok()).flatten();
+        let records = if ears.is_none() { WatchKey::open(&format!(r"{STORE}\microphone"), KEY_NOTIFY) } else { None };
+        Some(Self { ears, records, event })
+    }
+    fn active(&mut self) -> Vec<String> {
+        if let Some(ears) = &mut self.ears {
+            return ears.recording();
+        }
+        let Some(key) = &self.records else { return vec![] };
+        let armed = unsafe { RegNotifyChangeKeyValue(key.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.event.0), true) };
+        if armed.is_err() {
+            return vec![];
+        }
+        using("microphone")
+    }
+}
+
 /// Reports now and on every change - sleeps in between.
 pub fn watch(post: Post<InUse>) {
+    watch_with_sessions(post, true);
+}
+
+pub fn watch_with_sessions(post: Post<InUse>, enabled: bool) -> Option<Arc<Sessions>> {
+    let control = Arc::new(Sessions { enabled: AtomicBool::new(enabled), changed: Event::new()? });
+    let mode = control.clone();
     crate::util::thread("privacy", move || unsafe {
-        let (Some(cam), Some(mic)) = (Event::new(), Event::new()) else { return };
-        // A callback in flight can outlive its registration. Keep its event alive until it finishes.
-        let (cam, mic) = (Arc::new(cam), Arc::new(mic));
-        let signal = |event: Arc<Event>| move || drop(SetEvent(event.0));
+        let Some(cam) = Event::new().map(Arc::new) else { return };
+        let Some(mut mic) = Microphone::new(mode.enabled.load(Ordering::Acquire)) else { return };
         // Not every version of Windows writes down who uses the microphone or a camera, so we ask those who know.
-        let mut ears = Ears::new(signal(mic.clone())).ok();
         let eyes = Eyes::new(signal(cam.clone())).ok();
         // Next to it is written down who asks for the place and much else, all the time.
         let store = [format!(r"{STORE}\webcam"), STORE.into()];
@@ -172,7 +218,7 @@ pub fn watch(post: Post<InUse>) {
                 now.camera = eyes.as_ref().map_or_else(|| using("webcam"), Eyes::watching);
             }
             if heard {
-                now.microphone = ears.as_mut().map(|e| e.recording()).unwrap_or_default();
+                now.microphone = mic.active();
             }
             // Windows' own parts are not worth an alert.
             for v in [&mut now.microphone, &mut now.camera] {
@@ -182,20 +228,37 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now.clone());
             }
-            let woke = WaitForMultipleObjects(&[cam.0, mic.0], false, INFINITE);
+            let woke = WaitForMultipleObjects(&[mode.changed.0, cam.0, mic.event.0], false, INFINITE);
             if woke == WAIT_FAILED {
                 return;
             }
-            seen = woke == WAIT_OBJECT_0;
+            if woke == WAIT_OBJECT_0 {
+                let Some(next) = Microphone::new(mode.enabled.load(Ordering::Acquire)) else { return };
+                mic = next;
+            }
+            seen = woke.0 == WAIT_OBJECT_0.0 + 1;
             heard = !seen;
         }
     });
+    Some(control)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn records_only_never_opens_capture_sessions() {
+        let mic = Microphone::new(false).unwrap();
+        assert!(mic.ears.is_none());
+        let control = Sessions { enabled: AtomicBool::new(false), changed: Event::new().unwrap() };
+        control.set(false);
+        unsafe {
+            assert_eq!(WaitForSingleObject(control.changed.0, 0), WAIT_TIMEOUT);
+            control.set(true);
+            assert_eq!(WaitForSingleObject(control.changed.0, 0), WAIT_OBJECT_0);
+        }
+    }
     #[test]
     fn slow_sharing_check_stays_quiet_and_never_reuses_a_late_answer() {
         let (worker, requests) = sync_channel(1);

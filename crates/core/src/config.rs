@@ -1734,6 +1734,8 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub calendar_colours: BTreeMap<String, String>,
+    /// Use audio sessions for the privacy indicator, not only Windows activity records.
+    pub mic_sessions: bool,
     pub clipboard: bool,
     /// Executable names only; do not export private installation paths.
     pub clipboard_exclusions: Vec<String>,
@@ -2134,6 +2136,7 @@ impl Default for Feeds {
             github: String::new(),
             calendars: vec![],
             calendar_colours: BTreeMap::new(),
+            mic_sessions: true,
             clipboard: true,
             clipboard_exclusions: vec![],
             copy_hint: false,
