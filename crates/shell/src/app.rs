@@ -1420,9 +1420,8 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
-                if self.visible && !self.run.trial && self.st.cfg.general.replace_taskbar && self.last_cover_check.elapsed() >= Duration::from_secs(2) && !self.waiting(Tick::CheckCover) {
-                    self.last_cover_check = Instant::now();
-                    taskbar::check_cover();
+                if self.last_cover_check.elapsed() >= Duration::from_secs(2) && !self.waiting(Tick::CheckCover) {
+                    self.check_taskbar(self.dropping);
                 }
                 self.follow_active();
                 // Win+Shift+Arrow moves a window to another screen without a word.
@@ -1442,10 +1441,7 @@ impl App {
                 self.after(Tick::Look, self.pause());
             }
             Tick::Cover => taskbar::cover_again(),
-            Tick::CheckCover => {
-                self.last_cover_check = Instant::now();
-                taskbar::check_cover();
-            }
+            Tick::CheckCover => self.check_taskbar(self.dropping),
             Tick::Tip => self.show_tip(),
             Tick::LeaveMorePreview => {
                 if !matches!(self.grab, crate::input::Grab::None) {
@@ -3146,6 +3142,17 @@ impl App {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+    }
+    /// Explorer can bring its bar forward during an OLE drag without sending
+    /// a SHOW event. Keep checking while the pointer rests over a drop target.
+    pub fn check_taskbar(&mut self, again: bool) {
+        if self.visible && !self.game && !self.run.trial && self.st.cfg.general.replace_taskbar {
+            self.last_cover_check = Instant::now();
+            taskbar::check_cover();
+            if again {
+                self.after(Tick::CheckCover, 250);
+            }
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.

@@ -263,9 +263,8 @@ impl App {
         // Explorer can slide up under a visible Smooth bar too. Check once
         // on entry and once after the edge animation, including file drags.
         let m = &self.screens[n].m;
-        if (m.y + m.h - 3..m.y + m.h).contains(&self.last.1) && !self.run.trial && self.st.cfg.general.replace_taskbar && !self.waiting(Tick::CheckCover) {
-            smooth_platform::taskbar::check_cover();
-            self.after(Tick::CheckCover, 250);
+        if (m.y + m.h - 3..m.y + m.h).contains(&self.last.1) && !self.waiting(Tick::CheckCover) {
+            self.check_taskbar(true);
         }
         if !direct && self.st.cfg.bar.click_edge {
             return;
@@ -2986,9 +2985,20 @@ impl App {
     // Dragging from other programs.
 
     pub fn dragged(&mut self, h: isize, load: Load, at: Option<(i32, i32)>) {
-        let Some(n) = self.index(h) else { return };
+        // DragEnter/Leave and Drop need not cross the bottom three pixels.
+        // Stop polling even when a display disappeared during the drag.
+        let Some(n) = self.index(h) else {
+            if at.is_none() {
+                self.dropping = false;
+                self.check_taskbar(true);
+            }
+            return;
+        };
         match at {
             Some((sx, sy)) => {
+                if !self.dropping {
+                    self.check_taskbar(true);
+                }
                 self.last = (sx, sy);
                 self.at_the_edge(n, true);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -3012,6 +3022,7 @@ impl App {
                 self.cancel(Tick::Reveal(self.screens[n].m.id));
                 self.point(n, None);
                 self.dropping = false;
+                self.check_taskbar(true);
                 self.after(Tick::Unhover, 350)
             }
         }
