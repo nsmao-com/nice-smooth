@@ -140,9 +140,9 @@ impl Window {
 }
 
 impl Plan {
-    /// A cached Magpie window past its reset is unknown, not a full allowance.
+    /// A cached gateway window past its reset is unknown, not a full allowance.
     pub fn available(&self, w: &Window, now: i64) -> bool {
-        w.resets_at == 0 || w.resets_at > now || !self.id.starts_with("magpie:")
+        w.resets_at == 0 || w.resets_at > now || !(self.id.starts_with("magpie:") || self.id.starts_with("gemini:"))
     }
 
     /// The one number that stands for the whole plan.
@@ -263,6 +263,100 @@ fn moment(v: &Value) -> Option<i64> {
         t -= if s.as_bytes()[i] == b'-' { -away } else { away };
     }
     Some(t)
+}
+
+/// Only the selected account, or the sole enabled one when no choice was
+/// recorded. A missing quota is not permission to display a different account.
+pub fn gemini_account(index: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Entry {
+        id: String,
+        #[serde(default)]
+        disabled: bool,
+        #[serde(default)]
+        banned: bool,
+    }
+    #[derive(serde::Deserialize)]
+    struct Index {
+        current_account_id: Option<String>,
+        #[serde(default)]
+        accounts: Vec<Entry>,
+    }
+    let index: Index = serde_json::from_str(index).ok()?;
+    let active = index.current_account_id.filter(|s| !s.is_empty());
+    let id = if index.accounts.is_empty() {
+        active?
+    } else {
+        let mut choices = index.accounts.into_iter().filter(|a| !a.disabled && !a.banned && active.as_ref().is_none_or(|id| *id == a.id));
+        let first = choices.next()?;
+        choices.next().is_none().then_some(first.id)?
+    };
+    // The ID becomes one Windows file stem; no path, device or stream names.
+    if !(1..=128).contains(&id.len()) || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+        return None;
+    }
+    let name = id.to_ascii_uppercase();
+    let device = matches!(name.as_str(), "CON" | "AUX" | "NUL" | "PRN") || name.len() == 4 && (name.starts_with("COM") || name.starts_with("LPT")) && name.as_bytes()[3].is_ascii_digit();
+    (!device).then_some(id)
+}
+
+/// Ignore the sign-in fields entirely. Session and week can be refreshed
+/// independently and may share a group with non-Gemini buckets.
+pub fn gemini(json: &str, id: &str, modified: i64) -> Option<Plan> {
+    #[derive(serde::Deserialize)]
+    struct Account {
+        id: Option<String>,
+        quota: Value,
+        #[serde(default)]
+        disabled: bool,
+        #[serde(default)]
+        banned: bool,
+    }
+    let account: Account = serde_json::from_str(json).ok()?;
+    let q = account.quota;
+    if account.disabled || account.banned || account.id.is_some_and(|s| s != id) || q["is_forbidden"] == true {
+        return None;
+    }
+    let seen = moment(&q["last_updated"]).filter(|s| *s > 0).unwrap_or(modified);
+    let mut periods = BTreeMap::<i64, Window>::new();
+    for group in q["quota_groups"].as_array().into_iter().flatten() {
+        let named = group["display_name"].as_str().is_some_and(|s| s.to_ascii_lowercase().contains("gemini"));
+        for bucket in group["buckets"].as_array().into_iter().flatten() {
+            let key = bucket["bucket_id"].as_str().unwrap_or_default().to_ascii_lowercase();
+            if !key.starts_with("gemini") && !(named && key.is_empty()) {
+                continue;
+            }
+            let period = match bucket["window"].as_str().unwrap_or_default().to_ascii_lowercase().as_str() {
+                "5h" => 5 * 3600,
+                "weekly" => 7 * DAY,
+                "" if key.ends_with("-5h") => 5 * 3600,
+                "" if key.ends_with("-weekly") => 7 * DAY,
+                _ => continue,
+            };
+            let Some(left) = num(bucket, &["remaining_fraction"]).filter(|n| (0.0..=1.0).contains(n)) else { continue };
+            let at = moment(&bucket["observed_at"]).filter(|t| *t > 0).unwrap_or(seen);
+            if periods.get(&period).is_some_and(|old| old.seen >= at) {
+                continue;
+            }
+            periods.insert(period, Window { seen: at, label: String::new(), length: period, used: ((1. - left) * 100.) as f32, resets_at: moment(&bucket["reset_time"]).unwrap_or(0) });
+        }
+    }
+    let mut windows: Vec<_> = periods.into_values().collect();
+    if windows.is_empty() {
+        // Older caches only have per-model remaining percentages. Keep the
+        // model name rather than inventing a five-hour or weekly reset.
+        let model = |m: &Value| {
+            let name = m["name"].as_str()?.trim();
+            if !name.to_ascii_lowercase().starts_with("gemini") || name.len() > 96 || name.contains(char::is_control) {
+                return None;
+            }
+            let left = percentage(m, &["percentage"]).filter(|p| (0.0..=100.0).contains(p))?;
+            Some(Window { label: name.into(), used: 100. - left, length: 0, seen, resets_at: moment(&m["reset_time"]).unwrap_or(0) })
+        };
+        windows.push(q["models"].as_array()?.iter().filter_map(model).max_by(|a, b| a.used.total_cmp(&b.used))?);
+    }
+    let seen = windows.iter().map(|w| w.seen).max()?;
+    Some(Plan { id: format!("gemini:{id}"), name: "Gemini".into(), maker: "Gemini".into(), windows, seen, ..Default::default() })
 }
 
 /// What Claude Code passes to a status line command on stdin.
@@ -450,6 +544,48 @@ mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { seen: 0, label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn gemini_account_is_unambiguous_and_always_a_safe_file_stem() {
+        assert_eq!(gemini_account(r#"{"current_account_id":"work-2","accounts":[{"id":"home"},{"id":"work-2"}]}"#).as_deref(), Some("work-2"));
+        assert_eq!(gemini_account(r#"{"accounts":[{"id":"off","disabled":true},{"id":"a"}]}"#).as_deref(), Some("a"));
+        for input in [
+            r#"{"accounts":[{"id":"A"},{"id":"B"}]}"#,
+            r#"{"current_account_id":"b","accounts":[{"id":"b","banned":true},{"id":"a"}]}"#,
+            r#"{"current_account_id":"../bad"}"#,
+            r#"{"current_account_id":"CON"}"#,
+            r#"{"current_account_id":"disk:stream"}"#,
+        ] {
+            assert_eq!(gemini_account(input), None);
+        }
+    }
+    #[test]
+    fn gemini_buckets_keep_their_own_times_and_never_invent_a_reset() {
+        let json = r#"{"id":"work","quota":{"last_updated":1800000000,"quota_groups":[
+            {"display_name":"Gemini Models","buckets":[
+                {"bucket_id":"gemini-weekly","remaining_fraction":0.75,"reset_time":"2027-01-18T08:00:00Z"},
+                {"bucket_id":"3p-weekly","remaining_fraction":0.02,"observed_at":1800000030},
+                {"bucket_id":"gemini-5h","remaining_fraction":"0.125","observed_at":1800000020000,"reset_time":1800000300}]},
+            {"buckets":[{"bucket_id":"gemini-5h","remaining_fraction":0,"observed_at":1800000010}]}
+        ]}}"#;
+        let p = gemini(json, "work", 1).unwrap();
+        assert_eq!(p.id, "gemini:work");
+        assert_eq!(p.seen, 1800000020);
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!((p.windows[0].used, p.windows[0].length), (87.5, 18000));
+        assert_eq!((p.windows[1].used, p.windows[1].length, p.windows[1].seen), (25., 7 * DAY, 1800000000));
+        assert_eq!(p.main(Number::Fullest, 1800000299).unwrap().used, 87.5);
+        assert_eq!(p.main(Number::Fullest, 1800000300).unwrap().used, 25.);
+        assert_eq!(p.main(Number::Fullest, 1900000000), None);
+        assert_eq!(gemini(json, "other", 1), None);
+        let old = r#"{"quota":{"models":[{"name":"claude","percentage":0},{"name":"gemini-pro","percentage":81},{"name":"gemini-flash","percentage":25}]}}"#;
+        let plan = gemini(old, "a", 42).unwrap();
+        assert_eq!(plan.windows[0].label, "gemini-flash");
+        assert_eq!((plan.seen, plan.windows[0].used, plan.windows[0].length), (42, 75., 0));
+        assert_ne!(plan.id, gemini(old, "b", 42).unwrap().id);
+        for bad in ["", "{}", r#"{"quota":{"models":[{"name":"other","percentage":10}]}}"#, r#"{"quota":{"quota_groups":[{"buckets":[{"bucket_id":"gemini-5h","remaining_fraction":1.5}]}]}}"#] {
+            assert!(gemini(bad, "a", 0).is_none());
+        }
     }
     #[test]
     fn custom_ids_are_source_local_and_survive_a_rename() {

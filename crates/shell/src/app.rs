@@ -4889,6 +4889,11 @@ impl App {
                 }
                 self.unsaved.limit_history = true;
             }
+            if was.ai.gemini && !now.ai.gemini {
+                self.st.accounts.retain(|p| !p.id.starts_with("gemini:"));
+                self.used_up.retain(|(id, _, _), _| !id.starts_with("gemini:"));
+                self.dirty |= topic::LIMITS;
+            }
             if was.ai.magpie && !now.ai.magpie {
                 jobs::MAGPIE.next();
                 jobs::ROUTES.next();

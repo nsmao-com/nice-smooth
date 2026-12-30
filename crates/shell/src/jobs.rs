@@ -674,13 +674,18 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
             found.own.push(own.len());
             all.extend(own);
         }
+        // Read after slow web sources so the active account is still current.
+        if cfg.gemini && LIMITS.counts(turn) {
+            all.extend(antigravity_home().and_then(|root| gemini_cache(&root, |path| Some((os::util::read(path)?, age(path)?)))));
+        }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Built-in services first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            id if id.starts_with("gemini:") => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         let current = home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since;
@@ -748,6 +753,19 @@ fn claude_app(f: Dated) -> Option<Plan> {
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
 }
+fn antigravity_home() -> Option<PathBuf> {
+    std::env::var_os("ANTIGRAVITY_TOOLS_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".antigravity_tools")))
+}
+
+fn gemini_cache(root: &Path, mut read: impl FnMut(&Path) -> Option<(String, i64)>) -> Option<Plan> {
+    let index = root.join("accounts.json");
+    let id = usage::gemini_account(&read(&index)?.0)?;
+    let (json, seen) = read(&root.join("accounts").join(format!("{id}.json")))?;
+    let plan = usage::gemini(&json, &id, seen)?;
+    // Don't publish another account's quota if it switched while we read.
+    (usage::gemini_account(&read(&index)?.0)? == id).then_some(plan)
+}
+
 fn codex_home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".codex")))
 }
@@ -925,6 +943,34 @@ mod tests {
         pages.lock().unwrap()[0].at = Instant::now().checked_sub(Duration::from_secs(300));
         assert_eq!(kept(&pages, "failed", false, || None), "");
         assert_eq!(kept(&pages, "failed", false, || Some("recovered".into())), "recovered");
+    }
+    #[test]
+    fn gemini_reads_only_the_selected_cache_and_drops_an_inflight_switch() {
+        let root = Path::new("tools");
+        let index = root.join("accounts.json");
+        let selected = root.join("accounts").join("work.json");
+        let work = r#"{"current_account_id":"work","accounts":[{"id":"home"},{"id":"work"}]}"#;
+        let other = r#"{"current_account_id":"home"}"#;
+        for switched in [true, false] {
+            let mut opened = false;
+            let result = gemini_cache(root, |path| {
+                let json = if path == index {
+                    if switched && opened {
+                        other
+                    } else {
+                        work
+                    }
+                } else {
+                    assert_eq!(path, selected);
+                    opened = true;
+                    r#"{"id":"work","quota":{"models":[{"name":"gemini-pro","percentage":75}]}}"#
+                };
+                Some((json.into(), 50))
+            });
+            assert!(opened);
+            assert_eq!(result.map(|p| p.id), (!switched).then(|| "gemini:work".to_string()));
+        }
+        assert!(!smooth_core::config::Ai::default().gemini);
     }
     #[test]
     fn manual_limits_refresh_bypasses_only_completed_responses() {

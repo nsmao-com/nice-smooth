@@ -1487,6 +1487,8 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Read the active Antigravity Tools account's local quota cache.
+    pub gemini: bool,
     /// Read only the cached limits from the running local Magpie gateway.
     pub magpie: bool,
     /// Keep quota samples across restarts. Otherwise only this session.
@@ -1872,6 +1874,7 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            gemini: false,
             magpie: false,
             history: false,
             live: false,

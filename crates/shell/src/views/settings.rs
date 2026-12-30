@@ -542,7 +542,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.desk_keys", "general.alt_tab", "general.switch_close", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.gemini", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"],
         Page::Feeds => &["weather.units", "weather.air", "weather.model"],
         Page::Privacy => &["feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1682,6 +1682,12 @@ fn ai(l: &mut List) {
     ways.retain(|w| w.1 != Claude::App || st.found.claude);
     l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
     l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+    l.toggle(
+        "Gemini · Antigravity Tools",
+        if cfg.ai.gemini && !st.reading_limits && !st.accounts.iter().any(|p| p.id.starts_with("gemini:")) { tr("No limits in there") } else { tr("Reads what it writes down on this PC") },
+        cfg.ai.gemini,
+        |c| c.ai.gemini ^= true,
+    );
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {

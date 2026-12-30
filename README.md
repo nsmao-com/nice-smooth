@@ -113,7 +113,7 @@ Tapping a text field calls the keyboard of Windows, and the bar and its panels m
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
+(every account you use in it, also when it works in WSL), the Claude app, Claude Code, Codex, Gemini via Antigravity Tools, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
@@ -301,6 +301,13 @@ Open **AI limits** on the bar and click a session or week to see the percentage 
 Use **Refresh** to reread enabled sources, including Magpie, and bypass the five-minute cache for custom HTTPS sources.
 Point at the graph for a value and its local time. The line stops at the latest reading; the clock marks the next known reset.
 For longer limits, **Last 5h** zooms in on the same limit. It does not switch accounts or fetch more data.
+
+**Gemini:** Turn on *Settings → AI limits → Gemini · Antigravity Tools* to show the active account's
+five-hour and weekly limits. The switch is off by default. Smooth reads the local cache in
+`%USERPROFILE%\.antigravity_tools` (or `ANTIGRAVITY_TOOLS_HOME`), without signing in or calling Google.
+If no account is selected, only a single enabled account is unambiguous. Older caches show the model
+with the least remaining quota. After a reset, refresh in Antigravity Tools first, then in Smooth.
+The Antigravity editor alone does not provide this cache.
 
 History stays in memory by default. Enable **Keep limit history** in AI limits settings to keep it across restarts.
 The local `limit-history.json` stores numeric IDs, percentages and times for up to 32 days, without account names or
