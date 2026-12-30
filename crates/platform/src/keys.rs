@@ -36,6 +36,8 @@ pub enum Key {
     SwitchApp(bool),
     /// Alt released: go to the chosen window.
     SwitchDone,
+    /// Windows opened its own list. Do not activate a second window.
+    SwitchCancel,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
     VolumeUp,
@@ -178,6 +180,10 @@ struct Held {
 }
 
 impl Machine {
+    fn yield_switcher(&mut self) {
+        self.alt_left = self.alt;
+        self.alt_kept = false;
+    }
     /// PowerToys can hold back Alt until its next key. Only ask on the first
     /// switch press, before agree() would discard an apparently stale Alt.
     fn check_alt(&self, vk: u16, h: Held, on: &On) -> bool {
@@ -344,7 +350,7 @@ impl Machine {
         // Not with AltGr, which is Ctrl and Alt together: it types.
         if on.above_tab && self.alt && !self.win && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize] {
             // Windows has no such key, and our switcher would not be seen.
-            if on.locked {
+            if on.locked || self.alt_left {
                 return out;
             }
             // Its release alone may belong to a press from before Alt.
@@ -585,6 +591,20 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let modifiers = || Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
                 let mut h = modifiers();
+                // A remapper or Windows can start its own switcher after our
+                // first Tab. Leave this chord to it, including the Alt release.
+                if (on.switching || h.alt && STATE.with_borrow(|(m, _)| m.alt_kept)) && crate::wins::switcher_in_front(crate::wins::foreground()) {
+                    STATE.with_borrow_mut(|(m, post)| {
+                        m.yield_switcher();
+                        if on.switching {
+                            on.switching = false;
+                            SWITCHING.store(false, Relaxed);
+                            if let Some(p) = post {
+                                p(Key::SwitchCancel);
+                            }
+                        }
+                    });
+                }
                 on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
                 if down && !injected && STATE.with_borrow(|(m, _)| m.check_alt(vk, h, &on)) {
                     // No STATE borrow may span this call: the other hook can send Alt synchronously.
@@ -993,6 +1013,18 @@ mod tests {
         let released = run(&mut m, &ALL, &[(VK_RETURN.0, false), (ALT, false)]);
         assert!(released.iter().all(|v| v.key.is_none()));
         assert!(released[1].mask);
+    }
+    #[test]
+    fn a_native_takeover_gets_the_rest_of_this_chord_but_not_the_next() {
+        let mut m = Machine::default();
+        assert_eq!(run(&mut m, &ALL, &[(ALT, true), (TAB, true)])[1].key, Some(Key::Switch(false)));
+        m.yield_switcher();
+        assert!(m.step(TAB, false, &ALL, 0, false).swallow, "release matches the press we already took");
+        let above = On { above_tab: true, ..ALL };
+        assert_eq!(m.step(VK_OEM_3.0, true, &above, 0, false), Verdict::default());
+        assert_eq!(m.step(VK_OEM_3.0, false, &above, 0, false), Verdict::default());
+        assert!(run(&mut m, &ALL, &[(TAB, true), (TAB, false), (ALT, false)]).iter().all(|v| *v == Verdict::default()));
+        assert_eq!(run(&mut m, &ALL, &[(ALT, true), (TAB, true)])[1].key, Some(Key::Switch(false)));
     }
     #[test]
     fn alt_tab_is_left_to_windows_where_only_it_can_switch() {

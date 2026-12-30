@@ -104,7 +104,15 @@ fn store_app_above(h: HWND) -> bool {
 /// Windows lets no other program take the place of a Store app in full screen; only its own Alt+Tab can.
 pub fn front_is_locked() -> bool {
     let h = foreground();
-    store_app_above(hwnd(h)) && fullscreen(h).is_some()
+    switcher_in_front(h) || store_app_above(hwnd(h)) && fullscreen(h).is_some()
+}
+/// Only Task View / Alt+Tab, not every Explorer flyout hosted in a XAML island.
+pub fn switcher_in_front(h: isize) -> bool {
+    h != 0 && switcher_class(&class(hwnd(h)), || class(hwnd(root_owner(h))))
+}
+fn switcher_class(name: &str, root: impl FnOnce() -> String) -> bool {
+    let switcher = |c: &str| matches!(c, "MultitaskingViewFrame" | "TaskSwitcherWnd");
+    switcher(name) || name == ISLAND && switcher(&root())
 }
 /// Windows hides a Store app in full screen while another window is in use, just as it hides those of other desktops and what
 /// is left of some that were closed. Only the first can be gone back to from here, and it stays above all others.
@@ -1338,6 +1346,14 @@ mod tests {
         assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_TOPMOST), "some players show a film in one");
         assert!(!overlay_style(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_APPWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn a_native_switcher_does_not_include_unrelated_shell_flyouts() {
+        assert!(switcher_class("MultitaskingViewFrame", || unreachable!()));
+        assert!(switcher_class("TaskSwitcherWnd", || unreachable!()));
+        assert!(switcher_class(ISLAND, || "MultitaskingViewFrame".into()));
+        assert!(!switcher_class(ISLAND, || "Shell_TrayWnd".into()));
+        assert!(!switcher_class("Chrome_WidgetWin_1", || unreachable!()));
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {

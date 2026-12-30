@@ -2173,6 +2173,7 @@ impl App {
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                self.yield_to_switcher();
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();

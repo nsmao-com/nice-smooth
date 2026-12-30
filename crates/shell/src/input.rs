@@ -2380,7 +2380,11 @@ impl App {
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
+            Key::SwitchCancel => self.end_switch(false),
             Key::SwitchDone => {
+                if self.yield_to_switcher() {
+                    return;
+                }
                 let to = self.st.switch.get(self.st.switch_selected).copied();
                 if let Some(h) = to {
                     self.activate_choice(h);
@@ -2451,9 +2455,16 @@ impl App {
         }
     }
     pub fn open_switcher(&mut self) {
-        if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() {
+        if keys::SWITCHING.load(Relaxed) && !self.switch_all.is_empty() && !self.yield_to_switcher() {
             self.open(What::Switcher, Some(self.switch_on), None);
         }
+    }
+    pub fn yield_to_switcher(&mut self) -> bool {
+        if self.switch_all.is_empty() || !wins::switcher_in_front(wins::foreground()) {
+            return false;
+        }
+        self.end_switch(false);
+        true
     }
     fn end_switch(&mut self, back: bool) {
         if self.panel() == Some(&What::Switcher) {
