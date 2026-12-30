@@ -431,7 +431,7 @@ pub struct App {
     pub screens: Vec<Overlay>,
     pub shown: Shown,
     /// Don't resurrect settings over a panel the user opened while choosing a file.
-    panel_turn: u64,
+    pub(crate) panel_turn: u64,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
@@ -1550,6 +1550,11 @@ impl App {
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
                 }
+                // WM_ACTIVATE is queued. A Win press can hand focus back to
+                // us before the native launcher's deactivation is processed.
+                if !on && self.panel() == Some(&What::Start) && wins::foreground() == h {
+                    return;
+                }
                 self.active = on;
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
@@ -1739,6 +1744,12 @@ impl App {
             return;
         }
         if code == FLASH {
+            // Modal dialogs can flash either themselves or their parent
+            // before we see the corresponding activation message.
+            let front = wins::foreground();
+            if foreground_flash(h, front, wins::root_owner) {
+                return;
+            }
             // Remember early flashes, but a hidden helper with no icon has
             // nothing to repaint. Listing a new window already paints the bar.
             if self.st.flash_started(h, Instant::now()) {
@@ -1924,10 +1935,14 @@ impl App {
         // A window can belong to another one and still have a place of its own in the list.
         let own = self.st.wins.iter().any(|w| w.hwnd == front);
         smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
+        for target in [front, h] {
+            if self.st.attention.remove(&target).is_some() {
+                self.dirty |= topic::APPS;
+            }
+        }
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
-            self.st.attention.remove(&h);
             self.dirty |= topic::APPS;
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
@@ -4891,6 +4906,14 @@ fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Ite
     wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd))
 }
 
+fn foreground_flash(window: isize, front: isize, root: impl Fn(isize) -> isize) -> bool {
+    if window == front || window == 0 {
+        return true;
+    }
+    let owner = root(window);
+    front != 0 && owner != 0 && owner == root(front)
+}
+
 fn keep_hover(menu: bool, grab: &crate::input::Grab) -> bool {
     menu || !matches!(grab, crate::input::Grab::None)
 }
@@ -4917,6 +4940,22 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_modal_flash_stays_quiet_but_a_separate_window_can_still_alert() {
+        let root = |h| match h {
+            10..=12 => 10,
+            20 => 20,
+            _ => 0,
+        };
+        assert!(foreground_flash(10, 11, root));
+        assert!(foreground_flash(11, 10, root));
+        assert!(foreground_flash(12, 11, root));
+        assert!(foreground_flash(11, 11, root));
+        assert!(!foreground_flash(20, 11, root));
+        assert!(!foreground_flash(11, 20, root));
+        assert!(!foreground_flash(42, 43, root));
+        assert!(!foreground_flash(20, 0, root));
+    }
     #[test]
     fn exclusive_checks_coalesce_and_do_not_follow_a_new_foreground_window() {
         let (tx, rx) = std::sync::mpsc::channel();
