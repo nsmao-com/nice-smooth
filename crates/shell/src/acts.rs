@@ -188,6 +188,11 @@ impl App {
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
+            Act::Open(What::Quick(Quick::Bluetooth)) => {
+                self.st.toast.take_if(|t| t.to == To::DeviceBattery);
+                self.dirty |= topic::NOTES;
+                self.open(What::Quick(Quick::Bluetooth), Some(at.monitor), None);
+            }
             Act::Configure(i) => {
                 // A screen override can hide a component, but cannot change its placement.
                 self.st.only = None;

@@ -610,6 +610,7 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    DeviceBattery,
     LocalSession(smooth_core::agents::SessionKey),
     /// A file that was downloaded.
     File(String),

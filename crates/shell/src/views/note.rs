@@ -26,6 +26,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::Preview => Act::EndPreview,
         To::Sender | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
+        To::DeviceBattery => Act::Open(What::Quick(Quick::Bluetooth)),
         To::LocalSession(key) => Act::LocalSession(key.clone()),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),

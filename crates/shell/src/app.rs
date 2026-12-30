@@ -322,6 +322,8 @@ fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::
 
 /// About the batteries of Bluetooth devices.
 struct Devices {
+    low: smooth_core::bluetooth::LowBatteries,
+    changed: Option<Instant>,
     /// Whether Windows tells about those that come and go.
     watched: bool,
     /// One has come since they were read.
@@ -767,7 +769,7 @@ impl App {
             bin_busy: false,
             apps_again: vec![],
             config_at,
-            devices: Devices { watched: false, fresh: false, next: Instant::now() },
+            devices: Devices { watched: false, fresh: false, next: Instant::now(), low: Default::default(), changed: None },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -904,6 +906,9 @@ impl App {
             }
             if self.st.cfg.alerts.local_agents != Agents::Off && (self.st.sessions.waiting() || matches!(&self.st.toast, Some(Toast { to: To::LocalSession(_), .. }))) {
                 self.local_notices();
+            }
+            if self.devices.changed.is_some() {
+                self.device_notices();
             }
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -1812,6 +1817,29 @@ impl App {
             30_000
         }
     }
+    /// Defer a low-device warning briefly rather than replacing a code or notification.
+    fn device_notices(&mut self) {
+        let cfg = &self.st.cfg;
+        let enabled = cfg.status.battery_news && (cfg.status.devices || cfg.bar.zone(Island::Batteries).is_some());
+        let expired = self.devices.changed.is_some_and(|at| at.elapsed() >= Duration::from_secs(30));
+        if !expired && enabled && (self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting()) {
+            return;
+        }
+        self.devices.changed = None;
+        if !enabled {
+            return;
+        }
+        let low = self.devices.low.observe(&self.st.net.devices);
+        if expired || low.is_empty() || !self.visible || self.game || self.quiet() {
+            return;
+        }
+        let body = low.into_iter().map(|(name, value)| format!("{name} {}", smooth_core::i18n::percent(value))).collect::<Vec<_>>().join(" · ");
+        self.say(tr("Low battery"), &body);
+        if let Some(t) = &mut self.st.toast {
+            t.to = To::DeviceBattery;
+        }
+    }
+
     /// One has connected or left, or may have. See to it after `ms`.
     fn device_came(&mut self, ms: u64) {
         (self.devices.next, self.devices.fresh) = (Instant::now() + Duration::from_millis(ms), true);
@@ -2119,6 +2147,7 @@ impl App {
                     st.removing_device = None;
                     if ok {
                         st.net.devices.retain(|d| d.container != id);
+                        self.devices.low.forget(id);
                     }
                     let _ = self.to.net.send(net::Cmd::Devices);
                     self.dirty |= topic::NET;
@@ -2138,6 +2167,9 @@ impl App {
                         profile(&st.net) != profile(&n)
                     }) {
                         st.wifi_forget = None;
+                    }
+                    if st.net.devices != n.devices {
+                        self.devices.changed = Some(Instant::now());
                     }
                     st.net = n;
                     if st.forget_device.is_some_and(|id| !st.can_forget_device(id)) {

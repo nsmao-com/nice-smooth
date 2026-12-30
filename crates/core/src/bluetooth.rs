@@ -163,6 +163,33 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
     all
 }
 
+/// Do not report every percentage point, reconnect or transient missing reading.
+#[derive(Default)]
+pub struct LowBatteries(std::collections::HashSet<(u128, String)>);
+
+impl LowBatteries {
+    pub fn forget(&mut self, id: u128) {
+        if id != 0 {
+            self.0.remove(&(id, String::new()));
+        }
+    }
+
+    pub fn observe<'a>(&mut self, devices: &'a [Bluetooth]) -> Vec<(&'a str, u8)> {
+        let mut low = vec![];
+        for d in devices.iter().filter(|d| d.connected) {
+            let Some(value) = d.battery.filter(|v| *v <= 100) else { continue };
+            let key = (d.container, if d.container == 0 { d.name.to_lowercase() } else { String::new() });
+            if value > crate::config::Status::LOW + 5 {
+                self.0.remove(&key);
+            } else if value <= crate::config::Status::LOW && self.0.insert(key) {
+                low.push((d.name.as_str(), value));
+            }
+        }
+        low.sort_by_key(|(_, v)| *v);
+        low
+    }
+}
+
 /// Those with a ring on the bar. There is room for three, and what is nearly empty matters most.
 pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
     let mut all: Vec<_> = devices.iter().filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
@@ -176,6 +203,18 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn device_warnings_survive_reconnections_until_charged_or_unpaired() {
+        let mut low = LowBatteries::default();
+        let pad = |container, connected, battery| Bluetooth { name: "Pad".into(), connected, battery, container, ..Default::default() };
+        assert_eq!(low.observe(&[pad(1, true, Some(20)), pad(2, true, Some(5))]), [("Pad", 5), ("Pad", 20)]);
+        for (on, v) in [(false, Some(90)), (true, None), (true, Some(25)), (true, Some(12)), (true, Some(26))] {
+            assert!(low.observe(&[pad(1, on, v)]).is_empty());
+        }
+        assert_eq!(low.observe(&[pad(1, true, Some(9)), pad(2, true, Some(4))]), [("Pad", 9)]);
+        low.forget(2);
+        assert_eq!(low.observe(&[pad(2, true, Some(4))]), [("Pad", 4)]);
+    }
     fn paired(name: &str, container: u128, low_energy: bool, connected: bool) -> Paired {
         Paired { name: name.into(), container, low_energy, connected, kind: DeviceKind::Other }
     }

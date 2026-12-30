@@ -545,6 +545,18 @@ pub fn device_color(percent: u8, c: &Palette) -> Color {
     }
 }
 
+fn device_ring(percent: u8, c: &Palette) -> Color {
+    if c.edge.is_some() {
+        return c.text;
+    }
+    let low = Status::LOW;
+    if percent <= low {
+        c.bad.mix(c.warn, percent as f32 / low as f32)
+    } else {
+        c.warn.mix(c.good, (percent.min(100) - low) as f32 / (100 - low) as f32)
+    }
+}
+
 /// The symbols that open the quick settings, from left to right.
 fn symbols(st: &State) -> Vec<Symbol> {
     let all = [
@@ -947,9 +959,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         for (n, (d, v)) in rings.iter().enumerate() {
                             f.gap(if n > 0 { 7.0 } else { 0.0 });
                             f.add(20.0, |ui, r| {
-                                let col = device_color(*v, &c);
-                                ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
-                                ui.p.icon(device_glyph(d.kind), r, 9.0, col);
+                                let col = device_ring(*v, &c);
+                                let stroke = if *v <= Status::LOW { 2.4 } else { 2.0 };
+                                ui.p.ring(r.cx(), r.cy(), 9.0, stroke, *v as f32 / 100.0, col, c.track);
+                                ui.p.icon(device_glyph(d.kind), r, 9.0, if *v == 0 { col } else { c.text });
                             });
                         }
                     });
