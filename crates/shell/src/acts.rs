@@ -124,7 +124,7 @@ impl App {
     }
     pub fn show_desktop(&mut self) {
         self.close(false);
-        if !taskbar::toggle_desktop() {
+        if !self.desktop.toggle() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }

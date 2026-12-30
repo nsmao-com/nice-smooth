@@ -402,6 +402,7 @@ pub struct App {
     pub unsaved: Unsaved,
     writer: store::Writer,
     lister: wins::Lister,
+    pub desktop: taskbar::Desktop,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -632,6 +633,7 @@ impl App {
             unsaved: Unsaved::default(),
             writer,
             lister: wins::Lister::default(),
+            desktop: taskbar::Desktop::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,

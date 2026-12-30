@@ -50,6 +50,75 @@ fn command(bar: HWND, id: usize) -> bool {
 pub fn toggle_desktop() -> bool {
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
 }
+
+/// When Explorer is not the shell, remember only windows we put away, in
+/// front-to-back order. The process id guards against recycled window handles.
+#[derive(Default)]
+pub struct Desktop(Vec<(isize, u32)>);
+
+impl Desktop {
+    pub fn toggle(&mut self) -> bool {
+        if toggle_desktop() {
+            self.0.clear();
+            return true;
+        }
+        if !explorer_bars().is_empty() {
+            return false;
+        }
+        use crate::wins;
+        let here: Vec<_> = wins::all()
+            .into_iter()
+            .filter_map(|window| {
+                let h = window.0 as isize;
+                if !wins::stays(h) || wins::title(h).is_empty() {
+                    return None;
+                }
+                let pid = wins::pid(window);
+                (pid != 0 && pid != unsafe { GetCurrentProcessId() }).then_some(((h, pid), wins::minimized(h)))
+            })
+            .collect();
+        self.0.retain(|&(h, owner)| wins::pid(crate::util::hwnd(h)) == owner);
+        self.apply(&here, |(h, owner), hide| {
+            let window = crate::util::hwnd(h);
+            if wins::pid(window) != owner || !wins::stays(h) {
+                return false;
+            }
+            unsafe { ShowWindowAsync(window, if hide { SW_MINIMIZE } else { SW_RESTORE }).as_bool() }
+        })
+    }
+
+    fn apply(&mut self, here: &[((isize, u32), bool)], mut show: impl FnMut((isize, u32), bool) -> bool) -> bool {
+        let mut ok = true;
+        if here.iter().any(|(_, minimized)| !minimized) {
+            let mut added = vec![];
+            for &(id, minimized) in here {
+                if !minimized {
+                    self.0.retain(|old| *old != id);
+                    if show(id, true) {
+                        added.push(id);
+                    } else {
+                        ok = false;
+                    }
+                }
+            }
+            added.append(&mut self.0);
+            self.0 = added;
+        } else {
+            // Restore back to front. Leave other virtual desktops untouched.
+            for i in (0..self.0.len()).rev() {
+                let id = self.0[i];
+                if here.contains(&(id, true)) {
+                    if show(id, false) {
+                        self.0.remove(i);
+                    } else {
+                        ok = false;
+                    }
+                }
+            }
+        }
+        ok
+    }
+}
 /// Close the Start menu of Windows. The same would open it, so only for when it is open.
 pub fn close_start() {
     if let Some(b) = explorer_bars().first() {
@@ -389,6 +458,24 @@ impl Drop for Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_explorer_only_restore_our_windows_on_this_desktop() {
+        let mut desktop = Desktop::default();
+        let (a, b, c, old, other) = ((1, 10), (2, 20), (3, 30), (4, 40), (5, 50));
+        assert!(desktop.apply(&[(other, false)], |_, hide| hide));
+        assert!(desktop.apply(&[(a, false), (old, true), (b, false)], |_, hide| hide));
+        assert!(desktop.apply(&[(c, false), (b, true), (a, true)], |_, hide| hide));
+        let mut order = vec![];
+        assert!(desktop.apply(&[(old, true), (c, true), (a, true), (b, true)], |id, hide| {
+            order.push(id);
+            !hide
+        }));
+        assert_eq!(order, [b, a, c]);
+        assert_eq!(desktop.0, [other]);
+        assert!(!desktop.apply(&[(a, false)], |_, _| false));
+        assert_eq!(desktop.0, [other]);
+    }
 
     #[test]
     #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
