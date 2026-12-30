@@ -1338,7 +1338,7 @@ impl App {
             }
             Slide::App(exe) => {
                 for x in self.st.sound.sessions.iter_mut().filter(|x| audio::same_program(&x.exe, exe)) {
-                    (x.volume, x.muted) = (v, false);
+                    (x.volume, x.muted) = (v, v <= 0.001);
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
                 self.dirty |= topic::SOUND;

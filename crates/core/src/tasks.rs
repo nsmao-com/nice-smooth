@@ -321,6 +321,20 @@ pub fn media_app(source: &str, apps: &[(&str, &str)]) -> Option<usize> {
     apps.iter().filter(|a| of_source(a)).all(|a| a.1.eq_ignore_ascii_case(apps[first].1)).then_some(first)
 }
 
+/// Distinct processes may handle the UI and playback of one Store app.
+/// Keep the drive and complete package name, not just a shared directory prefix.
+pub fn audio_package(exe: &str) -> Option<&str> {
+    if exe.as_bytes().get(1..3) != Some(b":\\") {
+        return None;
+    }
+    let root = [r"Program Files\WindowsApps\", r"WindowsApps\"].into_iter().find(|root| exe.get(3..3 + root.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(root)))?;
+    let (package, file) = exe[3 + root.len()..].split_once('\\')?;
+    if !package.contains('_') || file.split('\\').any(|s| matches!(s, "" | "." | "..")) {
+        return None;
+    }
+    Some(&exe[..3 + root.len() + package.len()])
+}
+
 /// Which program in the mixer is the one that plays? `apps` are (id, program), `place` the folder of its package. When more
 /// than one could be meant it is none, rather than turning down the wrong one.
 pub fn media_audio<'a>(source: &str, mixer: impl Iterator<Item = &'a str>, apps: impl Iterator<Item = (&'a str, &'a str)> + Clone, place: &str) -> Option<&'a str> {
@@ -334,7 +348,8 @@ pub fn media_audio<'a>(source: &str, mixer: impl Iterator<Item = &'a str>, apps:
         .filter(|exe| !exe.is_empty())
         .filter(|exe| same(exe) || file && exe.rsplit('\\').next().is_some_and(same) || apps.clone().any(|(id, program)| same(id) && exe.eq_ignore_ascii_case(program)) || inside(exe));
     let first = all.next()?;
-    all.next().is_none().then_some(first)
+    let package = audio_package(first).filter(|dir| dir.eq_ignore_ascii_case(place));
+    all.all(|exe| exe.eq_ignore_ascii_case(first) || package.is_some() && inside(exe)).then_some(first)
 }
 
 /// Something pinned to the Windows taskbar.
@@ -878,6 +893,14 @@ mod tests {
         assert_eq!(find("Store!Music", r"C:\Apps"), Some(player));
         assert_eq!((find("player.exe", ""), find("", ""), find("Unknown", "")), (None, None, None));
         assert_eq!(media_audio("PLAYER.EXE", ["", player].into_iter(), apps.into_iter(), ""), Some(player));
+        let package = r"C:\Program Files\WindowsApps\Example.Music_1_x64__abc";
+        let player = format!(r"{package}\Player.exe");
+        let helper = format!(r"{package}\Audio\Helper.exe");
+        assert_eq!(audio_package(&helper), Some(package));
+        assert_eq!(media_audio("Music!App", [player.as_str(), &helper].into_iter(), apps.into_iter(), package), Some(player.as_str()));
+        assert_eq!(media_audio("Player.exe", [player.as_str(), other].into_iter(), apps.into_iter(), package), None);
+        assert_eq!(audio_package(r"C:\Users\A\AppData\Local\Microsoft\WindowsApps\tool.exe"), None);
+        assert_eq!(audio_package(r"C:\WindowsApps\pkg_1\..\outside.exe"), None);
     }
     #[test]
     fn the_window_with_the_song_in_its_title() {
