@@ -1725,6 +1725,17 @@ impl Default for Ai {
     }
 }
 impl Ai {
+    /// A percentage, not a fraction. Reserve 0 and 100 for actual endpoints.
+    pub fn limit_number(&self, used: f32) -> String {
+        let used = used.clamp(0.0, 100.0);
+        if used > 0.0 && used < 100.0 && !(1.0..=99.0).contains(&used) {
+            let tenths = (used * 10.0).round().clamp(1.0, 999.0) as u32;
+            let shown = if self.count == Count::Left { 1000 - tenths } else { tenths };
+            return format!("{}.{}", shown / 10, shown % 10);
+        }
+        ((self.shown(used / 100.0) * 100.0).round() as u32).to_string()
+    }
+
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
@@ -2516,6 +2527,11 @@ resized = ["hotspot","unknown","hotspot"]"#,
     #[test]
     fn limits_count_down_unless_told_otherwise() {
         let ai = |s: &str| Config::parse(s).ai;
+        let inputs = [0.0, 0.000001, 0.2, 1.0, 38.0, 99.0, 99.8, 99.999, 100.0];
+        let left = ai("");
+        let used = Ai { count: Count::Used, ..Default::default() };
+        assert_eq!(inputs.map(|v| used.limit_number(v)), ["0", "0.1", "0.2", "1", "38", "99", "99.8", "99.9", "100"]);
+        assert_eq!(inputs.map(|v| left.limit_number(v)), ["100", "99.9", "99.8", "99", "62", "1", "0.2", "0.1", "0"]);
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
     }
     #[test]

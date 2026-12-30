@@ -333,7 +333,7 @@ pub fn load_track(c: &Palette, v: f32) -> Color {
 /// How far a limit is used, in words.
 pub fn limit(ai: &Ai, used: f32) -> String {
     let words = if ai.count == Count::Left { tr("{} left") } else { tr("{} used") };
-    words.replace("{}", &percent(ai.shown(used / 100.0)))
+    words.replace("{}", &smooth_core::i18n::percent(ai.limit_number(used)))
 }
 /// Bytes in a second, told in bits if that is what is wanted.
 pub fn speed(bar: &Bar, v: f64) -> String {
@@ -1119,7 +1119,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), &percent(1.0), 13.0, 600, c.text);
+                f.sized(&smooth_core::i18n::percent(cfg.limit_number(w.used)), &smooth_core::i18n::percent(99.9), 13.0, 600, c.text);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

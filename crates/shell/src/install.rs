@@ -312,7 +312,7 @@ pub fn claude_line() {
     let what = if ai.count == smooth_core::config::Count::Left { "left" } else { "used" };
     let mut out = v.pointer("/model/display_name").and_then(|m| m.as_str()).unwrap_or("Claude").to_string();
     for w in plan.iter().flat_map(|p| &p.windows) {
-        out += &format!(" · {} {:.0}% {what}", if w.length < 86400 { "5h" } else { "7d" }, ai.shown(w.used / 100.0) * 100.0);
+        out += &format!(" · {} {}% {what}", if w.length < 86400 { "5h" } else { "7d" }, ai.limit_number(w.used));
     }
     println!("{out}");
 }
