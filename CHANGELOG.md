@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.51
+
+### Nice Smooth
+
+- Notifications can follow the mouse pointer independently of the active window. If that screen has no bar, a single-screen notice stays on one screen (#2275).
+- Pressing Win in a full-screen app checks who handles the key before Windows can briefly show its own Start menu and taskbar (#2270, #2274).
+- Keep using the Windows Start menu without bringing its auto-hidden taskbar back over Smooth (#2155).
+- The VPN panel lists active third-party VPN adapters. Manage them in their own apps instead of disconnecting an unrelated Windows connection (#1822).
+- Repeating Win+P no longer opens Start when the projection panel takes part of the shortcut (#2277).
+- The wallpaper watcher releases its Windows handles if it cannot start or stops after an error (#1732).
+- Camera and microphone indicators now release their event subscriptions and handles when monitoring stops (#1747).
+- All apps and recent apps skip dedicated uninstall shortcuts. Search and existing pins still reach them (#1673).
+- In Privacy, turn off **Check microphone sessions** to rely on Windows activity records for the indicator. Some apps may not be listed (#1234).
+- In Start, try `time tokyo`, `18:00 UTC to New York` or `18:00 纽约转北京`. Time conversion works offline, shows the destination date and UTC offset, and copies the time with Enter (#997).
+
 ## 0.6.50
 
 ### Nice Smooth
