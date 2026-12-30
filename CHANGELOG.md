@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.35
+
+### Nice Smooth
+
+- Window previews now fit the visible shape of each window, leaving less empty space around tall windows (upstream #2105).
+- More apps uses a compact five-column grid with your chosen icon size. Point at an icon for its name (upstream #2115).
+- Hover over an app in More apps to see and manage its windows without closing the grid. Escape closes the previews first (upstream #2110).
+- Refresh AI limits from the panel even without Magpie. Manual refresh skips the web cache, and the panel shows when it is busy (upstream #2117).
+- Custom AI sources can supply a numeric balance and a three-letter unit such as USD. Daily spending accepts the same unit (upstream #2112).
+- Full memory meters put the percentage above the amount used, beside the ring (upstream #2107).
+- The full network meter stacks upload and download speeds beside a graph of recent traffic (upstream #2108).
+- Tray icons recover their picture after an unfinished blink or a brief removal and return, as can happen in WeChat and WeCom (upstream #2104, #2113).
+- With new song alerts on, seeking through a recording no longer announces a brief pause and resume (upstream #2118).
+- A warning from the app in front no longer makes its icon bounce or asks for your attention in the pill. Other windows can still show their own attention mark (upstream #2067, #2103).
+
 ## 0.6.34
 
 ### Nice Smooth
