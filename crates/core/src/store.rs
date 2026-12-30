@@ -10,7 +10,7 @@ use std::sync::mpsc::{channel, SendError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// Files that were there but could be neither read nor moved out of the way.
+/// Original files that could not be backed up. Never overwrite them without retrying.
 static UNREAD: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 
 /// UTF-8 or Windows Unicode (UTF-16LE with BOM). Only startup may use
@@ -38,7 +38,7 @@ pub fn read(path: &Path) -> Option<String> {
         match std::fs::read(path) {
             Ok(b) => {
                 return Some(text(&b).unwrap_or_else(|recovered| {
-                    let _ = keep_bad(path, true);
+                    preserve(path, true);
                     recovered
                 }));
             }
@@ -47,10 +47,17 @@ pub fn read(path: &Path) -> Option<String> {
         }
     }
     // Whoever holds it from being read mostly holds it from being moved as well. Then that is left for the next save.
-    if keep_bad(path, false).is_err() {
-        UNREAD.lock().unwrap().push(path.into());
-    }
+    preserve(path, false);
     None
+}
+
+fn preserve(path: &Path, copy: bool) {
+    let mut pending = UNREAD.lock().unwrap();
+    if keep_bad(path, copy).is_ok() {
+        pending.retain(|p| p != path);
+    } else if !pending.iter().any(|p| p == path) {
+        pending.push(path.into());
+    }
 }
 
 /// Puts a file aside as `.bad`, with the time of now: it would keep its old one, and how long ago this happened matters.
@@ -73,7 +80,7 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
         return all;
     }
     let rest = serde_json::from_str(&text).ok().and_then(sound);
-    let _ = keep_bad(path, rest.is_some());
+    preserve(path, rest.is_some());
     rest.unwrap_or_default()
 }
 /// What there is without the entries that do not fit, in the list itself or in the lists of an object.
@@ -126,7 +133,7 @@ fn write_beside(path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut unread = UNREAD.lock().unwrap();
     if unread.iter().any(|p| p == path) {
         match keep_bad(path, false) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound || path.try_exists()? => return Err(e),
             _ => unread.retain(|p| p != path),
         }
     }
@@ -404,6 +411,27 @@ mod tests {
         left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
         forget(&dir);
         assert!(!dir.exists(), "an empty folder is of no use to anyone");
+    }
+    #[test]
+    fn blocked_backup_protects_the_original_until_a_save_can_preserve_it() {
+        let p = std::env::temp_dir().join(format!("smooth-recovery-{}.json", std::process::id()));
+        let bad = p.with_extension("bad");
+        for (bytes, expected) in [(b"{oops".as_slice(), vec![]), (br#"[1,"two"]"#, vec![1]), (b"[3]\xff", vec![]), (b"\xff\xfe[\x004\x00]\x00!", vec![4])] {
+            std::fs::create_dir(&bad).unwrap();
+            std::fs::write(&p, bytes).unwrap();
+            assert_eq!(load::<Vec<i32>>(&p), expected);
+            for n in [5, 6] {
+                assert!(save(&p, &[n]).is_err());
+                assert_eq!(std::fs::read(&p).unwrap(), bytes);
+            }
+            std::fs::remove_dir(&bad).unwrap();
+            save(&p, &[7]).unwrap();
+            save(&p, &[8]).unwrap();
+            assert_eq!(std::fs::read(&bad).unwrap(), bytes);
+            assert_eq!(load::<Vec<i32>>(&p), [8]);
+            std::fs::remove_file(&bad).unwrap();
+            std::fs::remove_file(&p).unwrap();
+        }
     }
     #[test]
     fn broken_file_is_kept() {

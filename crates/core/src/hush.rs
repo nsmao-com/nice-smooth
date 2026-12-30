@@ -17,12 +17,11 @@ impl Hush {
             return other;
         }
         let ours = std::mem::take(&mut self.0);
-        let back: Vec<String> = other.iter().filter(|x| ours.contains(x)).cloned().collect();
-        // Put out by somebody else: then all of them are meant.
-        if back.is_empty() {
+        // A missing or manually restored device is not permission to turn on the rest.
+        if ours.is_empty() {
             other
         } else {
-            back
+            other.into_iter().filter(|x| ours.contains(x)).collect()
         }
     }
 }
@@ -38,6 +37,16 @@ mod tests {
         assert_eq!(out(&[]), None);
         assert_eq!(out(&all(&[("a", true), ("b", false)])), Some(false));
         assert_eq!(out(&all(&[("a", true), ("b", true)])), Some(true));
+    }
+    #[test]
+    fn disconnected_or_manually_restored_devices_do_not_enable_unrelated_ones() {
+        let mut h = Hush::default();
+        assert_eq!(h.set(&all(&[("usb", false), ("internal", true)]), true), ["usb"]);
+        assert!(h.set(&all(&[("internal", true)]), false).is_empty());
+        let radios = all(&[("wifi", false), ("bluetooth", true)]);
+        assert_eq!(h.set(&radios, true), ["wifi"]);
+        assert!(h.set(&radios, false).is_empty());
+        assert_eq!(h.set(&radios, false), ["bluetooth"]);
     }
     #[test]
     fn what_was_out_before_stays_so() {
