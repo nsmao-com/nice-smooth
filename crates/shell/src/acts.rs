@@ -217,10 +217,10 @@ impl App {
                 }
             }
             Act::App(id) => self.app(&id, at),
-            Act::Seek(to) => {
-                if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
+            Act::Seek(key, to) => {
+                if let Some(t) = self.st.track.as_mut().filter(|t| t.seekable(key)) {
                     (t.position, t.at) = (to, Instant::now());
-                    let _ = self.to.media.send(media::Cmd::Seek(to));
+                    let _ = self.to.media.send(media::Cmd::Seek(key, to));
                     self.dirty |= topic::MEDIA;
                 }
             }

@@ -1069,7 +1069,13 @@ impl App {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
             }
-            Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Slide(s, r) => {
+                // A fast scrub can go straight from down to up, with no move.
+                if button == Button::Left && matches!(s, Slide::Seek(_)) {
+                    self.slide_to(&s, slider_value(&s, r, x));
+                }
+                self.slide_end(&s);
+            }
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Start { win, .. } => {
                 self.cancel(Tick::StartGroup);
@@ -1170,8 +1176,8 @@ impl App {
                 self.dirty |= topic::SOUND;
                 self.later(Tick::ReadLight, 400);
             }
-            Slide::Seek => {
-                if let Some(t) = &mut self.st.track {
+            Slide::Seek(key) => {
+                if let Some(t) = self.st.track.as_mut().filter(|t| t.seekable(*key)) {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
                     self.dirty |= topic::MEDIA;
                 }
@@ -1200,8 +1206,8 @@ impl App {
     fn slide_end(&mut self, s: &Slide) {
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
-            (Slide::Seek, Some(t)) => {
-                let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+            (Slide::Seek(key), Some(t)) if t.seekable(*key) => {
+                let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(*key, t.position));
             }
             // And so are the windows that end above the bar.
             (Slide::Size, _) => self.later(Tick::Settled, 300),
@@ -2879,7 +2885,7 @@ pub(crate) struct PreviewControls {
 
 fn slider_value(slide: &Slide, r: Rect, x: f32) -> f32 {
     // Thin tracks use the full width, even with a tall touch target.
-    let inset = if matches!(slide, Slide::App(_) | Slide::Seek) { 0.0 } else { r.h / 2.0 };
+    let inset = if matches!(slide, Slide::App(_) | Slide::Seek(_)) { 0.0 } else { r.h / 2.0 };
     ((x - r.x - inset) / (r.w - 2.0 * inset).max(1.0)).clamp(0.0, 1.0)
 }
 
@@ -3093,7 +3099,7 @@ mod tests {
     #[test]
     fn slider_handles_follow_the_pointer_regardless_of_touch_height() {
         for scale in [1., 1.5, 2.] {
-            for (s, h, pad) in [(Slide::App(String::new()), 32., 0.), (Slide::App(String::new()), 18., 0.), (Slide::Seek, 20., 0.), (Slide::Volume, 32., 16.)] {
+            for (s, h, pad) in [(Slide::App(String::new()), 32., 0.), (Slide::App(String::new()), 18., 0.), (Slide::Seek(1), 20., 0.), (Slide::Volume, 32., 16.)] {
                 let r = rect(-40., 5., 200. * scale, h * scale);
                 for v in [-0.25_f32, 0., 0.25, 0.75, 1., 1.25] {
                     let x = r.x + pad * scale + (r.w - 2. * pad * scale) * v;

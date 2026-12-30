@@ -494,7 +494,7 @@ fn media(ui: &mut Ui, r: Rect, standalone: bool) {
         if t.can_seek {
             ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
             let hit = rect(line.x, a.y, line.w, a.h);
-            let s = ui.spot(hit, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            let s = ui.spot(hit, tr("Position"), 0.0, Act::Slide(Slide::Seek(t.revision)));
             s.role = Role::Slider;
             s.glow = None;
             s.value = v;
@@ -740,15 +740,15 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
         }
         Tab::Lyrics => {
             let now = st.line();
-            let seek = st.track.as_ref().is_some_and(|t| t.can_seek);
+            let seek = st.track.as_ref().filter(|t| t.can_seek).map(|t| t.revision);
             for (i, l) in st.lyrics.iter().flat_map(|l| l.iter()).enumerate() {
                 let r = a.cut_top(h);
                 let words = if l.text.is_empty() { "♪" } else { &l.text };
                 if i == now.unwrap_or(0) {
                     ui.out.centre = Some(r);
                 }
-                if seek {
-                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(l.at));
+                if let Some(key) = seek {
+                    ui.spot(r.inset(0.0, 1.0), words, 10.0, Act::Seek(key, l.at));
                 }
                 let (size, weight, color) = if now == Some(i) { (14.5, 600, c.text) } else { (13.5, 400, c.dim) };
                 ui.text(words, r.inset(12.0, 0.0), size, weight, color);
@@ -956,7 +956,7 @@ mod tests {
         let e = Easel::new();
         for standalone in [false, true] {
             let out = e.draw(&st, screen(1080.), (420., 116.), |ui| media(ui, rect(0., 0., 420., 116.), standalone));
-            let s = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Seek))).unwrap();
+            let s = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Seek(1)))).unwrap();
             assert_eq!((s.r.y, s.r.h, s.r.bottom()), (52., 20., 72.));
             assert!(s.r.x > 118. && s.r.right() < 408.);
         }
@@ -1210,6 +1210,7 @@ mod tests {
         st.day = smooth_core::date::Date::new(2026, 8, 14);
         st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60), all_day: None }).collect();
         st.track = Some(smooth_platform::media::Track {
+            revision: 1,
             app: String::new(),
             title: "Song".into(),
             artist: String::new(),

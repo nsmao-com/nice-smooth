@@ -595,9 +595,15 @@ fn written(path: &Path) -> Option<SystemTime> {
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
+fn keep_seek(key: u64, held: &media::Track, update: &mut media::Track) {
+    if held.seekable(key) && update.seekable(key) {
+        (update.position, update.at) = (held.position, Instant::now());
+    }
+}
+
 /// What a song is remembered by.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, t.artist)
+    format!("{}\n{}", t.title, t.matching_artist())
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -1965,8 +1971,11 @@ impl App {
         }
     }
 
-    fn track(&mut self, t: Option<media::Track>) {
+    fn track(&mut self, mut t: Option<media::Track>) {
         let st = &mut self.st;
+        if let (crate::input::Grab::Slide(Slide::Seek(key), _), Some(held), Some(update)) = (&self.grab, &st.track, &mut t) {
+            keep_seek(*key, held, update);
+        }
         match t.as_ref().and_then(|t| t.cover.as_ref()) {
             Some(p) if st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, p)) => {}
             Some(p) => {
@@ -2828,7 +2837,7 @@ impl App {
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, &t.artist, t.duration);
+        let url = lyrics::address(&t.title, t.matching_artist(), t.duration);
         if self.songs.len() > 200 {
             self.songs.clear();
         }
@@ -4946,6 +4955,21 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn scrubbing_survives_a_player_tick_but_never_carries_over_to_another_song() {
+        let mut held = crate::state::tests::track("Player", true);
+        let mut tick = held.clone();
+        held.position = 120.;
+        tick.position = 12.;
+        tick.playing = false;
+        keep_seek(held.revision, &held, &mut tick);
+        assert_eq!(tick.position, 120.);
+        assert!(!tick.playing);
+        tick.position = 0.;
+        tick.revision += 1;
+        keep_seek(held.revision, &held, &mut tick);
+        assert_eq!(tick.position, 0.);
+    }
     #[test]
     fn a_modal_flash_stays_quiet_but_a_separate_window_can_still_alert() {
         let root = |h| match h {

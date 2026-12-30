@@ -211,7 +211,7 @@ pub enum Slide {
     /// A named display always stays independent of the master slider.
     Display(isize),
     App(String),
-    Seek,
+    Seek(u64),
     Tint,
     Colour,
     BarShadow,
@@ -280,7 +280,7 @@ pub enum Act {
     Close,
     App(String),
     /// Go to that second of the song.
-    Seek(f64),
+    Seek(u64, f64),
     /// The window of that app with the song that plays.
     MusicSource,
     Playing(String),
@@ -2956,6 +2956,7 @@ pub mod tests {
     pub fn track(app: &str, playing: bool) -> os::media::Track {
         let (title, artist) = ("Northern Lights".into(), "The Quiet Hours".into());
         os::media::Track {
+            revision: 1,
             app: app.into(),
             title,
             artist,
@@ -2969,6 +2970,36 @@ pub mod tests {
             can_seek: true,
             source: Some(0),
             sources: 1,
+        }
+    }
+    #[test]
+    fn media_seek_targets_the_recording_even_after_a_refresh() {
+        let mut playing = track("Player", true);
+        let selected = playing.revision;
+        playing.position += 3.0;
+        playing.source = Some(2);
+        assert!(playing.seekable(selected));
+        let mut next = playing.clone();
+        next.revision += 1;
+        assert_ne!(playing, next);
+        assert!(!next.seekable(selected));
+        playing.can_seek = false;
+        assert!(!playing.seekable(selected));
+    }
+    #[test]
+    fn only_apple_music_metadata_can_have_an_album_after_the_artist() {
+        let mut t = track("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", true);
+        t.artist = "Artist — Album (Live)".into();
+        assert_eq!(t.matching_artist(), "Artist");
+        assert_eq!(t.artist, "Artist — Album (Live)");
+        t.app = "AppleMusic.exe".into();
+        assert_eq!(t.matching_artist(), "Artist");
+        t.app = "Other".into();
+        assert_eq!(t.matching_artist(), t.artist);
+        t.app = "AppleMusic.exe".into();
+        for name in ["Artist—Artist", "Artist - Guest", " — Album", "Artist — "] {
+            t.artist = name.into();
+            assert_eq!(t.matching_artist(), name);
         }
     }
     #[test]

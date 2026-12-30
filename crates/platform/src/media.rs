@@ -15,6 +15,8 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    /// Changes when the watched session or recording changes, not on timeline ticks.
+    pub revision: u64,
     pub app: String,
     pub title: String,
     pub artist: String,
@@ -32,6 +34,23 @@ pub struct Track {
     pub sources: usize,
 }
 impl Track {
+    pub fn seekable(&self, revision: u64) -> bool {
+        self.revision == revision && self.can_seek
+    }
+
+    // Apple Music for Windows can append the album to the artist field.
+    // Keep the original for display; only use the artist for matching.
+    pub fn matching_artist(&self) -> &str {
+        let app = self.app.split('!').next().unwrap_or_default();
+        let package = app.split('_').next().unwrap_or_default();
+        if package.eq_ignore_ascii_case("AppleInc.AppleMusicWin") || package.eq_ignore_ascii_case("AppleInc.AppleMusic") || app.eq_ignore_ascii_case("AppleMusic.exe") {
+            if let Some((artist, _)) = self.artist.split_once(" — ").filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty()) {
+                return artist.trim();
+            }
+        }
+        &self.artist
+    }
+
     pub fn now(&self) -> f64 {
         let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
         if self.duration > 0.0 {
@@ -48,6 +67,7 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
+            && self.revision == o.revision
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
             && (self.source, self.sources) == (o.source, o.sources)
@@ -66,7 +86,7 @@ pub enum Cmd {
     Toggle,
     Next,
     Prev,
-    Seek(f64),
+    Seek(u64, f64),
     /// Follow the one in this place.
     Source(usize),
     Players,
@@ -308,7 +328,7 @@ fn place<T: PartialEq>(all: &[T], one: &T, app: &str, name: impl Fn(&T) -> Strin
     })
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session]) -> Result<Track> {
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session], revision: u64) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -320,6 +340,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
     Ok(Track {
+        revision,
         app: name(s),
         title: song.0.clone(),
         artist: song.1.clone(),
@@ -354,6 +375,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut watch: Option<Watch> = None;
         let mut picked: Option<(Session, String)> = None;
         let mut song = (String::new(), String::new(), None);
+        let mut revision = 0;
         // Has a missing cover been asked for a second time?
         let mut again = false;
         let mut last: Option<Track> = None;
@@ -434,6 +456,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 });
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
+                    revision += 1;
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     song = Default::default();
                     again = false;
@@ -446,7 +469,6 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Some(Cmd::Toggle) => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Some(Cmd::Next) => s.TrySkipNextAsync().map(|_| ()),
                     Some(Cmd::Prev) => s.TrySkipPreviousAsync().map(|_| ()),
-                    Some(Cmd::Seek(t)) => s.GetTimelineProperties().and_then(|p| s.TryChangePlaybackPositionAsync(seek_ticks(p.StartTime()?.Duration, t))).map(|_| ()),
                     _ => Ok(()),
                 };
                 if !(news.song || again || song.0.is_empty()) && song.2.is_none() {
@@ -460,6 +482,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                         // Keep the same picture object when nothing changed, so nothing is redrawn.
                         let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
                         if !keep {
+                            if song.0 != title || song.1 != artist {
+                                revision += 1;
+                            }
                             again &= song.0 == title && song.1 == artist;
                             song = (title, artist, new.map(Arc::new));
                         }
@@ -468,7 +493,21 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let mut now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
+            let current = || watch.as_ref().and_then(|w| read(&w.session, &song, &all, revision).ok()).filter(|t| !t.title.is_empty());
+            let mut now = current();
+            // Session and metadata notifications can be ahead of the release
+            // in this same batch. Never seek their replacement. Wait for the
+            // player's answer off the UI thread before reconciling the thumb.
+            if let (Some(Cmd::Seek(key, seconds)), Some(w), Some(track)) = (wish, &watch, &now) {
+                if track.seekable(key) {
+                    let s = &w.session;
+                    let requested = seconds.clamp(0.0, track.duration);
+                    let result = answer(s.GetTimelineProperties().and_then(|p| s.TryChangePlaybackPositionAsync(seek_ticks(p.StartTime()?.Duration, requested))));
+                    if result.is_ok_and(|ok| ok) {
+                        now = current().or(now);
+                    }
+                }
+            }
             if let Some(clip) = now.as_ref().filter(|t| paused_clip(t, manual.is_some())) {
                 let source = clip.source.and_then(|i| all.get(i));
                 if let Some(t) = transports.iter().find(|t| Some(&t.session) == source && !skipped.contains(&t.key)) {
@@ -484,7 +523,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 }
                 now = None;
             }
-            if now != last {
+            if now != last || matches!(wish, Some(Cmd::Seek(..))) {
                 last = now.clone();
                 post(now);
             }
@@ -540,6 +579,7 @@ mod tests {
     #[test]
     fn paused_previews_do_not_displace_music_or_a_manual_choice() {
         let mut t = Track {
+            revision: 1,
             app: "browser".into(),
             title: "Clip".into(),
             artist: String::new(),
