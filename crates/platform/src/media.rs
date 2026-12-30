@@ -206,6 +206,14 @@ fn manager() -> Option<Manager> {
 
 const TICKS: f64 = 1e7;
 
+// Windows uses absolute timeline ticks. The card and its slider use seconds since the start.
+fn elapsed_seconds(start: i64, position: i64) -> f64 {
+    position.saturating_sub(start) as f64 / TICKS
+}
+fn seek_ticks(start: i64, seconds: f64) -> i64 {
+    start.saturating_add((seconds.max(0.0) * TICKS).round() as i64)
+}
+
 fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     let s = answer(r.OpenReadAsync()).ok()?;
     let rd = DataReader::CreateDataReader(&s.GetInputStreamAt(0).ok()?).ok()?;
@@ -305,7 +313,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let end = t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS;
+    let start = t.StartTime()?.Duration;
+    let end = elapsed_seconds(start, t.EndTime()?.Duration);
     // The position is as old as its timestamp says.
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
@@ -316,7 +325,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         artist: song.1.clone(),
         cover: song.2.clone(),
         playing,
-        position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
+        position: (elapsed_seconds(start, t.Position()?.Duration) + age).max(0.0),
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
@@ -437,7 +446,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Some(Cmd::Toggle) => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Some(Cmd::Next) => s.TrySkipNextAsync().map(|_| ()),
                     Some(Cmd::Prev) => s.TrySkipPreviousAsync().map(|_| ()),
-                    Some(Cmd::Seek(t)) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Some(Cmd::Seek(t)) => s.GetTimelineProperties().and_then(|p| s.TryChangePlaybackPositionAsync(seek_ticks(p.StartTime()?.Duration, t))).map(|_| ()),
                     _ => Ok(()),
                 };
                 if !(news.song || again || song.0.is_empty()) && song.2.is_none() {
@@ -491,6 +500,16 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn position_and_seek_share_the_same_timeline_origin() {
+        for start in [0, -500_000_000, 900_000_001] {
+            let position = start + 125_000_000;
+            assert_eq!(elapsed_seconds(start, position), 12.5);
+            assert_eq!(seek_ticks(start, 12.5), position);
+            assert_eq!(seek_ticks(start, 0.0), start);
+        }
+        assert_eq!(seek_ticks(i64::MAX - 10, 1.0), i64::MAX);
+    }
     #[test]
     fn a_pin_needs_one_playing_session_and_respects_filters() {
         let player = |key, playing| Player { key, app: "browser".into(), playing, can_play_pause: true, can_prev: false, can_next: false };

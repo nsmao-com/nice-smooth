@@ -929,7 +929,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
             bar.cut_right(8.0);
             ui.text(tr("Saved networks"), bar, 13.0, 600, ui.c.dim);
         }
-        let more = st.wifi_ask.is_some() as usize + st.net.networks.iter().filter(|w| opened(st, w)).count();
+        let more = wifi_extra_rows(st);
         ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + more as f32 * 46.0));
     }
 }
@@ -949,6 +949,10 @@ fn device(st: &State, d: &Bluetooth) -> Option<Act> {
 fn opened(st: &State, w: &Wifi) -> bool {
     let is = |n: &Option<String>| n.as_deref() == Some(&w.ssid);
     !is(&st.net.joining) && if w.connected || st.net.blocked { is(&st.wifi_open) } else { w.known && is(&st.net.failed) }
+}
+
+fn wifi_extra_rows(st: &State) -> usize {
+    st.net.networks.iter().map(|w| usize::from(opened(st, w)) + usize::from(st.wifi_ask.as_deref() == Some(&w.ssid))).sum()
 }
 
 /// What a click on a network does. The one in use is not given up before somebody has seen what the button says,
@@ -1431,6 +1435,18 @@ mod tests {
         assert!(st.cfg.bar.screens["desk"].private_previews && st.cfg.bar.screens["tv"].private_previews);
     }
 
+    #[test]
+    fn a_disappearing_network_leaves_no_blank_password_row() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(540.));
+        st.net.wifi = Some(true);
+        st.net.networks = ["a", "b"].map(|name| Wifi { ssid: name.into(), secure: true, ..Default::default() }).into();
+        st.wifi_ask = Some("b".into());
+        let height = |st: &State| e.draw(st, ctx, size(st, ctx, Quick::Wifi), |ui| draw(ui, Quick::Wifi)).body.unwrap().1;
+        assert_eq!(height(&st), 142.);
+        st.net.networks.pop();
+        assert_eq!(height(&st), 48.);
+    }
     #[test]
     fn saved_wifi_rows_are_actionable_without_nearby_access() {
         use crate::ui::tests::{screen, state, Easel};

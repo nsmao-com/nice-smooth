@@ -493,7 +493,8 @@ fn media(ui: &mut Ui, r: Rect, standalone: bool) {
         ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
         if t.can_seek {
             ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            let hit = rect(line.x, a.y, line.w, a.h);
+            let s = ui.spot(hit, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
             s.value = v;
@@ -948,6 +949,18 @@ mod tests {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
     }
 
+    #[test]
+    fn seeking_uses_the_gap_between_the_details_and_the_controls() {
+        let mut st = state();
+        st.track = Some(crate::state::tests::track("Player.exe", false));
+        let e = Easel::new();
+        for standalone in [false, true] {
+            let out = e.draw(&st, screen(1080.), (420., 116.), |ui| media(ui, rect(0., 0., 420., 116.), standalone));
+            let s = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Seek))).unwrap();
+            assert_eq!((s.r.y, s.r.h, s.r.bottom()), (52., 20., 72.));
+            assert!(s.r.x > 118. && s.r.right() < 408.);
+        }
+    }
     #[test]
     fn pinning_a_player_keeps_the_source_buttons_and_can_be_undone() {
         let easel = Easel::new();
