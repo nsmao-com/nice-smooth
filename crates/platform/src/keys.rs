@@ -106,6 +106,8 @@ struct Machine {
     alt_kept: bool,
     /// Alt+Tab went to Windows, and so does every Tab until Alt is let go.
     alt_left: bool,
+    /// A lower hook saw this switch key while we checked for a deferred Alt.
+    forwarded: Option<u16>,
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
     down: [bool; 256],
@@ -131,6 +133,7 @@ impl Default for Machine {
             shift_at: 0,
             alt_kept: false,
             alt_left: false,
+            forwarded: None,
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
@@ -175,6 +178,12 @@ struct Held {
 }
 
 impl Machine {
+    /// PowerToys can hold back Alt until its next key. Only ask on the first
+    /// switch press, before agree() would discard an apparently stale Alt.
+    fn check_alt(&self, vk: u16, h: Held, on: &On) -> bool {
+        self.alt && !h.alt && !self.win && !h.win && !on.switching && !on.locked && !self.down[vk as usize & 255] && (vk == VK_TAB.0 && on.alt_tab || on.above_tab && !h.ctrl)
+    }
+
     /// Some releases never arrive: after Win+L they go to the lock screen, and a program
     /// running as administrator keeps its keys to itself. Without this the letters typed next
     /// would be taken for shortcuts.
@@ -537,6 +546,7 @@ pub fn pasting_by_hand() -> bool {
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        let mut forwarded = None;
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
@@ -572,7 +582,18 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
                     }
                 }
-                let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                let modifiers = || Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                let mut h = modifiers();
+                on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
+                if down && !injected && STATE.with_borrow(|(m, _)| m.check_alt(vk, h, &on)) {
+                    // No STATE borrow may span this call: the other hook can send Alt synchronously.
+                    let next = CallNextHookEx(None, code, w, l);
+                    if next.0 != 0 {
+                        return next;
+                    }
+                    forwarded = Some(next);
+                    h = modifiers();
+                }
                 let language = LANGUAGE.load(Relaxed);
                 if language > 0 && may_change_language(vk, down, h, language > 1) {
                     STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Language)));
@@ -589,10 +610,19 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let other_mod = h.ctrl || h.alt || h.shift || m.alt || m.shift || m.down[VK_LCONTROL.0 as usize] || m.down[VK_RCONTROL.0 as usize];
                     should_probe_deaf(vk, down, m.win, other_mod, &on, REFUSED.load(Relaxed))
                 });
-                on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
-                let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
+                let (v, release) = STATE.with_borrow_mut(|(m, _)| {
+                    let v = m.step(vk, down, &on, k.time, injected);
+                    if forwarded.is_some() && v.swallow {
+                        m.forwarded = Some(vk);
+                    }
+                    let release = !down && m.forwarded == Some(vk);
+                    if release {
+                        m.forwarded = None;
+                    }
+                    (v, release)
+                });
                 if v.key == Some(Key::Native(VK_S.0, true)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
@@ -613,11 +643,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     });
                 }
                 if v.swallow {
+                    if release {
+                        CallNextHookEx(None, code, w, l);
+                    }
                     return LRESULT(1);
                 }
             }
         }
-        CallNextHookEx(None, code, w, l)
+        forwarded.unwrap_or_else(|| CallNextHookEx(None, code, w, l))
     }
 }
 
@@ -809,6 +842,33 @@ mod tests {
             at(VK_UP.0, false, t + 50);
         }
         assert_eq!(at(VK_E.0, true, 20_000), Verdict::default(), "nobody holds it for that long");
+    }
+    #[test]
+    fn a_deferred_alt_must_reach_windows_before_the_first_switch_is_taken() {
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        for (key, expected) in [(TAB, Key::Switch(false)), (VK_OEM_3.0, Key::SwitchApp(false))] {
+            let on = On { above_tab: key != TAB, ..ALL };
+            for arrives in [false, true] {
+                let mut m = Machine::default();
+                m.step(ALT, true, &ALL, 10, false);
+                assert!(m.check_alt(key, none, &on));
+                assert!(!m.check_alt(key, Held { alt: true, ..none }, &on));
+                assert!(!m.check_alt(key, none, &On { locked: true, ..on }));
+                assert!(!m.check_alt(key, none, &On { above_tab: false, alt_tab: false, ..on }));
+                if key != TAB {
+                    assert!(!m.check_alt(key, Held { ctrl: true, ..none }, &on));
+                }
+                if arrives {
+                    m.step(ALT, true, &ALL, 11, true);
+                }
+                m.agree(key, Held { alt: arrives, ..none }, 12);
+                let press = m.step(key, true, &on, 12, false);
+                assert_eq!(press.key, arrives.then_some(expected));
+                assert_eq!(press.swallow, arrives);
+                assert!(!m.check_alt(key, none, &on));
+                assert_eq!(m.step(key, false, &on, 13, false).swallow, arrives);
+            }
+        }
     }
     #[test]
     fn game_switcher_works_with_or_without_start() {
