@@ -94,6 +94,8 @@ pub enum Menu {
     /// The tools of Windows, as under Win+X.
     System,
     Power,
+    /// Only an explicit U in the system menu enables power access keys.
+    PowerKeys,
     /// The languages to choose from.
     Language,
     /// The typefaces to choose from.

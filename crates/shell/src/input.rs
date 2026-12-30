@@ -215,7 +215,7 @@ impl App {
             Ev::Touch(h, t, x, y) => self.touch(h, t, x, y),
             // Somebody else may use it as well.
             Ev::Keyboard(h, at) if self.keyboard == Some(h) => self.make_room(h, at),
-            Ev::Key(k) => self.key_down(k),
+            Ev::Key(k, repeat) => self.key_down(k, repeat),
             Ev::Char(c) => self.typed(c),
             Ev::Ime(ime) => self.ime(ime),
             _ => {}
@@ -520,17 +520,17 @@ impl App {
             return;
         }
         let Some((n, row)) = self.power_row(win, place) else { return };
-        self.expand_power(n, row);
+        self.expand_power(n, row, Menu::Power);
     }
 
-    fn expand_power(&mut self, n: usize, row: Rect) -> bool {
+    fn expand_power(&mut self, n: usize, row: Rect, menu: Menu) -> bool {
         self.cancel(Tick::PowerMenu);
         let ctx = self.screens[n].ctx;
         self.st.can_hibernate = util::session::can_hibernate();
-        let size = crate::views::menu::size(&self.st, &self.gfx.shared, ctx, &Menu::Power);
+        let size = crate::views::menu::size(&self.st, &self.gfx.shared, ctx, &menu);
         let Some(from) = crate::views::menu::flyout(ctx, row, size) else { return false };
         self.show_focus(None);
-        self.shown.flyout = Some(Panel { what: What::Menu(Menu::Power), monitor: ctx.monitor, from });
+        self.shown.flyout = Some(Panel { what: What::Menu(menu), monitor: ctx.monitor, from });
         self.dirty |= topic::VIEW;
         true
     }
@@ -1729,7 +1729,7 @@ impl App {
 
     // The keyboard.
 
-    fn key_down(&mut self, k: u16) {
+    fn key_down(&mut self, k: u16, repeat: bool) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
@@ -1751,11 +1751,27 @@ impl App {
         let system = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System));
         if system {
             self.cancel(Tick::PowerMenu);
-            if !ctrl && !win::held(VK_MENU) && self.shown.flyout.is_none() && self.system_key(k.0) {
-                // Do not send the matching character into a newly opened search field.
+        }
+        if let Some(p) = self.shown.flyout.as_ref().or(self.shown.menu.as_ref()).filter(|p| p.what == What::Menu(Menu::PowerKeys)) {
+            let Some((ctx, input)) = self.screen(p.monitor).map(|s| (s.ctx, s.input)) else { return };
+            let modified = ctrl || shift || win::held(VK_MENU) || win::held(VK_LWIN) || win::held(VK_RWIN);
+            if let Some(session) = crate::views::menu::power_key(&self.st, ctx, &p.what, k.0, repeat, modified) {
+                self.key_used = true;
+                if wins::foreground() == input && !self.run.hands_off {
+                    let slot = if self.shown.flyout.is_some() { Slot::Flyout } else { Slot::Menu };
+                    self.act(Act::Session(session), At { monitor: p.monitor, slot, ..self.keyboard() });
+                }
+                return;
+            }
+            if repeat && (VK_A.0..=VK_Z.0).contains(&k.0) {
                 self.key_used = true;
                 return;
             }
+        }
+        if system && !repeat && !ctrl && !win::held(VK_MENU) && self.shown.flyout.is_none() && self.system_key(k.0) {
+            // Do not send the matching character into a newly opened search field.
+            self.key_used = true;
+            return;
         }
         let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
@@ -1790,7 +1806,7 @@ impl App {
             VK_RIGHT if system => {
                 if let Some((win, Slot::Menu, p)) = self.focus {
                     if let Some((n, row)) = self.power_row(win, p) {
-                        if !self.expand_power(n, row) {
+                        if !self.expand_power(n, row, Menu::Power) {
                             self.press_focus(false);
                         }
                     }
@@ -2030,9 +2046,10 @@ impl App {
         let Some(i) = menu.page.out.spots.iter().position(|s| s.access_key.is_some_and(|k| k as u16 == key)) else { return false };
         let place = Place::Chrome(i);
         if let Some((_, row)) = self.power_row(self.screens[n].input, place) {
-            if self.expand_power(n, row) {
-                return true;
+            if !self.expand_power(n, row, Menu::PowerKeys) {
+                self.open_menu(What::Menu(Menu::PowerKeys), self.screens[n].m.id, row.x, row.bottom());
             }
+            return true;
         }
         self.focus_on(n, Slot::Menu, place);
         self.press_focus(false);

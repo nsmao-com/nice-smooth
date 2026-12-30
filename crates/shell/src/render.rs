@@ -563,6 +563,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
         "menu-power" => What::Menu(Menu::Power),
+        "menu-power-keys" => What::Menu(Menu::PowerKeys),
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-island" => What::Menu(Menu::BarIsland(Island::Memory)),
         "island-settings" => {

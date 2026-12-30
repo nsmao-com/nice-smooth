@@ -485,7 +485,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             };
             std::iter::once(line("", tr("Automatic"))).chain(st.adapters.iter().map(|a| line(&a.id, &a.name))).collect()
         }
-        Menu::Power => {
+        Menu::Power | Menu::PowerKeys => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
                 v.push(i(g::HIBERNATE, tr("Hibernate"), Act::Session(Session::Hibernate)));
@@ -496,6 +496,20 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
                 i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
             ]);
+            if *m == Menu::PowerKeys {
+                for item in v.iter_mut().flatten() {
+                    if let Act::Session(s) = item.act {
+                        item.key = match s {
+                            Session::Lock => None,
+                            Session::Sleep => Some('S'),
+                            Session::Hibernate => Some('H'),
+                            Session::SignOut => Some('I'),
+                            Session::Restart => Some('R'),
+                            Session::ShutDown => Some('U'),
+                        };
+                    }
+                }
+            }
             v
         }
         Menu::Tray(pid, key) => {
@@ -586,6 +600,18 @@ fn row_height(ctx: Ctx, items: &[Option<Item>]) -> f32 {
 
 pub fn is_power_row(act: &Act) -> bool {
     matches!(act, Act::Open(What::Menu(Menu::Power)))
+}
+
+/// A fast second press may arrive before the child menu's first paint.
+/// Use the same commands and availability as its rows, never the parent's shortcuts.
+pub fn power_key(st: &State, ctx: Ctx, menu: &What, key: u16, repeat: bool, modified: bool) -> Option<Session> {
+    if repeat || modified || *menu != What::Menu(Menu::PowerKeys) {
+        return None;
+    }
+    items(st, ctx, &Menu::PowerKeys).into_iter().flatten().find_map(|i| match i.act {
+        Act::Session(s) if i.key.is_some_and(|k| k as u16 == key) => Some(s),
+        _ => None,
+    })
 }
 
 /// The row is inset seven units from either side of its parent. Never put a
@@ -751,6 +777,18 @@ mod tests {
             let power = e.draw(&st, ctx, size, |ui| draw(ui, &Menu::Power));
             assert!(power.spots.iter().all(|row| row.access_key.is_none()));
             assert_eq!(power.spots.iter().filter(|s| matches!(s.act, Act::Session(_))).count(), 5 + usize::from(hibernate));
+            let keyed = e.draw(&st, ctx, super::size(&st, &sh, ctx, &Menu::PowerKeys), |ui| draw(ui, &Menu::PowerKeys));
+            let armed = What::Menu(Menu::PowerKeys);
+            for (letter, session) in [('U', Session::ShutDown), ('R', Session::Restart), ('I', Session::SignOut), ('S', Session::Sleep), ('H', Session::Hibernate)] {
+                let expected = (hibernate || session != Session::Hibernate).then_some(session);
+                let key = letter as u16;
+                assert_eq!(power_key(&st, ctx, &armed, key, false, false), expected);
+                assert_eq!(power_key(&st, ctx, &armed, key, true, false), None);
+                assert_eq!(power_key(&st, ctx, &armed, key, false, true), None);
+                assert_eq!(power_key(&st, ctx, &What::Menu(Menu::Power), key, false, false), None);
+                assert_eq!(power_key(&st, ctx, &What::Menu(Menu::System), key, false, false), None);
+                assert_eq!(keyed.spots.iter().any(|s| s.access_key == Some(letter) && matches!(s.act, Act::Session(x) if x == session)), expected.is_some());
+            }
         }
     }
     #[test]

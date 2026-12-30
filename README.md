@@ -107,6 +107,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | the menu of that app on the main screen, including its jump list when enabled |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on Start | the tools of Windows, a terminal, and shutting down |
+| <kbd>Win</kbd>+<kbd>X</kbd>, then <kbd>U</kbd> | open the power menu. Release the keys, then press <kbd>U</kbd> to shut down, <kbd>R</kbd> to restart, <kbd>S</kbd> to sleep, <kbd>H</kbd> to hibernate if available, or <kbd>I</kbd> to sign out |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
 | <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings, or behind the arrow of the tray icons. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |

@@ -848,7 +848,7 @@ impl Overlay {
                     r.h = s.1;
                     r
                 }
-                What::Menu(Menu::Power) if p.from.w > 0.0 => p.from,
+                What::Menu(Menu::Power | Menu::PowerKeys) if p.from.w > 0.0 => p.from,
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),

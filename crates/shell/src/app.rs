@@ -3780,7 +3780,7 @@ impl App {
         match what {
             What::Menu(Menu::Fonts) => self.reload_fonts(),
             What::Menu(Menu::Keyboard) => self.ask_keyboard(keyboard::Ask::Refresh),
-            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
+            What::Menu(Menu::Power | Menu::PowerKeys) => self.st.can_hibernate = util::session::can_hibernate(),
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
