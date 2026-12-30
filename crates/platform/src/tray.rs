@@ -368,6 +368,8 @@ struct Restart {
     bar: isize,
     wait: u8,
     removed: Vec<Removed>,
+    displaced: bool,
+    refreshed: Option<Instant>,
 }
 struct Removed {
     guid: u128,
@@ -376,6 +378,18 @@ struct Removed {
     pid: u32,
 }
 impl Restart {
+    /// A change sent to Explorer while we were behind it never reaches our copy.
+    /// Collapse repeated races, but keep the last refresh pending until we win.
+    fn recovered(&mut self, behind: bool, front: bool, now: Instant) -> bool {
+        self.displaced |= behind;
+        if !front || !self.displaced || self.refreshed.is_some_and(|t| now.duration_since(t) < Duration::from_secs(30)) {
+            return false;
+        }
+        self.displaced = false;
+        self.refreshed = Some(now);
+        true
+    }
+
     fn remember(&mut self, i: &Icon, owner: impl Fn(isize) -> u32) {
         // A delete can precede the first tick of a restart. Ignore ordinary deletes
         // while the taskbar from the last tick is still alive.
@@ -438,6 +452,23 @@ impl Asked {
     #[cfg(test)]
     fn missing(&mut self, windows: Vec<isize>, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
         self.unanswered(Owners { windows, messages: HashSet::new(), shell: None }, icons, pid)
+    }
+    /// On an explicit refresh or after regaining the tray, include existing icon
+    /// owners once, without spending their missing-icon retry budget.
+    fn refresh(&mut self, owners: Owners, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
+        let shell = owners.shell;
+        let mut ask = self.unanswered(owners, icons, &pid);
+        let mut seen: HashSet<_> = ask.iter().copied().collect();
+        for icon in icons.iter().filter(|i| i.available()) {
+            if icon.hwnd == 0 || !seen.insert(icon.hwnd) {
+                continue;
+            }
+            let owner = pid(icon.hwnd);
+            if owner != 0 && owner != std::process::id() && Some(owner) != shell {
+                ask.push(icon.hwnd);
+            }
+        }
+        ask
     }
     /// Message-only windows miss broadcasts. Explorer also hosts unrelated
     /// senders: a volume icon is not an answer from the Bluetooth window.
@@ -789,14 +820,13 @@ fn call(owners: Vec<isize>) {
 }
 
 /// One user-requested pass, separate from the automatic startup retry budget.
-/// Healthy owners don't have to delete and recreate their existing icons.
 pub fn refresh(icons: Vec<Icon>) -> bool {
     let host = WINDOW.load(Relaxed);
     if host == 0 {
         return false;
     }
     crate::util::thread("tray-refresh", move || {
-        let ask = Asked::default().unanswered(owners(), &icons, window_pid);
+        let ask = Asked::default().refresh(owners(), &icons, window_pid);
         if WINDOW.load(Relaxed) == host {
             call(ask);
         }
@@ -909,11 +939,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 });
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
                 let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                let mut back = false;
-                if first.is_some_and(|f| f != h) {
+                let behind = first.is_some_and(|f| f != h);
+                if behind {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
-                    back = first == Some(h);
                 }
                 let mut ask = vec![];
                 let dead = HOST.with_borrow_mut(|host| {
@@ -927,11 +956,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         host.fragments.0.retain(|(pid, i)| window_pid(i.hwnd) == *pid);
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    if back {
-                        let more = host.asked.unanswered(owners(), &host.icons, window_pid);
+                    let now = Instant::now();
+                    if host.restart.recovered(behind, first == Some(h), now) {
+                        let more = host.asked.refresh(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
-                    let now = Instant::now();
                     host.pictures.prune(now);
                     let mut changed = n != host.icons.len();
                     for icon in &mut host.icons {
@@ -1313,6 +1342,28 @@ mod tests {
         assert!(restart.tick(12, true, &list, owner).is_empty());
         assert_eq!(restart.tick(12, true, &list, owner), [42], "one message even for two icons");
         assert!(restart.tick(12, true, &list, owner).is_empty());
+    }
+    #[test]
+    fn stale_icons_are_requeried_once_after_regaining_the_tray() {
+        let mut restart = Restart::default();
+        let now = Instant::now();
+        assert!(!restart.recovered(false, true, now));
+        assert!(!restart.recovered(true, false, now));
+        assert!(restart.recovered(false, true, now));
+        assert!(!restart.recovered(true, true, now + Duration::from_secs(4)));
+        assert!(restart.recovered(false, true, now + Duration::from_secs(30)));
+        assert!(!restart.recovered(false, true, now + Duration::from_secs(70)));
+        let icon = Icon { hwnd: 2, image: Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into()), ..Default::default() };
+        let icons = [
+            icon.clone(), Icon { uid: 1, ..icon.clone() }, Icon { hwnd: 3, hidden: true, ..icon.clone() },
+            Icon { hwnd: 4, ..icon.clone() }, Icon { hwnd: 5, ..icon.clone() }, Icon { hwnd: 6, ..icon },
+        ];
+        let pid = |w| match w { 1..=3 => 1_000_001, 4 => 0, 5 => std::process::id(), 6 => 1_000_002, _ => 1_000_003 };
+        let candidates = || Owners { windows: (1..=7).collect(), messages: HashSet::new(), shell: Some(pid(6)) };
+        let mut asked = Asked::default();
+        assert_eq!(asked.unanswered(candidates(), &icons, pid), [7]);
+        assert_eq!(asked.refresh(candidates(), &icons, pid), [7, 2]);
+        assert!(!asked.0.contains_key(&2));
     }
     #[test]
     fn ask_again_only_who_has_no_icon() {
