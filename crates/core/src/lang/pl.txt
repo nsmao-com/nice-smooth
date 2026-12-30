@@ -563,6 +563,7 @@ Peek at desktop = Podejrzyj pulpit
 Current desktop = Bieżący
 Click the edge to show the bar = Kliknij krawędź, aby pokazać pasek
 Keep the clock visible = Zostaw zegar na ekranie
+Full-screen volume and brightness = Głośność i jasność na pełnym ekranie
 Tray menu = Menu zasobnika
 With apps = Z aplikacjami
 Shadow colour = Kolor cienia

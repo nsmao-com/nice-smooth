@@ -2200,6 +2200,30 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
 pub fn volume_tip(level: f32) -> What {
     What::Tip(format!("{} · {}", tr("Volume"), percent(level)))
 }
+pub fn level_hud(ui: &mut Ui, light: bool) {
+    let a = ui.p.area();
+    let (level, glyph) = if light { (ui.st.light.map_or(0., |l| l.0), g::SUN) } else { (if ui.st.sound.muted { 0. } else { ui.st.sound.volume }, volume_glyph(ui.st)) };
+    let v = level.clamp(0., 1.);
+    let vertical = a.h > a.w;
+    let (icon, text, track) = if vertical {
+        (rect(a.cx() - 8., a.bottom() - 30., 16., 16.), rect(a.x + 2., a.y + 10., a.w - 4., 22.), rect(a.cx() - 3., a.y + 40., 6., (a.h - 82.).max(0.)))
+    } else {
+        (rect(a.x + 16., a.cy() - 8., 16., 16.), rect(a.right() - 52., a.y, 40., a.h), rect(a.x + 44., a.cy() - 3., (a.w - 106.).max(0.), 6.))
+    };
+    ui.p.icon(glyph, icon, 16., ui.c.text);
+    ui.center(&percent(v), text, 12., 600, ui.c.text);
+    ui.p.fill(track, 3., ui.c.track);
+    if v > 0. {
+        let mut fill = track;
+        if vertical {
+            fill.h = (track.h * v).max(6.).min(track.h);
+            fill.y = track.bottom() - fill.h;
+        } else {
+            fill.w = (track.w * v).max(6.).min(track.w);
+        }
+        ui.p.fill(fill, 3., ui.c.accent);
+    }
+}
 pub fn level_tip(st: &State, monitor: isize) -> Option<What> {
     match st.pill(monitor) {
         Pill::Volume => Some(volume_tip(if st.sound.muted { 0. } else { st.sound.volume })),

@@ -569,6 +569,7 @@ Peek at desktop = Xem trước màn hình nền
 Current desktop = Hiện tại
 Click the edge to show the bar = Nhấp vào cạnh để hiện thanh tác vụ
 Keep the clock visible = Luôn hiển thị đồng hồ
+Full-screen volume and brightness = Âm lượng và độ sáng toàn màn hình
 Tray menu = Menu khay hệ thống
 With apps = Cùng ứng dụng
 Shadow colour = Màu bóng

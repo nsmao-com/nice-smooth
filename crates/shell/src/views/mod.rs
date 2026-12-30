@@ -93,6 +93,7 @@ pub fn title(st: &State, w: &What, monitor: isize) -> String {
         What::Menu(Menu::Desktops) => tr("Virtual desktops").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
+        What::Level { light } => tr(if *light { "Brightness" } else { "Volume" }).into(),
         What::Note => tr("Notifications").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
@@ -149,6 +150,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::App(_) | Menu::One(..)) => VIEW | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Level { .. } => PILL | SOUND,
         What::Note => NOTES | ICONS,
         What::Settings(Page::Ai) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | LIMITS,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS,
@@ -265,6 +267,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh, ctx),
+        What::Level { .. } => {
+            use smooth_core::config::LevelAt;
+            if matches!(st.cfg.pill.levels, LevelAt::Left | LevelAt::Right) {
+                (46., 210_f32.min(ctx.h))
+            } else {
+                (246_f32.min(ctx.w), 46.)
+            }
+        }
         What::Tip(t) => {
             let width = sh.measure(t, 12.5, 400, None).0.ceil();
             let available = (ctx.w - 48.).clamp(64., 640.).floor();
@@ -296,6 +306,7 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
+        What::Level { .. } => 23.,
         What::Note if st.notice_corner() == smooth_core::config::Corner::TopIsland => {
             if h <= note::ISLAND_H + 1. {
                 h / 2.
@@ -355,6 +366,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Widget(_) | What::Meters | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
+        What::Level { light } => bar::level_hud(ui, *light),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {

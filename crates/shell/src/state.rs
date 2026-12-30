@@ -56,6 +56,10 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// Passive full-screen feedback, on the same click-through layer as tips.
+    Level {
+        light: bool,
+    },
     /// A notification on a card in a corner of the screen.
     Note,
     Settings(Page),

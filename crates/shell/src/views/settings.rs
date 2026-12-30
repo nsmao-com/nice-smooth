@@ -464,6 +464,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.selected",
             "pill.pinned_player",
             "pill.brightness",
+            "pill.levels",
             "pill.changes",
             "pill.return_from",
             "pill.music",
@@ -1175,6 +1176,12 @@ fn pill(l: &mut List) {
     l.toggle(tr("Match island height"), tr("Use the same height for the pill and other islands"), cfg.pill.equal, |c| c.pill.equal ^= true);
     if cfg.pill.visible {
         l.toggle(tr("Reserve room for the pill"), tr("Keep nearby islands steady when space allows"), cfg.pill.reserve_width, |c| c.pill.reserve_width ^= true);
+        l.pick(
+            tr("Full-screen volume and brightness"),
+            "",
+            picks!(cfg.pill.levels, pill.levels;
+            tr("Pill") => LevelAt::Pill, tr("Top") => LevelAt::Top, tr("Bottom") => LevelAt::Bottom, tr("Left") => LevelAt::Left, tr("Right") => LevelAt::Right),
+        );
     }
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
@@ -2121,6 +2128,19 @@ mod tests {
             assert_eq!((saved.pill.progress, saved.pill.progress_fill), expected);
             let reset = saved.reset(keys_of(Page::Islands));
             assert!(!reset.pill.progress && !reset.pill.progress_fill);
+        }
+    }
+    #[test]
+    fn full_screen_level_positions_are_selectable() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new(tr("Full-screen volume and brightness")));
+        for (label, choice) in [("Top", LevelAt::Top), ("Bottom", LevelAt::Bottom), ("Left", LevelAt::Left), ("Right", LevelAt::Right), ("Pill", LevelAt::Pill)] {
+            let out = easel.draw(&st, screen(900.), (612., 800.), |ui| body(ui, Page::Islands));
+            let spot = out.spots.iter().find(|s| s.label == tr(label) && s.detail == tr("Full-screen volume and brightness")).unwrap();
+            let Act::Set(set) = &spot.act else { panic!() };
+            set(&mut st.cfg);
+            assert_eq!(st.cfg.pill.levels, choice);
         }
     }
     #[test]

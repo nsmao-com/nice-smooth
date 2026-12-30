@@ -3508,6 +3508,7 @@ impl App {
                 kept: if away && !full && !self.game { Side::kept(&self.st, id) } else { 0 },
                 clock: !full && !self.game && self.st.cfg.bar.keep_clock && self.st.cfg.status.shows(Symbol::Clock) && self.st.cfg.bar.is_on(Island::Clock, self.st.key(id)),
             });
+            let side = side.with_levels(&self.st, id, full);
             let ms = self.st.cfg.bar.delays(Some(self.st.key(id))).0;
             let leaving = !full && s.side == Side::Here && side != Side::Here;
             if let Some(due) = hide_deadline(&mut self.screens[n].hiding_since, leaving, ms, Instant::now()) {

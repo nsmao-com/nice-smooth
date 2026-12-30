@@ -10,7 +10,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, Corner, Edge, Island, LevelAt, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -108,6 +108,10 @@ pub enum Side {
     Here,
     /// Only the pill, because it has something to say.
     Pill,
+    /// A non-interactive level indicator instead of the pill.
+    Level {
+        light: bool,
+    },
     /// Only the clock, while the rest of the bar is hidden.
     Clock,
     /// User-selected islands, at their normal positions.
@@ -160,13 +164,23 @@ impl Side {
             _ => Side::Gone,
         }
     }
+    pub fn with_levels(self, st: &State, monitor: isize, full: bool) -> Side {
+        if self != Side::Pill || !full || st.cfg.pill.levels == LevelAt::Pill || !st.cfg.bar.is_on(Island::Pill, st.key(monitor)) {
+            return self;
+        }
+        match st.pill(monitor) {
+            Pill::Volume => Side::Level { light: false },
+            Pill::Light => Side::Level { light: true },
+            _ => self,
+        }
+    }
     pub fn shows(self, i: Island) -> bool {
         match self {
             Side::Here => true,
             Side::Pill => i == Island::Pill,
             Side::Clock => i == Island::Clock,
             Side::Kept(mask) => mask & (1 << i as u32) != 0,
-            Side::Panel | Side::Gone => false,
+            Side::Level { .. } | Side::Panel | Side::Gone => false,
         }
     }
 }
@@ -889,6 +903,18 @@ impl Overlay {
                 w if is_centred(w) => views::start::middle(st, cx.ctx, s),
                 What::StartFolder(_) => p.from.center(s.0, s.1),
                 What::Note => p.from,
+                What::Level { .. } => {
+                    let mut r = rect(0., 0., cx.ctx.w, cx.ctx.h).center(s.0, s.1);
+                    let (dx, dy) = (r.x.min(16.), r.y.min(16.));
+                    match st.cfg.pill.levels {
+                        LevelAt::Top => r.y = dy,
+                        LevelAt::Bottom => r.y = cx.ctx.h - r.h - dy,
+                        LevelAt::Left => r.x = dx,
+                        LevelAt::Right => r.x = cx.ctx.w - r.w - dx,
+                        LevelAt::Pill => {}
+                    }
+                    r
+                }
                 What::Windows(_) if more.is_some() => {
                     let (parent, preview) = more.unwrap();
                     layout::above_more(st, cx.ctx, parent.from, p.from, preview.x, s)
@@ -930,6 +956,9 @@ impl Overlay {
             sheet = Some(Panel { what: What::Windows(preview.app.clone()), monitor, from: rect_of(parent) });
         }
         let tip = mine(&shown.picker).or_else(|| {
+            if let Side::Level { light } = self.side {
+                return Some(Panel { monitor, from: rect(0., 0., 0., 0.), what: What::Level { light } });
+            }
             if menu.is_none() && self.side.shows(Island::Pill) && matches!(grown, Some((Island::Pill, _))) {
                 if let Some(&(_, from)) = places.iter().find(|p| p.0 == Island::Pill) {
                     if let Some(tip) = shown.level.as_ref().and_then(|v| v.tip(monitor, Instant::now(), Some(from))) {
@@ -952,7 +981,7 @@ impl Overlay {
         });
         let pivot = |p: &Panel| if layout::from_bottom(st, cx.ctx, p.from.cy()) { (0.5, 1.0) } else { (0.5, 0.0) };
         let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { popover.as_ref().map_or(edge, pivot) };
-        let tip_edge = tip.as_ref().map_or(edge, pivot);
+        let tip_edge = tip.as_ref().map_or(edge, |p| if matches!(p.what, What::Level { .. }) { (0.5, 0.5) } else { pivot(p) });
         let note_anchor = if st.notice_corner() == Corner::TopIsland { (0.5, 0.0) } else { (0.5, 0.5) };
         let slots = [
             (&mut self.settings, settings, (0.5, 0.5)),
@@ -1038,7 +1067,7 @@ impl Overlay {
                     let s = slot.take().unwrap();
                     note(match s.what {
                         What::StartFolder(_) => s.fold(motion, folder_icon),
-                        What::Tip(_) | What::Windows(_) | What::Menu(_) | What::Switcher => s.glass.pop_out(motion.popover().mul_f32(0.8)),
+                        What::Tip(_) | What::Level { .. } | What::Windows(_) | What::Menu(_) | What::Switcher => s.glass.pop_out(motion.popover().mul_f32(0.8)),
                         _ => s.glass.dismiss(motion.dismiss()),
                     });
                     self.leaving.push((s, None));
@@ -2106,6 +2135,55 @@ mod tests {
         assert!(s.note.is_none() && s.hit(&st, x, y).is_none());
         assert_eq!(s.region, resting);
         assert_eq!(st.notes.len(), 1);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn full_screen_levels_keep_every_edge_free_for_the_player() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        s.keep_off(&st, true);
+        let motion = Motion { reduced: true, ..Default::default() };
+        let until = Instant::now() + Duration::from_secs(60);
+        st.volume_until = Some(until);
+        assert_eq!(Side::Pill.with_levels(&st, 1, true), Side::Pill);
+        for edge in [LevelAt::Top, LevelAt::Bottom, LevelAt::Left, LevelAt::Right] {
+            st.cfg.pill.levels = edge;
+            for light in [false, true] {
+                st.volume_until = (!light).then_some(until);
+                st.light = light.then_some((1., until));
+                assert_eq!(Side::Pill.with_levels(&st, 1, false), Side::Pill);
+                assert_eq!(Side::Here.with_levels(&st, 1, true), Side::Here);
+                let side = Side::Pill.with_levels(&st, 1, true);
+                assert_eq!(side, Side::Level { light });
+                s.step_aside(&st, motion, side, None);
+                s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+                let hud = s.tip.as_ref().unwrap();
+                assert_eq!(hud.what, What::Level { light });
+                let r = hud.rect;
+                let (w, h) = (s.ctx.w, s.ctx.h);
+                let expected = match edge {
+                    LevelAt::Top => rect((w - 246.) / 2., 16., 246., 46.),
+                    LevelAt::Bottom => rect((w - 246.) / 2., h - 62., 246., 46.),
+                    LevelAt::Left => rect(16., (h - 210.) / 2., 46., 210.),
+                    LevelAt::Right => rect(w - 62., (h - 210.) / 2., 46., 210.),
+                    LevelAt::Pill => unreachable!(),
+                };
+                assert_eq!(r, expected);
+                assert!(s.region.is_empty() && s.hit(&st, r.cx(), r.cy()).is_none());
+            }
+        }
+        st.light = None;
+        assert_eq!(Side::Pill.with_levels(&st, 1, true), Side::Pill);
+        s.step_aside(&st, motion, Side::Gone, None);
+        s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+        assert!(s.tip.is_none());
         Ok(())
     }
     #[test]

@@ -567,6 +567,7 @@ Peek at desktop = 暫時預覽桌面
 Current desktop = 目前桌面
 Click the edge to show the bar = 按一下螢幕邊緣才顯示工作列
 Keep the clock visible = 隱藏工作列時保留時鐘
+Full-screen volume and brightness = 全螢幕音量與亮度提示
 Tray menu = 系統匣選單
 With apps = 應用程式區內
 Shadow colour = 陰影顏色

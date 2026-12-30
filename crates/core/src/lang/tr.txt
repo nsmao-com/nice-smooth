@@ -569,6 +569,7 @@ Peek at desktop = Masaüstünü önizle
 Current desktop = Geçerli
 Click the edge to show the bar = Çubuğu göstermek için kenara tıkla
 Keep the clock visible = Saati görünür tut
+Full-screen volume and brightness = Tam ekranda ses ve parlaklık
 Tray menu = Tepsi menüsü
 With apps = Uygulamalarla
 Shadow colour = Gölge rengi

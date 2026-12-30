@@ -18,6 +18,7 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(LevelAt { Pill, Top, Bottom, Left, Right });
 choice!(HotAction { Off, Desktop, Peek, Start, Notes, Quick, TaskView, Previous, Next });
 choice!(DeskScope { System, Current, All });
 impl DeskScope {
@@ -1351,6 +1352,8 @@ pub struct PillCfg {
     pub words: String,
     /// Show the brightness, and not the bubble of Windows.
     pub brightness: bool,
+    /// Where to show volume and brightness when the bar is behind a full-screen app.
+    pub levels: LevelAt,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
     /// Playback endpoint on which to offer a return to the previous one. Empty disables the rule.
@@ -1830,6 +1833,7 @@ impl Default for PillCfg {
             at_rest: AtRest::Greeting,
             words: String::new(),
             brightness: true,
+            levels: LevelAt::Pill,
             changes: false,
             return_from: String::new(),
             music: true,
@@ -2490,6 +2494,8 @@ resized = ["hotspot","unknown","hotspot"]"#,
     #[test]
     fn the_pill_greets_unless_told_otherwise() {
         assert!(Config::parse("[pill]\nmusic = false").pill.visible);
+        assert_eq!(Config::parse("[pill]\nlevels = \"right\"").pill.levels, LevelAt::Right);
+        assert_eq!(Config::parse("[pill]\nlevels = \"unknown\"").pill.levels, LevelAt::Pill);
         assert_eq!(Config::parse("[pill]\nat_rest = \"fireworks\"").pill.at_rest, AtRest::Greeting);
         let mut c = Config::default();
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
