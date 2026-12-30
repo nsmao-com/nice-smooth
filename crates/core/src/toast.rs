@@ -15,16 +15,12 @@ fn texts(xml: &str, values: &[(String, String)]) -> Vec<(String, bool)> {
     let mut out = vec![];
     // Buttons and fields come after the visible part.
     let mut rest = xml;
-    while let Some(i) = rest.find('<') {
-        rest = &rest[i + 1..];
-        if rest.starts_with("/visual") {
+    while let Some((element, after)) = next_element(rest) {
+        rest = after;
+        if element == "/visual" {
             break;
         }
-        let Some(tag) = rest.strip_prefix("text") else { continue };
-        rest = tag;
-        let Some(end) = end_of_tag(rest) else { break };
-        let (tag, after) = (&rest[..end], &rest[end + 1..]);
-        rest = after;
+        let Some(tag) = element.strip_prefix("text") else { continue };
         if tag.ends_with('/') || !tag.is_empty() && !tag.starts_with(char::is_whitespace) {
             continue;
         }
@@ -50,6 +46,8 @@ fn text_content(mut s: &str) -> Option<(String, &str)> {
         }
         s = if let Some(comment) = tag.strip_prefix("!--") {
             comment.split_once("-->")?.1
+        } else if let Some(instruction) = tag.strip_prefix('?') {
+            instruction.split_once("?>")?.1
         } else if let Some(literal) = tag.strip_prefix("![CDATA[") {
             let (literal, tail) = literal.split_once("]]>")?;
             out.push_str(literal);
@@ -78,6 +76,20 @@ fn end_of_tag(s: &str) -> Option<usize> {
     })
 }
 
+/// Outside a text element, even a tag inside CDATA is just text. Skip it and
+/// comments as a unit so they cannot contribute a sender, link or message.
+fn next_element(mut xml: &str) -> Option<(&str, &str)> {
+    while let Some((_, rest)) = xml.split_once('<') {
+        if let Some((body, end)) = [("!--", "-->"), ("?", "?>"), ("![CDATA[", "]]>")].iter().find_map(|(start, end)| Some((rest.strip_prefix(start)?, end))) {
+            xml = body.split_once(end)?.1;
+            continue;
+        }
+        let end = end_of_tag(rest)?;
+        return Some((rest[..end].trim_end(), &rest[end + 1..]));
+    }
+    None
+}
+
 /// A picture shown beside the words, usually whoever wrote them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
@@ -88,9 +100,9 @@ pub struct Face {
 /// The picture that stands in for the app's icon, if it is a file on this PC.
 pub fn face(xml: &str) -> Option<Face> {
     let mut rest = xml;
-    while let Some(i) = rest.find("<image") {
-        rest = &rest[i + 6..];
-        let tag = &rest[..end_of_tag(rest)?];
+    while let Some((element, tail)) = next_element(rest) {
+        rest = tail;
+        let Some(tag) = element.strip_prefix("image").filter(|s| s.starts_with(char::is_whitespace)) else { continue };
         if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("appLogoOverride")) {
             let path = file(&attr(tag, "src")?)?;
             return Some(Face { path, round: attr(tag, "hint-crop").is_some_and(|c| c.eq_ignore_ascii_case("circle")) });
@@ -101,18 +113,9 @@ pub fn face(xml: &str) -> Option<Face> {
 
 /// Phone Link identifies the phone app in its action arguments, not in the visible text.
 pub fn phone_app(mut xml: &str) -> Option<String> {
-    while let Some((_, rest)) = xml.split_once('<') {
-        if let Some(comment) = rest.strip_prefix("!--") {
-            xml = comment.split_once("-->")?.1;
-            continue;
-        }
-        if let Some(literal) = rest.strip_prefix("![CDATA[") {
-            xml = literal.split_once("]]>")?.1;
-            continue;
-        }
-        let end = end_of_tag(rest)?;
-        xml = &rest[end + 1..];
-        let Some(tag) = rest[..end].strip_prefix("action").filter(|s| s.starts_with(char::is_whitespace)) else { continue };
+    while let Some((element, tail)) = next_element(xml) {
+        xml = tail;
+        let Some(tag) = element.strip_prefix("action").filter(|s| s.starts_with(char::is_whitespace)) else { continue };
         let Some(args) = attr(tag, "arguments") else { continue };
         for part in args.split(['?', '&', ';']) {
             let Some(value) = part.trim().strip_prefix("ToastNotificationAppName=") else { continue };
@@ -131,8 +134,7 @@ pub fn asks(xml: &str) -> bool {
 }
 /// What the first tag says about all of it.
 fn head(xml: &str) -> Option<&str> {
-    let rest = &xml[xml.find("<toast")? + 6..];
-    Some(&rest[..end_of_tag(rest)?]).filter(|t| t.starts_with(char::is_whitespace))
+    next_element(xml)?.0.strip_prefix("toast").filter(|t| t.starts_with(char::is_whitespace))
 }
 
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
@@ -183,8 +185,8 @@ pub fn callers(from: &[&str]) -> String {
 
 /// What to write on the badge of an app: its number, or nothing for a sign that only wants to be noticed. `None`: no badge.
 pub fn badge(xml: &str) -> Option<String> {
-    let rest = &xml[xml.find("<badge")? + 6..];
-    let v = attr(&rest[..end_of_tag(rest)?], "value")?;
+    let tag = next_element(xml)?.0.strip_prefix("badge").filter(|s| s.starts_with(char::is_whitespace))?;
+    let v = attr(tag, "value")?;
     match v.trim().parse::<u32>() {
         Ok(0) => None,
         Ok(n) if n > 99 => Some("99+".into()),
@@ -261,6 +263,19 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_visible_elements_supply_notification_content() {
+        let xml = r#"<!-- <toast activationType="protocol" launch="ms-settings:display"/> -->
+            <toast><visual><!-- <text>Hidden</text><image placement="appLogoOverride" src="C:\x.png"/> -->
+            <?data <text>Hidden</text>?><![CDATA[<text placement="attribution">wrong</text>]]>
+            <text>Real <![CDATA[<text>]]></text><!-- </visual> --><text>Second line</text>
+            <text placement="attribution">example.com</text></visual></toast>"#;
+        assert_eq!(lines(xml, &[]), ["Real <text>", "Second line"]);
+        assert_eq!(source(xml, &[]).as_deref(), Some("example.com"));
+        assert_eq!((link(xml), face(xml)), (None, None));
+        assert_eq!(badge("<!-- <badge value='9'/> --><badge value='3'/>").as_deref(), Some("3"));
+        assert!(lines("<!-- unfinished <text>hidden</text>", &[]).is_empty());
+    }
     #[test]
     fn phone_app_uses_only_the_action_parameter() {
         let xml = r#"<text><![CDATA[<action arguments="ToastNotificationAppName=Fake"/>]]></text>
