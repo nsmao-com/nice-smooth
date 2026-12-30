@@ -2265,6 +2265,12 @@ mod tests {
         st.cfg.alerts.over_full = false;
         s.keep_off(&st, false);
         let resting = s.region.clone();
+        // A notice routed to another display must leave no input area here.
+        st.told_on = Some(2);
+        refresh(&mut s, &st)?;
+        assert_eq!(s.region, resting);
+        assert!(s.hit(&st, x, y).is_none());
+        st.told_on = Some(1);
         refresh(&mut s, &st)?;
         assert_ne!(s.region, resting);
         assert_eq!(s.hit(&st, x, y).unwrap().0, Slot::Note);
