@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.34
+
+### Nice Smooth
+
+- Short top-island notifications and live Magpie labels now fit their text instead of leaving a wide gap on the right.
+- Under Notifications → Local AI sessions, choose When needed or Also when done. Agent alerts appear at the top without moving your other notifications. Off by default (upstream #2095).
+- Open AI limits to see local sessions alongside your accounts. Questions and permission requests come first. Select a session with a verified window to switch to it; approvals stay in the original app (upstream #2095).
+- Connect Claude Code, Codex or a custom tool through --agent-event. The built-in hook adapters leave out prompts, replies and tool arguments. See Local AI sessions in the README for setup (upstream #2095).
+- Bluetooth battery rings now change colour with charge. With device batteries and battery alerts enabled, a low device is named once per charge, even if it reconnects (upstream #2094).
+- Turn on Open Quick settings on hover under Quick settings to use the network, volume or battery icons without clicking (upstream #2096).
+- Screenshot tools stay open while you read a button's tooltip (upstream #2096).
+- Pinned Windows shortcuts keep their launch arguments when opening a window or dropping a file onto them (upstream #2074).
+- Shortcuts dragged onto the bar keep their app grouping after restarting Smooth (upstream #2074).
+- Apps sharing a host can show their distinct shortcut and window icons. Your own chosen icon still takes priority (upstream #2074).
+
 ## 0.6.33
 
 ### Nice Smooth
