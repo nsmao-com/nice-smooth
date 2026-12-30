@@ -2339,11 +2339,10 @@ impl App {
     pub fn desktop_buttons(&mut self) {
         for screen in &mut self.screens {
             let over = |win, slot| win == screen.input && slot == Slot::Bar(Island::ShowDesktop);
-            let reveal = !self.st.cfg.bar.desktop_on_hover
-                || self.hover.is_some_and(|(w, s, _)| over(w, s))
+            let pointed = self.hover.is_some_and(|(w, s, _)| over(w, s))
                 || self.focus.is_some_and(|(w, s, _)| over(w, s))
                 || self.shown.held.is_some_and(|(m, i, _)| m == screen.m.id && i == Island::ShowDesktop);
-            screen.desktop_button(reveal, self.motion);
+            screen.desktop_button(self.st.cfg.bar.show_desktop_icon(pointed), self.motion);
         }
     }
     pub fn show_focus(&mut self, f: Option<(isize, Slot, Place)>) {

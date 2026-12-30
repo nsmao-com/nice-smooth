@@ -422,6 +422,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.alternate",
             "bar.desktop_by_apps",
             "bar.desktop_on_hover",
+            "bar.desktop_invisible",
             "bar.mic_label",
             "bar.meters",
             "bar.combine",
@@ -1050,7 +1051,18 @@ fn islands(l: &mut List) {
             l.toggle(tr("Show microphone status text"), "", cfg.bar.mic_label, |c| c.bar.mic_label ^= true);
         }
         if i == Island::ShowDesktop && now.is_some() {
-            l.toggle(tr("Show desktop button only on hover"), "", cfg.bar.desktop_on_hover, |c| c.bar.desktop_on_hover ^= true);
+            let set_desktop = |on_hover, invisible| {
+                Act::Set(Rc::new(move |c: &mut Config| {
+                    c.bar.desktop_on_hover = on_hover;
+                    c.bar.desktop_invisible = invisible;
+                }))
+            };
+            let buttons = [
+                (tr("Always").into(), cfg.bar.show_desktop_icon(false), set_desktop(false, false)),
+                (tr("On hover").into(), cfg.bar.desktop_on_hover && !cfg.bar.desktop_invisible, set_desktop(true, false)),
+                (tr("Invisible").into(), cfg.bar.desktop_invisible, set_desktop(false, true)),
+            ];
+            l.choose(&format!("{} · {}", tr("Show desktop"), tr("Appearance")), tr("Invisible keeps the click area"), &buttons);
         }
         if i == Island::ScreenTime && now.is_some() {
             l.toggle(tr("Since Smooth started"), "", cfg.bar.screen_session, |c| c.bar.screen_session ^= true);

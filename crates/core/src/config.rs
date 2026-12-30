@@ -618,6 +618,8 @@ pub struct Bar {
     pub desktop_by_apps: bool,
     /// Keep the hit target even when the button is transparent.
     pub desktop_on_hover: bool,
+    /// Leave the target active without revealing it even on pointer entry.
+    pub desktop_invisible: bool,
     pub mic_label: bool,
     /// Neither islands nor apps can be dragged to another place.
     pub locked: bool,
@@ -799,6 +801,9 @@ pub struct OnScreen {
 
 impl Bar {
     pub const ALL_DRIVES: &'static str = "all";
+    pub fn show_desktop_icon(&self, pointed: bool) -> bool {
+        !self.desktop_invisible && (!self.desktop_on_hover || pointed)
+    }
     /// The original combined text strip has separate click targets. Its
     /// saved setting takes precedence, leaving the individual style intact.
     pub fn meter_mode(&self) -> Option<Meters> {
@@ -1777,6 +1782,7 @@ impl Default for Bar {
             taken_off: BTreeMap::new(),
             desktop_by_apps: false,
             desktop_on_hover: false,
+            desktop_invisible: false,
             mic_label: false,
             locked: false,
             all_screens: true,

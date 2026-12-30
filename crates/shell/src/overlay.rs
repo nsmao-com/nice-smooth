@@ -854,7 +854,7 @@ impl Overlay {
                         Ok((s, c)) => {
                             note(enter(&s, &c));
                             if *i == Island::ShowDesktop {
-                                self.desktop_hidden = st.cfg.bar.desktop_on_hover;
+                                self.desktop_hidden = !st.cfg.bar.show_desktop_icon(false);
                                 if self.desktop_hidden {
                                     note(smooth_compose::glass::fade(&s.glass.root, None, 0.0, Duration::ZERO, Duration::ZERO));
                                 }
@@ -1961,6 +1961,34 @@ mod tests {
             s.refresh(&st, motion, &shown, views::topic::VIEW)?;
             assert!(s.surface(Slot::Sheet).is_none() && s.wanted_pictures().is_empty());
             assert_eq!(s.hit(&st, x, y), Some((Slot::Pop, Some(place))));
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn transparent_desktop_button_keeps_its_original_click_target() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.right = vec![Island::ShowDesktop];
+        st.cfg.bar.desktop_invisible = true;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        let motion = Motion { reduced: true, ..Default::default() };
+        s.side = Side::Here;
+        s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+        let rect = s.island(Island::ShowDesktop).unwrap();
+        assert!(s.desktop_hidden);
+        for (hover, invisible, pointed, hidden) in [(false, true, true, true), (false, false, false, false), (true, false, false, true), (true, false, true, false)] {
+            st.cfg.bar.desktop_on_hover = hover;
+            st.cfg.bar.desktop_invisible = invisible;
+            s.desktop_button(st.cfg.bar.show_desktop_icon(pointed), motion);
+            assert_eq!(s.desktop_hidden, hidden);
+            assert_eq!(s.island(Island::ShowDesktop), Some(rect));
+            let (slot, Some(place)) = s.hit(&st, rect.cx(), rect.cy()).unwrap() else { panic!() };
+            assert!(matches!(s.spot(slot, place).unwrap().0.act, Act::ShowDesktop));
         }
         Ok(())
     }

@@ -1210,7 +1210,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     }
                 }
                 for (i, r) in all {
-                    if i == Island::ShowDesktop && st.cfg.bar.desktop_on_hover {
+                    if i == Island::ShowDesktop && !st.cfg.bar.show_desktop_icon(false) {
                         continue;
                     }
                     let bottom = st.cfg.bar.edge_for(i) == smooth_core::config::Edge::Bottom;
