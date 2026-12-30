@@ -2280,6 +2280,9 @@ impl App {
                     st.reporting = false;
                     st.report_failed = report.is_none();
                     st.reported = Some(Instant::now());
+                    if st.period == usage::magpie::FORTNIGHT && report.as_ref().is_none_or(|r| r.costs.is_empty()) {
+                        st.period = 0;
+                    }
                     st.report = report;
                     self.dirty |= topic::LIMITS;
                 }

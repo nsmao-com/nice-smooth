@@ -199,6 +199,19 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a running Magpie gateway with two weeks of buckets and recent usage"]
+    fn gateway_daily_provider_costs() {
+        let report = magpie_report().expect("usage report");
+        assert!(!report.costs.is_empty(), "no two-week series");
+        for (name, days) in &report.costs {
+            assert_eq!(days.len(), 14);
+            let total = report.totals[magpie::FORTNIGHT][name].cost;
+            let sum: f64 = days.iter().filter_map(|(_, v)| *v).sum();
+            assert!((total - sum).abs() <= 1e-8 * total.max(1.));
+        }
+    }
+
+    #[test]
     #[ignore = "needs T3 Code in WSL, and that it runs"]
     fn limits_come_out_of_wsl() {
         for v in [in_wsl(None), limits(true).unwrap()] {

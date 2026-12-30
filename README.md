@@ -247,12 +247,21 @@ can put a limit on the bar:
 ```json
 {
   "name": "Budget",
+  "currency": "USD",
+  "days": { "2026-12-24": 0.40, "2026-12-25": 1.20 },
   "windows": [{ "label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200 }]
 }
 ```
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+
+To see daily spending, put the amount for each local calendar date in `days`. Use nonnegative numbers, not cumulative
+totals. The chart shows up to 14 days ending today. Point at a bar for the date and amount. A dot means no reading;
+a short line means zero. Omit `currency` for counts instead of money. The chart does not change the limit or the balance.
+
+For Magpie, open *Settings → AI limits → Usage and cost* and refresh. With two weeks of daily data, select *14 days*
+to compare spending by provider. These are gateway totals across accounts, not the charges of an individual account.
 
 ## Known limits
 

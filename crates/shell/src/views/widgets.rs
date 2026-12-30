@@ -546,7 +546,7 @@ fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
 enum PlanRow<'a> {
     Suggest(String),
     Group(&'a str, usize, bool),
-    Account(&'a Plan),
+    Account(&'a Plan, Vec<(Date, Option<f64>)>),
 }
 // Measuring and painting use the same visible rows, even for a collapsed group.
 fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
@@ -581,7 +581,9 @@ fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
             }
         }
         for p in list {
-            rows.push((plan_height(st, p, now), PlanRow::Account(p)));
+            let days = p.daily.recent(st.today());
+            let extra = if days.is_empty() { 0. } else { 92. };
+            rows.push((plan_height(st, p, now) + extra, PlanRow::Account(p, days)));
         }
     }
     rows
@@ -626,7 +628,7 @@ pub(super) fn provider_icon(ui: &mut Ui, maker: &str, icon: Rect) {
     }
 }
 
-fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
+fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
     let mut q = r.inset(15.0, 13.0);
@@ -690,6 +692,55 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     }
     if p.spare > 0 {
         ui.text(&plural(p.spare as u64, "reset left to use", "resets left to use"), q.cut_top(LINE), 12.0, 400, c.dim);
+    }
+    if !days.is_empty() {
+        q.cut_top(4.);
+        let mut hdr = q.cut_top(20.);
+        ui.text(&plural(days.len() as u64, "day", "days"), hdr.cut_left(80.), 12., 400, c.dim);
+        let first = days[0].0.key();
+        let range = if days.len() == 1 { first } else { format!("{} – {}", first, days[days.len() - 1].0.key()) };
+        ui.right(&range, hdr, 12., 400, c.dim);
+        day_chart(ui, q.cut_top(68.), days, 0., |v| p.daily.amount(v));
+    }
+}
+
+pub(super) fn day_chart(ui: &mut Ui, area: Rect, days: &[(Date, Option<f64>)], shared_peak: f64, amount: impl Fn(f64) -> String) {
+    if days.is_empty() || area.w <= 0. || area.h <= 21. {
+        return;
+    }
+    let n = days.len();
+    let col_w = area.w / n as f32;
+    let bar_w = (col_w - 4.).clamp(2., 16.);
+    let radius = (bar_w * 0.25).clamp(1.5, 3.5);
+    let max_bar_h = area.h - 21.;
+    let base_y = area.y + max_bar_h;
+    let peak = days.iter().filter_map(|(_, v)| *v).fold(shared_peak, f64::max);
+    for (i, &(day, val)) in days.iter().enumerate() {
+        let cell = rect(area.x + i as f32 * col_w, area.y, col_w, area.h);
+        let cx = cell.cx();
+        let x = cx - bar_w * 0.5;
+        let latest = i + 1 == n;
+        let value = val.map_or_else(|| tr("Nothing recorded that day").to_string(), &amount);
+        let label = format!("{} · {}", smooth_core::i18n::long_date(day), value);
+        let ratio = if peak > 0. { (val.unwrap_or_default() / peak) as f32 } else { 0. };
+        let s = ui.spot(cell, &label, 4., Act::None);
+        s.tip = Some(label);
+        s.role = Role::Progress;
+        s.value = ratio;
+        let color = if latest { ui.c.accent } else { ui.c.accent.alpha(0.68) };
+        match val {
+            Some(v) if v > 0. => {
+                let h = (ratio * max_bar_h).max(2.5).min(max_bar_h);
+                ui.p.fill(rect(x, base_y - h, bar_w, h), radius.min(h * 0.5), color);
+            }
+            Some(_) => ui.p.fill(rect(x, base_y - 1.5, bar_w, 1.5), 0.75, color),
+            None => ui.p.circle(cx, base_y - 2., 1.6, ui.c.faint),
+        }
+        if n <= 7 || (n - 1 - i).is_multiple_of(2) {
+            let w = if n > 7 { col_w * 1.8 } else { col_w };
+            let r = rect(cx - w * 0.5, area.bottom() - 16., w, 16.);
+            ui.center(&day.d.to_string(), r, 11., 400, if latest { ui.c.accent } else { ui.c.dim });
+        }
     }
 }
 
@@ -937,7 +988,7 @@ pub fn body(ui: &mut Ui, w: &What) {
                 PlanRow::Group(name, count, open) => {
                     ui.button(r, Some(if open { g::UP } else { g::DOWN }), &format!("{name} ({count})"), Kind::Normal, Act::FoldPlans(name.into()));
                 }
-                PlanRow::Account(p) => plan(ui, r, p),
+                PlanRow::Account(p, days) => plan(ui, r, p, &days),
             }
         }
         return;
@@ -1008,6 +1059,36 @@ mod tests {
         }
         st.cfg.bar.memory_alert = true;
         assert_eq!(strip(&st, ctx).len(), 4);
+    }
+    #[test]
+    fn daily_bars_leave_room_for_hover_and_disappear_when_folded() {
+        let easel = Easel::new();
+        let mut st = example();
+        st.now = Date::new(2026, 12, 25).at(720);
+        st.accounts = smooth_core::usage::own(
+            r#"[{"name":"A","group":"Team","balance":"$1","currency":"USD","days":{"2026-12-23":1.2,"2026-12-25":0}},
+            {"name":"B","group":"Team","balance":"$2"}]"#,
+            "local",
+            st.now,
+        );
+        let panel = What::Widget(Island::Ai);
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1440., h: 540. };
+        let draw = |st: &State| easel.draw(st, ctx, (340., plans_height(st)), |ui| body(ui, &panel)).spots;
+        let height = plans_height(&st);
+        let spots = draw(&st);
+        let bars = spots.iter().filter(|s| matches!(s.role, Role::Progress)).collect::<Vec<_>>();
+        assert_eq!(bars.len(), 3);
+        assert_eq!(bars[0].value, 1.);
+        assert!(bars[0].tip.as_ref().unwrap().ends_with("1.20 USD"));
+        assert!(bars[1].tip.as_ref().unwrap().ends_with("Nothing recorded that day"));
+        assert!(bars[2].tip.as_ref().unwrap().ends_with("0.00 USD"));
+        assert!(bars.windows(2).all(|w| w[0].r.right() <= w[1].r.x + 0.01));
+        assert!(bars.iter().all(|s| s.r.bottom() <= height));
+        st.folded.insert("Team".into());
+        assert_eq!(draw(&st).len(), 1);
+        st.folded.clear();
+        st.now += 14 * DAY;
+        assert_eq!(plans_height(&st), height - 92.);
     }
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {

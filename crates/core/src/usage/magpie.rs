@@ -75,7 +75,7 @@ fn account(row: &Value, now: i64) -> Option<Plan> {
         return None;
     }
     let name = row["name"].as_str().filter(|s| label(s)).unwrap_or(provider);
-    Some(Plan { id: format!("magpie:{pin}"), name: name.into(), maker: "Magpie".into(), windows, extras, balance: balance.into(), seen, spare: 0 })
+    Some(Plan { id: format!("magpie:{pin}"), name: name.into(), maker: "Magpie".into(), windows, extras, balance: balance.into(), seen, ..Default::default() })
 }
 
 pub fn quotas(json: &str, now: i64) -> Option<Reading> {
@@ -182,8 +182,13 @@ impl Total {
 }
 #[derive(Default)]
 pub struct Report {
-    pub totals: [BTreeMap<String, Total>; 3],
+    pub totals: [BTreeMap<String, Total>; 4],
+    /// Provider-level costs. A gateway provider can serve several accounts;
+    /// never attribute these numbers to just one of its pins.
+    pub costs: BTreeMap<String, Vec<(Date, Option<f64>)>>,
 }
+
+pub const FORTNIGHT: usize = 3;
 
 fn add(map: &mut BTreeMap<String, Total>, id: &str, row: &Value, tokens: u64) -> Option<()> {
     if !slug(id) || row["calls"].as_u64()? == 0 {
@@ -192,8 +197,46 @@ fn add(map: &mut BTreeMap<String, Total>, id: &str, row: &Value, tokens: u64) ->
     let t = map.entry(id.into()).or_default();
     t.tokens = t.tokens.checked_add(tokens)?;
     t.cost += row["cost"].as_f64()?;
+    if !t.cost.is_finite() {
+        return None;
+    }
     t.decoded = t.decoded.checked_add(row["decode_out"].as_u64().unwrap_or(0))?;
     t.ms = t.ms.checked_add(row["decode_ms"].as_u64().unwrap_or(0))?;
+    Some(())
+}
+
+/// Optional history must not invalidate today's numbers if the gateway has
+/// only a short series or an older bucket lacks provider details.
+fn fortnight(days: &[Value], report: &mut Report) -> Option<()> {
+    let days = days.get(days.len().checked_sub(14)?..)?;
+    let mut totals = BTreeMap::new();
+    let mut dates = vec![];
+    for day in days {
+        dates.push(Date::parse(day["time"].as_str()?)?);
+        if let Some(rows) = day["by"]["provider"].as_object() {
+            for (id, row) in rows {
+                if row["cost"].as_f64().is_some_and(|v| v < 0.) {
+                    return None;
+                }
+                add(&mut totals, id, row, row["tokens"].as_u64()?)?;
+            }
+        } else if day["calls"].as_u64() != Some(0) {
+            return None;
+        }
+    }
+    for id in totals.keys() {
+        let costs = days
+            .iter()
+            .zip(&dates)
+            .map(|(day, &date)| {
+                let row = &day["by"]["provider"][id.as_str()];
+                let cost = if row["calls"].as_u64().unwrap_or_default() == 0 { 0. } else { row["cost"].as_f64().unwrap_or_default() };
+                (date, Some(cost))
+            })
+            .collect();
+        report.costs.insert(id.clone(), costs);
+    }
+    report.totals[FORTNIGHT] = totals;
     Some(())
 }
 
@@ -239,6 +282,7 @@ pub fn report(json: &str, first: impl FnOnce(String) -> Option<String>) -> Optio
             add(&mut report.totals[2], row["id"].as_str()?, row, tokens)?;
         }
     }
+    let _ = fortnight(days, &mut report);
     Some(report)
 }
 
@@ -302,10 +346,29 @@ mod tests {
             Some(serde_json::json!({"day":key,"by":{"provider":[{"id":"a","calls":1,"input":2,"output":1,"cache_read":2,"cache_write":1,"cost":0.2}]}}).to_string())
         })
         .unwrap();
-        assert_eq!(r.totals.map(|m| m["a"].tokens), [9, 36, 276]);
+        assert_eq!(r.totals.map(|m| m["a"].tokens), [9, 36, 276, 126]);
+        assert_eq!(r.costs["a"][0], (Date::new(2026, 12, 18), Some(0.1)));
         let active = activity(r#"{"active":[{"model":"a/m#secret","provider":"a","ms":1200}]}"#).unwrap();
         assert_eq!(active.label, "m · a · 1.2s");
         assert_eq!(active.provider, "a");
         assert!(activity(r#"{"active":[]}"#).is_none());
+    }
+
+    #[test]
+    fn provider_costs_cross_months_without_filling_unknown_history() {
+        let today = Date::new(2027, 1, 2);
+        let mut days: Vec<_> = (0..14).rev().map(|n| serde_json::json!({"time":today.add(-n).key(),"calls":0})).collect();
+        for i in [0, 12, 13] {
+            days[i]["calls"] = 1.into();
+            days[i]["by"] = serde_json::json!({"provider":{"a":{"calls":1,"cost":0.25,"tokens":30}}});
+        }
+        let read = |days: &[Value]| report(&serde_json::json!({"series":days}).to_string(), |_| None).unwrap();
+        let full = read(&days);
+        assert_eq!(full.totals[2]["a"].cost, 0.5);
+        assert_eq!(full.totals[FORTNIGHT]["a"].cost, 0.75);
+        assert_eq!(full.costs["a"][1], (today.add(-12), Some(0.)));
+        assert!(read(&days[1..]).costs.is_empty());
+        days[0]["by"] = Value::Null;
+        assert!(read(&days).costs.is_empty());
     }
 }

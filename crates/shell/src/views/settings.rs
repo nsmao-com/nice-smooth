@@ -1522,17 +1522,29 @@ fn magpie(l: &mut List) {
     };
     l.button(tr("Usage and cost"), status, tr("Refresh"), Act::Usage);
     if let Some(report) = &st.report {
-        l.choose("Magpie", "", &[tr("Today"), tr("This week"), tr("This month")].into_iter().enumerate().map(|(p, s)| (s.into(), st.period == p, Act::Period(p))).collect::<Vec<_>>());
+        let mut labels = vec![tr("Today").into(), tr("This week").into(), tr("This month").into()];
+        if !report.costs.is_empty() {
+            labels.push(plural(14, "day", "days"));
+        }
+        let opts = labels.into_iter().enumerate().map(|(p, s)| (s, st.period == p, Act::Period(p))).collect::<Vec<_>>();
+        l.choose("Magpie", "", &opts);
         let totals = &report.totals[st.period];
         if totals.is_empty() {
             l.note(tr("No numbers yet"));
         }
+        // One scale across providers: equal heights mean equal spending.
+        let trends = (st.period == smooth_core::usage::magpie::FORTNIGHT).then_some(&report.costs);
+        let peak = trends.into_iter().flat_map(|rows| rows.values().flatten()).filter_map(|(_, v)| *v).fold(0., f64::max);
         for (name, t) in totals {
             let mut sub = format!("{} tokens · ${:.2}", t.tokens, t.cost);
             if let Some(rate) = t.speed() {
                 sub.push_str(&format!(" · {rate:.1} tok/s"));
             }
-            l.row(name, &sub, 0.);
+            let days = trends.and_then(|rows| rows.get(name));
+            let ctl = if days.is_some() { 240. } else { 0. };
+            if let (Some(mut r), Some(days)) = (l.row(name, &sub, ctl), days) {
+                super::widgets::day_chart(l.ui, r.cut_right(ctl).inset(0., 4.), days, peak, |v| if v > 0. && v < 0.01 { format!("${v}") } else { format!("${v:.2}") });
+            }
         }
     }
     if st.routing {
@@ -1588,7 +1600,7 @@ fn ai(l: &mut List) {
         l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
     }
     l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
-    l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
+    l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(example_limits(st.today())));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
         for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
@@ -1753,7 +1765,14 @@ pub(super) fn details() -> [(&'static str, Detail); 5] {
     [(tr("Only rings"), Detail::Rings), (tr("Numbers"), Detail::Numbers), (tr("Names too"), Detail::Names), (tr("Icons"), Detail::Icons), (tr("Balance"), Detail::Balance)]
 }
 
-const EXAMPLE: &str = r#"{"name": "Budget", "group": "Work", "balance": "$28.00", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+fn example_limits(today: smooth_core::date::Date) -> String {
+    serde_json::json!({
+        "name": "Budget", "group": "Work", "balance": "$28.00", "currency": "USD",
+        "days": { (today.add(-2).key()): 0.40, (today.add(-1).key()): 1.20, (today.key()): 0.65 },
+        "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": today.add(15).key(), "minutes": 43200}]
+    })
+    .to_string()
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
@@ -1807,6 +1826,36 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn usage_period_switches_to_the_provider_trend_without_extra_reads() {
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::usage::{magpie, own};
+        let (mut st, easel) = (state(), Easel::new());
+        let day = smooth_core::date::Date::new(2026, 12, 14);
+        st.now = day.at(720);
+        st.cfg.ai.magpie = true;
+        let series: Vec<_> = (0..14).rev().map(|i| serde_json::json!({"time":day.add(-i).key(), "by":{"provider":{"cloud":{"tokens":10,"calls":1,"cost":0.005}}}})).collect();
+        st.report = magpie::report(&serde_json::json!({"series":series}).to_string(), |_| None);
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1800.), |ui| body(ui, Page::Ai)).spots;
+        let first = paint(&st);
+        assert!(!first.iter().any(|s| matches!(s.role, Role::Progress)));
+        assert!(first.iter().any(|s| matches!(s.act, Act::Period(magpie::FORTNIGHT))));
+        st.period = magpie::FORTNIGHT;
+        let second = paint(&st);
+        let bars = second.iter().filter(|s| matches!(s.role, Role::Progress)).collect::<Vec<_>>();
+        assert_eq!(bars.len(), 14);
+        assert!(bars.iter().all(|s| s.r.right() <= 612. && s.tip.as_ref().unwrap().ends_with("$0.005")));
+        let json = second
+            .iter()
+            .find_map(|s| match &s.act {
+                Act::Copy(t) if t.contains("\"days\"") => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        let sample = own(json, "example", st.now);
+        assert_eq!(sample[0].daily.recent(day).len(), 3);
+    }
+
     #[test]
     fn hiding_windows_banners_keeps_the_notification_feed_and_the_pill() {
         use crate::ui::tests::{screen, state, Easel};

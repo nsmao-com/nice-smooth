@@ -2,6 +2,7 @@
 use crate::config::{Ai, Number, Seat};
 use crate::date::{Date, DAY};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub mod magpie;
 
@@ -29,10 +30,59 @@ pub struct Plan {
     pub extras: Vec<Window>,
     /// Already formatted with its currency. Never a percentage.
     pub balance: String,
+    /// Calendar amounts from a custom source, not a history of percentages.
+    pub daily: Daily,
     /// When the numbers were written, Unix seconds.
     pub seen: i64,
     /// How often a limit can still be reset by hand.
     pub spare: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Daily {
+    values: BTreeMap<Date, f64>,
+    unit: String,
+}
+
+impl Daily {
+    fn read(account: &Value) -> Self {
+        let Some(days) = account["days"].as_object() else { return Self::default() };
+        let currency = account["currency"].as_str().filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphabetic()));
+        let mut values = BTreeMap::new();
+        for (key, value) in days {
+            let Some(date) = Date::parse(key).filter(|d| key.len() == 10 && d.key() == *key) else { continue };
+            let Some(amount) = value.as_f64().filter(|v| v.is_finite() && *v >= 0.) else { continue };
+            values.insert(date, amount);
+            if values.len() > 366 {
+                values.pop_first();
+            }
+        }
+        Self { values, unit: currency.unwrap_or_default().to_ascii_uppercase() }
+    }
+
+    /// Start at the first reading inside the fortnight, leaving missing days
+    /// distinguishable from a measured zero. Use the user's local date.
+    pub fn recent(&self, today: Date) -> Vec<(Date, Option<f64>)> {
+        if self.values.is_empty() {
+            return vec![];
+        }
+        let Some((&first, _)) = self.values.range(today.add(-13)..=today).next() else { return vec![] };
+        (0..=today.days() - first.days())
+            .map(|i| {
+                let date = first.add(i);
+                (date, self.values.get(&date).copied())
+            })
+            .collect()
+    }
+    pub fn amount(&self, n: f64) -> String {
+        if self.unit.is_empty() {
+            n.to_string()
+        } else if n > 0. && n < 0.01 {
+            format!("{n} {}", self.unit)
+        } else {
+            format!("{n:.2} {}", self.unit)
+        }
+    }
 }
 
 /// Something worth telling.
@@ -292,6 +342,7 @@ pub fn t3(json: &str) -> Option<Plan> {
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
         balance: String::new(),
         extras: vec![],
+        daily: Daily::default(),
     })
 }
 
@@ -322,7 +373,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let balance = amount(&v["balance"]);
         let maker = v["group"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 96 && !s.contains(char::is_control)).unwrap_or(&name).to_string();
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
-        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id: format!("{from}#{name}"), maker, name, windows, balance: balance.into(), seen, ..Default::default() })
+        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id: format!("{from}#{name}"), maker, name, windows, balance: balance.into(), daily: Daily::read(v), seen, ..Default::default() })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -465,6 +516,30 @@ mod tests {
         for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
             assert_eq!(t3(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn daily_usage_keeps_calendar_gaps_and_does_not_change_the_limit() {
+        let a = own(
+            r#"{"name":"Work","currency":"usd","windows":[{"used":2,"of":8}],
+          "days":{"2026-03-01":0,"2026-02-27":1.2,"2026-02-28":-1,"2026-02-29":4,"2026-03-02":"x","2026-03-04":5,"2026-03-02Z":3}}"#,
+            "file",
+            1,
+        )
+        .remove(0);
+        let date = Date::new(2026, 3, 2);
+        assert_eq!(a.daily.recent(date), [(date.add(-3), Some(1.2)), (date.add(-2), None), (date.add(-1), Some(0.)), (date, None)]);
+        assert!(a.daily.recent(date.add(16)).is_empty());
+        assert_eq!(a.daily.amount(0.001), "0.001 USD");
+        assert_eq!(a.daily.amount(1.2), "1.20 USD");
+        assert_eq!(a.windows[0].used, 25.);
+        let mut v = serde_json::json!({"days":{}});
+        for i in 0..400 {
+            v["days"][date.add(-i).key()] = i.into();
+        }
+        let daily = Daily::read(&v);
+        assert_eq!(daily.values.len(), 366);
+        assert_eq!(daily.recent(date).len(), 14);
+        assert_eq!(daily.recent(date)[0].1, Some(13.));
     }
     #[test]
     fn reads_what_people_write() {
