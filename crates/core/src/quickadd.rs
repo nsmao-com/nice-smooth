@@ -532,10 +532,21 @@ fn narrow(text: &str) -> String {
     };
     text.chars().map(one).collect()
 }
+/// Timer vocabulary for keyboards without a full interface translation yet.
+fn timer_words() -> &'static Words {
+    static EXTRA: std::sync::OnceLock<Words> = std::sync::OnceLock::new();
+    EXTRA.get_or_init(|| Words {
+        timer: vec!["จับเวลา", "ตั้งเวลา", "টাইমার", "टाइमर"],
+        hours: vec!["ชั่วโมง", "ชม", "ঘণ্টা", "ঘন্টা", "घंटा", "घंटे", "घण्टा", "घण्टे"],
+        minutes: vec!["นาที", "মিনিট", "मिनट"],
+        seconds: vec!["วินาที", "সেকেন্ড", "सेकंड", "सेकण्ड"],
+        ..Default::default()
+    })
+}
 /// `timer 25`, `minutnik 1h 30m`, `10分タイマー` → seconds. The word may be of any language, nothing else is written like this.
 pub fn timer(text: &str) -> Option<i64> {
     let text = narrow(text.trim()).to_lowercase();
-    locales().iter().map(Locale::words).find_map(|w| {
+    locales().iter().map(Locale::words).chain([timer_words()]).find_map(|w| {
         // A shorter word may also match the start or end of a longer
         // one (计时 inside 计时器 or 倒计时). Accept only a complete duration.
         w.timer.iter().find_map(|t| {
@@ -547,10 +558,24 @@ pub fn timer(text: &str) -> Option<i64> {
 }
 /// `25`, `10m`, `1h 30`, `1h 30m 15s`, `90s`, `1:30`, `1:30:00` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
-    length(&words(), &narrow(text))
+    let mut say = words();
+    say.push(timer_words());
+    length(&say, &narrow(text))
 }
 fn length(say: Say, text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
+    let t = if t.is_ascii() {
+        t
+    } else {
+        t.chars()
+            .map(|c| match c {
+                '๐'..='๙' => char::from(b'0' + (c as u32 - '๐' as u32) as u8),
+                '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
+                '०'..='९' => char::from(b'0' + (c as u32 - '०' as u32) as u8),
+                _ => c,
+            })
+            .collect()
+    };
     // Reject negative lengths instead of losing a minus or reading "1:-30" as 30 seconds.
     if t.contains(['-', '−']) {
         return None;
@@ -609,7 +634,8 @@ fn length(say: Say, text: &str) -> Option<i64> {
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
             // "1.5h", or "2,5 min" the way it is written in Polish.
             num.push(c);
-        } else if c.is_alphabetic() {
+        } else if c.is_alphabetic() || matches!(c, '\u{0e48}' | '\u{09cd}' | '\u{094d}') {
+            // Keep the Thai tone mark and Bengali and Devanagari viramas in the unit.
             unit.push(c);
         } else if !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
             // "5-10 min" is not 510 of them.
@@ -1056,6 +1082,27 @@ mod tests {
         assert_eq!(timer("timer 1:30"), Some(90));
     }
 
+    #[test]
+    fn timer_units_keep_combining_marks_and_accept_local_digits() {
+        for (command, seconds) in [
+            ("จับเวลา 2 ชั่วโมง", 7200),
+            ("ตั้งเวลา 1ชม. 30นาที", 5400),
+            ("จับเวลา ๓๐ นาที", 1800),
+            ("টাইমার 2 ঘণ্টা", 7200),
+            ("টাইমার ৩০ সেকেন্ড", 30),
+            ("টাইমার ১ ঘন্টা ৫ মিনিট", 3900),
+            ("टाइमर 2 घण्टे", 7200),
+            ("टाइमर २ घंटे", 7200),
+            ("टाइमर १:३०", 90),
+        ] {
+            let (_, value) = command.split_once(' ').unwrap();
+            assert_eq!(timer(command), Some(seconds), "{command}");
+            assert_eq!(duration(value), Some(seconds), "{value}");
+        }
+        assert_eq!(timer("จับเวลา -๕ นาที"), None);
+        assert_eq!(timer("টাইমার ২৫ ঘণ্টা"), None);
+        assert_eq!(timer("टाइमर २ घंटे काम"), None);
+    }
     #[test]
     fn durations() {
         for (s, v) in [
