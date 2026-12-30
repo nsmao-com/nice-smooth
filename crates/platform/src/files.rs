@@ -33,6 +33,41 @@ pub struct Hit {
     pub folder: bool,
 }
 
+/// Explorer's Copy as path includes double quotes. Do not pass a path, even
+/// an incomplete or unsupported one, to a search provider.
+#[derive(Debug, PartialEq)]
+pub enum Address<'a> {
+    Local(&'a std::path::Path),
+    Share(&'a str),
+    Incomplete,
+}
+
+pub fn address(query: &str) -> Option<Address<'_>> {
+    let raw = query.trim();
+    let text = raw.trim_matches('"');
+    let path = std::path::Path::new(text);
+    let share = [r"\\", "//", r"\/", r"/\"].iter().any(|prefix| text.starts_with(prefix));
+    if !share && !path.is_absolute() {
+        return None;
+    }
+    if raw.starts_with('"') != raw.ends_with('"') || text.contains(['"', '\0', '\n', '\r']) {
+        return Some(Address::Incomplete);
+    }
+    if share {
+        // Never ask the shell for a network icon or probe a host while typing.
+        let mut parts = text[2..].split(['/', '\\']);
+        let server = parts.next()?;
+        return Some(if matches!(server, "" | "." | "?" | "..") || parts.next().is_none_or(str::is_empty) { Address::Incomplete } else { Address::Share(text) });
+    }
+    Some(Address::Local(path))
+}
+
+pub fn by_path(path: &std::path::Path) -> Option<Hit> {
+    let metadata = path.metadata().ok()?;
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+    Some(Hit { name, path: path.to_string_lossy().into_owned(), folder: metadata.is_dir() })
+}
+
 /// Files and folders under the user's profile whose name contains every word of `query`.
 pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
     let Some((home, names)) = home().zip(names(query)) else { return Ok(vec![]) };

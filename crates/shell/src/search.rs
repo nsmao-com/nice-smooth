@@ -5,6 +5,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::{calc, quickadd, search};
 use smooth_platform::apps::App;
+use smooth_platform::files::{self, Address};
 use std::collections::HashMap;
 
 /// Pages of Windows settings and tools people look for: the name, what they might type instead, separated by commas, and
@@ -266,6 +267,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if q.is_empty() {
         return vec![];
     }
+    if let Some(address) = files::address(q) {
+        // Resolve a share only after an explicit click or Enter. A drive path
+        // arrives through the same worker as other local file results.
+        return match address {
+            Address::Share(path) => vec![hit(path, "", IconRef::Glyph(g::NETWORK), tr("Open"), Act::Url(path.into()), 60)],
+            _ => vec![],
+        };
+    }
     let mut v = vec![];
     let comma = smooth_platform::util::decimal_comma();
     // `2027-02-01 - 2026-12-24` would also be a calculation.
@@ -389,6 +398,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
 /// The name a result is remembered by when it is chosen: apps, tools and pages of the settings. What is typed to find
 /// anything else, the web above all, is nobody's business and is not written down.
 pub fn habit(h: &Hit) -> Option<&str> {
+    if matches!(h.icon, IconRef::File(_) | IconRef::Glyph(g::NETWORK)) && matches!(&h.act, Act::Url(u) if files::address(u).is_some()) {
+        return None;
+    }
     match &h.act {
         Act::Launch(id) => Some(id),
         Act::Url(u) => PAGES.iter().map(|p| p.2).find(|p| u == p || !p.contains(':') && u.ends_with(p)),
@@ -412,6 +424,11 @@ pub fn reselect(results: &[Hit], at: usize, prior: Option<&Hit>) -> usize {
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
+    match files::address(query) {
+        Some(Address::Local(path)) => return previous.iter().filter(|h| matches!(&h.icon, IconRef::File(p) if std::path::Path::new(p) == path)).cloned().collect(),
+        Some(_) => return results(st, query),
+        None => {}
+    }
     let mut v = results(st, query);
     if !v.is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
@@ -772,6 +789,34 @@ mod tests {
         assert_eq!(names(&hits), ["quarterly report.txt", "a.txt"]);
         sort(&mut hits, false);
         assert_eq!(names(&hits), ["a.txt", "quarterly report.txt"]);
+    }
+    #[test]
+    fn exact_paths_skip_web_and_index_and_survive_an_app_refresh() {
+        let mut st = state();
+        st.cfg.search.files = false;
+        let dir = std::env::current_dir().unwrap();
+        for path in [dir.clone(), dir.join("Cargo.toml")] {
+            let query = format!(" \"{}\" ", path.display());
+            assert!(results(&st, &query).is_empty());
+            let Some(Address::Local(local)) = files::address(&query) else { panic!() };
+            let found = files::by_path(local).unwrap();
+            assert_eq!(found.folder, path == dir);
+            let refreshed = refresh(&st, &query, &[file_hit(&found)]);
+            assert!(matches!(&refreshed[0].act, Act::Url(url) if url == &found.path));
+            assert!(habit(&refreshed[0]).is_none());
+            assert!(refresh(&st, r"C:\a missing folder", &refreshed).is_empty());
+        }
+        for q in [r"C:\a missing folder", r#""C:\quoted but unfinished"#, r"\\server", r"\\.\pipe\example", r"\\?\GLOBALROOT"] {
+            assert!(results(&st, q).is_empty());
+        }
+        let remote = r"\\server\share\control.exe";
+        let v = results(&st, remote);
+        assert_eq!(v.len(), 1);
+        assert!(matches!(v[0].icon, IconRef::Glyph(g::NETWORK)));
+        assert!(matches!(&v[0].act, Act::Url(url) if url == remote));
+        assert!(habit(&v[0]).is_none());
+        assert!(files::address("https://example.com").is_none());
+        assert!(!results(&st, "https://example.com").is_empty());
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

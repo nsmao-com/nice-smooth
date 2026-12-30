@@ -1554,7 +1554,12 @@ impl App {
             }
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
-                if self.st.cfg.search.files && q.chars().count() >= 2 {
+                let look_up = match os::files::address(&q) {
+                    Some(os::files::Address::Local(_)) => true,
+                    Some(_) => false,
+                    None => self.st.cfg.search.files && q.chars().count() >= 2,
+                };
+                if look_up {
                     let search = &self.st.cfg.search;
                     jobs::files(&self.link, q, search.everything.then_some(search.file_order));
                 }

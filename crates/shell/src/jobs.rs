@@ -478,6 +478,14 @@ pub fn files(link: &Link, query: String, everything: Option<smooth_core::config:
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
+        if let Some(address) = os::files::address(&query) {
+            let os::files::Address::Local(path) = address else { return };
+            let hits = os::files::by_path(path).into_iter().collect();
+            if current() {
+                link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
         if let Some(hits) = everything.and_then(|order| os::files::everything_ordered(&query, MAX, order)) {
             if current() {
                 link.send(Msg::Files(query, hits));
