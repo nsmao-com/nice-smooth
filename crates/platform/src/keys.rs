@@ -2,7 +2,7 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -58,6 +58,8 @@ pub enum Key {
 
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
+/// The foreground window that covered a screen on the last shell check.
+pub static FULLSCREEN: AtomicIsize = AtomicIsize::new(0);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static DESK_KEYS: AtomicBool = AtomicBool::new(false);
 pub static PROFILE_KEY: AtomicU8 = AtomicU8::new(0);
@@ -170,6 +172,7 @@ struct On {
     desk_keys: bool,
     profile_key: u8,
     win_only: bool,
+    fullscreen: bool,
     win: bool,
     their_start: bool,
     alt_tab: bool,
@@ -491,9 +494,9 @@ const OURS: usize = 0x534d_4f4f;
 static REFUSED: AtomicBool = AtomicBool::new(false);
 
 /// Whether to try out if Windows takes our keys before it sees Win. Other programs see that key too, and some lose the next
-/// letter over it. So only in a game, and outside of one after Windows has refused a key.
+/// letter over it. So only in full screen, or after Windows has refused a key.
 fn should_probe_deaf(vk: u16, down: bool, win_held: bool, other_mod_held: bool, on: &On, refused: bool) -> bool {
-    down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !win_held && !on.their_start && (on.win_only || on.win && refused && !other_mod_held)
+    down && matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) && !win_held && !on.their_start && (on.win_only || on.win && (refused || on.fullscreen) && !other_mod_held)
 }
 
 /// False if Windows did not take it.
@@ -607,6 +610,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     desk_keys: DESK_KEYS.load(Relaxed),
                     profile_key: PROFILE_KEY.load(Relaxed),
                     win_only: WIN_ONLY.load(Relaxed),
+                    fullscreen: false,
                     win: WIN.load(Relaxed),
                     their_start: THEIR_START.load(Relaxed),
                     alt_tab: ALT_TAB.load(Relaxed),
@@ -624,6 +628,10 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                 let vk = k.vkCode as u16;
                 let v = VIRTUAL_KEY(vk);
+                if down && matches!(v, VK_LWIN | VK_RWIN) && on.win && !on.their_start {
+                    let full = FULLSCREEN.load(Relaxed);
+                    on.fullscreen = full != 0 && full == crate::wins::foreground();
+                }
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
@@ -766,6 +774,7 @@ mod tests {
         desk_keys: false,
         profile_key: 0,
         win_only: false,
+        fullscreen: false,
         win: true,
         their_start: false,
         alt_tab: true,
@@ -1371,6 +1380,22 @@ mod tests {
             ] {
                 assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
             }
+        }
+    }
+    #[test]
+    fn fullscreen_without_stepping_aside_checks_before_the_first_win_press() {
+        let full = On { fullscreen: true, ..ALL };
+        for win in [LWIN, VK_RWIN.0] {
+            assert!(should_probe_deaf(win, true, false, false, &full, false));
+            assert!(!should_probe_deaf(win, true, false, true, &full, false));
+            assert!(!should_probe_deaf(win, true, true, false, &full, false));
+            assert!(!should_probe_deaf(win, false, false, false, &full, false));
+            assert!(!should_probe_deaf(win, true, false, false, &On { their_start: true, ..full }, false));
+            assert!(!should_probe_deaf(win, true, false, false, &On { win: false, ..full }, false));
+            let rejected = On { deaf: true, ..full };
+            let v = run(&mut Machine::default(), &rejected, &[(win, true), (win, false)]);
+            assert!(v.iter().all(|v| v.swallow));
+            assert_eq!((v[0].key, v[1].key), (None, Some(Key::Win)));
         }
     }
     #[test]

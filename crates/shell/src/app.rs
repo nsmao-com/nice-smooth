@@ -3623,6 +3623,10 @@ impl App {
         let now = Instant::now();
         let mut exclusive = || self.exclusive.check(foreground, now, &self.to.exclusive);
         let front_full = wins::fullscreen_with(front, &mut exclusive);
+        // Independent of "Step aside in games". A video on another screen
+        // must not affect Win combinations in the foreground editor.
+        let probe = !self.run.trial && !self.run.hands_off && front_full.is_some() && !behind.contains(&front);
+        keys::FULLSCREEN.store(if probe { front } else { 0 }, Relaxed);
         // Opening a panel shouldn't change which app the bar is avoiding.
         let active = if self.screens.iter().any(|s| s.input == front) {
             self.st.active

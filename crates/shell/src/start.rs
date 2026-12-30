@@ -96,6 +96,9 @@ impl App {
             if open && self.theirs.next.is_none() {
                 self.theirs.next = Some(Next { ours: !meant_to_close(self.theirs.ours()), panel_turn: self.panel_turn, _right: keys::Right::earn() });
                 taskbar::close_start();
+                if self.st.cfg.general.replace_taskbar {
+                    taskbar::cover();
+                }
             }
             self.after(Tick::Start, 30);
         }
