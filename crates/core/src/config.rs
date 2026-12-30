@@ -526,6 +526,12 @@ pub struct Look {
     pub tint: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
     pub shadows: f32,
+    /// Multiplier for the fall-off distance, independent of glass blur.
+    pub shadow_size: f32,
+    /// Logical pixels towards the bar edge. Negative moves into the screen.
+    pub shadow_offset: i8,
+    /// Empty keeps the default black shadow.
+    pub shadow_colour: String,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
     pub border: Border,
@@ -577,6 +583,8 @@ pub struct Bar {
     pub middle_align: Zone,
     /// Anchor the middle group to the pill while the whole group fits.
     pub center_pill: bool,
+    /// Stretch the apps island into available row space, without stretching buttons.
+    pub wide: bool,
     pub alternate: Option<SavedLayout>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub taken_off: BTreeMap<Island, SavedPlace>,
@@ -1082,6 +1090,7 @@ impl Bar {
         let new = Bar::default();
         self.middle_align = new.middle_align;
         self.center_pill = new.center_pill;
+        self.wide = new.wide;
         self.alternate = None;
         self.taken_off.clear();
         self.desktop_by_apps = false;
@@ -1632,6 +1641,9 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             shadows: 100.0,
+            shadow_size: 1.0,
+            shadow_offset: 6,
+            shadow_colour: String::new(),
             corners: 100.0,
             border: Border::Normal,
             border_width: 1,
@@ -1661,6 +1673,7 @@ impl Default for Bar {
             right: vec![],
             middle_align: Zone::Middle,
             center_pill: false,
+            wide: false,
             alternate: None,
             taken_off: BTreeMap::new(),
             desktop_by_apps: false,
@@ -2143,6 +2156,11 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.1, 0.95) } else { 0.62 };
         self.look.border_width = self.look.border_width.clamp(1, 4);
+        self.look.shadow_size = if self.look.shadow_size.is_finite() { self.look.shadow_size.clamp(0.5, 2.0) } else { 1.0 };
+        self.look.shadow_offset = self.look.shadow_offset.clamp(-12, 12);
+        if Color::parse(&self.look.shadow_colour).is_none() {
+            self.look.shadow_colour.clear();
+        }
         if Color::parse(&self.look.border_colour).is_none() {
             self.look.border_colour.clear();
         }
@@ -2726,15 +2744,17 @@ resized = ["hotspot","unknown","hotspot"]"#,
     #[test]
     fn middle_alignment_is_saved_and_reset_independently_of_group_membership() {
         assert_eq!(Config::default().bar.middle_align, Zone::Middle);
-        let mut c = Config::parse("[bar]\nmiddle_align = 'right'\ncenter_pill = true");
+        let mut c = Config::parse("[bar]\nmiddle_align = 'right'\ncenter_pill = true\nwide = true");
         c.bar.arrange(Layout::Windows);
         let mut saved = Config::parse(&c.text().unwrap());
         assert_eq!(saved.bar.middle_align, Zone::Right);
         assert!(saved.bar.center_pill);
+        assert!(saved.bar.wide);
         assert_eq!(saved.bar.zone(Island::Pill), Some(Zone::Middle));
         saved.bar.reset_layout();
         assert_eq!(saved.bar.middle_align, Zone::Middle);
         assert!(!saved.bar.center_pill);
+        assert!(!saved.bar.wide);
     }
     #[test]
     fn switching_presets_keeps_positions_but_shares_visibility_even_after_a_restart() {
@@ -2985,6 +3005,10 @@ resized = ["hotspot","unknown","hotspot"]"#,
     }
     #[test]
     fn values_are_clamped() {
+        for (size, offset, expected) in [("nan", 6, (1.0, 6)), ("0.1", -50, (0.5, -12)), ("10.0", 50, (2.0, 12)), ("1.35", -3, (1.35, -3))] {
+            let look = Config::parse(&format!("[look]\nshadow_size = {size}\nshadow_offset = {offset}")).look;
+            assert_eq!((look.shadow_size, look.shadow_offset), expected);
+        }
         let c = Config::parse("[look]\ntint = 0.01\nborder_width = 8\nborder_colour = 'invalid'\n[bar]\nisland_gap = 255");
         assert_eq!((c.look.tint, c.look.border_width, c.look.border_colour.as_str(), c.bar.island_gap), (0.1, 4, "", 24));
         assert_eq!(Config::parse("[look]\nborder_width = 0").look.border_width, 1);

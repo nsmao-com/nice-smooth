@@ -358,6 +358,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.tint",
             "bar.island_gap",
             "look.shadows",
+            "look.shadow_size",
+            "look.shadow_offset",
+            "look.shadow_colour",
             "look.corners",
             "look.border",
             "look.border_width",
@@ -400,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.strip_distance",
             "bar.middle_align",
             "bar.center_pill",
+            "bar.wide",
             "bar.backing",
             "bar.shadow",
             "bar.locked",
@@ -669,6 +673,11 @@ fn look(l: &mut List) {
         let val = percent((cfg.look.tint * 100.).round() as u8);
         l.amount_with_hint(tr("Tint"), tr("How strongly the glass is coloured"), &val, (cfg.look.tint - 0.1) / 0.85, Slide::Tint);
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
+        if cfg.look.shadows > 0.0 {
+            l.amount(tr("Shadow size"), &percent(cfg.look.shadow_size * 100.0), (cfg.look.shadow_size - 0.5) / 1.5, Slide::ShadowSize);
+            l.amount(tr("Shadow offset"), &format!("{} px", cfg.look.shadow_offset), (cfg.look.shadow_offset as f32 + 12.0) / 24.0, Slide::ShadowOffset);
+            l.field(tr("Shadow colour"), tr("Enter #RRGGBB or clear to use black"), Field::ShadowColour, "#RRGGBB");
+        }
     }
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
     l.amount(tr("Island spacing"), &format!("{} px", cfg.bar.island_gap), cfg.bar.island_gap as f32 / Bar::ISLAND_GAP_MAX as f32, Slide::IslandGap);
@@ -911,6 +920,7 @@ fn bar(l: &mut List) {
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
     l.pick(tr("Middle group alignment"), "", picks!(cfg.bar.middle_align, bar.middle_align; tr("Left") => Zone::Left, tr("Middle") => Zone::Middle, tr("Right") => Zone::Right));
+    l.toggle(tr("Full width"), tr("Apps fill the remaining space"), cfg.bar.wide, |c| c.bar.wide ^= true);
     if cfg.bar.middle_align == Zone::Middle {
         l.toggle(tr("Keep the pill centred"), tr("Centre the group instead when space is tight"), cfg.bar.center_pill, |c| c.bar.center_pill ^= true);
     }
@@ -2056,10 +2066,10 @@ mod tests {
     fn glass_controls_follow_the_chosen_border_and_reset_together() {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, easel) = (state(), Easel::new());
-        st.cfg = Config::parse("[look]\ntint=0.1\nborder_width=4\nborder_colour='#16ba83'\n[bar]\nisland_gap=24");
+        st.cfg = Config::parse("[look]\ntint=0.1\nborder_width=4\nborder_colour='#16ba83'\nshadow_size=2.0\nshadow_offset=-12\nshadow_colour='#aa4411'\n[bar]\nisland_gap=24");
         let paint = |st: &State| easel.draw(st, screen(900.), (612., 1800.), |ui| body(ui, Page::Look)).spots;
         let spots = paint(&st);
-        for (slide, value) in [(Slide::Tint, 0.), (Slide::IslandGap, 1.), (Slide::BorderWidth, 1.)] {
+        for (slide, value) in [(Slide::Tint, 0.), (Slide::IslandGap, 1.), (Slide::BorderWidth, 1.), (Slide::ShadowSize, 1.), (Slide::ShadowOffset, 0.)] {
             let spot = spots.iter().find(|s| matches!(&s.act, Act::Slide(a) if *a == slide)).unwrap();
             assert_eq!(spot.value, value);
         }
@@ -2073,6 +2083,9 @@ mod tests {
         st.cfg = Config::parse(&st.cfg.text().unwrap());
         st.sync_accent();
         assert_eq!(st.draft(Field::BorderColour), "#16ba83");
+        assert_eq!(st.draft(Field::ShadowColour), "#aa4411");
+        st.cfg.look.shadows = 0.;
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::ShadowSize | Slide::ShadowOffset)) || s.detail == tr("Shadow colour")));
         assert_eq!((st.pal.rim.0.hex(), st.pal.rim_width, st.pal.tint.0.a), ("#16ba83".into(), 4., 0.1));
         assert!(paint(&st).iter().any(|s| s.detail == tr("Border colour")));
         st.cfg.look.border_colour.clear();

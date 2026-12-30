@@ -196,6 +196,7 @@ pub enum Field {
     Words,
     Accent,
     BorderColour,
+    ShadowColour,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
@@ -226,6 +227,8 @@ pub enum Slide {
     HideDelay(Option<String>),
     ShowDelay(Option<String>),
     Shadows,
+    ShadowSize,
+    ShadowOffset,
     Corners,
     IconSize,
     IconSpacing,
@@ -1606,7 +1609,7 @@ impl State {
         Ok(p)
     }
     pub fn sync_accent(&mut self) {
-        for (field, value) in [(Field::Accent, &self.cfg.look.accent), (Field::BorderColour, &self.cfg.look.border_colour)] {
+        for (field, value) in [(Field::Accent, &self.cfg.look.accent), (Field::BorderColour, &self.cfg.look.border_colour), (Field::ShadowColour, &self.cfg.look.shadow_colour)] {
             let hex = Color::parse(value).map(Color::hex).unwrap_or_default();
             self.drafts.insert(field, TextBox::new(&hex));
         }

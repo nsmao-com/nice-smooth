@@ -129,7 +129,18 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    let x = if i == Island::Apps && st.cfg.bar.wide {
+        use smooth_core::config::Zone;
+        let rem = (ui.p.area().w - size(st, sh, ctx, i).0).max(0.0);
+        match crate::layout::anchor_zone(st, ctx, i).unwrap_or_default() {
+            Zone::Left => 0.0,
+            Zone::Middle => rem * 0.5,
+            Zone::Right => rem,
+        }
+    } else {
+        0.0
+    };
+    island(&mut Flow { ui: Some(ui), sh, c, x, h }, st, ctx, i);
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -1544,6 +1555,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
     let slot = st.cfg.bar.icon_spacing;
+    // Single-icon zoom deliberately leaves a neutral point between neighbours.
+    let single = st.cfg.bar.magnify && st.cfg.bar.single_magnify;
+    let padding = |room: f32, button: f32| if single { 0.0 } else { (room - button) * 0.5 };
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
@@ -1560,6 +1574,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+            s.hit_pad = padding(slot, a.w);
             s.alt = Act::Open(What::Menu(Menu::System));
             s.pic = Some(START.into());
         });
@@ -1594,6 +1609,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let alert = st.alert(t);
             let open = if t.windows.is_empty() || key != t.id { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(all.center(all.w - 4.0, 34.0), &format!("{name}{open}"), 11.0, act);
+            s.hit_pad = padding(all.w, s.r.w);
             s.alt = menu;
             let progress = st.progress(t);
             let far = progress.map(|p| smooth_core::i18n::percent(p.percent));
@@ -1610,7 +1626,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 _ => String::new(),
             };
             let (mut icon, dot) = places(r, icon, st.cfg.bar.edge_for(Island::Apps));
-            if st.cfg.bar.magnify && st.cfg.bar.single_magnify {
+            if single {
                 icon = r.center(icon.w, icon.h);
             }
             let draw = match st.task_icon(t) {
@@ -1652,7 +1668,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 sender_frame(ui, r);
             }
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            let s = ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+            s.hit_pad = padding(slot, s.r.w);
         });
     }
     if shield_on(st, ctx.monitor) == Some(Island::Apps) {
@@ -1662,6 +1679,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(slot, |ui, r| {
             bin_icon(ui, r);
             let s = ui.spot(r.center(38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
+            s.hit_pad = padding(slot, s.r.w);
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
             s.tip = st.cfg.bar.labels.then(|| bin_tip(st));
         });
@@ -3106,6 +3124,13 @@ mod tests {
             let buttons: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::App(_))).collect();
             assert_eq!(buttons.len(), ctx.apps);
             assert!(buttons.len() >= 2);
+            for pair in out.spots.windows(2) {
+                let seam = pair[0].r.cx() + spacing * 0.5;
+                let y = r.h * 0.5;
+                assert!(pair[0].hit(seam - 0.25, y));
+                assert!(!pair[0].hit(seam, y));
+                assert!(pair[1].hit(seam, y));
+            }
             for (i, b) in buttons.iter().enumerate() {
                 let sprite = out.sprites.iter().find(|s| s.key == i.to_string()).unwrap();
                 assert_eq!(sprite.r.w, 26.);

@@ -397,7 +397,7 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st), edge == Edge::Top)?,
+            style: Self::glass_style(gfx, Backdrop::Solid, scale, st, edge)?,
             wall: None,
             lens: Lens::new(gfx)?,
             magnified: false,
@@ -451,9 +451,17 @@ impl Overlay {
         let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y);
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
-    /// How strong the shadows are, and how round.
-    fn shadow(st: &State) -> (f32, f32) {
-        (if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 }, st.cfg.look.corners / 100.0)
+    fn glass_style(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, st: &State, edge: Edge) -> Result<GlassStyle> {
+        let look = &st.cfg.look;
+        let strength = if st.pal.edge.is_some() { 0.0 } else { look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 };
+        let shadow = smooth_compose::glass::Shadow {
+            strength,
+            round: look.corners / 100.0,
+            size: look.shadow_size,
+            offset: look.shadow_offset as f32,
+            colour: Color::parse(&look.shadow_colour).unwrap_or(Color::BLACK),
+        };
+        GlassStyle::with_shadow(gfx, backdrop, scale, shadow, edge == Edge::Top)
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)
@@ -493,7 +501,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), self.edge == Edge::Top)?;
+        self.style = Self::glass_style(&self.gfx, backdrop, self.scale, st, self.edge)?;
         self.feel(st)?;
         let mut done = Ok(());
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -1703,7 +1711,8 @@ impl Overlay {
             || self.held.is_some()
             || self.target.iter().flatten().any(|f| f.at().is_some());
         let tallest = self.bar.iter().map(|b| if self.edge == Edge::Bottom { self.ctx.h - b.1.rect.y } else { b.1.rect.bottom() }).fold(self.depth, f32::max);
-        let rest = (!open && self.bands[1].is_none()).then(|| ((tallest + REACH) * self.scale).ceil() as i32);
+        let margin = (REACH * self.scale).max(self.style.shadow_margin());
+        let rest = (!open && self.bands[1].is_none()).then(|| (tallest * self.scale + margin).ceil() as i32);
         let left = self.bar.iter().map(|b| b.1.glass.left(now)).max().unwrap_or_default();
         let h = |still| smooth_core::layout::show_height(self.show_h, rest, self.m.h, still);
         let (to, then) = (h(left.is_zero()), h(true));
@@ -1924,10 +1933,13 @@ mod tests {
         for edge in [Edge::Bottom, Edge::Top] {
             st.cfg.bar.edge = edge;
             st.cfg.look.border_width = if edge == Edge::Top { 4 } else { 1 };
+            st.cfg.look.shadow_size = 2.0;
+            st.cfg.look.shadow_offset = -12;
             st.cfg.look.border = smooth_core::config::Border::Colour;
             st.colour();
             let mut shown = Shown::default();
             s.restyle(&st, motion, false, None)?;
+            assert_eq!(s.style.shadow_margin(), 80.0 * s.scale);
             s.refresh(&st, motion, &shown, views::topic::ALL)?;
             let opacity = s.feeler.Opacity()?;
             assert!(s.feeler.IsVisible()? && opacity > 0. && opacity * 255. < 0.5);

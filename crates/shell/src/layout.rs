@@ -16,7 +16,7 @@ pub fn row_layout(st: &State, ctx: Ctx) -> RowLayout {
 }
 
 // A panel opens away from the end its group is attached to, without changing group membership.
-fn anchor_zone(st: &State, ctx: Ctx, i: Island) -> Option<Zone> {
+pub(crate) fn anchor_zone(st: &State, ctx: Ctx, i: Island) -> Option<Zone> {
     match st.zone_on(ctx.monitor, i) {
         Some(Zone::Middle) => Some(row_layout(st, ctx).align),
         zone => zone,
@@ -144,15 +144,32 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
     let natural = reserve_pill(st, *ctx, items.iter_mut());
+    // Let a growing panel use the spare width before it pushes neighbours off screen.
+    // Never take space away from the icons or expand a panel in place of the apps.
+    let mut panel_fitted = false;
+    if bar.wide && owner != Some(Island::Apps) && apps.is_some() {
+        let slack = ctx.w - margin * 2.0 + layout.gap - items.iter().map(|i| i.w + layout.gap).sum::<f32>();
+        let mut extra = if grown.is_some() { 0.0 } else { slack };
+        if let Some((kind, (width, _))) = grown {
+            if let Some(panel) = items.iter_mut().find(|i| i.kind == kind && width - i.w <= slack) {
+                extra = slack - (width - panel.w);
+                panel.w = width;
+                panel_fitted = true;
+            }
+        }
+        if let Some(apps) = items.iter_mut().find(|i| i.kind == Island::Apps) {
+            apps.w += extra.floor().max(0.0);
+        }
+    }
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| st.zone_on(ctx.monitor, i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = layout.place_around([&left, &middle, &right], |i| bar.center_pill && i == Island::Pill);
-    if let Some(w) = natural {
+    if let Some(w) = natural.filter(|_| !(panel_fitted && owner == Some(Island::Pill))) {
         if let Some(p) = placed.iter_mut().find(|p| p.kind == Island::Pill) {
             p.x += (p.w - w) * 0.5;
             p.w = w;
         }
     }
-    if let Some((i, s)) = grown {
+    if let Some((i, s)) = grown.filter(|_| !panel_fitted) {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match anchor_zone(st, *ctx, i) {
             Some(Zone::Left) => 0.0,
@@ -858,6 +875,36 @@ mod tests {
         st.cfg.bar.left = vec![Island::Apps];
         st.cfg.bar.right = vec![Island::Disk, Island::Memory, Island::Cpu, Island::Status, Island::ShowDesktop];
         st.tasks = (0..12).map(|i| smooth_core::tasks::Task { id: i.to_string(), pinned: true, ..Default::default() }).collect();
+    }
+    #[test]
+    fn full_width_yields_to_a_panel_without_changing_app_capacity() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(2560., 1440.);
+        spread(&mut st);
+        let initial = islands(&st, &sh, &mut ctx, None);
+        let count = ctx.apps;
+        st.cfg.bar.wide = true;
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let row = islands(&st, &sh, &mut ctx, None);
+            assert!(row[0].1.w > initial[0].1.w);
+            for kind in [Island::Pill, Island::Status] {
+                let open = islands(&st, &sh, &mut ctx, Some((kind, (460., 480.))));
+                assert_eq!(ctx.apps, count);
+                assert_eq!(open.len(), initial.len());
+                assert_eq!(open.iter().find(|p| p.0 == kind).unwrap().1.w, 460.);
+                assert!(open[0].1.w < row[0].1.w);
+                assert_eq!(open[0].1.x, st.cfg.bar.distance);
+                assert_eq!(open.last().unwrap().1.right(), ctx.w - st.cfg.bar.distance);
+                assert!(open.windows(2).all(|pair| pair[1].1.x - pair[0].1.right() == GAP));
+            }
+            // When even the compact row cannot fit, don't expand it before grow().
+            let large = Some((Island::Pill, (1900., 480.)));
+            let wide = islands(&st, &sh, &mut ctx, large);
+            st.cfg.bar.wide = false;
+            assert_eq!(wide, islands(&st, &sh, &mut ctx, large));
+            st.cfg.bar.wide = true;
+        }
     }
     #[test]
     fn the_pill_stays_put_as_apps_open_and_close() {

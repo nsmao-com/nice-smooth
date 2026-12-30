@@ -38,6 +38,14 @@ pub enum Backdrop {
     Solid,
 }
 
+pub struct Shadow {
+    pub strength: f32,
+    pub round: f32,
+    pub size: f32,
+    pub offset: f32,
+    pub colour: Color,
+}
+
 pub struct GlassStyle {
     pub backdrop: Backdrop,
     /// None at all, if nobody wants one.
@@ -45,16 +53,32 @@ pub struct GlassStyle {
     shadow_reach: f32,
     /// How far down it falls; less than nothing is up.
     shadow_drop: f32,
+    frost_radius: f32,
 }
 
 impl GlassStyle {
     /// `round`: 1 for a shadow of round corners, 0 for one of square ones.
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, (strength, round): (f32, f32), up: bool) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale * round).round());
+        Self::with_shadow(gfx, backdrop, scale, Shadow { strength, round, size: 1.0, offset: 6.0, colour: Color::BLACK }, up)
+    }
+
+    /// Physical margin required by the shadow outside the glass.
+    pub fn shadow_margin(&self) -> f32 {
+        if self.shadow.is_some() {
+            self.shadow_reach + self.shadow_drop.abs()
+        } else {
+            0.0
+        }
+    }
+
+    pub fn with_shadow(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, spec: Shadow, up: bool) -> Result<GlassStyle> {
+        let Shadow { strength, round, size, offset, colour } = spec;
+        let frost_radius = (34.0 * scale).round() * 0.6;
+        let (reach, corner) = ((34.0 * scale * size).round(), (22.0 * scale * round).round());
         let make = || -> Result<CompositionNineGridBrush> {
             let inset = reach + corner;
             let n = (inset * 2.0) as u32 + 2;
-            let px = shadow_pixels(n, reach, corner, strength);
+            let px = shadow_pixels(n, reach, corner, strength, colour);
             let layer = gfx.layer()?;
             layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
             layer.stretch()?;
@@ -64,12 +88,12 @@ impl GlassStyle {
             Ok(nine)
         };
         let shadow = if strength > 0.0 { Some(make()?) } else { None };
-        let drop = (reach * 0.18).round();
-        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: if up { -drop } else { drop } })
+        let drop = (offset * scale).round();
+        Ok(GlassStyle { backdrop, shadow, shadow_reach: reach, shadow_drop: if up { -drop } else { drop }, frost_radius })
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
+fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32, colour: Color) -> Vec<u8> {
     let half = n as f32 / 2.0;
     let edge = half - reach;
     let mut out = Vec::with_capacity((n * n * 4) as usize);
@@ -82,7 +106,9 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
             let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
             let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
             let a = ((soft + tight) * strength).clamp(0.0, 1.0);
-            out.extend_from_slice(&[0, 0, 0, (a * 255.0).round() as u8]);
+            // The raw layer expects premultiplied BGRA.
+            let channel = |v: f32| (v * a * 255.0).round() as u8;
+            out.extend_from_slice(&[channel(colour.b), channel(colour.g), channel(colour.r), channel(1.0)]);
         }
     }
     out
@@ -243,7 +269,7 @@ impl Glass {
             let live = matches!(s.backdrop, Backdrop::Live);
             if live {
                 let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.frost_radius))?.CreateBrush()?;
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }

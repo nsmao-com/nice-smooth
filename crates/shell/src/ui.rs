@@ -121,6 +121,8 @@ pub enum Role {
 pub struct Spot {
     /// A virtual letter key, independent of keyboard layout and translated labels.
     pub access_key: Option<char>,
+    /// Horizontal click padding, independent of the highlight and preview anchor.
+    pub hit_pad: f32,
     pub r: Rect,
     pub act: Act,
     /// Right click.
@@ -142,6 +144,12 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+}
+
+impl Spot {
+    pub fn hit(&self, x: f32, y: f32) -> bool {
+        self.r.inset(-self.hit_pad, 0.0).contains(x, y)
+    }
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -340,6 +348,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
         self.out.spots.push(Spot {
             access_key: None,
+            hit_pad: 0.0,
             r,
             act,
             alt: Act::None,
@@ -569,7 +578,16 @@ fn plate(p: &Painter, c: &Palette, r: Rect, radius: f32, col: Color) {
             p.fill(r, radius, c.solid);
             p.stroke(r, radius, 1.0, e);
         }
-        None => p.fill(r, radius, col),
+        None => {
+            p.fill(r, radius, col);
+            let neutral = col == c.card || col == c.track || col == c.raised || col == c.well;
+            if neutral && r.w > 12.0 && r.h > 12.0 {
+                let px = 1.0 / p.scale;
+                let half = 0.5 * px;
+                let edge = if c.dark { Color::WHITE.alpha(0.07) } else { Color::BLACK.alpha(0.08) };
+                p.stroke(r.inset(half, half), (radius - half).max(0.0), px, edge);
+            }
+        }
     }
 }
 

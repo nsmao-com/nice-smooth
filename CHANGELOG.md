@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.43
+
+### Nice Smooth
+
+- Turn on Full width under Bar to let apps fill the space between other islands. Opening a panel uses the spare width first (upstream #2214).
+- Move between neighbouring app icons without losing the highlight in the gap. Single-icon zoom keeps its neutral gap (upstream #2171).
+- Adjust shadow size from 50% to 200% in Appearance without changing the blur of the glass (upstream #2114).
+- Set shadow offset from -12 to 12 px. Zero centres the shadow and negative values move it away from the screen edge (upstream #2202).
+- Give shadows their own #RRGGBB colour. Clear the field to return to black (upstream #2202).
+- Bar previews made with --render now respect the separate taskbar shadow level, including zero.
+- A thin inner outline makes controls easier to distinguish from the glass in Quick settings, Home and Settings (upstream #2211).
+- Find Touchpad settings by searching for gestures or a three-finger tap (upstream #2215).
+- Keep small differences when subtracting large numbers in the calculator, including 10^15 minus 999999999999999 (upstream #2209).
+- Web searches now encode the query directly into one string instead of allocating a string for every byte (upstream #2210).
+
 ## 0.6.42
 
 ### Nice Smooth

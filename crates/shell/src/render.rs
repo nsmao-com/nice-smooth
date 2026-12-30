@@ -1077,10 +1077,16 @@ fn agent(title: &str, phase: Phase) -> Agent {
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, what: &What) {
-    let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
+    let (edge, amount) = match what {
+        What::Island(i) => (st.cfg.bar.edge_for(*i), st.cfg.bar.shadow as f32 / 100.0),
+        _ => (st.cfg.bar.edge, 1.0),
+    };
+    let shadow = if st.pal.edge.is_some() { 0.0 } else { amount * st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
+    let offset = st.cfg.look.shadow_offset as f32 * if edge == smooth_core::config::Edge::Top { -1.0 } else { 1.0 };
+    let colour = Color::parse(&st.cfg.look.shadow_colour).unwrap_or(Color::BLACK);
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
-        let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
+        let g = i as f32 * 1.6 * st.cfg.look.shadow_size;
+        p.fill(rect(r.x - g, r.y - g + offset, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, colour.alpha(shadow));
     }
     let pal = st.glass_palette(what);
     if st.solid_glass() {
@@ -1176,11 +1182,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
     let sh = &gfx.shared;
     let apps = if list.first() == Some(&What::Widget(Island::Apps)) { 1 } else { 10 };
     let mut ctx = Ctx { apps, monitor: 1, w: screen.0, h: screen.1 };
+    let margin = (34.0 * st.cfg.look.shadow_size + (st.cfg.look.shadow_offset as f32).abs()).ceil().max(40.0);
     let (w, h) = match list.first() {
-        None => (screen.0, if st.cfg.bar.split { 260.0 } else { 130.0 }),
+        None => (screen.0, (90.0 + margin) * if st.cfg.bar.split { 2.0 } else { 1.0 }),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
-            (s.0 + 80.0, s.1 + 80.0)
+            (s.0 + 2.0 * margin, s.1 + 2.0 * margin)
         }
     };
     let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
@@ -1216,7 +1223,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                 }
             }
             Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
+                let r = rect(margin, margin, w - 2.0 * margin, h - 2.0 * margin);
                 glass(p, st, r, views::radius(st, x, r.h), x);
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {

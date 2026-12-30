@@ -1025,10 +1025,10 @@ impl Page {
         for (b, place) in [(&self.body, Place::Body as fn(usize) -> Place), (&self.day, Place::Day)] {
             if let Some(b) = b.as_ref().filter(|b| b.area.contains(x, y)) {
                 let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
-                return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(place);
+                return b.out.spots.iter().rposition(|s| s.hit(bx, by)).map(place);
             }
         }
-        self.out.spots.iter().rposition(|s| s.r.contains(x, y)).map(Place::Chrome)
+        self.out.spots.iter().rposition(|s| s.hit(x, y)).map(Place::Chrome)
     }
     /// Grid position including the gutters, in the same coordinates as the painted cells.
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
