@@ -324,6 +324,7 @@ App = Aplicativo
 Run as administrator = Executar como administrador
 Unpin from the bar = Desafixar da barra
 Pin to the bar = Fixar na barra
+Move to screen… = Mover para tela…
 Pin to Start = Fixar no Iniciar
 Folder = Pasta
 File = Arquivo

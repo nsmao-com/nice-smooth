@@ -95,7 +95,7 @@ pub enum Msg {
     NotOpened(String),
     LaunchResult(Instant, bool),
     /// To be pinned to the bar behind that app, or first of all.
-    Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>),
+    Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>, Option<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
     Icon(String, Option<Pixels>),

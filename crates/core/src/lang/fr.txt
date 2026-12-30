@@ -318,6 +318,7 @@ App = Application
 Run as administrator = Exécuter en tant qu'administrateur
 Unpin from the bar = Désépingler de la barre
 Pin to the bar = Épingler à la barre
+Move to screen… = Déplacer vers l’écran…
 Pin to Start = Épingler à Démarrer
 Folder = Dossier
 File = Fichier

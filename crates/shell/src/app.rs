@@ -2527,7 +2527,7 @@ impl App {
                 // Some apps have already reported their new window by the time the shell returns.
                 self.place_launches();
             }
-            Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
+            Msg::Dropped(all, after, screen) => self.pin_dropped(&all, after.as_deref(), screen.as_deref()),
             Msg::Icon(k, p) => {
                 if p.is_none() && st.icons.borrow().get(&k).is_some_and(Option::is_some) {
                     // A slower failed load must not replace a good picture.
@@ -2605,8 +2605,11 @@ impl App {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
                 let bar = st.pins().contains(&id).then(|| st.pins().to_vec());
-                if st.cfg.bar.start_pins.as_ref().is_some_and(|v| v.contains(&id)) || bar.is_some() {
+                if st.cfg.bar.start_pins.as_ref().is_some_and(|v| v.contains(&id)) || bar.is_some() || st.cfg.bar.screen_pins.values().any(|pins| pins.contains(&id)) {
                     self.set(|c| {
+                        for pins in c.bar.screen_pins.values_mut() {
+                            pins.retain(|p| *p != id);
+                        }
                         if let Some(start) = &mut c.bar.start_pins {
                             start.set_pin(&id, false);
                         }
@@ -2630,9 +2633,9 @@ impl App {
                 self.windows();
             }
             Msg::PinLinks(links) => {
-                let pins = st.cfg.bar.pins.as_deref().unwrap_or_default();
+                let pins = st.cfg.bar.pins.iter().chain(st.cfg.bar.screen_pins.values()).flatten();
                 for link in links {
-                    if pins.contains(&link.file) && !st.pin_links.iter().any(|s| s.file == link.file) {
+                    if pins.clone().any(|p| *p == link.file) && !st.pin_links.iter().any(|s| s.file == link.file) {
                         st.pin_links.push(link);
                     }
                 }
@@ -3019,6 +3022,9 @@ impl App {
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
         self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
+        if !self.st.cfg.bar.screen_pins.is_empty() {
+            self.later(Tick::Windows, 0);
+        }
         // The one that told may be gone.
         self.st.told_on = None;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) || self.st.cfg.bar.follows_active() && crate::icons::SIZE.load(Relaxed) == 96 { 96 } else { 64 };
@@ -3074,6 +3080,9 @@ impl App {
         self.st.held_music = None;
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
+        if let Some(drag) = self.st.app_drag.take() {
+            self.st.order = drag.order;
+        }
         self.st.group_onto = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
@@ -3333,6 +3342,7 @@ impl App {
         let shared = shared(&st.apps);
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let bar = st.cfg.bar.pins.as_deref().map(mend);
+        let screens = st.cfg.bar.screen_pins.iter().map(|(k, v)| (k.clone(), mend(v))).collect();
         let mut start = st.cfg.bar.start_pins.clone();
         let mut folders = st.cfg.bar.folders.clone();
         for a in folders.iter_mut().flat_map(|f| &mut f.apps) {
@@ -3342,13 +3352,14 @@ impl App {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.folders) = (bar, start, folders));
+        self.set(|c| (c.bar.pins, c.bar.screen_pins, c.bar.start_pins, c.bar.folders) = (bar, screens, start, folders));
     }
 
     /// A link dropped from the desktop may never be in Explorer's taskbar
     /// list. Recover its identity after restart without blocking the UI.
     fn refresh_pin_links(&mut self) {
-        let pins = self.st.cfg.bar.pins.as_deref().unwrap_or_default();
+        let bar = &self.st.cfg.bar;
+        let pins = smooth_core::tasks::together(bar.pins.iter().chain(bar.screen_pins.values()).map(Vec::as_slice));
         self.st.pin_links.retain(|s| pins.contains(&s.file));
         let missing: Vec<_> = pins.iter().filter(|p| smooth_core::tasks::link_path(p) && !self.st.pin_links.iter().any(|s| s.file == **p)).cloned().collect();
         if !missing.is_empty() {
@@ -3367,7 +3378,7 @@ impl App {
         }
     }
     /// Pin what was dropped between the apps to that place.
-    fn pin_dropped(&mut self, all: &[smooth_core::tasks::Shortcut], after: Option<&str>) {
+    fn pin_dropped(&mut self, all: &[smooth_core::tasks::Shortcut], after: Option<&str>, screen: Option<&str>) {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
@@ -3377,8 +3388,12 @@ impl App {
                 ids.push(id);
             }
         }
+        let mut pins = match screen {
+            Some(key) => st.cfg.bar.screen_pins.get(key).cloned().unwrap_or_default(),
+            None => st.pins().to_vec(),
+        };
         let after = match after {
-            Some(id) if st.cfg.bar.separate_pins && !st.pins().iter().any(|p| p == id) => st.order.iter().rev().find(|id| st.pins().contains(id)).cloned(),
+            Some(id) if st.cfg.bar.separate_pins && !pins.iter().any(|p| p == id) => pins.last().cloned(),
             _ => after.map(str::to_owned),
         };
         smooth_core::tasks::put(&mut st.order, &ids, after.as_deref());
@@ -3386,9 +3401,12 @@ impl App {
             st.pin_links.retain(|s| s.file != link.file);
             st.pin_links.push(link.clone());
         }
-        let pins = st.order.iter().filter(|o| ids.contains(o) || st.pins().contains(o)).cloned().collect();
+        // Resolve the destination before the shortcut job starts. A monitor
+        // disconnect must not redirect a pending drop to the primary screen.
+        smooth_core::tasks::put(&mut pins, &ids, after.as_deref());
+        pins.sort_by_key(|p| st.order.iter().position(|o| o == p).unwrap_or(usize::MAX));
         self.set(|c| {
-            c.bar.pins = Some(pins);
+            c.bar.set_pins(screen, pins);
             c.bar.hidden_apps.retain(|h| !ids.contains(h));
         });
     }
@@ -3403,7 +3421,7 @@ impl App {
         st.switcher_only = !system_all && switcher_all;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
-        let pins = st.pins().to_vec();
+        let pins = st.all_pins();
         let mut owner = HashMap::new();
         for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
@@ -5303,13 +5321,17 @@ impl App {
             jobs::GITHUB.next();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins {
+        let pins_changed = was.bar.pins != now.bar.pins || was.bar.screen_pins != now.bar.screen_pins;
+        let scope_changed =
+            was.bar.apps_on != now.bar.apps_on || self.st.displays.iter().any(|d| was.bar.screens.get(&d.key).and_then(|s| s.own_apps) != now.bar.screens.get(&d.key).and_then(|s| s.own_apps));
+        if pins_changed {
             self.refresh_pin_links();
         }
         if was.bar.folders != now.bar.folders {
             self.dirty |= topic::APPS;
         }
-        if was.bar.pins != now.bar.pins
+        if pins_changed
+            || scope_changed
             || was.bar.folders != now.bar.folders
             || was.bar.hidden_apps != now.bar.hidden_apps
             || was.bar.always_show != now.bar.always_show
@@ -5319,7 +5341,7 @@ impl App {
         {
             self.windows();
         }
-        if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
+        if pins_changed || scope_changed || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
         if was.search.aliases != now.search.aliases {

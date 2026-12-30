@@ -321,6 +321,7 @@ App = Aplikace
 Run as administrator = Spustit jako správce
 Unpin from the bar = Odepnout z lišty
 Pin to the bar = Připnout na lištu
+Move to screen… = Přesunout na obrazovku…
 Pin to Start = Připnout do Startu
 Folder = Složka
 File = Soubor

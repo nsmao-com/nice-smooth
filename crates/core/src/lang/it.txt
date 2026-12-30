@@ -321,6 +321,7 @@ App = App
 Run as administrator = Esegui come amministratore
 Unpin from the bar = Rimuovi dalla barra
 Pin to the bar = Aggiungi alla barra
+Move to screen… = Sposta sullo schermo…
 Pin to Start = Aggiungi a Start
 Folder = Cartella
 File = File

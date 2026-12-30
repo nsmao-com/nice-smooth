@@ -126,7 +126,7 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
 #[derive(Debug, PartialEq)]
 enum Goal {
     /// On the bar, behind this app or first of all.
-    Pin(Option<String>),
+    Pin(Option<String>, Option<String>),
     Open(String),
     Bin,
 }
@@ -352,6 +352,12 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        if !self.st.pin_screens().is_empty() {
+                            let screen = &self.screens[n];
+                            if let Some(id) = screen.spot(Slot::Bar(Island::Apps), place).and_then(|(p, _)| p.act.app()) {
+                                self.st.app_drag = Some(AppDrag { id: id.clone(), from: screen.m.id, to: None, away: false, order: self.st.order.clone() });
+                            }
+                        }
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x, y);
                     }
@@ -1043,7 +1049,7 @@ impl App {
             self.before = before;
         }
         self.dropping = false;
-        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::App(..)) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -1216,7 +1222,7 @@ impl App {
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
-        if matches!(self.grab, Grab::Window | Grab::Sheet(_) | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
+        if matches!(self.grab, Grab::Window | Grab::Sheet(_) | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) || self.st.app_drag.is_some() {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -1348,6 +1354,8 @@ impl App {
                 self.st.group_onto = None;
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id, None);
+                } else {
+                    self.finish_app_drag(false);
                 }
             }
             Grab::Start { win, .. } => {
@@ -1494,12 +1502,30 @@ impl App {
     fn drag_app(&mut self, n: usize, x: f32, y: f32) {
         let Grab::App(key, _) = &self.grab else { return };
         let key = key.clone();
+        if self.st.app_drag.is_some() {
+            let (sx, sy) = self.last;
+            let on = self.screens.iter().position(|s| (s.m.x..s.m.x + s.m.w).contains(&sx) && (s.m.y..s.m.y + s.m.h).contains(&sy));
+            if let Some(over) = on.filter(|o| *o != n && self.st.pins_of(self.screens[*o].m.id) != self.st.pins_of(self.screens[n].m.id)) {
+                return self.drag_app_over(n, over);
+            }
+            if let Some(d) = self.st.app_drag.as_mut().filter(|d| d.away) {
+                d.away = false;
+                d.to = None;
+                self.st.order.clone_from(&d.order);
+                for s in &mut self.screens {
+                    s.let_go(self.motion, true);
+                }
+                self.windows();
+                self.dirty |= topic::APPS;
+                return;
+            }
+        }
         let scale = self.screens[n].scale;
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let mut all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.button()?))).collect();
         if self.st.cfg.bar.separate_pins {
             let Some((_, _, id)) = all.iter().find(|c| *c.1 == key) else { return };
-            let pinned = |id: &str| folders::of_key(id).is_some() || self.st.pins().iter().any(|p| p == id);
+            let pinned = |id: &str| folders::of_key(id).is_some() || self.st.pins_on(self.screens[n].m.id).iter().any(|p| p == id);
             let group = pinned(id);
             all.retain(|(_, _, id)| pinned(id) == group);
         }
@@ -1526,8 +1552,72 @@ impl App {
             self.windows();
         }
     }
+    fn drag_app_over(&mut self, n: usize, over: usize) {
+        self.cancel(Tick::StartGroup);
+        self.st.group_onto = None;
+        self.at_the_edge(over, true);
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        let Some(d) = &self.st.app_drag else { return };
+        let s = &self.screens[over];
+        let drop = s.app_drop(&self.st, s.desktop_point(self.last.0, self.last.1), &d.id);
+        let to = drop.as_ref().map(|_| s.m.id);
+        let mut order = d.order.clone();
+        if let Some(after) = drop {
+            smooth_core::tasks::put(&mut order, std::slice::from_ref(&d.id), after.as_deref());
+        }
+        if let Some(b) = self.st.icon(&d.id) {
+            let size = self.st.cfg.bar.icon_size;
+            for s in &mut self.screens {
+                let _ = s.hold(self.motion, &b, (size, size), self.last, 0.);
+            }
+        }
+        if !d.away || d.to != to || order != self.st.order {
+            let d = self.st.app_drag.as_mut().unwrap();
+            d.away = true;
+            d.to = to;
+            self.st.order = order;
+            self.windows();
+            self.dirty |= topic::APPS;
+        }
+    }
+    fn finish_app_drag(&mut self, release: bool) -> bool {
+        let Some(d) = self.st.app_drag.take() else { return false };
+        if !d.away && release {
+            return false;
+        }
+        for s in &mut self.screens {
+            s.let_go(self.motion, true);
+        }
+        self.dirty |= topic::APPS;
+        if let Some(to) = d.to.filter(|_| release) {
+            self.move_pin(d.id, d.from, to);
+        } else {
+            self.st.order = d.order;
+            self.windows();
+        }
+        true
+    }
+    pub fn move_pin(&mut self, id: String, from: isize, to: isize) {
+        let st = &self.st;
+        if !st.bars.contains(&from) || !st.bars.contains(&to) || st.pins_of(from) == st.pins_of(to) {
+            return;
+        }
+        let changes = [from, to].map(|m| (st.pins_of(m).map(str::to_owned), st.pins_moved(m, &id, from, to), st.pins_on(m)));
+        let changes: Vec<_> = changes.into_iter().filter(|(_, pins, old)| pins != old).map(|(key, pins, _)| (key, pins)).collect();
+        let profile = st.profile(&id).cloned();
+        self.set(|c| {
+            for (key, pins) in changes {
+                c.bar.set_pins(key.as_deref(), pins);
+            }
+            c.bar.profiles.extend(profile.map(|p| (id, p)));
+        });
+    }
     fn drop_app(&mut self, n: usize, key: &str, release: Option<(f32, f32)>) {
         self.cancel(Tick::StartGroup);
+        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        if self.finish_app_drag(release.is_some()) {
+            return;
+        }
         // A window button may disappear or move between the timer and button-up.
         let group = self.st.group_onto.take().and_then(|(target, ready)| {
             let (x, y) = release?;
@@ -1543,7 +1633,6 @@ impl App {
             let passed = (dest.r.cx() - source.r.cx()) * (x - s.rect.x - dest.r.cx()) > 0.;
             (ready || passed).then_some((app, onto, ready))
         });
-        let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
         if let Some((app, onto, ready)) = group {
             if ready {
@@ -1555,9 +1644,17 @@ impl App {
                 self.windows();
             }
         }
-        let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
-        if pins != self.st.pins() {
-            self.set(|c| c.bar.pins = Some(pins));
+        let st = &self.st;
+        let changed: Vec<_> = st
+            .bars
+            .iter()
+            .filter_map(|&m| {
+                let pins: Vec<_> = st.order.iter().filter(|o| st.pins_on(m).contains(o)).cloned().collect();
+                (pins != st.pins_on(m)).then(|| (st.pins_of(m).map(str::to_owned), pins))
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.set(|c| changed.into_iter().for_each(|(key, pins)| c.bar.set_pins(key.as_deref(), pins)));
         }
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
@@ -3123,7 +3220,7 @@ impl App {
                 self.point(n, Some((x, y)));
                 drop::hint(self.goal(n, x, y, load).map(|g| match g {
                     Goal::Bin => Hint { does: Does::Move, text: tr("Recycle Bin").into() },
-                    Goal::Pin(_) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
+                    Goal::Pin(..) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
                     Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
                 let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
@@ -3157,7 +3254,7 @@ impl App {
                 Act::Toggle(What::BarFolder(f)) => self.st.bar_folder(*f)?.apps.last().cloned(),
                 act => act.app().cloned(),
             });
-            return Some(Goal::Pin(before.last()));
+            return Some(Goal::Pin(before.last(), self.st.pins_of(self.screens[n].m.id).map(str::to_owned)));
         }
         on?.app().filter(|id| files && apps::opens_files(id)).map(|id| Goal::Open(id.clone()))
     }
@@ -3181,9 +3278,9 @@ impl App {
         match goal.filter(|_| !files.is_empty()) {
             Some(Goal::Bin) => return self.recycle(files),
             Some(Goal::Open(id)) => return self.open_files(id, files),
-            Some(Goal::Pin(after)) => {
+            Some(Goal::Pin(after, screen)) => {
                 let link = self.link.clone();
-                util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after)));
+                util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after, screen)));
                 return self.later(Tick::Unhover, 350);
             }
             None => {}

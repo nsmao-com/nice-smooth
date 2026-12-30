@@ -320,6 +320,7 @@ App = Aplikacja
 Run as administrator = Uruchom jako administrator
 Unpin from the bar = Odepnij od paska
 Pin to the bar = Przypnij do paska
+Move to screen… = Przenieś na ekran…
 Pin to Start = Przypnij do Startu
 Folder = Folder
 File = Plik

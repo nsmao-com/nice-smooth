@@ -1399,6 +1399,25 @@ impl Overlay {
         }?;
         Some(f(&cx, surface))
     }
+    /// The islands on one edge. A split bar must not take drops in the space between its two rows.
+    fn extent(&self, st: &State, island: Island) -> Option<Rect> {
+        let islands = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_)) && st.edge_for(self.m.id, b.0) == st.edge_for(self.m.id, island)).map(|b| b.1.rect);
+        islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y)))
+    }
+    pub fn app_drop(&self, st: &State, (x, y): (f32, f32), id: &str) -> Option<Option<String>> {
+        self.extent(st, Island::Apps).filter(|r| r.inset(-12., -12.).contains(x, y))?;
+        let Some(apps) = self.surface(Slot::Bar(Island::Apps)) else {
+            return st.islands_on(self.m.id).any(|i| i == Island::Apps).then_some(None);
+        };
+        if !matches!(apps.what, What::Island(Island::Apps)) {
+            return None;
+        }
+        let before = apps.page.out.spots.iter().filter(|p| p.r.cx() + apps.rect.x < x).filter_map(|p| match &p.act {
+            Act::Toggle(What::BarFolder(f)) => st.bar_folder(*f)?.apps.last().cloned(),
+            act => act.app().filter(|a| *a != id).cloned(),
+        });
+        Some(before.last())
+    }
     /// Where a tray icon goes that is let go at this point. `pinned`: it was taken from the bar.
     pub fn tray_drop(&self, st: &State, (x, y): (f32, f32), key: &str, pinned: bool) -> TrayDrop {
         // Open panels are not the bar, even where they lie on it.
@@ -1413,8 +1432,7 @@ impl Overlay {
             let edge = s.page.out.spots.iter().find(|p| p.drag.is_some() && p.r.inset(-2.0, -2.0).contains(x, y));
             return edge.and_then(|p| p.drag.clone()).map_or(TrayDrop::Keep, TrayDrop::Among);
         }
-        let islands = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_)) && st.edge_for(self.m.id, b.0) == st.edge_for(self.m.id, Island::Tray)).map(|b| b.1.rect);
-        let Some(all) = islands.reduce(|a, r| rect(a.x.min(r.x), a.y.min(r.y), a.right().max(r.right()) - a.x.min(r.x), a.bottom().max(r.bottom()) - a.y.min(r.y))) else { return TrayDrop::Keep };
+        let Some(all) = self.extent(st, Island::Tray) else { return TrayDrop::Keep };
         if !all.inset(-12.0, -12.0).contains(x, y) {
             return if pinned { TrayDrop::Out } else { TrayDrop::Keep };
         }
@@ -1937,6 +1955,9 @@ mod tests {
             assert!(matches!(b.alt, Act::Open(What::Menu(Menu::BarFolder(1)))));
             assert_eq!(b.drag.as_deref(), Some("folder:1"));
             let from = b.r.offset(bar.rect.x, bar.rect.y);
+            assert_eq!(s.app_drop(&st, (from.right(), from.cy()), "other"), Some(Some("c".into())));
+            assert_eq!(s.app_drop(&st, (from.x, from.cy()), "other"), Some(None));
+            assert_eq!(s.app_drop(&st, (from.cx(), from.cy() + 100.), "other"), None);
             shown.panel = Some(Panel { what: What::BarFolder(1), monitor: 1, from });
             s.refresh(&st, motion, &shown, views::topic::VIEW)?;
             let panel = s.surface(Slot::Pop).unwrap().rect;

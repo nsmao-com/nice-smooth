@@ -322,6 +322,7 @@ App = Uygulama
 Run as administrator = Yönetici olarak çalıştır
 Unpin from the bar = Çubuktan kaldır
 Pin to the bar = Çubuğa sabitle
+Move to screen… = Ekrana taşı…
 Pin to Start = Başlat’a sabitle
 Folder = Klasör
 File = Dosya

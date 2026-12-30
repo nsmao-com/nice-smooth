@@ -2430,6 +2430,7 @@ mod tests {
             "games.exes",
             "bar.pins",
             "bar.folders",
+            "bar.screen_pins",
             "bar.start_pins",
             "bar.hidden_apps",
             "bar.always_show",

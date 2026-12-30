@@ -321,6 +321,7 @@ App = App
 Run as administrator = Als Administrator ausführen
 Unpin from the bar = Von der Leiste lösen
 Pin to the bar = An die Leiste anheften
+Move to screen… = Auf Bildschirm verschieben…
 Pin to Start = An Start anheften
 Folder = Ordner
 File = Datei

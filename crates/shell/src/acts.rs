@@ -143,6 +143,7 @@ fn brings_nothing(a: &Act) -> bool {
         Act::None
             | Act::Pin(_)
             | Act::Unpin(_)
+            | Act::MovePin(..)
             | Act::BarOut(_)
             | Act::BarUngroup(_)
             | Act::BarGroup(_, Tile::Folder(_))
@@ -313,22 +314,25 @@ impl App {
             }
             Act::NewWindow(id) => self.launch(id, Launch::Bar(at.monitor)),
             Act::Pin(id) => {
-                let mut v = self.st.pins().to_vec();
+                let screen = self.st.pins_of(at.monitor).map(str::to_owned);
+                let mut v = self.st.pins_on(at.monitor).to_vec();
                 if !v.contains(&id) {
                     v.push(id.clone());
                 }
                 let profile = self.st.profile(&id).cloned();
                 self.set(|c| {
-                    c.bar.pins = Some(v);
+                    c.bar.set_pins(screen.as_deref(), v);
                     c.bar.hidden_apps.retain(|h| *h != id);
                     c.bar.profiles.extend(profile.map(|p| (id, p)));
                 });
             }
             Act::Unpin(id) => {
-                let mut v = self.st.pins().to_vec();
+                let screen = self.st.pins_of(at.monitor).map(str::to_owned);
+                let mut v = self.st.pins_on(at.monitor).to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| c.bar.set_pins(screen.as_deref(), v));
             }
+            Act::MovePin(id, from, to) => self.move_pin(id, from, to),
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
@@ -386,12 +390,12 @@ impl App {
             Act::BarOut(id) => {
                 let mut all = self.st.cfg.bar.folders.clone();
                 folders::take_out(&mut all, &mut self.st.order, &id);
-                self.regroup(all);
+                self.regroup(all, at.monitor, None);
             }
             Act::BarUngroup(id) => {
                 let mut all = self.st.cfg.bar.folders.clone();
                 all.retain(|f| f.id != id);
-                self.regroup(all);
+                self.regroup(all, at.monitor, None);
             }
             Act::NameBarFolder(id) => self.name_bar_folder(id, at.monitor),
             Act::TakePins => jobs::start_pins(&self.link),
@@ -1475,19 +1479,21 @@ impl App {
         let mut all = self.st.cfg.bar.folders.clone();
         let Some(id) = folders::group(&mut all, &mut self.st.order, app, onto, tr("New folder")) else { return };
         let fresh = self.st.bar_folder(id).is_none();
-        self.regroup(all);
+        self.regroup(all, monitor, Some(id));
         if fresh && self.st.bar_folder(id).is_some() {
             self.name_bar_folder(id, monitor);
         }
     }
     /// Other folders on the bar. What is in one is pinned.
-    fn regroup(&mut self, all: Vec<Folder>) {
+    fn regroup(&mut self, all: Vec<Folder>, monitor: isize, target: Option<u32>) {
         let st = &self.st;
-        let inside = |id: &String| folders::holding(&all, id).is_some();
-        let pins = st.order.iter().filter(|o| st.pins().contains(o) || inside(o)).cloned().collect();
+        let screen = st.pins_of(monitor).map(str::to_owned);
+        let inside = |id: &String| target.is_some_and(|f| folders::holding(&all, id).is_some_and(|group| group.id == f));
+        let pins = st.order.iter().filter(|o| st.pins_on(monitor).contains(o) || inside(o)).cloned().collect();
         let profiles: Vec<_> = st.order.iter().filter(|o| inside(o)).filter_map(|o| Some((o.clone(), st.profile(o)?.clone()))).collect();
         self.set(|c| {
-            (c.bar.pins, c.bar.folders) = (Some(pins), all);
+            c.bar.set_pins(screen.as_deref(), pins);
+            c.bar.folders = all;
             c.bar.profiles.extend(profiles);
         });
     }

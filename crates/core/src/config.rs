@@ -741,6 +741,8 @@ pub struct Bar {
     pub gpu: GpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Additional bars with their own windows, keyed like the display overrides.
+    pub screen_pins: BTreeMap<String, Vec<String>>,
     /// Which of the pins are behind one icon.
     pub folders: Vec<crate::start::Folder>,
     pub hidden_apps: Vec<String>,
@@ -891,6 +893,13 @@ impl Bar {
         f(&mut s);
         if s != OnScreen::default() {
             self.screens.insert(screen.to_owned(), s);
+        }
+    }
+    pub fn set_pins(&mut self, screen: Option<&str>, pins: Vec<String>) {
+        match screen {
+            None => self.pins = Some(pins),
+            Some(key) if pins.is_empty() => drop(self.screen_pins.remove(key)),
+            Some(key) => drop(self.screen_pins.insert(key.to_owned(), pins)),
         }
     }
     pub fn hide_on(&self, screen: &str) -> Hide {
@@ -1329,9 +1338,17 @@ impl Bar {
         self.preview_size = self.preview_size.clamp(50, 300);
         self.hide_delay = self.hide_delay.min(Self::HIDE_DELAY_MAX);
         self.show_delay = self.show_delay.min(Self::SHOW_DELAY_MAX);
-        crate::folders::repair(&mut self.folders, self.pins.as_deref().unwrap_or_default());
-        let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
-        self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
+        self.screen_pins.retain(|key, pins| {
+            let mut seen = std::collections::HashSet::new();
+            pins.retain(|p| !p.is_empty() && seen.insert(p.clone()));
+            !key.is_empty() && !pins.is_empty()
+        });
+        // A disconnected display must keep its pins, folder membership and browser profiles.
+        let pins = self.pins.iter().chain(self.screen_pins.values()).flatten();
+        if !self.folders.is_empty() {
+            crate::folders::repair(&mut self.folders, &pins.clone().cloned().collect::<Vec<_>>());
+        }
+        self.profiles.retain(|id, _| pins.clone().chain(&self.hidden_apps).any(|p| p == id) || self.start_pins.as_ref().is_some_and(|s| s.contains(id)));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.strip_distance = self.strip_distance.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, Self::DISTANCE_MAX).round());
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
@@ -1910,6 +1927,7 @@ impl Default for Bar {
             corner_delay: 500,
             gpu: GpuShows::Load,
             pins: None,
+            screen_pins: BTreeMap::new(),
             folders: vec![],
             hidden_apps: vec![],
             always_show: vec![],
@@ -2855,6 +2873,19 @@ resized = ["hotspot","unknown","hotspot"]"#,
         c.bar.select_layout(true);
         c.bar.finish_focus_layout();
         assert!(c.bar.focus_layout && !c.bar.restore_layout);
+    }
+    #[test]
+    fn disconnected_screens_keep_pins_profiles_and_folders() {
+        let mut c = Config::default();
+        c.bar.set_pins(Some("tv"), vec!["work".into(), "editor".into(), "work".into()]);
+        c.bar.profiles.insert("work".into(), Profile { name: "Work".into(), ..Default::default() });
+        c.bar.folders.push(crate::start::Folder { id: 1, name: "Window".into(), apps: vec!["work".into(), "editor".into()] });
+        let mut c = Config::parse(&c.text().unwrap());
+        assert_eq!(c.bar.screen_pins["tv"], ["work", "editor"]);
+        assert!(c.bar.profiles.contains_key("work") && c.bar.pins.is_none() && c.bar.folders.len() == 1);
+        c.bar.set_pins(Some("tv"), vec![]);
+        c.repair();
+        assert!(c.bar.screen_pins.is_empty() && c.bar.profiles.is_empty() && c.bar.folders.is_empty());
     }
     #[test]
     fn bar_text_is_independent_of_display_and_icon_size() {

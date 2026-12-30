@@ -178,7 +178,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     match m {
         Menu::Notice(id) => vec![mute(st, id), i(g::SETTINGS, tr("Notifications"), Act::Open(What::Settings(Page::Alerts)))],
         Menu::App(id) => {
-            let t = st.tasks.iter().find(|t| t.id == *id);
+            let pinned = st.pins_on(ctx.monitor).contains(id);
             let windows = st.windows_on(id, ctx.monitor).len();
             let open = windows > 0;
             let game = id.starts_with("steam:");
@@ -211,7 +211,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(i(g::MORE, tr("Tray menu"), Act::AppTrayMenu(id.clone(), icon)));
             }
             v.push(None);
-            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.push(if pinned { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            if pinned && !st.pin_screens().is_empty() {
+                v.push(i(g::SCREEN, tr("Move to screen…"), Act::Open(What::Menu(Menu::PinTo(id.clone())))));
+            }
             v.extend(groups.into_iter().map(|(glyph, label, act)| i(glyph, &label, act)));
             icon_options(&mut v, st, id);
             if !id.is_empty() {
@@ -229,6 +232,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::PinTo(id) => st
+            .pin_screens()
+            .into_iter()
+            .map(|d| if st.pins_of(d.monitor) == st.pins_of(ctx.monitor) { i(g::CHECK, &d.name, Act::None) } else { i(NONE, &d.name, Act::MovePin(id.clone(), ctx.monitor, d.monitor)) })
+            .collect(),
         Menu::One(id, window) => {
             let mut v = items(st, ctx, &Menu::App(id.clone()));
             if st.windows_on(id, ctx.monitor).len() > 1 {
@@ -964,6 +972,23 @@ mod tests {
         }
         assert!(menu(Menu::RecycleBin).iter().any(|a| matches!(a, Act::EmptyRecycleBin)));
         assert!(menu(Menu::Desktops).iter().any(|a| matches!(a, Act::TaskView)));
+    }
+    #[test]
+    fn move_pin_offers_only_independent_bars() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(1080.);
+        let (here, there) = (ctx.monitor, ctx.monitor + 1);
+        (st.main, st.bars, st.cfg.bar.all_screens) = (here, vec![here, there], true);
+        st.displays = [(here, "Desk"), (there, "TV")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.taskbar_pins = vec!["a".into()];
+        let offers = |st: &State| items(st, ctx, &Menu::App("a".into())).iter().flatten().any(|i| matches!(&i.act, Act::Open(What::Menu(Menu::PinTo(_)))));
+        assert!(!offers(&st));
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        assert!(offers(&st));
+        let list: Vec<_> = items(&st, ctx, &Menu::PinTo("a".into())).into_iter().flatten().collect();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].glyph, g::CHECK);
+        assert!(matches!(&list[1].act, Act::MovePin(id, from, to) if id == "a" && (*from, *to) == (here, there)));
     }
     #[test]
     fn preview_order_menu_round_trips_every_choice() {

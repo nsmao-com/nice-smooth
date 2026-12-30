@@ -175,6 +175,22 @@ pub fn arguments(own: &str, files: &[String]) -> String {
     own.into_iter().chain(quoted).collect::<Vec<_>>().join(" ")
 }
 
+/// The pins of several bars as one list, in which those of each bar keep their order as far as the bars agree.
+pub fn together<'a>(bars: impl Iterator<Item = &'a [String]>) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    for pins in bars {
+        for (i, p) in pins.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+            if !all.contains(p) {
+                let place = |q: &String| all.iter().position(|a| a == q);
+                let before = pins[..i].iter().rev().find_map(place).map(|n| n + 1);
+                let at = before.or_else(|| pins[i + 1..].iter().find_map(place)).unwrap_or(all.len());
+                all.insert(at, p.clone());
+            }
+        }
+    }
+    all
+}
+
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
     let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });

@@ -87,6 +87,7 @@ pub enum Menu {
     App(String),
     /// An app with an icon for each window, and this one.
     One(String, isize),
+    PinTo(String),
     StartApp(String),
     StartFolder(u32),
     StartSections(Tile),
@@ -324,6 +325,7 @@ pub enum Act {
     NewWindow(String),
     Pin(String),
     Unpin(String),
+    MovePin(String, isize, isize),
     StartPin(String, bool),
     StartTile(Tile),
     RenameApp(String),
@@ -1011,6 +1013,15 @@ pub struct MorePreview {
     pub x: f32,
 }
 
+/// The source order is restored if an app leaves its bar but isn't dropped onto another.
+pub struct AppDrag {
+    pub id: String,
+    pub from: isize,
+    pub to: Option<isize>,
+    pub away: bool,
+    pub order: Vec<String>,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -1221,6 +1232,7 @@ pub struct State {
     pub pin_drag: Option<smooth_core::start::Drag>,
     /// The button of the bar that an icon is held over, and whether letting go makes the two a folder.
     pub group_onto: Option<(String, bool)>,
+    pub app_drag: Option<AppDrag>,
     /// The folder of the bar whose name is being typed.
     pub naming: Option<u32>,
     /// What the list of copied things shows, and which part of them.
@@ -1507,6 +1519,7 @@ impl State {
             open_folders: Default::default(),
             pin_drag: None,
             group_onto: None,
+            app_drag: None,
             naming: None,
             clips: vec![],
             sort: Sort::All,
@@ -1931,10 +1944,52 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    /// The main bar and bars showing every app share the original pins.
+    pub fn pins_of(&self, monitor: isize) -> Option<&str> {
+        (monitor != self.main && self.own_only(monitor)).then(|| self.key(monitor))
+    }
+    pub fn pins_on(&self, monitor: isize) -> &[String] {
+        match self.pins_of(monitor) {
+            Some(key) => self.cfg.bar.screen_pins.get(key).map_or(&[], |v| v),
+            None => self.pins(),
+        }
+    }
+    pub fn pin_screens(&self) -> Vec<&Display> {
+        let screens: Vec<_> = self.choice().iter().filter(|d| self.bars.contains(&d.monitor) && (d.monitor == self.main || self.pins_of(d.monitor).is_some())).collect();
+        if screens.len() > 1 {
+            screens
+        } else {
+            vec![]
+        }
+    }
+    pub fn all_pins(&self) -> Vec<String> {
+        if self.cfg.bar.screen_pins.is_empty() {
+            return self.pins().to_vec();
+        }
+        let extra = self.bars.iter().filter_map(|m| self.cfg.bar.screen_pins.get(self.pins_of(*m)?).map(Vec::as_slice));
+        smooth_core::tasks::together(std::iter::once(self.pins()).chain(extra))
+    }
+    pub fn pins_moved(&self, monitor: isize, id: &str, from: isize, to: isize) -> Vec<String> {
+        let mut pins = self.pins_on(monitor).to_vec();
+        let key = self.pins_of(monitor);
+        if key == self.pins_of(from) {
+            pins.retain(|p| p != id);
+        } else if key == self.pins_of(to) {
+            if !pins.iter().any(|p| p == id) {
+                pins.push(id.to_string());
+            }
+            pins.sort_by_key(|p| self.order.iter().position(|o| o == p).unwrap_or(usize::MAX));
+        }
+        pins
+    }
     /// Keep the app id for animation and window grouping. Only its bar
     /// actions need the launch file, never a search hit or an admin request.
     pub fn pin_file(&self, id: &str) -> Option<&str> {
-        if self.shortcuts.is_empty() || self.profile(id).is_some() || !self.pins().iter().any(|pin| pin == id) {
+        if self.shortcuts.is_empty() || self.profile(id).is_some() {
+            return None;
+        }
+        let pinned = |pins: &[String]| pins.iter().any(|p| p == id);
+        if !pinned(self.pins()) && !self.bars.iter().any(|m| pinned(self.pins_on(*m))) {
             return None;
         }
         smooth_core::tasks::pin_file(id, &self.shortcuts)
@@ -2195,11 +2250,21 @@ impl State {
     }
     /// The apps of one screen.
     pub fn apps_on(&self, monitor: isize) -> Vec<Task> {
-        let mut apps = if self.own_only(monitor) {
-            smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
-        } else {
-            self.tasks.clone()
-        };
+        let own = self.own_only(monitor);
+        let moved = self.app_drag.as_ref().and_then(|d| Some(self.pins_moved(monitor, &d.id, d.from, d.to?)));
+        let scoped = moved.is_some() || self.pins_of(monitor).is_some() || !self.cfg.bar.screen_pins.is_empty();
+        let pins = moved.as_deref().unwrap_or_else(|| self.pins_on(monitor));
+        let mut apps = self.tasks.clone();
+        apps.retain_mut(|t| {
+            let recent = !t.pinned && t.windows.is_empty();
+            if scoped {
+                t.pinned = pins.contains(&t.id);
+            }
+            if own {
+                t.windows.retain(|h| self.wins.iter().any(|w| w.hwnd == *h && self.belongs(w, monitor)));
+            }
+            t.pinned || !t.windows.is_empty() || !own && recent
+        });
         // Keep the user's interleaved order intact for when the option is off.
         // Numbered shortcuts use this same list, before splitting off windows.
         if self.cfg.bar.separate_pins {
@@ -3331,6 +3396,36 @@ pub mod tests {
         assert_eq!(st.wheel_target("b", 1, 1), None);
     }
     #[test]
+    fn per_screen_pins_preview_a_drag_and_restore_when_cancelled() {
+        let mut st = crate::ui::tests::state();
+        (st.main, st.bars, st.cfg.bar.all_screens) = (1, vec![1, 2], true);
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.apps_on = AppsOn::MainAndOwn;
+        st.cfg.bar.set_pins(None, vec!["a".into(), "b".into()]);
+        st.cfg.bar.set_pins(Some("tv"), vec!["b".into(), "c".into()]);
+        let pins = st.all_pins();
+        assert_eq!(pins, ["a", "b", "c"]);
+        st.tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &[(10, "d".into())], &[]);
+        st.wins.push(os::wins::Win { hwnd: 10, title: "d".into(), aumid: "d".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+        let shown = |st: &State, m| st.buttons_on(m).into_iter().map(|t| t.id).collect::<Vec<_>>().join("");
+        assert_eq!(shown(&st, 1), "abd");
+        assert_eq!(shown(&st, 2), "bc");
+        for id in ["a", "d"] {
+            st.app_drag = Some(AppDrag { id: id.into(), from: 1, to: Some(2), away: true, order: st.order.clone() });
+            assert!(st.apps_on(2).iter().any(|t| t.id == id && t.pinned && t.windows.is_empty()));
+            assert!(!st.apps_on(1).iter().any(|t| t.id == id && t.pinned));
+            st.app_drag = None;
+            assert_eq!(shown(&st, 1), "abd");
+            assert_eq!(shown(&st, 2), "bc");
+        }
+        st.cfg.bar.apps_on = AppsOn::Everywhere;
+        assert_eq!(shown(&st, 2), "abd");
+        st.cfg.bar.on_screen("tv", |s| s.own_apps = Some(true));
+        assert_eq!(shown(&st, 2), "bc");
+        assert_eq!(st.pins_moved(2, "b", 1, 2), ["b", "c"]);
+        assert_eq!(st.pins_moved(1, "b", 1, 2), ["a"]);
+    }
+    #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         (st.main, st.bars) = (1, vec![1, 2]);
@@ -3361,6 +3456,7 @@ pub mod tests {
         st.attention.clear();
         assert!(!st.alert_on(2));
         let task = |id: &str, windows: &[isize], pinned| Task { id: id.into(), windows: windows.to_vec(), pinned };
+        st.taskbar_pins = vec!["pin".into()];
         st.tasks = vec![task("pin", &[], true), task("a", &[10, 11], false), task("b", &[12], false)];
         let shown = |st: &State, m| st.tasks_on(m).iter().map(|t| format!("{}{}", t.id, t.windows.len())).collect::<Vec<_>>().join(" ");
         let windows = |st: &State, id, m| st.windows_on(id, m).iter().map(|w| w.hwnd).collect::<Vec<_>>();
@@ -3435,7 +3531,7 @@ pub mod tests {
         st.cfg.bar.apps_on = AppsOn::Own;
         st.bars.push(2);
         st.wins[2].monitor = 2;
-        assert_eq!(st.in_folder(4, 2), [task("c", &[12])]);
+        assert_eq!(st.in_folder(4, 2), [Task { pinned: false, ..task("c", &[12]) }]);
         assert_eq!(st.buttons_on(2), st.tasks_on(2));
         assert_eq!(st.buttons_on(2)[0].windows, [12]);
         assert!(st.alert(&st.buttons_on(2)[0]));

@@ -320,6 +320,7 @@ App = 应用
 Run as administrator = 以管理员身份运行
 Unpin from the bar = 从任务栏取消固定
 Pin to the bar = 固定到任务栏
+Move to screen… = 移动到屏幕…
 Pin to Start = 固定到开始菜单
 Folder = 文件夹
 File = 文件

@@ -699,6 +699,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Weather
         }
+        "menu-pin-to" | "menu-pin-screen" => {
+            st.main = 1;
+            st.cfg.bar.all_screens = true;
+            st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+            let id = st.taskbar_pins[0].clone();
+            What::Menu(if name == "menu-pin-to" { Menu::PinTo(id) } else { Menu::App(id) })
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-notice" => What::Menu(Menu::Notice("Notes".into())),
         "menu-engine" => What::Menu(Menu::Engine),

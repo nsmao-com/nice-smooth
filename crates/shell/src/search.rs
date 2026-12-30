@@ -184,8 +184,8 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
-    let pinned = st.pins().iter().any(|p| p == id);
-    let start = st.cfg.bar.start_pins.as_ref().map_or(pinned, |pins| pins.contains(id));
+    let pinned = st.pins_on(st.monitor).iter().any(|p| p == id);
+    let start = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().iter().any(|p| p == id), |pins| pins.contains(id));
     // One that is hidden from the bar is not there, pinned or not.
     let bar = pinned && !st.cfg.bar.hidden_apps.iter().any(|h| h == id);
     v.push(if start { (g::UNPIN, tr("Unpin from Start"), Act::StartPin(id.into(), false)) } else { (g::PIN, tr("Pin to Start"), Act::StartPin(id.into(), true)) });
