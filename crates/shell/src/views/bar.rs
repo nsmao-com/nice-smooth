@@ -935,7 +935,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         // As wide as the widest of them, so that the clock stays where it is.
                         let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600))).unwrap_or("");
                         let widest = if case { std::borrow::Cow::Owned(format!("{widest} A")) } else { std::borrow::Cow::Borrowed(widest) };
-                        f.sized(&label, &widest, 12.5, 600, c.dim);
+                        // A single IME glyph should sit in the middle of the reserved slot.
+                        let w = f.wide(&label, 12.5, 600).max(f.wide(&widest, 12.5, 600)).ceil() + 1.0;
+                        f.add(w, |ui, r| ui.center(&label, r, 12.5, 600, c.dim));
                     });
                 }
                 let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
@@ -2103,6 +2105,31 @@ mod tests {
                         None => assert!(matches!(spot.act, Act::None)),
                     }
                 }
+            }
+        }
+    }
+    #[test]
+    fn switching_ime_modes_keeps_the_same_slot_and_clock_position() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let zh = smooth_core::keyboard::Layout { id: 0x804, language: "zh".into(), name: "拼音".into(), short: "ZH²".into(), ..Default::default() };
+        st.keyboard.current = zh.choice();
+        st.keyboard.layouts = vec![zh];
+        st.cfg.status.calendar = true;
+        for case in [false, true] {
+            st.cfg.status.keyboard_case = case;
+            let initial = size(&st, &sh, ctx, Island::Status);
+            let mut positions = None;
+            for sign in [Some("中"), Some("英"), None] {
+                st.keyboard.sign = sign;
+                assert_eq!(size(&st, &sh, ctx, Island::Status), initial);
+                let out = e.draw(&st, ctx, initial, |ui| draw(ui, Island::Status));
+                let key = out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))).unwrap();
+                let clock = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Calendar))).unwrap();
+                let current = (key.r, clock.r);
+                assert_eq!(*positions.get_or_insert(current), current);
             }
         }
     }

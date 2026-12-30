@@ -174,6 +174,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "meters" => What::Meters,
         "menu-meters" => What::Menu(Menu::Meters),
         "hidden-clock" => What::Island(Island::Clock),
+        "ime-latin" | "ime-native" => {
+            st.cfg.status.hidden = smooth_core::config::Symbol::ALL.to_vec();
+            st.cfg.status.date = smooth_core::config::DateShows::Off;
+            st.cfg.status.devices = false;
+            st.keyboard.layouts = vec![smooth_core::keyboard::Layout { id: 0x0804, language: "zh".into(), region: "CN".into(), ..Default::default() }];
+            smooth_core::keyboard::label(&mut st.keyboard.layouts);
+            st.keyboard.current = st.keyboard.layouts[0].choice();
+            st.keyboard.sign = smooth_core::keyboard::sign(0x0804, true, u32::from(name == "ime-native"));
+            What::Island(Island::Status)
+        }
         "menu-hot-corner" => What::Menu(Menu::HotCorner(None, 3)),
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;

@@ -2260,7 +2260,7 @@ impl App {
             }
         };
         match k {
-            Key::Language => self.look_at_keyboard(),
+            Key::Language => self.check_keyboard(true),
             Key::Win => toggle(self, What::Start, true),
             Key::System => {
                 let here = self.here();

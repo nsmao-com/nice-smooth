@@ -1743,6 +1743,9 @@ impl App {
     }
     /// See what the window in front is typed into with, if anybody can see the answer.
     pub fn look_at_keyboard(&mut self) {
+        self.check_keyboard(false);
+    }
+    pub fn check_keyboard(&mut self, mode_key: bool) {
         // A single HKL can have several enabled text services. Decide auto visibility
         // on the worker after it has expanded them, not from GetKeyboardLayoutList.
         let on = self.st.cfg.status.keyboard != Shows::Never;
@@ -1763,7 +1766,11 @@ impl App {
             if case && std::mem::replace(&mut self.st.caps_lock, win::caps_lock()) != self.st.caps_lock {
                 self.dirty |= topic::KEYBOARD;
             }
-            self.ask_keyboard(keyboard::Ask::Look { window, automatic: self.st.cfg.status.keyboard == Shows::Auto, case });
+            if mode_key && smooth_core::keyboard::writes_two_ways(self.st.keyboard.current.id) {
+                self.ask_keyboard(keyboard::Ask::Mode(window));
+            } else {
+                self.ask_keyboard(keyboard::Ask::Look { window, automatic: self.st.cfg.status.keyboard == Shows::Auto, case });
+            }
         }
     }
     fn ask_keyboard(&mut self, a: keyboard::Ask) {

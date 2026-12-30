@@ -392,6 +392,8 @@ pub enum Ask {
         automatic: bool,
         case: bool,
     },
+    /// A potential script switch on the active input method, not a periodic check.
+    Mode(isize),
     Refresh,
     Choose(isize, Choice),
     /// The layout so many places further.
@@ -399,8 +401,9 @@ pub enum Ask {
 }
 /// Tells what the keyboard types, whenever it is asked and something is new. Sleeps in between, and ends with the sender.
 pub fn start(post: Post<Now>) -> Sender<Ask> {
-    // A change comes a moment after the keys for it, and with an input method a longer one.
-    const LOOKS: [u64; 2] = [60, 240];
+    // Deadlines from the mode key, so an IME taking time to reply cannot delay every later check.
+    const MODE: &[u64] = &[0, 25, 80, 220];
+    const LOOKS: &[u64] = &[60, 240];
     let (tx, rx) = channel();
     crate::util::thread("keyboard", move || {
         let mut now = Now::default();
@@ -413,18 +416,28 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
             let service = services.as_ref().filter(|_| rows.iter().any(|l| l.profile.is_some() && l.id as u16 == id as u16));
             current(rows, id, service.and_then(|s| s.active(id)))
         };
-        let (mut window, mut looks) = (0, LOOKS.len());
+        let (mut window, mut looks): (isize, &[u64]) = (0, &[]);
+        let mut mode_at: Option<Instant> = None;
         loop {
-            let ask = match LOOKS.get(looks) {
-                Some(ms) => rx.recv_timeout(Duration::from_millis(*ms)),
+            let ask = match looks.first() {
+                Some(ms) => {
+                    let wait = Duration::from_millis(*ms);
+                    rx.recv_timeout(mode_at.map_or(wait, |at| wait.saturating_sub(at.elapsed())))
+                }
                 None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             let mut new = now.clone();
             match ask {
                 Err(RecvTimeoutError::Disconnected) => return,
                 Ok(ask) => {
+                    let mode_key = matches!(ask, Ask::Mode(_));
                     let (h, to) = match ask {
+                        Ask::Mode(h) => (h, None),
                         Ask::Look { window: h, automatic, case } => {
+                            // A routine check must not replace a pending immediate read.
+                            if mode_at.is_some() && h == window && automatic == auto && case == show_case {
+                                continue;
+                            }
                             auto = automatic;
                             show_case = case;
                             (h, None)
@@ -439,14 +452,19 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                             (h, layout(typed_into(hwnd(h)).1).and_then(|id| next(&choices, active(&rows, id), by)))
                         }
                     };
-                    (window, looks) = (h, 0);
+                    window = h;
+                    mode_at = mode_key.then(Instant::now);
+                    looks = if mode_key { MODE } else { LOOKS };
                     if let Some(choice) = to {
                         let tsf = services.as_ref().filter(|_| rows.iter().any(|l| l.id == choice.id && l.profile.is_some()));
                         new.refused = !rows.iter().any(|l| l.choice() == choice) || !choose(h, choice, tsf);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    looks += 1;
+                    looks = &looks[1..];
+                    if looks.is_empty() {
+                        mode_at = None;
+                    }
                     new.refused = false;
                     let (part, thread) = typed_into(hwnd(window));
                     // Nothing for a window that is gone, so nobody is asked about it either.
