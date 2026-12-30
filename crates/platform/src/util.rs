@@ -434,20 +434,38 @@ fn desktop_shell() -> Result<IShellDispatch2> {
     }
 }
 
-fn as_desktop(target: &str, args: &str, dir: &str, verb: &str) -> Result<()> {
+fn as_desktop(shell: IShellDispatch2, target: &str, args: &str, dir: &str, verb: &str) -> Result<()> {
     use windows::Win32::System::Variant::VARIANT;
-    let shell = desktop_shell()?;
     unsafe { shell.ShellExecute(&BSTR::from(target), &VARIANT::from(args), &VARIANT::from(dir), &VARIANT::from(verb), &VARIANT::from(SW_SHOWNORMAL.0)) }
 }
 
+fn desktop_program(target: &str) -> bool {
+    let path = Path::new(target);
+    target.starts_with("shell:AppsFolder\\")
+        || path.is_absolute() && path.extension().and_then(|e| e.to_str()).is_some_and(|ext| ["exe", "lnk", "com", "cmd", "bat"].iter().any(|suffix| ext.eq_ignore_ascii_case(suffix)))
+}
+
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    run_with_error(target, args, admin).is_ok()
+    execute(target, args, admin, desktop_program(target)).is_ok()
 }
 pub(crate) fn run_with_error(target: &str, args: &str, admin: bool) -> Result<()> {
+    execute(target, args, admin, false)
+}
+fn execute(target: &str, args: &str, admin: bool, program: bool) -> Result<()> {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    // Never retry a failed desktop request with our elevated token.
-    if !admin && crate::wins::elevated(std::process::id()) {
-        return as_desktop(target, args, &dir, "open");
+    if !admin {
+        // Explorer refreshes its environment on WM_SETTINGCHANGE. Ask it to
+        // launch programs rather than mutating Smooth's process-wide environment.
+        let elevated = crate::wins::elevated(std::process::id());
+        if program || elevated {
+            match desktop_shell() {
+                Ok(shell) => return as_desktop(shell, target, args, &dir, "open"),
+                Err(e) if elevated => return Err(e),
+                // A replacement shell may have no desktop automation object.
+                // Only fall back before dispatch, never retry a launch.
+                Err(_) => {}
+            }
+        }
     }
     unsafe {
         // Asked without a window of ours in front, Windows takes it for something in the background, and its question
@@ -464,7 +482,7 @@ pub(crate) fn run_with_error(target: &str, args: &str, admin: bool) -> Result<()
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
     if crate::wins::elevated(std::process::id()) {
-        return as_desktop(path, "", "", "edit").is_ok();
+        return desktop_shell().and_then(|shell| as_desktop(shell, path, "", "", "edit")).is_ok();
     }
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
@@ -777,6 +795,15 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn programs_and_pinned_shortcuts_use_the_desktop_environment() {
+        for target in [r"C:\Tools\app.EXE", r"D:\My apps\启动.lnk", r"\\server\share\app.exe", r"shell:AppsFolder\Vendor.App!Main"] {
+            assert!(super::desktop_program(target), "{target}");
+        }
+        for target in ["https://example.org/file.exe", "ms-settings:display", r"C:\Temp\image.jpg", "relative.exe", "steam://rungameid/1"] {
+            assert!(!super::desktop_program(target), "{target}");
+        }
+    }
     #[test]
     #[ignore = "requires an interactive Explorer desktop"]
     fn the_desktop_exposes_its_launch_interface() {
