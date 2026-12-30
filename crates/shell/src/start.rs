@@ -66,11 +66,41 @@ fn resume(requested: bool, panel: Option<&What>, changed: bool, menu: bool) -> R
     }
 }
 
+/// Choosing Windows Start does not opt the Windows taskbar back in.
+#[derive(Debug, PartialEq)]
+enum NativeStart {
+    Leave,
+    CoverBar,
+    Replace,
+}
+
+fn native_start(run: crate::app::Run, cfg: &smooth_core::config::Config) -> NativeStart {
+    if run.trial || run.hands_off {
+        NativeStart::Leave
+    } else if cfg.general.win_key && !cfg.search.windows_start {
+        NativeStart::Replace
+    } else if cfg.general.replace_taskbar {
+        NativeStart::CoverBar
+    } else {
+        NativeStart::Leave
+    }
+}
+
 impl App {
     /// Another window came to the front, or it is time for another look.
     pub fn replace_start(&mut self) {
-        let welcome = !self.st.cfg.general.win_key || self.st.cfg.search.windows_start;
-        if self.run.trial || self.run.hands_off || welcome || self.theirs.next.is_none() && !wins::start_host(wins::foreground()) {
+        let policy = native_start(self.run, &self.st.cfg);
+        if policy != NativeStart::Replace {
+            (self.theirs.next, self.theirs.tries) = (None, 0);
+            if policy == NativeStart::CoverBar && wins::start_host(wins::foreground()) {
+                // Auto-hide can slide the existing bar in after Start takes
+                // focus, without a window-show event. Leave Start itself alone.
+                taskbar::cover();
+                self.after(Tick::CheckCover, 250);
+            }
+            return;
+        }
+        if self.theirs.next.is_none() && !wins::start_host(wins::foreground()) {
             self.theirs.tries = 0;
             return;
         }
@@ -109,6 +139,24 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn native_start_and_taskbar_can_be_chosen_independently() {
+        let run = crate::app::Run::default();
+        let mut cfg = smooth_core::config::Config::default();
+        for win in [true, false] {
+            cfg.general.win_key = win;
+            cfg.search.windows_start = true;
+            cfg.general.replace_taskbar = true;
+            assert_eq!(native_start(run, &cfg), NativeStart::CoverBar);
+            for safe in [crate::app::Run { trial: true, ..run }, crate::app::Run { hands_off: true, ..run }] {
+                assert_eq!(native_start(safe, &cfg), NativeStart::Leave);
+            }
+            cfg.general.replace_taskbar = false;
+            assert_eq!(native_start(run, &cfg), NativeStart::Leave);
+            cfg.search.windows_start = false;
+            assert_eq!(native_start(run, &cfg), if win { NativeStart::Replace } else { NativeStart::Leave });
+        }
+    }
     #[test]
     fn a_delayed_native_close_keeps_search_and_respects_a_new_panel() {
         assert_eq!(resume(true, None, false, false), Resume::Open);
