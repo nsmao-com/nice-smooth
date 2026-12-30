@@ -3212,11 +3212,13 @@ pub(crate) enum PressTarget {
     App(String, Option<isize>),
     Program(String, Vec<smooth_core::stats::Instance>),
     Tray(smooth_platform::tray::IconId),
+    Notice(u64, String),
     Label(String),
 }
 
 fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
     match act {
+        Act::NoteOpen(id) | Act::NoteDismiss(id) | Act::ReadNote(Some(id)) => return PressTarget::Notice(*id, label.into()),
         Act::RemoveSection(id) => return PressTarget::Section(*id, 0),
         Act::ShiftSection(id, by) => return PressTarget::Section(*id, *by),
         // A live ranking can reorder two programs with identical display names mid-click.
@@ -3334,6 +3336,7 @@ mod tests {
         let mut st = crate::ui::tests::state();
         st.wins = vec![wins::Win { hwnd: 7, pid: 42, title: String::new(), aumid: String::new(), exe: String::new(), topmost: false, minimized: false, monitor: 1 }];
         let held = press_target(&st, &Act::Window(7), "Video 0:01");
+        assert!(press_target(&st, &Act::NoteDismiss(7), "Dismiss") != press_target(&st, &Act::NoteDismiss(8), "Dismiss"));
         assert!(held == press_target(&st, &Act::Window(7), "Video 0:02"));
         for action in [Act::Window(8), Act::CloseWindow(7), Act::Minimize(7, 42), Act::Topmost(7, 42, true)] {
             assert!(held != press_target(&st, &action, "Video 0:01"));

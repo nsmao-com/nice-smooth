@@ -1452,6 +1452,8 @@ pub struct Alerts {
     pub flashing: bool,
     /// Outline the sender on the bar for the lifetime of its notification.
     pub highlight_sender: bool,
+    /// Preview the next two queued messages under the top island.
+    pub stack: bool,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
     /// When nonempty, show notices only on this saved display, never a substitute.
@@ -1805,6 +1807,7 @@ impl Default for Alerts {
             only_ours: false,
             flashing: false,
             highlight_sender: false,
+            stack: false,
             screen: TellOn::All,
             display: String::new(),
             codes: true,

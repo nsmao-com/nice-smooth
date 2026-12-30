@@ -740,6 +740,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 What::Note
             }
         }
+        "top-island-stack" => {
+            pick(st, "notes-many");
+            pick(st, "top-island");
+            st.cfg.alerts.stack = true;
+            for id in [2, 3] {
+                st.wait_for_notice(id, Instant::now());
+            }
+            What::Note
+        }
         "top-island" | "top-island-short" | "top-island-timer" | "top-island-preview" | "top-island-settings" => {
             st.cfg.alerts.in_pill = true;
             st.cfg.alerts.card = smooth_core::config::Corner::TopIsland;

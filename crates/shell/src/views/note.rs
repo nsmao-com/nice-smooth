@@ -19,6 +19,7 @@ const FACE_SLOT: f32 = 62.0;
 const CLOSE_SLOT: f32 = 46.0;
 const TEXT_GAP: f32 = 6.0;
 const MIN_ISLAND: f32 = 176.0;
+pub(super) const ISLAND_H: f32 = 68.;
 
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
@@ -72,9 +73,16 @@ fn summary(t: &Toast) -> (&str, Option<&str>, String) {
     (title, source, n.body.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-pub fn size(st: &State, sh: &Shared, screen_width: f32) -> (f32, f32) {
+fn stack(st: &State, ctx: Ctx) -> impl Iterator<Item = Toast> + '_ {
+    let now = std::time::Instant::now();
+    let room = (ctx.h - crate::layout::strip(st) - 24.).max(0.);
+    let extra = ((room / ISLAND_H) as usize).saturating_sub(1);
+    st.stacked_notes(now).take(extra).map(move |n| Toast { note: n.clone(), until: now, to: To::Sender })
+}
+
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.notice_corner() == Corner::TopIsland {
-        let w = st.toast.as_ref().map_or(MIN_ISLAND, |t| {
+        let width = |t: &Toast| {
             let (title, source, body) = summary(t);
             let action = extra(sh, t).map_or_else(|| if matches!(t.to, To::File(_)) || can_read(st, t) { 36.0 } else { 0.0 }, |a| a.3.clamp(56.0, 128.0) + 8.0);
             let title = sh.measure(title, 14.0, 600, None).0.ceil() + 2.0;
@@ -85,8 +93,14 @@ pub fn size(st: &State, sh: &Shared, screen_width: f32) -> (f32, f32) {
             });
             let body = sh.measure(&body, 12.5, 400, None).0.ceil() + 2.0;
             (FACE_SLOT + CLOSE_SLOT + TEXT_GAP + action + line.max(body)).clamp(MIN_ISLAND, 468.0)
-        });
-        return (w.min((screen_width - 16.0).max(0.0)), 68.0);
+        };
+        let mut w = st.toast.as_ref().map_or(MIN_ISLAND, width);
+        let mut height = ISLAND_H;
+        for t in stack(st, ctx) {
+            w = w.max(width(&t));
+            height += ISLAND_H;
+        }
+        return (w.min((ctx.w - 16.0).max(0.0)), height);
     }
     let body = st.toast.as_ref().map_or("", |t| &t.note.body);
     let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
@@ -97,13 +111,29 @@ pub fn draw(ui: &mut Ui) {
     let Some(t) = &st.toast else { return };
     let n = &t.note;
     let (label, act) = whole(t);
-    ui.spot(a, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
     if st.notice_corner() == Corner::TopIsland {
         ui.c = st.glass_palette(&What::Note);
-        return island(ui, t);
+        let mut area = a;
+        let first = area.cut_top(ISLAND_H);
+        ui.spot(first, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
+        island(ui, t, first);
+        for next in stack(st, ui.ctx) {
+            if area.h < ISLAND_H - 0.5 {
+                break;
+            }
+            let row = area.cut_top(ISLAND_H);
+            ui.p.fill(rect(row.x + FACE_SLOT, row.y, row.w - FACE_SLOT - CLOSE_SLOT, 1.), 0., ui.c.line);
+            let (label, act) = whole(&next);
+            ui.spot(row, &label, 24., act);
+            island(ui, &next, row);
+        }
+        return;
     }
+    ui.spot(a, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
-    ui.text(&n.app, rect(X, 13.0, WORDS - 58.0, 17.0), 11.5, 400, c.faint);
+    let readable = can_read(st, t);
+    let extra_width = if readable || matches!(t.to, To::File(_)) { 30. } else { 0. };
+    ui.text(&n.app, rect(X, 13.0, WORDS - 58.0 - extra_width, 17.0), 11.5, 400, c.faint);
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
     ui.p.text(&n.body, rect(X, TOP, WORDS, a.h - TOP - 14.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
     if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
@@ -112,11 +142,13 @@ pub fn draw(ui: &mut Ui) {
     ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
     if let To::File(p) = &t.to {
         ui.icon_button(rect(a.w - 68.0, 8.0, 28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+    } else if readable {
+        ui.icon_button(rect(a.w - 68., 8., 28., 28.), g::DOWN, tr("Read full notification"), Act::ReadNote(Some(n.id)));
     }
 }
 
-fn island(ui: &mut Ui, t: &Toast) {
-    let (c, mut a, n) = (ui.c, ui.p.area(), &t.note);
+fn island(ui: &mut Ui, t: &Toast, mut a: Rect) {
+    let (c, n) = (ui.c, &t.note);
 
     let left_slot = a.cut_left(FACE_SLOT);
     let icon_bg = left_slot.center(42.0, 42.0);

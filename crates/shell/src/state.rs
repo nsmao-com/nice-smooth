@@ -2476,20 +2476,49 @@ impl State {
         }
         self.pending_notes.push_back((id, now + Duration::from_secs(30)));
     }
+    fn queued_note(&self, id: u64, end: Instant, now: Instant) -> Option<&os::notify::Note> {
+        if end <= now {
+            return None;
+        }
+        let n = self.notes.iter().find(|n| n.id == id && !self.cfg.alerts.muted.contains(&n.aumid))?;
+        // An update may have acquired sensitive text in place.
+        if self.cfg.alerts.codes && smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)).is_some() {
+            return None;
+        }
+        Some(n)
+    }
+    /// The queue still advances one message at a time. Only borrow current
+    /// Windows text, never pin a stale copy for an expanded stack.
+    pub fn stacked_notes(&self, now: Instant) -> impl Iterator<Item = &os::notify::Note> {
+        let alerts = &self.cfg.alerts;
+        let show = alerts.stack
+            && alerts.in_pill
+            && alerts.card == Corner::TopIsland
+            && !self.notes_denied
+            && !alerts.do_not_disturb
+            && self.code.is_none()
+            && !self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+            && self.toast.as_ref().is_some_and(|t| t.to == To::Sender && t.note.windows_id().is_some());
+        self.pending_notes.iter().filter_map(move |&(id, end)| self.queued_note(id, end, now)).take(if show { 2 } else { 0 })
+    }
+    /// Reading a queued message must not dismiss the one above it.
+    pub fn read_banner(&mut self, id: u64) -> bool {
+        if self.toast.take_if(|t| t.note.id == id && t.to == To::Sender).is_some() {
+            return true;
+        }
+        if !self.stacked_notes(Instant::now()).any(|n| n.id == id) {
+            return false;
+        }
+        self.pending_notes.retain(|(other, _)| *other != id);
+        true
+    }
     pub fn next_notice(&mut self, now: Instant, quiet: bool) -> Option<os::notify::Note> {
         if quiet || self.notes_denied || !self.cfg.alerts.in_pill {
             self.pending_notes.clear();
             return None;
         }
         while let Some((id, end)) = self.pending_notes.pop_front() {
-            if end <= now {
-                continue;
-            }
-            if let Some(n) = self.notes.iter().find(|n| n.id == id && !self.cfg.alerts.muted.contains(&n.aumid)) {
-                // A progress update may have acquired sensitive text in place.
-                if self.cfg.alerts.codes && smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)).is_some() {
-                    continue;
-                }
+            if let Some(n) = self.queued_note(id, end, now) {
                 return Some(n.clone());
             }
         }

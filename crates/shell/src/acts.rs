@@ -617,7 +617,7 @@ impl App {
             Act::ReadNote(id) => {
                 if at.slot == Slot::Note {
                     let Some(id) = id.filter(|id| self.st.notes.iter().any(|n| n.id == *id)) else { return };
-                    if self.st.toast.take_if(|t| t.note.id == id && t.to == To::Sender).is_none() {
+                    if !self.st.read_banner(id) {
                         return;
                     }
                     let panel = if self.st.cfg.home.notifications { What::Home } else { What::Widget(Island::Notifications) };

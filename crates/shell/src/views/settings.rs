@@ -541,6 +541,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.only_ours",
             "alerts.flashing",
             "alerts.highlight_sender",
+            "alerts.stack",
             "alerts.screen",
             "alerts.display",
             "alerts.codes",
@@ -1498,6 +1499,7 @@ fn alerts(l: &mut List) {
         l.pick(tr("Corner"), "", &corners.map(|(symbol, c)| (symbol, place == Some(c), set(Some(c)))));
     } else if place == Some(Corner::TopIsland) {
         l.button(tr("Top island"), tr("Only appears for notifications"), tr("Preview"), Act::PreviewNotice);
+        l.toggle(tr("Stack incoming notifications"), tr("Up to three at a time"), cfg.alerts.stack, |c| c.alerts.stack ^= true);
     }
     if st.notes_denied {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
@@ -2007,7 +2009,11 @@ mod tests {
         select(&mut st, tr("Top island"));
         assert!(st.cfg.alerts.in_pill && st.cfg.alerts.card == Corner::TopIsland);
         assert!(paint(&st).iter().any(|s| matches!(s.act, Act::PreviewNotice)));
+        assert!(!st.cfg.alerts.stack);
+        select(&mut st, tr("Stack incoming notifications"));
+        assert!(st.cfg.alerts.stack);
         select(&mut st, tr("Corner"));
+        assert!(!paint(&st).iter().any(|s| s.label == tr("Stack incoming notifications")));
         for (symbol, corner) in [("↖", Corner::TopLeft), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↘", Corner::BottomRight)] {
             select(&mut st, symbol);
             assert_eq!(st.cfg.alerts.card, corner);

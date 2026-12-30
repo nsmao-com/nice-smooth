@@ -2010,6 +2010,35 @@ mod tests {
         let read = card.page.out.spots.iter().find(|b| matches!(b.act, Act::ReadNote(Some(7)))).unwrap();
         let close = card.page.out.spots.iter().find(|b| matches!(b.act, Act::NoteDismiss(7))).unwrap();
         assert!(read.r.right() < close.r.x);
+        st.cfg.alerts.in_pill = true;
+        st.cfg.alerts.stack = true;
+        let now = Instant::now();
+        for id in [8, 9, 10] {
+            st.notes.push(smooth_platform::notify::Note { id, title: format!("Message {id}"), ..st.notes[0].clone() });
+            st.wait_for_notice(id, now);
+        }
+        refresh(&mut s, &st)?;
+        let stacked = s.surface(Slot::Note).unwrap();
+        let spots = &stacked.page.out.spots;
+        let rows: Vec<_> = spots.iter().filter_map(|b| if let Act::NoteOpen(id) = b.act { Some(id) } else { None }).collect();
+        assert_eq!(rows, [7, 8, 9]);
+        for id in rows {
+            let body = spots.iter().find(|b| matches!(b.act, Act::NoteOpen(i) if i==id)).unwrap();
+            let read = spots.iter().find(|b| matches!(b.act,Act::ReadNote(Some(i)) if i==id)).unwrap();
+            let dismiss = spots.iter().find(|b| matches!(b.act,Act::NoteDismiss(i) if i==id)).unwrap();
+            assert!(body.r.contains(read.r.cx(), read.r.cy()) && body.r.contains(dismiss.r.cx(), dismiss.r.cy()));
+            assert!(read.r.right() < dismiss.r.x);
+        }
+        assert!(!st.read_banner(10));
+        assert!(st.read_banner(8));
+        assert_eq!(st.toast.as_ref().unwrap().note.id, 7);
+        assert_eq!(st.stacked_notes(now).map(|n| n.id).collect::<Vec<_>>(), [9, 10]);
+        st.remove_note(9);
+        assert_eq!(st.stacked_notes(now).map(|n| n.id).collect::<Vec<_>>(), [10]);
+        assert!(st.stacked_notes(now + Duration::from_secs(31)).next().is_none());
+        st.set_windows_notes(vec![st.notes[0].clone()]);
+        refresh(&mut s, &st)?;
+        assert_eq!(s.surface(Slot::Note).unwrap().page.out.spots.len(), 3);
         st.toast.as_mut().unwrap().until = Instant::now();
         refresh(&mut s, &st)?;
         assert!(s.note.is_none() && s.hit(&st, x, y).is_none());
