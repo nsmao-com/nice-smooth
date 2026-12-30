@@ -404,16 +404,72 @@ pub fn curve(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, n: usize
     ui.p.chart(r, &all, width, load_color(&ui.c, last), true);
 }
 
-pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
-    match s {
-        Sky::Clear if day => "☀️",
-        Sky::Clear => "🌙",
-        Sky::Partly if day => "⛅",
-        Sky::Partly | Sky::Cloudy => "☁️",
-        Sky::Fog => "🌫️",
-        Sky::Rain => "🌧️",
-        Sky::Snow => "🌨️",
-        Sky::Storm => "⛈️",
+// Draw in a 24-unit square instead of relying on weather emoji in the system font.
+pub fn sky_icon(ui: &Ui, r: Rect, size: f32, sky: Sky, day: bool) {
+    let u = size / 24.0;
+    let ox = r.cx() - size * 0.5;
+    let oy = r.cy() - size * 0.5;
+
+    let fg = ui.c.text;
+    let secondary = if ui.c.edge.is_some() { ui.c.text } else { ui.c.dim };
+
+    let px = |x: f32| ox + x * u;
+    let py = |y: f32| oy + y * u;
+    let pr = |x: f32, y: f32, w: f32, h: f32| rect(px(x), py(y), w * u, h * u);
+
+    let cloud = |x: f32, y: f32, scale: f32, color| {
+        let su = u * scale;
+        let cx = ox + x * u;
+        let cy = oy + y * u;
+        ui.p.fill(rect(cx + su, cy + 5.0 * su, 14.0 * su, 5.0 * su), 2.5 * su, color);
+        ui.p.circle(cx + 4.5 * su, cy + 6.0 * su, 3.5 * su, color);
+        ui.p.circle(cx + 9.0 * su, cy + 4.2 * su, 4.2 * su, color);
+        ui.p.circle(cx + 12.2 * su, cy + 6.4 * su, 2.8 * su, color);
+    };
+
+    match sky {
+        Sky::Clear => {
+            if day {
+                ui.p.icon(g::SUN, pr(2.0, 2.0, 20.0, 20.0), 19.0 * u, fg);
+            } else {
+                ui.p.arc(px(13.0), py(12.0), 5.6 * u, 2.8 * u, 0.34, 0.94, fg);
+                ui.p.circle(px(17.5), py(7.2), 1.4 * u, fg);
+            }
+        }
+        Sky::Partly => {
+            if day {
+                ui.p.icon(g::SUN, pr(10.8, 1.2, 12.0, 12.0), 11.5 * u, secondary);
+            } else {
+                ui.p.arc(px(17.2), py(7.0), 3.6 * u, 2.1 * u, 0.34, 0.94, secondary);
+                ui.p.circle(px(20.1), py(3.9), 1.05 * u, secondary);
+            }
+            cloud(1.5, 9.8, 0.88, fg);
+        }
+        Sky::Cloudy => {
+            cloud(6.2, 3.8, 0.78, secondary);
+            cloud(1.8, 8.8, 1.0, fg);
+        }
+        Sky::Fog => {
+            ui.p.fill(pr(3.0, 6.2, 15.0, 2.4), 1.2 * u, fg);
+            ui.p.fill(pr(6.0, 11.0, 15.0, 2.4), 1.2 * u, secondary);
+            ui.p.fill(pr(2.5, 15.8, 13.5, 2.4), 1.2 * u, fg);
+        }
+        Sky::Rain => {
+            cloud(4.0, 2.2, 1.0, fg);
+            for (rx, ry, rh) in [(6.6, 14.4, 4.2), (11.1, 15.2, 4.8), (15.6, 14.4, 4.2)] {
+                ui.p.fill(pr(rx, ry, 1.8, rh), 0.9 * u, secondary);
+            }
+        }
+        Sky::Snow => {
+            cloud(4.0, 2.2, 1.0, fg);
+            for (sx, sy) in [(7.2, 15.4), (12.0, 14.8), (16.8, 15.4), (9.6, 18.8), (14.4, 18.8)] {
+                ui.p.circle(px(sx), py(sy), 1.3 * u, secondary);
+            }
+        }
+        Sky::Storm => {
+            cloud(4.0, 1.8, 1.0, fg);
+            ui.p.icon(g::BOLT, pr(7.5, 12.6, 9.0, 10.0), 9.5 * u, secondary);
+        }
     }
 }
 pub fn degrees(st: &State, t: f32) -> String {
@@ -849,7 +905,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                     chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
-                        f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                        f.add(18.0, |ui, r| sky_icon(ui, r, 18.0, w.sky, w.day));
                         f.gap(5.0);
                         f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                     });
@@ -1541,7 +1597,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             (AtRest::Dot, _) => f.add(H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
-                f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
+                f.add(20.0, |ui, r| sky_icon(ui, r, 20.0, w.sky, w.day));
                 f.gap(8.0);
                 f.text(&degrees(st, w.temp), 13.5, 600, c.text);
                 f.gap(8.0);

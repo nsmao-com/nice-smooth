@@ -568,8 +568,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "power" => What::Quick(Quick::Power),
-        "weather" | "weather-day" => {
-            st.forecast = if name == "weather" { 0 } else { 2 };
+        "weather" | "weather-day" | "weather-skies" => {
+            st.forecast = if name == "weather-day" { 2 } else { 0 };
+            if name == "weather-skies" {
+                let w = st.weather.as_mut()?;
+                w.at.1 = 0;
+                w.sky = Sky::Fog;
+                let hours = [(Sky::Fog, false), (Sky::Clear, false), (Sky::Partly, false), (Sky::Partly, true), (Sky::Snow, true), (Sky::Rain, true), (Sky::Storm, true)];
+                for (h, (sky, light)) in w.hours.iter_mut().step_by(2).zip(hours) {
+                    (h.sky, h.light) = (sky, light);
+                }
+                for (d, sky) in w.days.iter_mut().zip([Sky::Fog, Sky::Cloudy, Sky::Clear, Sky::Snow, Sky::Storm, Sky::Partly, Sky::Rain]) {
+                    d.sky = sky;
+                }
+            }
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
