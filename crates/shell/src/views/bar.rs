@@ -1455,7 +1455,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 _ => String::new(),
             };
             let (icon, dot) = places(r, icon, st.cfg.bar.edge_for(Island::Apps));
-            let draw = match st.app_icon(&t.id) {
+            let draw = match st.task_icon(t) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
@@ -2544,6 +2544,28 @@ mod tests {
         let out = paint(&st);
         assert!(out.sprites.iter().any(|s| s.key == "line:notes"));
         assert!(!out.sprites.iter().any(|s| s.key == "mark1:notes"));
+    }
+    #[test]
+    fn separate_console_buttons_get_their_own_bitmaps() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let easel = Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        let id = r"C:\Windows\System32\mmc.exe";
+        st.cfg.bar.several = Several::Apart;
+        st.tasks.push(smooth_core::tasks::Task { id: id.into(), windows: vec![1, 2], pinned: false });
+        for hwnd in [1, 2] {
+            let w = smooth_platform::wins::Win { hwnd, title: "Console".into(), aumid: String::new(), exe: id.into(), pid: 20, topmost: false, minimized: false, monitor: 1 };
+            st.owner.insert(hwnd, id.into());
+            st.icons.borrow_mut().insert(crate::icons::window_key(&w, id), Some(smooth_compose::Bitmap::new(1, 1, vec![hwnd as u8, 0, 0, 255])));
+            st.wins.push(w);
+        }
+        let out = easel.draw(&st, Ctx { apps: 2, monitor: 1, ..screen(1080.) }, (480., H), |ui| draw(ui, Island::Apps));
+        for w in &st.wins {
+            let sprite = out.sprites.iter().find(|s| s.key == st.icon_of(id, w.hwnd)).unwrap();
+            let expected = st.icon(&crate::icons::window_key(w, id)).unwrap();
+            assert!(matches!(&sprite.draw, Drawn::Icon(bitmap, _) if std::rc::Rc::ptr_eq(bitmap, &expected)));
+        }
     }
     #[test]
     fn closing_a_window_moves_the_remaining_titles_with_their_icons() {

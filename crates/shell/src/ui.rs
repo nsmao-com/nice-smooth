@@ -513,6 +513,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let (k, b) = match i {
             IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
             IconRef::App(k) => (k, self.st.app_icon(k)),
+            IconRef::Task(t) => (&t.id, self.st.task_icon(t)),
             IconRef::File(k) => (k, self.st.icon(k)),
         };
         match b {

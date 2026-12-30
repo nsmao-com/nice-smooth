@@ -50,6 +50,17 @@ impl Pixels {
         }
         Pixels { w, h, bgra: out }
     }
+    /// Compare small area averages, including alpha. The same artwork at
+    /// different sizes can have quite different antialiased edges.
+    pub fn different_icon(&self, other: &Self) -> bool {
+        let (w, h) = (8.min(self.w).min(other.w), 8.min(self.h).min(other.h));
+        let (a, b) = (self.shrink(w, h), other.shrink(w, h));
+        if a.bgra.is_empty() || a.bgra.len() != b.bgra.len() {
+            return false;
+        }
+        let difference: usize = a.bgra.iter().zip(&b.bgra).map(|(x, y)| x.abs_diff(*y) as usize).sum();
+        difference > 18 * a.bgra.len()
+    }
     /// Three box passes: close to a Gaussian and fast.
     pub fn blur(&mut self, radius: usize) {
         let (w, h) = (self.w as usize, self.h as usize);
@@ -340,6 +351,16 @@ pub fn trim(p: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn icon_comparison_ignores_resolution_but_not_shape_or_colour() {
+        let halves = |size: u32, a: [u8; 4], b: [u8; 4]| Pixels { w: size, h: size, bgra: (0..size * size).flat_map(|n| if n % size < size / 2 { a } else { b }).collect() };
+        let (red, blue, clear) = ([0, 0, 255, 255], [255, 0, 0, 255], [0; 4]);
+        let app = halves(64, red, clear);
+        assert!(!app.different_icon(&halves(16, [0, 0, 240, 244], clear)));
+        assert!(app.different_icon(&halves(32, blue, clear)));
+        assert!(app.different_icon(&halves(16, clear, red)));
+        assert!(!app.different_icon(&halves(0, red, clear)));
+    }
     #[test]
     fn only_full_squares_lose_their_corners() {
         let alpha = |p: &Pixels, x: usize, y: usize| p.bgra[(y * 32 + x) * 4 + 3];

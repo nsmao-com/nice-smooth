@@ -484,6 +484,7 @@ pub enum Act {
 pub enum IconRef {
     Glyph(char),
     App(String),
+    Task(Task),
     File(String),
 }
 
@@ -1546,6 +1547,23 @@ impl State {
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
         self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
     }
+    /// The bar may have a more specific source than Start: a parameterized
+    /// shortcut, or a window owned by an executable that hosts other apps.
+    pub fn task_icon(&self, task: &Task) -> Option<Rc<Bitmap>> {
+        let id = &task.id;
+        if let Some(chosen) = self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)) {
+            return Some(chosen);
+        }
+        if let Some(file) = self.pin_file(id) {
+            return self.icon(file).or_else(|| self.icon(id));
+        }
+        let host = || id.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")) || self.app(id).is_some_and(|a| a.shared);
+        let win = task.windows.first().filter(|_| self.profile(id).is_none() && host()).and_then(|h| self.wins.iter().find(|w| w.hwnd == *h && w.pid != 0));
+        let Some(win) = win else { return self.icon(id) };
+        // The worker already reads the program picture for comparison. Use
+        // a cached one while waiting, without queueing a second read.
+        self.icon(&crate::icons::window_key(win, id)).or_else(|| self.icons.borrow().get(id).cloned().flatten())
+    }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, n.app.trim());
@@ -2521,6 +2539,31 @@ pub mod tests {
         assert_eq!(st.pin_file("Console"), Some(file));
         st.cfg.bar.pins = Some(vec![]);
         assert_eq!(st.pin_file("Console"), None);
+    }
+    #[test]
+    fn hosted_windows_keep_separate_icons_and_respect_explicit_pictures() {
+        let mut st = with(vec![]);
+        let id = r"C:\Windows\System32\mmc.exe";
+        let task = |h| Task { id: id.into(), windows: vec![h], pinned: true };
+        let (a, b) = (Bitmap::new(1, 1, vec![0; 4]), Bitmap::new(1, 1, vec![255; 4]));
+        for (hwnd, icon) in [(7, &a), (8, &b)] {
+            let win = os::wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: id.into(), pid: 99, topmost: false, minimized: false, monitor: 1 };
+            let key = crate::icons::window_key(&win, id);
+            assert_eq!(crate::icons::window_source(&key), Some((99, hwnd, id)));
+            st.icons.borrow_mut().insert(key, Some(icon.clone()));
+            st.wins.push(win);
+            assert!(Rc::ptr_eq(&st.task_icon(&task(hwnd)).unwrap(), icon));
+        }
+        st.wins[0].pid += 1;
+        assert!(st.task_icon(&task(7)).is_none());
+        st.taskbar_pins = vec![id.into()];
+        st.shortcuts.push(smooth_core::tasks::Shortcut { id: id.into(), file: r"C:\Pinned\Hyper-V.lnk".into(), with_args: true, ..Default::default() });
+        st.icons.borrow_mut().insert(r"C:\Pinned\Hyper-V.lnk".into(), Some(a.clone()));
+        assert!(Rc::ptr_eq(&st.task_icon(&task(8)).unwrap(), &a));
+        assert!(Rc::ptr_eq(&st.task_icon(&Task { id: id.into(), ..Default::default() }).unwrap(), &a));
+        st.cfg.bar.icons.insert(id.into(), "chosen.png".into());
+        st.icons.borrow_mut().insert("chosen.png".into(), Some(b.clone()));
+        assert!(Rc::ptr_eq(&st.task_icon(&task(8)).unwrap(), &b));
     }
     #[test]
     fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {

@@ -996,7 +996,12 @@ impl App {
         for k in wanted {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
-                let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
+                let window = if let Some((pid, hwnd, id)) = crate::icons::window_source(&k) {
+                    let live = self.st.owner.get(&hwnd).is_some_and(|owner| owner == id) && self.st.wins.iter().any(|w| w.hwnd == hwnd && w.pid == pid);
+                    live.then_some(hwnd)
+                } else {
+                    self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied())
+                };
                 self.to.loader.load(k, window);
             }
         }
@@ -3114,6 +3119,7 @@ impl App {
         }
         if tasks != st.tasks || list != st.wins {
             let stacked: Vec<_> = list.iter().map(|w| (w.hwnd, w.pid)).collect();
+            st.icons.borrow_mut().retain(|key, _| crate::icons::window_source(key).is_none_or(|(pid, hwnd, id)| stacked.contains(&(hwnd, pid)) && owner.get(&hwnd).is_some_and(|app| app == id)));
             smooth_core::tasks::track_opening(&mut st.opening_order, &stacked);
             self.dirty |= topic::APPS;
         }
