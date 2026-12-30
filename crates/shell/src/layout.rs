@@ -133,13 +133,15 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let bottom = edge == Edge::Bottom;
     let gap = if whole { bar.strip_gap() } else { margin };
     let pill = bar::pill_rest(st);
+    let height = bar::pill_height(st, ctx.monitor);
+    let base = if owner == Some(Island::Pill) { pill } else { height.min(pill) };
     let flush = flush(st, ctx.monitor);
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { pill } else { bar::H };
+        let rest = if p.kind == Island::Pill { base } else { bar::H };
         let inset = if flush { gap + pill - rest } else { gap + (pill - rest) / 2.0 };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
-            _ if p.kind == Island::Pill => bar::pill_height(st, ctx.monitor),
+            _ if p.kind == Island::Pill => height,
             _ => bar::H,
         };
         // Panels grow away from the edge.
@@ -207,7 +209,7 @@ pub fn hidden_clock(st: &State, sh: &Shared, ctx: Ctx, places: &mut Vec<(Island,
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
-    st.cfg.bar.clearance() + bar::pill_height(st, monitor) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+    st.cfg.bar.clearance() + bar::pill_height(st, monitor).max(bar::pill_rest(st)) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -414,7 +416,19 @@ mod tests {
         st.cfg.pill.at_rest = AtRest::Weather;
         assert_eq!(width(&st), date);
         st.cfg.pill.at_rest = AtRest::Dot;
-        assert_eq!(width(&st), bar::PILL_H);
+        assert_eq!(width(&st), bar::H);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let row = islands(&st, &sh, &mut ctx, None);
+            let item = |i| row.iter().find(|p| p.0 == i).unwrap().1;
+            assert_eq!(item(Island::Pill).y, item(Island::Apps).y);
+            assert_eq!(item(Island::Pill).h, bar::H);
+            let clearance = inset(&st, ctx.monitor);
+            st.track = Some(crate::state::tests::track("player", true));
+            assert_eq!(bar::size(&st, &sh, ctx, Island::Pill).1, bar::PILL_H);
+            assert_eq!(inset(&st, ctx.monitor), clearance);
+            st.track = None;
+        }
         st.cfg.pill.equal = true;
         assert_eq!(bar::size(&st, &sh, ctx, Island::Pill), (bar::H, bar::H));
         st.track = Some(crate::state::tests::track("player", true));

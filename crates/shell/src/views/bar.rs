@@ -86,6 +86,7 @@ pub fn pill_rest(st: &State) -> f32 {
 pub fn pill_height(st: &State, monitor: isize) -> f32 {
     match st.pill(monitor) {
         Pill::Toast => 62.0,
+        Pill::Idle if st.cfg.pill.at_rest == AtRest::Dot && !st.cfg.pill.playful => H,
         _ => pill_rest(st),
     }
 }
@@ -1504,7 +1505,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
-            (AtRest::Dot, _) => f.add(pill_rest(st), |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
+            (AtRest::Dot, _) => f.add(H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
                 f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
