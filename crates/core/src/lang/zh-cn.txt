@@ -839,6 +839,7 @@ Overtype = 改写模式
 What plays is listed below, so that you can leave it out = 正在播放的应用列在下方，可以将其排除
 Music from {} = 来自 {} 的音乐
 Keys for the music = 音乐按钮
+Music waveform = 音乐波形
 Previous, pause and next while you point at the pill = 指向胶囊时显示上一首、暂停和下一首
 How far the song is = 歌曲进度
 A thin line at the bottom of the pill = 胶囊底部的一条细线

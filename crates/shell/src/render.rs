@@ -792,6 +792,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
+                    "music-paused" => {
+                        st.track.as_mut()?.playing = false;
+                        st.song_until = Some(soon);
+                    }
                     "music-live" => {
                         let t = st.track.as_mut()?;
                         t.duration = 0.0;

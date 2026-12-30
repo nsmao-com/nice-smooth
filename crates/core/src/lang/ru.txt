@@ -837,6 +837,7 @@ Overtype = Замена
 What plays is listed below, so that you can leave it out = То, что играет, указано ниже, и это можно исключить
 Music from {} = Музыка из {}
 Keys for the music = Кнопки для музыки
+Music waveform = Звуковая волна
 Previous, pause and next while you point at the pill = Назад, пауза и вперёд при наведении на капсулу
 How far the song is = Сколько песни прошло
 A thin line at the bottom of the pill = Тонкая линия внизу капсулы

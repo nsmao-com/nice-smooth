@@ -1693,7 +1693,7 @@ const COVER: f32 = 48.0;
 
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let (text, dim) = song_colours(st);
-    let marquee = t.duration > 0.0 && st.cfg.look.marquee && st.moves() && !st.saving();
+    let marquee = t.playing && t.duration > 0.0 && st.cfg.look.marquee && st.moves() && !st.saving();
     let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, r.cy() - 17.0, r.w, 18.0), Some(rect(r.x, r.cy(), r.w, 16.0))) };
     let style = Ui::style(13.0, 600, text, Align::Left);
     if marquee && ui.p.measure(&t.title, 13.0, 600) > r.w {
@@ -1849,8 +1849,27 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
-                f.gap(14.0);
-                f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+                if st.cfg.pill.waveform {
+                    f.gap(14.0);
+                    f.add(26.0, |ui, r| {
+                        let color = music_color(st);
+                        let wr = r.center(26.0, 20.0);
+                        if t.playing && st.moves() && !st.saving() {
+                            ui.out.wave = Some((wr, color));
+                        } else {
+                            let cy = wr.cy();
+                            let radius = 1.6;
+                            let step = (wr.w - radius * 2.0) / 4.0;
+                            for i in 0..5 {
+                                let cx = wr.x + radius + step * (i as f32);
+                                ui.p.circle(cx, cy, radius, color);
+                            }
+                        }
+                    });
+                } else if st.cfg.pill.keys && (t.can_prev || t.can_next) {
+                    // Short titles still need room for three keys without resizing on hover.
+                    f.gap((COVER + 3. * KEY + 8. - f.x - 16.).max(0.));
+                }
                 f.gap(16.0);
                 return;
             };
@@ -2170,6 +2189,47 @@ mod tests {
         assert_eq!(st.sound.quiet, Some(true));
     }
 
+    #[test]
+    fn playback_can_keep_its_controls_without_running_the_wave() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let (ctx, e) = (screen(1280.), Easel::new());
+        let view = |st: &State| {
+            let dim = size(st, &e.gfx.shared, ctx, Island::Pill);
+            (dim.0, e.draw(st, ctx, dim, |ui| draw(ui, Island::Pill)))
+        };
+        st.cfg.look.marquee = true;
+        st.cfg.look.animations = smooth_core::config::Animations::On;
+        let mut track = crate::state::tests::track("music", true);
+        track.title = "Long title ".repeat(7);
+        st.track = Some(track);
+        let (full, live) = view(&st);
+        assert!(live.wave.is_some() && live.marquee.is_some());
+        st.track.as_mut().unwrap().playing = false;
+        let (paused, still) = view(&st);
+        assert_eq!(paused, full);
+        assert!(still.wave.is_none() && still.marquee.is_none());
+        st.track.as_mut().unwrap().playing = true;
+        st.cfg.look.saving = smooth_core::config::Saving::Always;
+        assert!(view(&st).1.wave.is_none());
+        st.cfg.look.saving = smooth_core::config::Saving::Never;
+        st.cfg = st.cfg.with("pill.waveform=false").unwrap();
+        let (narrow, no_wave) = view(&st);
+        assert_eq!(narrow, full - 40.);
+        assert!(no_wave.wave.is_none() && no_wave.marquee.is_some());
+        st.track.as_mut().unwrap().title = "XY".into();
+        st.track.as_mut().unwrap().artist.clear();
+        let width = view(&st).0;
+        st.keys = Some(Keys { monitor: ctx.monitor, width, hold: false });
+        let (hover, controls) = view(&st);
+        assert_eq!(hover, width);
+        let keys = controls.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).collect::<Vec<_>>();
+        assert_eq!(keys.len(), 3);
+        assert!(keys.iter().all(|s| s.r.right() <= width));
+        st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
+        assert!(st.cfg.pill.waveform);
+    }
     #[test]
     fn live_titles_update_without_moving_or_restarting_the_pill() {
         use super::*;

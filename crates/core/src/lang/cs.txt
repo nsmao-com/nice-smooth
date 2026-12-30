@@ -836,6 +836,7 @@ Overtype = Přepisování
 What plays is listed below, so that you can leave it out = Co hraje, je níže v seznamu a dá se to vynechat
 Music from {} = Hudba z aplikace {}
 Keys for the music = Tlačítka pro hudbu
+Music waveform = Zvuková vlna
 Previous, pause and next while you point at the pill = Předchozí, pauza a další, když na pilulku ukážete
 How far the song is = Jak daleko je skladba
 A thin line at the bottom of the pill = Tenká čára dole v pilulce

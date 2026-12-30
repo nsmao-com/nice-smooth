@@ -836,6 +836,7 @@ Overtype = Überschreiben
 What plays is listed below, so that you can leave it out = Was gerade läuft, steht darunter und lässt sich weglassen
 Music from {} = Musik von {}
 Keys for the music = Tasten für die Musik
+Music waveform = Musikwellenform
 Previous, pause and next while you point at the pill = Zurück, Pause und Weiter, solange du auf die Pille zeigst
 How far the song is = Wie weit das Lied ist
 A thin line at the bottom of the pill = Eine dünne Linie unten in der Pille

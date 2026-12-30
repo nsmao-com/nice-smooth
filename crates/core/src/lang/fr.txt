@@ -837,6 +837,7 @@ Overtype = Refrappe
 What plays is listed below, so that you can leave it out = Ce qui joue figure ci-dessous et peut être exclu
 Music from {} = Musique de {}
 Keys for the music = Boutons pour la musique
+Music waveform = Forme d’onde musicale
 Previous, pause and next while you point at the pill = Précédent, pause et suivant quand vous pointez la pilule
 How far the song is = Avancement du morceau
 A thin line at the bottom of the pill = Une fine ligne en bas de la pilule

@@ -835,6 +835,7 @@ Overtype = Sovrascrittura
 What plays is listed below, so that you can leave it out = Ciò che è in riproduzione è elencato sotto e si può escludere
 Music from {} = Musica da {}
 Keys for the music = Pulsanti per la musica
+Music waveform = Forma d’onda della musica
 Previous, pause and next while you point at the pill = Precedente, pausa e successivo quando punti la pillola
 How far the song is = Avanzamento del brano
 A thin line at the bottom of the pill = Una linea sottile in fondo alla pillola

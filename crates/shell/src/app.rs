@@ -1202,9 +1202,8 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        // Also during a game: a screen that it covers shows no wave, and the others are still looked at. While the keys of
-        // the music are there, the wave is only away for a moment.
-        let wave = !self.st.cfg.pill.cover_only && (self.st.keys.is_some() || self.screens.iter().any(|s| s.has_wave()));
+        // No audio capture when the last visible wave gives way to controls or a fullscreen app.
+        let wave = self.st.cfg.pill.waveform && self.screens.iter().any(|s| s.has_wave());
         let dance = self.visible && playing && !self.motion.reduced && !self.st.saving() && wave;
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {

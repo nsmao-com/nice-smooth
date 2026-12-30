@@ -141,6 +141,9 @@ pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
     shapes: Vec<CompositionSpriteShape>,
+    linear: LinearEasingFunction,
+    travel: f32,
+    targets: Cell<[f32; 5]>,
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
@@ -169,7 +172,7 @@ impl Wave {
             visual.Shapes()?.Append(&s)?;
             shapes.push(s);
         }
-        let w = Wave { visual, props, shapes };
+        let w = Wave { visual, props, shapes, linear: c.CreateLinearEasingFunction()?, travel: r.h - w, targets: Cell::default() };
         w.color(gfx, col)?;
         Ok(w)
     }
@@ -179,15 +182,52 @@ impl Wave {
     }
     /// Loudness of each bar, 0–1; it is reached in `time`.
     pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+        let previous = self.targets.get();
+        let next = wave_targets(previous, *levels, self.travel);
+        if next == previous {
+            return Ok(());
+        }
         let c = self.props.Compositor()?;
-        for (n, v) in BAR.iter().zip(levels) {
+        for (i, n) in BAR.iter().enumerate() {
+            if previous[i] == next[i] {
+                continue;
+            }
             let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, next[i], &self.linear)?;
             a.SetDuration(span(time))?;
             self.props.StartAnimation(n, &a)?;
         }
+        self.targets.set(next);
         Ok(())
     }
+}
+
+/// Compare with the last animated target, not the previous sample: a slow
+/// rise must accumulate. Always let a band return to rest.
+fn wave_targets(previous: [f32; 5], levels: [f32; 5], travel: f32) -> [f32; 5] {
+    std::array::from_fn(|i| {
+        let level = levels[i].clamp(0., 1.);
+        if level == 0. || (level - previous[i]).abs() * travel >= 0.5 {
+            level
+        } else {
+            previous[i]
+        }
+    })
+}
+
+#[test]
+fn stable_audio_bands_leave_the_compositor_idle_until_a_visible_change() {
+    let start = [0.5; 5];
+    let mut last = start;
+    let mut updates = 0;
+    for frame in 0..300 {
+        let next = wave_targets(last, [0.5 + (frame % 3) as f32 * 0.005; 5], 32.);
+        updates += next.iter().zip(last).filter(|(a, b)| **a != *b).count();
+        last = next;
+    }
+    assert_eq!(updates, 0);
+    assert_eq!(wave_targets(last, [0.51, 0.52, 0.48, 0., 0.5], 32.), [0.5, 0.52, 0.48, 0., 0.5]);
+    assert_eq!(wave_targets([0.01; 5], [0.; 5], 16.), [0.; 5]);
 }
 
 /// A line of text too long for its place, passing by with soft edges.

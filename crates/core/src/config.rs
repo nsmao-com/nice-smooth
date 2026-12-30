@@ -1264,6 +1264,8 @@ pub struct PillCfg {
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
     pub keys: bool,
+    /// Animate the five audio bands on the full music pill.
+    pub waveform: bool,
     /// A line that shows how far the song is.
     pub progress: bool,
     /// A click on the music opens the player alone, not all of Home.
@@ -1704,6 +1706,7 @@ impl Default for PillCfg {
             music: true,
             quiet: vec![],
             keys: true,
+            waveform: true,
             progress: false,
             player: false,
             lyrics: false,

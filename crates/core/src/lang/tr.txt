@@ -841,6 +841,7 @@ Overtype = Üzerine yazma
 What plays is listed below, so that you can leave it out = Çalanlar aşağıda listelenir, istediğinizi dışarıda bırakabilirsiniz
 Music from {} = {} müziği
 Keys for the music = Müzik düğmeleri
+Music waveform = Müzik dalga biçimi
 Previous, pause and next while you point at the pill = Kapsülün üzerine gelince önceki, duraklat ve sonraki
 How far the song is = Şarkının neresinde
 A thin line at the bottom of the pill = Kapsülün altında ince bir çizgi

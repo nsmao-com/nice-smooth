@@ -841,6 +841,7 @@ Overtype = Ghi đè
 What plays is listed below, so that you can leave it out = Ứng dụng đang phát được liệt kê bên dưới để bạn có thể bỏ qua
 Music from {} = Nhạc từ {}
 Keys for the music = Nút điều khiển nhạc
+Music waveform = Dạng sóng nhạc
 Previous, pause and next while you point at the pill = Trước, tạm dừng và tiếp theo khi trỏ vào nút trung tâm
 How far the song is = Tiến độ bài hát
 A thin line at the bottom of the pill = Một đường mảnh ở cuối nút trung tâm

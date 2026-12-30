@@ -451,6 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.return_from",
             "pill.music",
             "pill.keys",
+            "pill.waveform",
             "pill.progress",
             "pill.player",
             "pill.lyrics",
@@ -1172,6 +1173,7 @@ fn pill(l: &mut List) {
         });
         if !cfg.pill.compact && !cfg.pill.cover_only {
             l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+            l.toggle(tr("Music waveform"), "", cfg.pill.waveform, |c| c.pill.waveform ^= true);
         }
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
         l.toggle(tr("Open the source app on click"), tr("Bring the playing app to the front"), cfg.pill.source, |c| c.pill.source ^= true);
