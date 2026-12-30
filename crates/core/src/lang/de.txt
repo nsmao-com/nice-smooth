@@ -128,6 +128,7 @@ Show one bar on the screen you are using = Leiste nur auf dem gerade verwendeten
 Reveal the bar in full screen = Leiste im Vollbild einblenden
 Pause at the screen edge · Except in games = Mauszeiger am Bildschirmrand lassen · Außer in Spielen
 Show memory only on alert = Speicher nur bei Warnung anzeigen
+Show CPU only on alert = CPU nur bei Warnung anzeigen
 Above 85% for 10s · Below 75% for 30s = 10 s über 85 % · 30 s unter 75 %
 Memory, processor and the like = Arbeitsspeicher, Prozessor usw.
 Full = Ausführlich

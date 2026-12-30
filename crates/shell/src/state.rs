@@ -987,12 +987,12 @@ impl TrayDrag {
 /// One physical reading drives every screen. A break in sampling (for
 /// example, sleep) cannot turn one high or low reading into a sustained one.
 #[derive(Default)]
-pub struct MemoryAlert {
+pub struct MeterAlert {
     active: bool,
     run: Option<(Instant, Instant)>,
 }
 
-impl MemoryAlert {
+impl MeterAlert {
     pub fn observe(&mut self, used: u64, total: u64, held: bool, now: Instant) -> bool {
         let percent = u128::from(used) * 100;
         let crossing = if self.active { percent < u128::from(total) * 75 } else { percent > u128::from(total) * 85 };
@@ -1124,7 +1124,8 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
-    pub memory_alert: MemoryAlert,
+    pub memory_alert: MeterAlert,
+    pub cpu_alert: MeterAlert,
     pub bin: Option<(u64, u64)>,
     pub cpu: VecDeque<f32>,
     /// The load of the graphics card that is shown.
@@ -1443,6 +1444,7 @@ impl State {
             keyboard_until: None,
             stats: Default::default(),
             memory_alert: Default::default(),
+            cpu_alert: Default::default(),
             bin: None,
             cpu: Default::default(),
             gpu: Default::default(),
@@ -2163,7 +2165,8 @@ impl State {
     pub fn visible_islands(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);
         let memory = !self.cfg.bar.memory_alert || self.memory_alert.active;
-        self.cfg.bar.islands().filter(move |i| (*i != Island::Memory || memory) && self.cfg.bar.is_on(*i, key))
+        let cpu = !self.cfg.bar.cpu_alert || self.cpu_alert.active;
+        self.cfg.bar.islands().filter(move |i| (*i != Island::Memory || memory) && (*i != Island::Cpu || cpu) && self.cfg.bar.is_on(*i, key))
     }
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let mut seen = false;

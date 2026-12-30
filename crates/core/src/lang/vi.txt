@@ -129,6 +129,7 @@ Show one bar on the screen you are using = Chỉ hiển thị thanh tác vụ tr
 Reveal the bar in full screen = Hiện thanh tác vụ ở chế độ toàn màn hình
 Pause at the screen edge · Except in games = Dừng chuột ở mép màn hình · Trừ khi chơi game
 Show memory only on alert = Chỉ hiện bộ nhớ khi cảnh báo
+Show CPU only on alert = Chỉ hiện CPU khi cảnh báo
 Above 85% for 10s · Below 75% for 30s = Trên 85% trong 10 giây · Dưới 75% trong 30 giây
 Memory, processor and the like = Bộ nhớ, bộ xử lý, v.v.
 Full = Đầy đủ

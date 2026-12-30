@@ -127,6 +127,7 @@ Show one bar on the screen you are using = 使用中の画面にのみタスク�
 Reveal the bar in full screen = 全画面表示中にタスクバーを呼び出す
 Pause at the screen edge · Except in games = 画面の端にポインターを置くと表示 · ゲーム中を除く
 Show memory only on alert = 警告時のみメモリを表示
+Show CPU only on alert = 警告時のみ CPU を表示
 Above 85% for 10s · Below 75% for 30s = 85% 超が10秒で表示 · 75% 未満が30秒で非表示
 Memory, processor and the like = メモリ、CPU など
 Full = すべて

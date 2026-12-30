@@ -1562,6 +1562,15 @@ mod tests {
         }
         st.cfg.bar.memory_alert = true;
         assert_eq!(strip(&st, ctx).len(), 4);
+        st.cfg.bar.cpu_alert = true;
+        assert_eq!(strip(&st, ctx).len(), 3);
+        let start = std::time::Instant::now();
+        for seconds in [0, 5, 10] {
+            st.cpu_alert.observe(90, 100, false, start + std::time::Duration::from_secs(seconds));
+        }
+        assert_eq!(strip(&st, ctx).len(), 4);
+        assert!(st.visible_islands(ctx.monitor).any(|i| i == Island::Cpu));
+        assert!(!st.visible_islands(ctx.monitor).any(|i| i == Island::Memory));
     }
     #[test]
     fn expanding_a_week_leaves_the_next_row_clickable_and_zoom_shows_only_recent_readings() {

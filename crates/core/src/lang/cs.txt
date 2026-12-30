@@ -128,6 +128,7 @@ Show one bar on the screen you are using = Zobrazit panel pouze na používané 
 Reveal the bar in full screen = Zobrazit panel na celé obrazovce
 Pause at the screen edge · Except in games = Zastavte ukazatel u okraje obrazovky · Kromě her
 Show memory only on alert = Paměť jen při upozornění
+Show CPU only on alert = Procesor jen při upozornění
 Above 85% for 10s · Below 75% for 30s = Nad 85 % po 10 s · Pod 75 % po 30 s
 Memory, processor and the like = Paměť, procesor a podobně
 Full = Úplné

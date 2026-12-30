@@ -129,6 +129,7 @@ Show one bar on the screen you are using = Yalnızca kullandığınız ekranda b
 Reveal the bar in full screen = Tam ekranda çubuğu göster
 Pause at the screen edge · Except in games = Ekran kenarında bekleyin · Oyunlar hariç
 Show memory only on alert = Belleği yalnızca uyarıda göster
+Show CPU only on alert = İşlemciyi yalnızca uyarıda göster
 Above 85% for 10s · Below 75% for 30s = 10 sn boyunca %85 üstü · 30 sn boyunca %75 altı
 Memory, processor and the like = Bellek, işlemci ve benzerleri
 Full = Tam

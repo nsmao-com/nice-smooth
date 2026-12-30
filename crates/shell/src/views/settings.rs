@@ -431,6 +431,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.meters",
             "bar.combine",
             "bar.memory_alert",
+            "bar.cpu_alert",
             "bar.hide_empty_notifications",
             "bar.screen_session",
             "bar.hide_screen_icons",
@@ -1077,6 +1078,9 @@ fn islands(l: &mut List) {
         }
         if i == Island::Memory && now.is_some() {
             l.toggle(tr("Show memory only on alert"), tr("Above 85% for 10s · Below 75% for 30s"), cfg.bar.memory_alert, |c| c.bar.memory_alert ^= true);
+        }
+        if i == Island::Cpu && now.is_some() {
+            l.toggle(tr("Show CPU only on alert"), tr("Above 85% for 10s · Below 75% for 30s"), cfg.bar.cpu_alert, |c| c.bar.cpu_alert ^= true);
         }
         if i == Island::Notifications && now.is_some() {
             l.toggle(tr("Hide when there are no notifications"), "", cfg.bar.hide_empty_notifications, |c| c.bar.hide_empty_notifications ^= true);

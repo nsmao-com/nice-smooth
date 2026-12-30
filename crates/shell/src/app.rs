@@ -210,7 +210,7 @@ pub enum Tick {
     /// The next second on the clock of the bar.
     Clock,
     Stats,
-    Memory,
+    MeterAlerts,
     /// Something the pill shows has run out.
     Pill,
     /// The pause was more than the gap between two songs.
@@ -1126,15 +1126,21 @@ impl App {
                 .iter()
                 .any(|s| s.bar.iter().any(|b| s.side.shows(b.0) && (which(b.0) || self.st.cfg.bar.combined() && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i)))))
     }
-    fn watch_memory(&self) -> bool {
+    fn watches(&self, meter: Island) -> bool {
         let bar = &self.st.cfg.bar;
-        self.visible && bar.memory_alert && bar.zone(Island::Memory).is_some() && self.screens.iter().any(|s| bar.is_on(Island::Memory, self.st.key(s.m.id)))
+        let enabled = match meter {
+            Island::Memory => bar.memory_alert,
+            Island::Cpu => bar.cpu_alert,
+            _ => false,
+        };
+        self.visible && enabled && bar.zone(meter).is_some() && self.screens.iter().any(|s| bar.is_on(meter, self.st.key(s.m.id)))
     }
 
-    fn memory_sample(&mut self, used: u64, total: u64) {
-        let relevant = |i: Island| i == Island::Memory || self.st.cfg.bar.combined() && i.meter();
+    fn meter_sample(&mut self, meter: Island, used: u64, total: u64) {
+        let relevant = |i: Island| i == meter || self.st.cfg.bar.combined() && i.meter();
         let held = self.panel() == Some(&What::Meters) || matches!(self.hover, Some((_, Slot::Bar(i), _)) if relevant(i)) || matches!(self.panel(), Some(What::Widget(i)) if relevant(*i));
-        if self.st.memory_alert.observe(used, total, held, Instant::now()) {
+        let alert = if meter == Island::Cpu { &mut self.st.cpu_alert } else { &mut self.st.memory_alert };
+        if alert.observe(used, total, held, Instant::now()) {
             self.dirty |= topic::VIEW | topic::STATS;
         }
     }
@@ -1142,16 +1148,20 @@ impl App {
     fn schedule_stats(&mut self) {
         let reading = reading_meter(self.visible, self.panel());
         if let Some(ms) = measure_every(self.shows(Island::meter), reading, self.game, self.looks) {
-            self.cancel(Tick::Memory);
+            self.cancel(Tick::MeterAlerts);
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
             }
         } else {
             self.cancel(Tick::Stats);
-            if self.watch_memory() {
-                self.after(Tick::Memory, 5000);
+            let cpu = self.watches(Island::Cpu);
+            if cpu || self.watches(Island::Memory) {
+                if cpu && !self.waiting(Tick::MeterAlerts) {
+                    self.st.stats.cpu_ticks = stats::cpu_times();
+                }
+                self.after(Tick::MeterAlerts, 5000);
             } else {
-                self.cancel(Tick::Memory);
+                self.cancel(Tick::MeterAlerts);
             }
             if std::mem::take(&mut self.looks) > 0 {
                 self.st.usage.observe(self.st.today(), None);
@@ -1381,14 +1391,26 @@ impl App {
                 let song = self.progress() || self.music_card();
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
             }
-            Tick::Memory => {
-                if self.watch_memory() {
+            Tick::MeterAlerts => {
+                let (cpu, memory) = (self.watches(Island::Cpu), self.watches(Island::Memory));
+                if memory {
                     let (used, total) = stats::memory().unwrap_or_default();
                     if total > 0 {
                         (self.st.stats.mem_used, self.st.stats.mem_total) = (used, total);
                     }
-                    self.memory_sample(used, total);
-                    self.after(Tick::Memory, 5000);
+                    self.meter_sample(Island::Memory, used, total);
+                }
+                if cpu {
+                    let ticks = stats::cpu_times();
+                    let (busy, total) = cpu_interval(self.st.stats.cpu_ticks, ticks);
+                    self.st.stats.cpu_ticks = ticks;
+                    if total > 0 {
+                        self.st.stats.cpu = busy as f32 / total as f32;
+                    }
+                    self.meter_sample(Island::Cpu, busy, total);
+                }
+                if cpu || memory {
+                    self.after(Tick::MeterAlerts, 5000);
                 }
             }
             Tick::Stats => {
@@ -2461,8 +2483,12 @@ impl App {
             }
             Msg::Stats { .. } if !self.visible => {}
             Msg::Stats { sample: s, disks_scanned, top } => {
-                if self.watch_memory() {
-                    self.memory_sample(s.mem_used, s.mem_total);
+                if self.watches(Island::Memory) {
+                    self.meter_sample(Island::Memory, s.mem_used, s.mem_total);
+                }
+                if self.watches(Island::Cpu) {
+                    let (busy, total) = cpu_interval(self.st.stats.cpu_ticks, s.cpu_ticks);
+                    self.meter_sample(Island::Cpu, busy, total);
                 }
                 let st = &mut self.st;
                 let was = views::bar::meters(st);
@@ -5195,6 +5221,9 @@ impl App {
         if was.bar.memory_alert != now.bar.memory_alert || now.bar.zone(Island::Memory).is_none() {
             self.st.memory_alert = Default::default();
         }
+        if was.bar.cpu_alert != now.bar.cpu_alert || now.bar.zone(Island::Cpu).is_none() {
+            self.st.cpu_alert = Default::default();
+        }
         if was.home.timer_history && !now.home.timer_history {
             self.st.recent_timers.clear();
             self.unsaved.recent_timers = true;
@@ -5619,6 +5648,15 @@ fn take_placement(requests: &mut Vec<Placement>, id: &str, key: (isize, u32)) ->
     Some(monitor)
 }
 
+/// A missing or reset counter is a break in coverage, never a period of idle time.
+fn cpu_interval((idle, total): (u64, u64), (next_idle, next_total): (u64, u64)) -> (u64, u64) {
+    let elapsed = next_total.saturating_sub(total);
+    match next_idle.checked_sub(idle) {
+        Some(delta) if total > 0 && delta <= elapsed => (elapsed - delta, elapsed),
+        _ => (0, 0),
+    }
+}
+
 fn avoids_window(mode: Hide, active: isize, mut visible: impl Iterator<Item = isize>, reaches: impl Fn(isize) -> bool) -> bool {
     match mode {
         Hide::Covered => visible.any(reaches),
@@ -6000,6 +6038,15 @@ mod tests {
         assert_eq!(next_minute(3612, 700), 47_320);
     }
 
+    #[test]
+    fn cpu_alert_uses_only_valid_intervals() {
+        assert_eq!(cpu_interval((0, 0), (1, 100)), (0, 0));
+        assert_eq!(cpu_interval((10, 120), (0, 0)), (0, 0));
+        assert_eq!(cpu_interval((10, 120), (9, 200)), (0, 0));
+        assert_eq!(cpu_interval((10, 120), (60, 140)), (0, 0));
+        assert_eq!(cpu_interval((10, 120), (19, 220)), (91, 100));
+        assert_eq!(cpu_interval((10, 120), (110, 220)), (0, 100));
+    }
     #[test]
     fn skipped_disk_scan_preserves_the_reading_but_an_empty_scan_clears_it() {
         let mut last = stats::Stats::default();

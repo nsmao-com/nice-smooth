@@ -50,6 +50,8 @@ impl Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
+    /// Idle and total ticks, also used between slow samples while the meter is hidden.
+    pub cpu_ticks: (u64, u64),
     /// Seconds since Windows was started.
     pub uptime: i64,
     pub mem_used: u64,
@@ -102,7 +104,7 @@ pub struct Sampler {
 fn ft(t: FILETIME) -> u64 {
     (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64
 }
-fn cpu_times() -> (u64, u64) {
+pub fn cpu_times() -> (u64, u64) {
     let (mut i, mut k, mut u) = Default::default();
     unsafe {
         let _ = GetSystemTimes(Some(&mut i), Some(&mut k), Some(&mut u));
@@ -187,7 +189,7 @@ impl Sampler {
         }
         let gpus = if ask.gpu { self.cards.get_or_insert_default().sample(ask.celsius, &ask.graphics_card) } else { vec![] };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, uptime, mem_used, mem_total, disks: list, down, up, counters: traffic, adapter, gpus }
+        Stats { cpu, cpu_ticks: self.cpu, uptime, mem_used, mem_total, disks: list, down, up, counters: traffic, adapter, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {

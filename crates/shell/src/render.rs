@@ -1492,6 +1492,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let gpu = |name: &str, load, used, total, celsius| os::stats::Gpu { name: name.into(), load, used, total, celsius };
     st.stats = os::stats::Stats {
         cpu: 0.41,
+        cpu_ticks: (0, 0),
         uptime: 3 * 86400 + 4 * 3600,
         mem_used: 27 * GB,
         mem_total: 32 * GB,

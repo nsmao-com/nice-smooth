@@ -133,6 +133,7 @@ Show one bar on the screen you are using = Mostrar a barra apenas na tela em uso
 Reveal the bar in full screen = Mostrar a barra em tela cheia
 Pause at the screen edge · Except in games = Pare o ponteiro na borda da tela · Exceto em jogos
 Show memory only on alert = Mostrar memória só em alerta
+Show CPU only on alert = Mostrar CPU só em alerta
 Above 85% for 10s · Below 75% for 30s = Acima de 85% por 10 s · Abaixo de 75% por 30 s
 Memory, processor and the like = Memória, processador e afins
 Full = Completos
