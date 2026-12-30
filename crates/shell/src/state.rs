@@ -380,6 +380,8 @@ pub enum Act {
     CopyNote(u64),
     /// Show a thread of T3 Code.
     Agent(String),
+    LocalSession(smooth_core::agents::SessionKey),
+    CloseSessionNotice(smooth_core::agents::SessionKey),
     NoteDismiss(u64),
     NotesDismiss(Vec<u64>),
     /// Show all notifications of a sender, or only the newest again.
@@ -582,6 +584,24 @@ pub struct Toast {
     /// Where a click leads.
     pub to: To,
 }
+impl Toast {
+    pub fn local(e: &smooth_core::agents::SessionEvent, seconds: u32, now: i64) -> Self {
+        let note = os::notify::Note {
+            id: 0,
+            app: smooth_core::i18n::tr("Local AI sessions").into(),
+            aumid: String::new(),
+            title: crate::views::bar::doing(e.status).into(),
+            body: e.heading(),
+            at: now,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        Self { note, until: Instant::now() + Duration::from_secs(seconds.into()), to: To::LocalSession(e.key()) }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
     /// A local sample shown on request, never added to notification history.
@@ -590,6 +610,7 @@ pub enum To {
     Sender,
     /// A thread of T3 Code.
     Thread(String),
+    LocalSession(smooth_core::agents::SessionKey),
     /// A file that was downloaded.
     File(String),
     Update,
@@ -1011,6 +1032,7 @@ pub struct State {
     pending_notes: VecDeque<(u64, Instant)>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
+    pub sessions: smooth_core::agents::Sessions,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     /// Expiry and destination, independent of any pending notification.
@@ -1246,6 +1268,7 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
+            sessions: Default::default(),
             tasks: vec![],
             jumps: vec![],
             order: vec![],
@@ -1806,7 +1829,7 @@ impl State {
     }
     pub fn glass_palette(&self, w: &What) -> Palette {
         let mut p = self.pal;
-        if matches!(w, What::Note) && self.cfg.alerts.card == Corner::TopIsland && p.edge.is_none() {
+        if matches!(w, What::Note) && self.notice_corner() == Corner::TopIsland && p.edge.is_none() {
             return Palette::new(true, p.accent, 0.90);
         }
         if let What::Island(i) = w {
@@ -2056,10 +2079,23 @@ impl State {
         let id = self.sender(&t.note);
         (!id.is_empty() && !alerts.muted.contains(&id) && !alerts.muted.contains(&t.note.aumid)).then_some(id)
     }
+    pub fn session_target(&self, e: &smooth_core::agents::SessionEvent) -> Option<isize> {
+        let pid = e.window_pid?;
+        let mut choices = self.wins.iter().filter(|w| w.pid == pid && e.window_handle.is_none_or(|h| h == w.hwnd));
+        let h = choices.next()?.hwnd;
+        (choices.next().is_none() && os::wins::pid(os::util::hwnd(h)) == pid).then_some(h)
+    }
+    pub fn notice_corner(&self) -> Corner {
+        if matches!(self.toast.as_ref().map(|t| &t.to), Some(To::LocalSession(_))) {
+            Corner::TopIsland
+        } else {
+            self.cfg.alerts.card
+        }
+    }
     /// Where this screen shows a separate notification while it is active.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
-        let corner = match self.cfg.alerts.card {
+        let corner = match self.notice_corner() {
             Corner::Off if !self.cfg.pill.visible => Corner::BottomRight,
             c => c,
         };
@@ -2109,7 +2145,7 @@ impl State {
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
         let music = self.music().filter(|t| !self.cfg.pill.brief || (t.playing && self.song_until.is_some_and(|end| end > now)));
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.notice_corner() == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now && !self.private_previews(monitor));
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -3000,6 +3036,23 @@ pub mod tests {
         assert!(shown(&st, 1) && !shown(&st, 2));
     }
 
+    #[test]
+    fn local_sessions_do_not_move_other_messages_or_use_private_screens() {
+        let mut st = with(vec![]);
+        st.cfg.alerts.card = Corner::Off;
+        let e = smooth_core::agents::SessionEvent::parse(br#"{"agent":"tool","session_id":"1","status":"failed","message":"private"}"#, "", 50).unwrap();
+        st.toast = Some(Toast::local(&e, 60, 50));
+        assert_eq!(st.card(1), Some(Corner::TopIsland));
+        assert!(st.pill(1) != Pill::Toast);
+        st.displays = vec![Display { monitor: 1, key: "one".into(), name: String::new(), mirrors: vec![] }];
+        st.cfg.bar.on_screen("one", |s| s.private_previews = true);
+        assert_eq!(st.card(1), None);
+        let toast = st.toast.as_mut().unwrap();
+        assert!(!toast.note.body.contains("private"));
+        assert!(toast.note.link.is_none());
+        toast.to = To::Sender;
+        assert_eq!(st.notice_corner(), Corner::Off);
+    }
     #[test]
     fn top_island_only_shows_active_news_on_allowed_screens() {
         let mut st = with(vec![]);

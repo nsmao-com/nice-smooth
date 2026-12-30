@@ -1,4 +1,4 @@
-//! What the agents of T3 Code are doing, worked out from its own records.
+//! T3 Code threads and opt-in, in-memory local agent sessions.
 use crate::config::Agents;
 use serde_json::Value;
 
@@ -21,15 +21,19 @@ pub struct Row {
     pub background: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// Stopped by the user, or never started.
     Idle,
     Working,
     /// It has asked something.
+    #[serde(rename = "waiting_input")]
     Question,
     /// It wants to do something it may not do by itself.
+    #[serde(rename = "waiting_approval")]
     Approval,
+    #[serde(rename = "completed")]
     Done,
     Failed,
 }
@@ -43,6 +47,160 @@ impl Phase {
             Agents::Off => false,
             Agents::Needed => self.waits() || self == Phase::Failed,
             Agents::All => self.waits() || matches!(self, Phase::Failed | Phase::Done),
+        }
+    }
+}
+
+pub type SessionKey = (String, String, String);
+
+/// The entire wire format. Never forward hook input, credentials or tool arguments.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionEvent {
+    pub agent: String,
+    #[serde(default)]
+    pub harness: String,
+    pub session_id: String,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub message: String,
+    pub status: Phase,
+    pub timestamp: Option<i64>,
+    pub window_pid: Option<u32>,
+    pub window_handle: Option<isize>,
+}
+
+impl SessionEvent {
+    pub fn parse(input: &[u8], adapter: &str, now: i64) -> Option<Self> {
+        let input = input.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(input);
+        let mut e: Self = if adapter.is_empty() {
+            serde_json::from_slice(input).ok()?
+        } else {
+            #[derive(serde::Deserialize)]
+            struct Hook {
+                hook_event_name: String,
+                session_id: String,
+                cwd: Option<String>,
+                notification_type: Option<String>,
+            }
+            let h: Hook = serde_json::from_slice(input).ok()?;
+            let agent = match adapter {
+                "claude" => "Claude Code",
+                "codex" => "Codex",
+                _ => return None,
+            };
+            let status = match (h.hook_event_name.as_str(), h.notification_type.as_deref()) {
+                ("UserPromptSubmit", _) => Phase::Working,
+                ("Stop", _) => Phase::Done,
+                ("SessionEnd", _) => Phase::Idle,
+                ("StopFailure", _) => Phase::Failed,
+                ("Notification", Some("permission_prompt")) => Phase::Approval,
+                ("Notification", Some("idle_prompt")) => Phase::Question,
+                _ => return None,
+            };
+            let project = h.cwd.as_deref().unwrap_or_default().trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
+            Self {
+                agent: agent.into(),
+                harness: String::new(),
+                session_id: h.session_id,
+                status,
+                timestamp: Some(now),
+                project: project.into(),
+                message: String::new(),
+                window_pid: None,
+                window_handle: None,
+            }
+        };
+        let valid = |s: &str, limit| s.len() <= limit && s.trim() == s && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'));
+        let at = *e.timestamp.get_or_insert(now);
+        if !(-5..=120).contains(&now.saturating_sub(at))
+            || e.agent.is_empty()
+            || e.session_id.is_empty()
+            || !valid(&e.agent, 80)
+            || !valid(&e.harness, 80)
+            || !valid(&e.session_id, 192)
+            || !valid(&e.project, 240)
+            || !valid(&e.message, 384)
+            || e.window_pid == Some(0)
+            || e.window_handle.is_some_and(|h| h == 0 || e.window_pid.is_none())
+        {
+            return None;
+        }
+        Some(e)
+    }
+    pub fn key(&self) -> SessionKey {
+        (self.agent.clone(), self.harness.clone(), self.session_id.clone())
+    }
+    pub fn heading(&self) -> String {
+        [self.agent.as_str(), &self.harness, &self.project].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+}
+
+#[derive(Debug)]
+struct Session {
+    event: SessionEvent,
+    pending: Option<i64>,
+}
+
+#[derive(Default, Debug)]
+pub struct Sessions(Vec<Session>);
+
+impl Sessions {
+    pub fn list(&self) -> impl Iterator<Item = &SessionEvent> {
+        self.0.iter().map(|s| &s.event).filter(|e| e.status != Phase::Idle)
+    }
+    pub fn expire(&mut self, now: i64) {
+        self.0.retain(|s| {
+            let ttl = match s.event.status {
+                Phase::Idle => 120,
+                Phase::Done | Phase::Failed => 900,
+                _ => 8 * 3600,
+            };
+            now.saturating_sub(s.event.timestamp.unwrap_or_default()) < ttl
+        });
+    }
+    /// Return true only on a phase change. Keep brief idle tombstones for delayed events.
+    pub fn update(&mut self, e: SessionEvent, by: Agents, now: i64) -> bool {
+        if by == Agents::Off {
+            return false;
+        }
+        self.expire(now);
+        let previous = self.0.iter().position(|s| s.event.agent == e.agent && s.event.harness == e.harness && s.event.session_id == e.session_id);
+        let mut pending = None;
+        let mut changed = true;
+        if let Some(i) = previous {
+            if self.0[i].event.timestamp > e.timestamp {
+                return false;
+            }
+            let was = self.0.remove(i);
+            changed = was.event.status != e.status;
+            if !changed {
+                pending = was.pending;
+            }
+        }
+        if changed && e.status.wanted(by) {
+            pending = Some(now);
+        }
+        self.0.insert(0, Session { event: e, pending });
+        self.0.sort_by_key(|s| (!s.event.status.waits(), s.event.status == Phase::Idle));
+        self.0.truncate(24);
+        changed
+    }
+    pub fn waiting(&self) -> bool {
+        self.0.iter().any(|s| s.pending.is_some())
+    }
+    pub fn next_alert(&mut self, by: Agents, now: i64) -> Option<&SessionEvent> {
+        for s in &mut self.0 {
+            if s.pending.take().is_some_and(|t| (0..30).contains(&now.saturating_sub(t))) && s.event.status.wanted(by) {
+                return Some(&s.event);
+            }
+        }
+        None
+    }
+    pub fn silence(&mut self) {
+        for s in &mut self.0 {
+            s.pending = None;
         }
     }
 }
@@ -144,6 +302,60 @@ pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hooks_only_forward_the_session_and_project_name() {
+        for adapter in ["claude", "codex"] {
+            let raw =
+                br#"{"session_id":"s","hook_event_name":"Stop","cwd":"D:\\private\\project","prompt":"private","last_assistant_message":"private","tool_input":{"url":"private"},"window_pid":123}"#;
+            let e = SessionEvent::parse(raw, adapter, 100).unwrap();
+            assert_eq!(e.project, "project");
+            assert_eq!(e.status, Phase::Done);
+            assert!(e.window_pid.is_none());
+            let wire = serde_json::to_string(&e).unwrap();
+            assert!(!wire.contains("private"));
+            assert_eq!(SessionEvent::parse(wire.as_bytes(), "", 101), Some(e));
+            assert!(SessionEvent::parse(wire.as_bytes(), "", 221).is_none());
+            assert!(SessionEvent::parse(raw, "", 100).is_none());
+        }
+        let prompt = br#"{"session_id":"s","hook_event_name":"Notification","notification_type":"permission_prompt"}"#;
+        assert_eq!(SessionEvent::parse(prompt, "claude", 1).unwrap().status, Phase::Approval);
+        for extra in [r#""window_handle":12"#, r#""message":"a\nb""#, r#""url":"foo""#, r#""timestamp":999999"#] {
+            let raw = format!(r#"{{"agent":"a","session_id":"x","status":"working",{extra}}}"#);
+            assert!(SessionEvent::parse(raw.as_bytes(), "", 100).is_none());
+        }
+    }
+    #[test]
+    fn local_sessions_prioritize_waits_and_supersede_stale_alerts() {
+        let mut book = Sessions::default();
+        let mut e = SessionEvent::parse(br#"{"agent":"a","session_id":"s","status":"completed"}"#, "", 100).unwrap();
+        assert!(!book.update(e.clone(), Agents::Off, 100));
+        assert!(book.list().next().is_none());
+        book.update(e.clone(), Agents::All, 100);
+        e.harness = "ide".into();
+        e.status = Phase::Question;
+        book.update(e.clone(), Agents::All, 100);
+        assert_eq!(book.list().count(), 2);
+        assert_eq!(book.next_alert(Agents::All, 101).unwrap().status, Phase::Question);
+        assert!(!book.update(e.clone(), Agents::All, 102));
+        assert!(book.next_alert(Agents::Needed, 103).is_none());
+        e.status = Phase::Failed;
+        book.update(e.clone(), Agents::Needed, 104);
+        e.status = Phase::Idle;
+        e.timestamp = Some(105);
+        book.update(e.clone(), Agents::Needed, 105);
+        e.status = Phase::Working;
+        e.timestamp = Some(104);
+        assert!(!book.update(e.clone(), Agents::All, 106));
+        assert_eq!(book.list().count(), 1);
+        assert!(book.next_alert(Agents::All, 106).is_none());
+        for i in 0..40 {
+            e.session_id = i.to_string();
+            book.update(e.clone(), Agents::All, 106);
+        }
+        assert_eq!(book.list().count(), 24);
+        book.expire(30000);
+        assert!(book.list().next().is_none());
+    }
     fn row(id: &str, status: &str) -> Row {
         Row { id: id.into(), title: format!("{id} "), run: "1".into(), status: status.into(), ..Default::default() }
     }

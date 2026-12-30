@@ -619,6 +619,7 @@ impl App {
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
+        win::accept_sessions(host, cfg.alerts.local_agents != Agents::Off);
         let (link, rx) = Link::new(host);
         let gfx = initial_graphics(Gfx::new, std::thread::sleep)?;
         gfx.shared.set_family(&cfg.look.font);
@@ -900,6 +901,9 @@ impl App {
                 if let Some(n) = self.st.next_notice(Instant::now(), quiet) {
                     self.present_notice(n);
                 }
+            }
+            if self.st.cfg.alerts.local_agents != Agents::Off && (self.st.sessions.waiting() || matches!(&self.st.toast, Some(Toast { to: To::LocalSession(_), .. }))) {
+                self.local_notices();
             }
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
@@ -1212,6 +1216,7 @@ impl App {
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                self.st.sessions.expire(now.as_secs() as i64);
                 self.st.now = util::to_local(now.as_secs() as i64);
                 self.after(Tick::Minute, next_minute(self.st.now, now.subsec_millis()));
                 if self.st.cfg.look.auto_accent && self.st.contrast.is_none() {
@@ -1719,6 +1724,14 @@ impl App {
                 self.save_timer_on_exit();
                 self.screen_time();
                 self.save_now();
+            }
+            Ev::LocalSession(e) => {
+                let key = e.key();
+                if self.st.sessions.update(*e, self.st.cfg.alerts.local_agents, util::now()) {
+                    self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
+                    self.dirty |= topic::NOTES;
+                }
+                self.dirty |= topic::LIMITS;
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
@@ -3359,7 +3372,7 @@ impl App {
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
+        let toast = st.notice_corner() == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
         level || st.battery_change(monitor, true).is_some() || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing || copied)
     }
@@ -4373,6 +4386,26 @@ impl App {
             (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
         }
     }
+    fn local_notices(&mut self) {
+        let busy = self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting();
+        let quiet = self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none());
+        if quiet || !self.visible || self.game && !self.st.cfg.alerts.over_full || !busy && self.shared() {
+            self.st.sessions.silence();
+            if self.st.toast.take_if(|t| matches!(t.to, To::LocalSession(_))).is_some() {
+                self.dirty |= topic::NOTES;
+            }
+            return;
+        }
+        if busy {
+            return;
+        }
+        let now = util::now();
+        let Some(e) = self.st.sessions.next_alert(self.st.cfg.alerts.local_agents, now) else { return };
+        self.st.toast = Some(Toast::local(e, self.st.cfg.alerts.seconds, now));
+        self.st.told_on = self.teller();
+        self.dirty |= topic::NOTES;
+    }
+
     // New versions.
 
     /// The first moments of this copy. If it is an update, or one that had to be taken back, that is worth a word.
@@ -4692,6 +4725,15 @@ impl App {
             self.after(Tick::Calendars, 10 * 60_000);
         }
         if was.alerts != now.alerts {
+            if was.alerts.local_agents != now.alerts.local_agents {
+                let enabled = now.alerts.local_agents != Agents::Off;
+                win::accept_sessions(self.host, enabled);
+                self.st.toast.take_if(|t| matches!(t.to, To::LocalSession(_)));
+                if !enabled {
+                    self.st.sessions = Default::default();
+                }
+                self.dirty |= topic::LIMITS | topic::NOTES;
+            }
             if was.alerts.card != now.alerts.card || !now.alerts.in_pill {
                 self.st.end_preview();
             }

@@ -889,7 +889,7 @@ impl Overlay {
         let pivot = |p: &Panel| if layout::from_bottom(st, cx.ctx, p.from.cy()) { (0.5, 1.0) } else { (0.5, 0.0) };
         let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { popover.as_ref().map_or(edge, pivot) };
         let tip_edge = tip.as_ref().map_or(edge, pivot);
-        let note_anchor = if st.cfg.alerts.card == Corner::TopIsland { (0.5, 0.0) } else { (0.5, 0.5) };
+        let note_anchor = if st.notice_corner() == Corner::TopIsland { (0.5, 0.0) } else { (0.5, 0.5) };
         let slots = [
             (&mut self.settings, settings, (0.5, 0.5)),
             (&mut self.pop, popover, grows),

@@ -32,6 +32,7 @@ const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
+  --agent-event [claude|codex]  relay one JSON event from stdin to the running copy
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
@@ -44,6 +45,19 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
+    if first == "--agent-event" {
+        use std::io::Read;
+        let adapter = arg(1);
+        let mut bytes = Vec::new();
+        let ok = std::io::stdin().take(262145).read_to_end(&mut bytes).is_ok()
+            && bytes.len() <= 262144
+            && smooth_core::agents::SessionEvent::parse(&bytes, adapter, util::now()).is_some_and(|e| win::send_session(&e));
+        // Hooks are observers. Never block an agent or emit a permission decision.
+        if !ok && !matches!(adapter, "codex" | "claude") {
+            std::process::exit(1);
+        }
+        return;
+    }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };

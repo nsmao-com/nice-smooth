@@ -1,5 +1,6 @@
 //! Windows and their messages. A window procedure only writes down what happened; the program
 //! reads it later, so nothing is ever called back in the middle of something else.
+use smooth_core::agents::SessionEvent;
 use smooth_platform::util::{hwnd, id};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -8,6 +9,7 @@ use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
@@ -58,6 +60,7 @@ pub enum Ime {
 /// What happened, in the order it happened. The first number is the window, points are desktop pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ev {
+    LocalSession(Box<SessionEvent>),
     Move(isize, i32, i32),
     Leave(isize),
     Press(isize, Button, i32, i32),
@@ -148,6 +151,7 @@ pub fn wheel_lines() -> u32 {
 }
 
 thread_local! {
+    static SESSION_HOST: Cell<isize> = const { Cell::new(0) };
     /// Asked once, until a setting of Windows changes.
     static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
@@ -232,6 +236,25 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
 
+const SESSION_DATA: usize = 0x534D4131;
+
+pub fn accept_sessions(host: isize, enabled: bool) {
+    SESSION_HOST.set(if enabled { host } else { 0 });
+}
+
+pub fn send_session(e: &SessionEvent) -> bool {
+    let Ok(h) = (unsafe { FindWindowW(HOST, &home()) }) else { return false };
+    send_session_to(h, e)
+}
+
+fn send_session_to(h: HWND, e: &SessionEvent) -> bool {
+    let Ok(bytes) = serde_json::to_vec(e) else { return false };
+    let data = COPYDATASTRUCT { dwData: SESSION_DATA, cbData: bytes.len() as u32, lpData: bytes.as_ptr().cast_mut().cast() };
+    let mut out = 0;
+    let sent = unsafe { SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG | SMTO_BLOCK, 600, Some(&mut out)) };
+    sent.0 != 0 && out == 1
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
@@ -243,6 +266,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         };
         let [shell, explorer, call] = IDS.get();
         match m {
+            WM_COPYDATA if SESSION_HOST.get() == me && l.0 != 0 => {
+                // Windows owns this buffer only for the duration of this call.
+                let data = &*(l.0 as *const COPYDATASTRUCT);
+                if data.dwData != SESSION_DATA || !(1..=4096).contains(&data.cbData) || data.lpData.is_null() || QUEUE.with_borrow(|q| q.len() >= 128) {
+                    return LRESULT(0);
+                }
+                let bytes = std::slice::from_raw_parts(data.lpData.cast::<u8>(), data.cbData as usize);
+                let Some(event) = SessionEvent::parse(bytes, "", smooth_platform::util::now()) else { return LRESULT(0) };
+                push(Ev::LocalSession(Box::new(event)));
+                return LRESULT(1);
+            }
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -804,6 +838,25 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_session_copydata_requires_an_opted_in_host() -> Result<()> {
+        let e = SessionEvent::parse(br#"{"agent":"tool","session_id":"abc","status":"working"}"#, "", smooth_platform::util::now()).unwrap();
+        unsafe {
+            let hi = GetModuleHandleW(None)?;
+            let name = w!("SmoothSessionEventCheck");
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, ..Default::default() };
+            assert_ne!(RegisterClassW(&wc), 0);
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+            assert!(!send_session_to(h, &e));
+            accept_sessions(id(h), true);
+            assert!(send_session_to(h, &e));
+            accept_sessions(id(h), false);
+            assert!(!send_session_to(h, &e));
+            assert_eq!(std::iter::from_fn(next).filter(|v| matches!(v, Ev::LocalSession(_))).collect::<Vec<_>>(), [Ev::LocalSession(Box::new(e))]);
+            DestroyWindow(h)?;
+        }
+        Ok(())
+    }
     #[test]
     fn power_changes_only_read_present_values() {
         let mut s = POWERBROADCAST_SETTING { PowerSetting: ENERGY_SAVER, DataLength: 0, Data: [2] };

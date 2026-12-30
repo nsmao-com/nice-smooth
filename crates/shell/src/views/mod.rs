@@ -121,7 +121,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
         What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
-        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Ai) => LIMITS | CLOCK,
+        What::Widget(I::Ai) => LIMITS | CLOCK | APPS | ICONS | VIEW,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
@@ -284,7 +285,7 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
         What::Menu(_) | What::Widget(smooth_core::config::Island::Tray) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Note if st.cfg.alerts.card == smooth_core::config::Corner::TopIsland => h / 2.0,
+        What::Note if st.notice_corner() == smooth_core::config::Corner::TopIsland => h / 2.0,
         What::Widget(_) | What::Meters | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         _ => 28.0,
     };
@@ -307,7 +308,8 @@ fn protected(ui: &mut Ui, area: smooth_core::Rect) {
 }
 
 fn hidden_panel(st: &State, monitor: isize, w: &What) -> bool {
-    matches!(w, What::Clips | What::Shot | What::Code | What::Note | What::Menu(Menu::Stash(_))) && st.private_previews(monitor)
+    (matches!(w, What::Clips | What::Shot | What::Code | What::Note | What::Menu(Menu::Stash(_))) || matches!(w, What::Widget(smooth_core::config::Island::Ai)) && st.sessions.list().next().is_some())
+        && st.private_previews(monitor)
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {

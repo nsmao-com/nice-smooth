@@ -101,6 +101,7 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
+For Claude Code, Codex or your own tools, [local AI sessions](#local-ai-sessions) can use the top island independently.
 
 **Quick settings** hold Wi-Fi, Bluetooth with the batteries of your devices, sound output, a volume for every app, brightness
 (external monitors too), power mode, colour picker, night light, and the icons other programs keep in the notification area.
@@ -312,6 +313,39 @@ a short line means zero. Omit `currency` for counts instead of money. The chart 
 
 For Magpie, open *Settings → AI limits → Usage and cost* and refresh. With two weeks of daily data, select *14 days*
 to compare spending by provider. These are gateway totals across accounts, not the charges of an individual account.
+
+## Local AI sessions
+
+Choose *Settings → Notifications → Local AI sessions → Top island*. **When needed** shows questions,
+permission requests and failures; **Also when done** adds completions. This doesn't move ordinary notifications.
+Open *AI limits* on the bar for the session list. Waiting sessions come first. Switching this setting off
+clears the list and stops accepting events.
+
+In your agent's command hook settings, use the absolute path of the same Smooth executable that is running.
+For Claude Code, use `smooth.exe --agent-event claude` for `UserPromptSubmit`, `Notification` (permission
+and idle prompts), `Stop`, `StopFailure` and `SessionEnd` where available. For Codex, use
+`smooth.exe --agent-event codex` for `UserPromptSubmit` and `Stop`. Register both start and stop to distinguish
+successive turns. These commands take JSON on standard input, keep only the session ID, project folder name and
+event type, and never return an approval or write a transcript. A stop means the turn ended, not that its work passed.
+
+To try a custom event in PowerShell 7, with Smooth on your PATH:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+@{agent='Editor'; harness='Terminal'; session_id='demo'; project='website'; status='waiting_input'} |
+  ConvertTo-Json -Compress | & smooth.exe --agent-event
+```
+
+Send one UTF-8 JSON object per invocation. Use the same `agent`, optional `harness` and `session_id` for
+`working`, `waiting_input`, `waiting_approval`, `completed`, `failed` or `idle` (remove).
+Optional fields: `project`, `message` (shown in the panel), `timestamp` (Unix seconds, at most two minutes old),
+`window_pid` and `window_handle` (decimal). A click switches only to a unique listed window matching the supplied
+PID and optional handle. Without one, the notification opens the session list. Verify requests in the original tool:
+any local program at the same privilege level can send a display name. Never put secrets in these fields.
+
+Smooth retains at most 24 sessions in memory, removing ended turns after 15 minutes and inactive sessions after
+8 hours. The generic command exits with code 1 if input is invalid or the running copy cannot accept it.
+Hook adapters exit silently even when Smooth is unavailable.
 
 ## Known limits
 

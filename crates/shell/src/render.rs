@@ -647,6 +647,32 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "sessions" | "session-alert" => {
+            let now = os::util::now();
+            st.cfg.alerts.local_agents = Agents::All;
+            st.cfg.ai.magpie = true;
+            st.code = None;
+            for (agent, project, status) in [("Codex", "docs", Phase::Done), ("Codex", "workspace", Phase::Working), ("Claude Code", "desktop", Phase::Approval)] {
+                let event = smooth_core::agents::SessionEvent {
+                    agent: agent.into(),
+                    project: project.into(),
+                    session_id: project.into(),
+                    status,
+                    timestamp: Some(now),
+                    window_pid: None,
+                    window_handle: None,
+                    harness: String::new(),
+                    message: String::new(),
+                };
+                st.sessions.update(event, Agents::All, now);
+            }
+            if name == "sessions" {
+                What::Widget(Island::Ai)
+            } else {
+                st.toast = Some(Toast::local(st.sessions.next_alert(Agents::All, now)?, 60, now));
+                What::Note
+            }
+        }
         "top-island" | "top-island-short" | "top-island-timer" | "top-island-preview" | "top-island-settings" => {
             st.cfg.alerts.in_pill = true;
             st.cfg.alerts.card = smooth_core::config::Corner::TopIsland;

@@ -534,6 +534,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.over_full",
             "alerts.seconds",
             "alerts.agents",
+            "alerts.local_agents",
             "alerts.shots",
             "alerts.downloads",
         ],
@@ -1487,6 +1488,12 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
     l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    l.section(tr("Local AI sessions"));
+    l.pick(
+        tr("Top island"),
+        tr("Claude Code, Codex and local hooks"),
+        picks!(cfg.alerts.local_agents, alerts.local_agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+    );
     l.section("T3 Code");
     l.pick(
         tr("Agents"),

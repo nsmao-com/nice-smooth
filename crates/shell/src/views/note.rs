@@ -26,6 +26,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::Preview => Act::EndPreview,
         To::Sender | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
+        To::LocalSession(key) => Act::LocalSession(key.clone()),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
         To::Update => Act::Open(What::Update),
@@ -44,6 +45,9 @@ pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)>
 }
 /// Who it is from, or the file or the colour it is about.
 pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
+    if matches!(t.to, To::LocalSession(_)) {
+        return ui.p.icon(g::CODE, r, 19.0, ui.c.text);
+    }
     let n = &t.note;
     if let To::File(p) = &t.to {
         return ui.picture(&IconRef::File(p.clone()), r.center(32.0, 32.0));
@@ -68,7 +72,7 @@ fn summary(t: &Toast) -> (&str, Option<&str>, String) {
 }
 
 pub fn size(st: &State, sh: &Shared, screen_width: f32) -> (f32, f32) {
-    if st.cfg.alerts.card == Corner::TopIsland {
+    if st.notice_corner() == Corner::TopIsland {
         let w = st.toast.as_ref().map_or(MIN_ISLAND, |t| {
             let (title, source, body) = summary(t);
             let action = extra(sh, t).map_or_else(|| if matches!(t.to, To::File(_)) || can_read(st, t) { 36.0 } else { 0.0 }, |a| a.3.clamp(56.0, 128.0) + 8.0);
@@ -93,7 +97,7 @@ pub fn draw(ui: &mut Ui) {
     let n = &t.note;
     let (label, act) = whole(t);
     ui.spot(a, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
-    if st.cfg.alerts.card == Corner::TopIsland {
+    if st.notice_corner() == Corner::TopIsland {
         ui.c = st.glass_palette(&What::Note);
         return island(ui, t);
     }
@@ -120,7 +124,11 @@ fn island(ui: &mut Ui, t: &Toast) {
     face(ui, t, icon_bg.center(34.0, 34.0));
 
     let close_slot = a.cut_right(CLOSE_SLOT);
-    let dismiss = if t.to == To::Preview { Act::EndPreview } else { Act::NoteDismiss(n.id) };
+    let dismiss = match &t.to {
+        To::Preview => Act::EndPreview,
+        To::LocalSession(k) => Act::CloseSessionNotice(k.clone()),
+        _ => Act::NoteDismiss(n.id),
+    };
     ui.icon_button(close_slot.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), dismiss);
 
     if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {

@@ -1438,6 +1438,8 @@ pub struct Alerts {
     pub over_full: bool,
     pub seconds: u32,
     pub agents: Agents,
+    /// Local CLI and hook events are ignored until explicitly enabled.
+    pub local_agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     /// So do files that were downloaded.
@@ -1771,6 +1773,7 @@ impl Default for Alerts {
             over_full: false,
             seconds: 6,
             agents: Agents::Off,
+            local_agents: Agents::Off,
             shots: true,
             downloads: false,
             muted: vec![],

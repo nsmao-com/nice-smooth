@@ -99,7 +99,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 let footer = if st.cfg.bar.storage_button { STORAGE_BUTTON + STORAGE_GAP } else { 0. };
                 (330.0, (PAD * 2.0 + 34.0 + disk_list_height(st) + footer).min(max))
             }
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if limits_empty(st) { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + if st.cfg.bar.screen_session { 0. } else { 126. } + 6.0 * 38.0),
             Island::Notifications | Island::Todos => (440f32.min(ctx.w - 32.), super::home::list_height(st, if *i == Island::Todos { Tab::Todo } else { Tab::Notes }).min(max)),
@@ -563,6 +563,7 @@ fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
     26.0 + HEAD + (p.windows.len() + p.extras.len()) as f32 * LIMIT + lines as f32 * LINE + if expanded { TREND } else { 0. }
 }
 enum PlanRow<'a> {
+    Session(&'a smooth_core::agents::SessionEvent),
     Suggest(String),
     Group(&'a str, usize, bool),
     Account(&'a Plan, Vec<(Date, Option<f64>)>),
@@ -579,6 +580,15 @@ fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
         }
     }
     let mut rows = vec![];
+    let count = st.sessions.list().count();
+    if count > 0 {
+        let name = tr("Local AI sessions");
+        let open = !st.folded.contains(name);
+        rows.push((34., PlanRow::Group(name, count, open)));
+        if open {
+            rows.extend(st.sessions.list().map(|e| (62., PlanRow::Session(e))));
+        }
+    }
     for (name, list) in groups {
         let multi = list.len() > 1 && !name.is_empty();
         if name == "Magpie" && multi {
@@ -611,6 +621,10 @@ fn plans_height(st: &State) -> f32 {
     plan_rows(st).iter().enumerate().map(|(i, (h, _))| h + if i == 0 { 0. } else { GAP }).sum()
 }
 
+fn limits_empty(st: &State) -> bool {
+    st.sessions.list().next().is_none() && plans(st).next().is_none()
+}
+
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
@@ -628,7 +642,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     }
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    if limits_empty(st) {
         let foot = a.cut_bottom(36.0);
         ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
@@ -644,6 +658,38 @@ pub(super) fn provider_icon(ui: &mut Ui, maker: &str, icon: Rect) {
         ui.picture(&IconRef::App(a.id.clone()), icon);
     } else {
         letter(ui.p, &ui.c, maker, icon);
+    }
+}
+
+fn session_row(ui: &mut Ui, r: Rect, e: &smooth_core::agents::SessionEvent) {
+    use smooth_core::agents::Phase;
+    ui.card(r);
+    provider_icon(ui, &e.agent, rect(r.x + 14., r.cy() - 14., 28., 28.));
+    let can_open = ui.st.session_target(e).is_some();
+    if can_open {
+        ui.p.icon(g::RIGHT, rect(r.right() - 28., r.cy() - 7., 14., 14.), 14., ui.c.dim);
+    }
+    let x = r.x + 54.;
+    let width = r.right() - x - if can_open { 36. } else { 14. };
+    let heading = e.heading();
+    let status = super::bar::doing(e.status);
+    let color = match e.status {
+        Phase::Working => ui.c.accent,
+        Phase::Approval | Phase::Question => ui.c.warn,
+        Phase::Done => ui.c.good,
+        Phase::Failed => ui.c.bad,
+        Phase::Idle => ui.c.dim,
+    };
+    ui.text(&heading, rect(x, r.y + 11., width, 20.), 13.5, 600, ui.c.text);
+    ui.p.fill(rect(x, r.y + 39., 6., 6.), 3., color);
+    let sub = if e.message.is_empty() { status.to_owned() } else { format!("{status} · {}", e.message) };
+    ui.text(&sub, rect(x + 12., r.y + 33., width - 12., 18.), 12., 400, ui.c.dim);
+    let label = format!("{heading} · {sub}");
+    let act = if can_open { Act::LocalSession(e.key()) } else { Act::None };
+    let spot = ui.spot(r, &label, 12., act);
+    spot.tip = Some(label);
+    if !can_open {
+        spot.glow = None;
     }
 }
 
@@ -1157,6 +1203,7 @@ pub fn body(ui: &mut Ui, w: &What) {
                     ui.button(r, Some(if open { g::UP } else { g::DOWN }), &format!("{name} ({count})"), Kind::Normal, Act::FoldPlans(name.into()));
                 }
                 PlanRow::Account(p, days) => plan(ui, r, p, &days),
+                PlanRow::Session(e) => session_row(ui, r, e),
             }
         }
         return;

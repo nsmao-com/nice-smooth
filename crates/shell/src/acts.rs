@@ -570,6 +570,22 @@ impl App {
                 }
                 self.todos_changed();
             }
+            Act::CloseSessionNotice(key) => {
+                self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
+                self.dirty |= topic::NOTES;
+            }
+            Act::LocalSession(key) => {
+                self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
+                self.dirty |= topic::NOTES;
+                let target = self.st.sessions.list().find(|e| e.key() == key).and_then(|e| self.st.session_target(e));
+                if let Some(h) = target {
+                    self.activate_choice(h);
+                    self.close(false);
+                } else {
+                    self.st.folded.remove(tr("Local AI sessions"));
+                    self.open(What::Widget(Island::Ai), Some(at.monitor), None);
+                }
+            }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
                     self.st.toast = None;
