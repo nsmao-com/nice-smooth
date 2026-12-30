@@ -430,6 +430,19 @@ mod tests {
         st
     }
     #[test]
+    fn start_accepts_pinyin_for_aliases_but_prefers_a_literal_match() {
+        let mut st = state();
+        st.cfg.search.rename("notepad", "Notepad", "微信");
+        for q in ["wx", "weixin", "wei xin"] {
+            let hits = results(&st, q);
+            assert_eq!(habit(&hits[0]), Some("notepad"), "{q}");
+        }
+        st.apps[1].name = "WX".into();
+        let hits = results(&st, "wx");
+        assert_eq!(habit(&hits[0]), Some("notion"));
+        assert_eq!(hits.iter().filter(|h| habit(h) == Some("notepad")).count(), 1);
+    }
+    #[test]
     fn windows_clipboard_does_not_replace_smooth_clipboard() {
         let st = state();
         assert!(!st.cfg.search.windows_settings);

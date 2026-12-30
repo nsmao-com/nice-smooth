@@ -1728,7 +1728,7 @@ impl App {
         }
         if let Some(m) = self.shown.menu.as_ref().filter(|m| m.what != What::Menu(Menu::Fonts)) {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
-            let l = c.to_uppercase().next().unwrap_or(c);
+            let l = if letters { smooth_core::applist::heading(c.encode_utf8(&mut [0; 4])) } else { c.to_uppercase().next().unwrap_or(c) };
             if letters && crate::views::start::letters(&self.st, monitor).iter().any(|x| x.0 == l) {
                 self.close_menu();
                 self.go_to_letter(monitor, l, true);

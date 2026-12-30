@@ -1,5 +1,5 @@
 //! All apps in Start: under letters, in the folders the Start menu of Windows has them in, and which letters there are.
-use crate::search::fold;
+use crate::search::{fold, plain, romanized, syllable};
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,13 +17,46 @@ pub enum Row {
     },
 }
 
-/// `#` in front for digits and signs, `…` at the end for writing without letters of its own, such as Chinese.
-fn letter(name: &str) -> (u8, char) {
-    match name.trim_start().chars().next().map(fold) {
-        Some(c) if c.is_alphabetic() && (c as u32) < 0x2E80 => (1, c.to_uppercase().next().unwrap_or(c)),
-        Some(c) if c.is_alphabetic() => (2, '…'),
-        _ => (0, '#'),
+/// Keep the jump menu bounded: use syllabary rows and initial consonants
+/// rather than one heading per kana, Hangul syllable or Han character.
+pub fn heading(name: &str) -> char {
+    let mut chars = name.trim_start().chars();
+    let Some(c) = chars.next() else { return '#' };
+    if let Some(p) = syllable(None, c, chars.next()) {
+        return p.chars().next().unwrap_or('…').to_ascii_uppercase();
     }
+    match c {
+        'ぁ'..='お' | 'ァ'..='オ' | 'ゔ' | 'ヴ' => 'あ',
+        'か'..='ご' | 'カ'..='ゴ' | 'ゕ' | 'ゖ' | 'ヵ' | 'ヶ' => 'か',
+        'さ'..='ぞ' | 'サ'..='ゾ' => 'さ',
+        'た'..='ど' | 'タ'..='ド' => 'た',
+        'な'..='の' | 'ナ'..='ノ' => 'な',
+        'は'..='ぽ' | 'ハ'..='ポ' => 'は',
+        'ま'..='も' | 'マ'..='モ' => 'ま',
+        'ゃ'..='よ' | 'ャ'..='ヨ' => 'や',
+        'ら'..='ろ' | 'ラ'..='ロ' => 'ら',
+        'ゎ'..='ん' | 'ヮ'..='ン' | 'ヷ'..='ヺ' => 'わ',
+        '가'..='힣' => "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ".chars().nth((c as usize - '가' as usize) / (21 * 28)).unwrap_or('…'),
+        'ㄱ'..='ㅎ' => c,
+        'æ' | 'Æ' => 'A',
+        'œ' | 'Œ' => 'O',
+        c if c.is_alphabetic() && (c as u32) < 0x2E80 => fold(c).to_uppercase().next().unwrap_or(c),
+        c if c.is_alphabetic() => '…',
+        _ => '#',
+    }
+}
+
+/// Grid order and list order must agree. Keep this separate from folder
+/// identity: two names with the same pronunciation can be different folders.
+pub fn order(name: &str) -> (u8, char, String) {
+    let name = name.trim_start();
+    let letter = heading(name);
+    let group = match letter {
+        '#' => 0,
+        '…' => 2,
+        _ => 1,
+    };
+    (group, letter, plain(romanized(name, false).as_deref().unwrap_or(name)))
 }
 fn key(name: &str) -> String {
     name.trim_start().chars().map(fold).collect()
@@ -39,10 +72,10 @@ pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
     let alone = (0..apps.len()).filter(|&i| !folders.contains_key(&key(apps[i].1))).map(|i| (apps[i].0, vec![i], false));
     let mut top: Vec<(&str, Vec<usize>, bool)> = alone.collect();
     top.extend(folders.into_values().map(|v| (apps[v[0]].1, v, true)));
-    top.sort_by_cached_key(|(name, v, _)| (letter(name).0, key(name), v[0]));
+    top.sort_by_cached_key(|(name, v, _)| (order(name), v[0]));
     let (mut out, mut last) = (vec![], None);
     for (name, mut v, folder) in top {
-        let l = letter(name).1;
+        let l = heading(name);
         if last != Some(l) {
             last = Some(l);
             out.push(Row::Letter(l));
@@ -53,7 +86,7 @@ pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
             if !open {
                 continue;
             }
-            v.sort_by_cached_key(|&i| (key(apps[i].0), i));
+            v.sort_by_cached_key(|&i| (order(apps[i].0), i));
         }
         out.extend(v.into_iter().map(|at| Row::App { at, inside: folder }));
     }
@@ -64,7 +97,7 @@ pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
 pub fn letters<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(char, usize)> {
     let mut out: Vec<(char, usize)> = vec![];
     for (i, n) in names.enumerate() {
-        let l = letter(n).1;
+        let l = heading(n);
         if !out.iter().any(|o| o.0 == l) {
             out.push((l, i));
         }
@@ -106,7 +139,14 @@ mod tests {
     }
     #[test]
     fn other_writing() {
-        assert_eq!(show(&[("微信", ""), ("Яндекс", ""), ("Zoom", ""), ("메모장", "")], &[]), ["[Z]", "Zoom", "[Я]", "Яндекс", "[…]", "微信", "메모장"]);
+        assert_eq!(show(&[("微信", ""), ("Яндекс", ""), ("Zoom", ""), ("메모장", "")], &[]), ["[W]", "微信", "[Z]", "Zoom", "[Я]", "Яндекс", "[ㅁ]", "메모장"]);
+        assert_eq!(show(&[("Wiz", ""), ("微信", ""), ("网盘", ""), ("Zoom", ""), ("重庆", ""), ("长安", "")], &[]), ["[C]", "长安", "重庆", "[W]", "网盘", "微信", "Wiz", "[Z]", "Zoom"]);
+        assert_eq!(letters(["Æther", "Ä", "œuvre", "カメラ", "ゲーム", "かばん", "메모장", "메일", "힣"].into_iter()), [('A', 0), ('O', 2), ('か', 3), ('ㅁ', 6), ('ㅎ', 8)]);
+    }
+    #[test]
+    fn homophones_keep_their_own_folder_and_contents() {
+        let apps = [("微信", "工具"), ("阿里", "工具"), ("B", "公举"), ("A", "公举")];
+        assert_eq!(show(&apps, &["工具"]), ["[G]", "v 工具 2", "  阿里", "  微信", "> 公举 2"]);
     }
     #[test]
     fn every_app_is_there_once() {
@@ -118,7 +158,7 @@ mod tests {
     }
     #[test]
     fn a_letter_leads_to_its_first_app() {
-        assert_eq!(letters(["7-Zip", "9x", "Ägypten", "Audio", "Édith", "Яндекс", "微信", "메모장"].into_iter()), [('#', 0), ('A', 2), ('E', 4), ('Я', 5), ('…', 6)]);
+        assert_eq!(letters(["7-Zip", "9x", "Ägypten", "Audio", "Édith", "Яндекс", "微信", "메모장"].into_iter()), [('#', 0), ('A', 2), ('E', 4), ('Я', 5), ('W', 6), ('ㅁ', 7)]);
     }
     #[test]
     fn homes_of_apps() {

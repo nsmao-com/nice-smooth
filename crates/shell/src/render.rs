@@ -316,7 +316,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             // Use the same initial order as the app catalogue worker.
-            st.apps.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
+            st.apps.sort_by_cached_key(|a| smooth_core::applist::order(&a.name));
             What::Start
         }
         "start-groups" | "start-group-name" => {

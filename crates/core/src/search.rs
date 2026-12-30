@@ -80,6 +80,42 @@ pub fn other_layout(query: &str) -> Option<String> {
     query.chars().map(|c| if same(c) { Some(c) } else { from.chars().zip(to.chars()).find(|x| x.0 == c).map(|x| x.1) }).collect()
 }
 
+/// A single pronunciation per character keeps work linear. Resolve common
+/// compounds where the default reading would misfile an app.
+pub(crate) fn syllable(prev: Option<char>, c: char, next: Option<char>) -> Option<&'static str> {
+    use pinyin::ToPinyin;
+    match (prev, c, next) {
+        (Some('音'), '乐' | '樂', _) => Some("yue"),
+        (Some('银' | '銀'), '行', _) => Some("hang"),
+        (_, '重', Some('庆' | '慶')) => Some("chong"),
+        (_, '长' | '長', Some('安' | '沙' | '城' | '江')) => Some("chang"),
+        _ => Some(c.to_pinyin()?.plain()),
+    }
+}
+
+pub(crate) fn romanized(name: &str, initials: bool) -> Option<String> {
+    if name.is_ascii() {
+        return None;
+    }
+    let mut chars = name.char_indices().peekable();
+    let mut out = None;
+    let mut prev = None;
+    while let Some((i, c)) = chars.next() {
+        if let Some(p) = syllable(prev, c, chars.peek().map(|x| x.1)) {
+            let text = out.get_or_insert_with(|| name[..i].to_owned());
+            if initials {
+                text.push(p.chars().next()?);
+            } else {
+                text.push_str(p);
+            }
+        } else if let Some(text) = &mut out {
+            text.push(c);
+        }
+        prev = Some(c);
+    }
+    out
+}
+
 /// A fallback for display names in Start, never for commands or paths.
 pub struct Reading {
     latin: Vec<String>,
@@ -140,7 +176,7 @@ impl Reading {
         } else if self.russian {
             score(name)
         } else {
-            None
+            score(&romanized(name, false)?).max(score(&romanized(name, true)?))
         }
     }
 }
@@ -494,6 +530,15 @@ mod tests {
         {
             assert_eq!(program_score(q, target), None, "{q}");
         }
+    }
+    #[test]
+    fn pinyin_matches_syllables_and_initials() {
+        for (q, name) in [("wx", "微信"), ("wei xin", "微信"), ("WEIXIN", "微信"), ("wyy", "网易云音乐"), ("yinyue", "音乐"), ("yin hang", "銀行"), ("cqs", "重庆市"), ("qqyy", "QQ音乐")]
+        {
+            assert!(Reading::new(q).unwrap().score(name).is_some(), "{q}: {name}");
+        }
+        assert!(Reading::new("wx").unwrap().score("网盘").is_none());
+        assert!(Reading::new("wx").unwrap().score("Word").is_none());
     }
     #[test]
     fn russian_readings_match_names_in_either_script() {

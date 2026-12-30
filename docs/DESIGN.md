@@ -214,6 +214,10 @@ lie on top without the keyboard. So whoever starts something says so (`App::expe
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
 
+All apps uses the same index for list headers, grid order and keyboard jumps. The offline `plain` table from
+`pinyin` provides Han readings for sorting and for queries such as `weixin` and `wx`. This keeps the index independent
+of installed input methods. Readings never identify an app or folder, run a command or change the text on screen.
+
 ## What was copied
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder

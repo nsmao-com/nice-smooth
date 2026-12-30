@@ -55,7 +55,7 @@ fn recent_grid(st: &State, monitor: isize) -> bool {
 fn grid_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
     let mut apps = listed(st);
     if !st.cfg.search.aliases.is_empty() {
-        apps.sort_by_cached_key(|a| smooth_core::search::plain(st.cfg.search.name_for(&a.id, &a.name)));
+        apps.sort_by_cached_key(|a| applist::order(st.cfg.search.name_for(&a.id, &a.name)));
     }
     if recent_grid(st, monitor) && !st.screen.recent_apps.is_empty() {
         let rank: std::collections::HashMap<_, _> = st.screen.recent_apps.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
@@ -1000,6 +1000,19 @@ mod tests {
         assert!(st.cfg.search.aliases.is_empty());
     }
 
+    #[test]
+    fn list_and_grid_jump_to_the_same_localized_aliases() {
+        let mut st = state(Config::default());
+        st.apps = ["Alpha", "Beta", "Gamma", "Windows", "Zoom"].map(|id| smooth_platform::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into();
+        st.cfg.search.rename("Alpha", "Alpha", "微信");
+        st.cfg.search.rename("Beta", "Beta", "メモ");
+        st.cfg.search.rename("Gamma", "Gamma", "메모장");
+        let headings = |st: &State| letters(st, 1).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        assert_eq!(grid_apps(&st, 1).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["Alpha", "Windows", "Zoom", "Beta", "Gamma"]);
+        assert_eq!(headings(&st), ['W', 'Z', 'ま', 'ㅁ']);
+        st.cfg.search.apps_as = AppsAs::List;
+        assert_eq!(headings(&st), ['W', 'Z', 'ま', 'ㅁ']);
+    }
     #[test]
     fn recent_grid_tracks_foreground_order_and_keeps_private_screens_alphabetical() {
         use crate::ui::tests::{screen, Easel};
