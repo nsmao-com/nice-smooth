@@ -289,6 +289,49 @@ impl Sampler {
     }
 }
 
+fn dock_name(name: &str) -> bool {
+    ["dock_64.exe", "dock.exe", "mydock.exe"].iter().any(|candidate| name.eq_ignore_ascii_case(candidate))
+}
+
+// A generic dock.exe may belong to unrelated software. Check the product's
+// installation folder or file description as well as the process image.
+fn mydock_image(name: &str, path: &str, describe: impl FnOnce(&str) -> String) -> bool {
+    let image = std::path::Path::new(path);
+    if !dock_name(name) || !image.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(name)) {
+        return false;
+    }
+    let matches = |s: &str| s.eq_ignore_ascii_case("MyDockFinder") || s.eq_ignore_ascii_case("MyDock Finder");
+    image.ancestors().skip(1).filter_map(|p| p.file_name()?.to_str()).any(matches) || matches(&describe(path))
+}
+
+/// One local check, before touching the Windows taskbar. A handover has a
+/// watchdog waiting for a window and cannot wait for a modal question.
+pub fn running_mydock() -> Option<String> {
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let session = |pid| {
+        let mut id = 0;
+        unsafe { ProcessIdToSessionId(pid, &mut id) }.ok().map(|_| id)
+    };
+    let me = std::process::id();
+    let here = session(me)?;
+    let all = Sampler::default().processes();
+    let parent = all.iter().find(|p| p.id.pid == me).map(|p| p.parent);
+    if let Some(path) = parent.and_then(process_path) {
+        if std::env::current_exe().is_ok_and(|exe| exe.with_extension("old.exe").to_string_lossy().eq_ignore_ascii_case(&path)) {
+            return None;
+        }
+    }
+    let mut names = vec![];
+    for p in all {
+        if dock_name(&p.name) && session(p.id.pid) == Some(here) && process_path(p.id.pid).is_some_and(|path| mydock_image(&p.name, &path, crate::wins::describe)) {
+            names.push(p.name);
+        }
+    }
+    names.sort_unstable();
+    names.dedup();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 /// See [`smooth_core::stats::may_end`].
 pub fn may_end(p: &Process) -> bool {
     let (windows, own) = (crate::util::explorer(), std::env::current_exe().unwrap_or_default());
@@ -561,6 +604,15 @@ mod tests {
         assert_eq!(cache.poll(now + Duration::from_secs(60), || unreachable!()), None);
         tx.send(None).unwrap();
         assert_eq!(cache.poll(now, || unreachable!()), None);
+    }
+    #[test]
+    fn mydock_requires_a_known_main_image_and_product() {
+        assert!(mydock_image("DOCK_64.exe", r"C:\Steam\steamapps\common\MyDockFinder\Dock_64.exe", |_| unreachable!()));
+        assert!(mydock_image("MyDock.exe", r"C:\Tools\mydock.exe", |_| "MyDock Finder".into()));
+        assert!(!mydock_image("dock.exe", r"C:\Tools\OtherDock\dock.exe", |_| "Dock".into()));
+        assert!(!mydock_image("dock.exe", r"C:\MyDockFinderBackup\dock.exe", |_| "Dock".into()));
+        assert!(!mydock_image("dock.exe", r"C:\MyDockFinder\helper.exe", |_| unreachable!()));
+        assert!(!mydock_image("helper.exe", r"C:\MyDockFinder\helper.exe", |_| unreachable!()));
     }
     #[test]
     fn activity_is_the_time_not_idle() {

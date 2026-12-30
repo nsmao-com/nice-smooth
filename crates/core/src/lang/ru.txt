@@ -198,6 +198,7 @@ Add to this day: lunch 13:00 = На этот день: обед 13:00
 Smooth is still running = Smooth ещё работает
 A shell for Windows 11 = Оболочка для Windows 11
 Remove Smooth from this computer? = Удалить Smooth с этого компьютера?
+MyDockFinder ({}) also controls the taskbar. Running both may cause flickering. Start Smooth anyway? = MyDockFinder ({}) тоже управляет панелью задач. При одновременной работе экран может мерцать. Всё равно запустить Smooth?
 Delete your settings, notes and lists too? = Также удалить настройки, заметки и списки?
 Smooth has been removed. = Smooth удалён
 This file cannot be read = Не удалось прочитать файл

@@ -198,6 +198,7 @@ Add to this day: lunch 13:00 = Seçili güne ekle: öğle yemeği 13:00
 Smooth is still running = Smooth hâlâ çalışıyor
 A shell for Windows 11 = Windows 11 için masaüstü kabuğu
 Remove Smooth from this computer? = Smooth bu bilgisayardan kaldırılsın mı?
+MyDockFinder ({}) also controls the taskbar. Running both may cause flickering. Start Smooth anyway? = MyDockFinder ({}) da görev çubuğunu yönetiyor. İkisini birlikte çalıştırmak ekranın titremesine neden olabilir. Smooth yine de başlatılsın mı?
 Delete your settings, notes and lists too? = Ayarlarınız, notlarınız ve listeleriniz de silinsin mi?
 Smooth has been removed. = Smooth kaldırıldı.
 This file cannot be read = Bu dosya okunamıyor

@@ -197,6 +197,7 @@ Add to this day: lunch 13:00 = Přidat na tento den: oběd 13:00
 Smooth is still running = Smooth stále běží
 A shell for Windows 11 = Prostředí pro Windows 11
 Remove Smooth from this computer? = Odebrat Smooth z tohoto počítače?
+MyDockFinder ({}) also controls the taskbar. Running both may cause flickering. Start Smooth anyway? = MyDockFinder ({}) také ovládá hlavní panel. Při souběžném spuštění může obrazovka blikat. Přesto spustit Smooth?
 Delete your settings, notes and lists too? = Smazat také vaše nastavení, poznámky a seznamy?
 Smooth has been removed. = Smooth byl odebrán.
 This file cannot be read = Tento soubor nelze přečíst

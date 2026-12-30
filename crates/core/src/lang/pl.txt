@@ -196,6 +196,7 @@ Add to this day: lunch 13:00 = Dodaj na ten dzień: obiad 13:00
 Smooth is still running = Smooth nadal działa
 A shell for Windows 11 = Powłoka dla Windows 11
 Remove Smooth from this computer? = Usunąć Smooth z tego komputera?
+MyDockFinder ({}) also controls the taskbar. Running both may cause flickering. Start Smooth anyway? = MyDockFinder ({}) też steruje paskiem zadań. Uruchomienie obu programów może powodować migotanie ekranu. Mimo to uruchomić Smooth?
 Delete your settings, notes and lists too? = Usunąć też Twoje ustawienia, notatki i listy?
 Smooth has been removed. = Smooth został usunięty.
 This file cannot be read = Nie można odczytać tego pliku

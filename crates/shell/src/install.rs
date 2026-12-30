@@ -189,6 +189,11 @@ pub fn uninstall() -> Done {
     Ok(())
 }
 
+pub fn allow_dock(names: &str) -> bool {
+    let msg = tr("MyDockFinder ({}) also controls the taskbar. Running both may cause flickering. Start Smooth anyway?").replace("{}", names);
+    unsafe { MessageBoxW(None, &HSTRING::from(msg.as_str()), &HSTRING::from(APP), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+}
+
 pub fn failed(e: &Error) {
     if std::env::var_os("SMOOTH_TEST").is_some() {
         return eprintln!("{e}");

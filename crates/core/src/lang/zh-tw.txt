@@ -196,6 +196,7 @@ Add to this day: lunch 13:00 = 加入這一天：午餐 13:00
 Smooth is still running = Smooth 仍在執行
 A shell for Windows 11 = Windows 11 的桌面介面
 Remove Smooth from this computer? = 要從這台電腦移除 Smooth 嗎？
+MyDockFinder ({}) also controls the taskbar. Running both may cause flickering. Start Smooth anyway? = MyDockFinder（{}）也在控制工作列。同時執行可能導致畫面閃爍。仍要啟動 Smooth 嗎？
 Delete your settings, notes and lists too? = 要一併刪除你的設定、筆記和清單嗎？
 Smooth has been removed. = Smooth 已移除。
 This file cannot be read = 無法讀取這個檔案
