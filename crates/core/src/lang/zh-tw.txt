@@ -516,6 +516,7 @@ Language = 語言
 Automatic = 自動
 What to call you = 如何稱呼你
 Size = 大小
+Taskbar text size = 工作列文字大小
 Normal = 標準
 Clock = 時鐘
 Week starts on Monday = 每週從星期一開始

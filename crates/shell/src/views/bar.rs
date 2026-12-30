@@ -38,6 +38,7 @@ struct Flow<'u, 'a, 'p> {
     x: f32,
     h: f32,
     spacing: f32,
+    text_scale: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -57,14 +58,16 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.wide(s, size, weight).max(self.wide(like, size, weight)).ceil() + 1.0;
         let sh = self.sh;
+        let k = self.text_scale;
+        let scaled = size * k;
         self.add(w, |ui, r| {
             // Each in the middle of the island, two sizes next to each other could be a pixel apart. What is bigger stands alone.
-            let up = if size < 14.0 { sh.baseline(s, size, weight) - sh.baseline("0", 13.0, 400) } else { 0.0 };
-            ui.text(s, r.offset(0.0, -up), size, weight, col)
+            let up = if size < 14.0 { sh.baseline(s, scaled, weight) - sh.baseline("0", 13.0 * k, 400) } else { 0.0 };
+            ui.text(s, r.offset(0.0, -up), scaled, weight, col)
         });
     }
     fn wide(&self, s: &str, size: f32, weight: u16) -> f32 {
-        self.sh.measure(s, size, weight, None).0
+        self.sh.measure(s, size * self.text_scale, weight, None).0
     }
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
@@ -73,7 +76,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st, ctx.monitor) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, spacing: 1.0 };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, spacing: 1.0, text_scale: 1.0 };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -142,7 +145,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     } else {
         0.0
     };
-    island(&mut Flow { ui: Some(ui), sh, c, x, h, spacing: 1.0 }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x, h, spacing: 1.0, text_scale: 1.0 }, st, ctx, i);
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -773,12 +776,17 @@ fn short(f: &mut Flow, form: Meters, glyph: char, v: f32, says: &str, like: &str
     let c = f.c;
     if form == Meters::Number {
         let w = f.wide(says, 13.0, 600).max(f.wide(like, 13.0, 600)).ceil() + 1.0;
-        return f.add(w, |ui, r| ui.center(says, r, 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
+        let k = f.text_scale;
+        return f.add(w, |ui, r| ui.center(says, r, 13.0 * k, 600, if v > 0.8 { load_color(&c, v) } else { c.text }));
     }
     gauge(f, v, glyph);
     f.gap(6.0);
     f.sized(says, like, 13.0, 600, c.text);
 }
+fn line(r: Rect, y: f32, h: f32, k: f32) -> Rect {
+    rect(r.x, r.cy() + y * k, r.w, h * k)
+}
+
 /// How much of some memory is taken.
 fn filled(f: &mut Flow, form: Meters, glyph: char, used: u64, total: u64) {
     let (c, v) = (f.c, part(used, total));
@@ -793,9 +801,10 @@ fn filled(f: &mut Flow, form: Meters, glyph: char, used: u64, total: u64) {
     const GB: u64 = 1 << 30;
     let w_top = f.wide(&top, 12.5, 600).max(f.wide(&percent(1.0), 12.5, 600));
     let w_bottom = f.wide(&bottom, 11.5, 400).max(f.wide(&bytes(total / GB * GB + GB * 4 / 5), 11.5, 400));
+    let k = f.text_scale;
     f.add(w_top.max(w_bottom).ceil() + 1., |ui, r| {
-        ui.text(&top, rect(r.x, r.cy() - 14.5, r.w, 14.), 12.5, 600, c.text);
-        ui.text(&bottom, rect(r.x, r.cy() + 0.5, r.w, 14.), 11.5, 400, c.dim);
+        ui.text(&top, line(r, -14.5, 14., k), 12.5 * k, 600, c.text);
+        ui.text(&bottom, line(r, 0.5, 14., k), 11.5 * k, 400, c.dim);
     });
 }
 /// How hard something works, now and lately. `None`: nobody knows.
@@ -886,11 +895,12 @@ fn compact_network(f: &mut Flow, st: &State) {
     let c = f.c;
     let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(&st.cfg.bar, v), y));
     let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400), f32::max).ceil() + 1.0;
-    f.add(13.0 + w, |ui, r| {
+    let k = f.text_scale;
+    f.add(13.0 * k + w, |ui, r| {
         for (way, v, y) in &lines {
-            let l = rect(r.x, r.cy() + y, r.w, 14.0);
-            ui.text(way, l, 11.5, 600, c.accent);
-            ui.text(v, rect(l.x + 13.0, l.y, w, l.h), 11.5, 400, c.text);
+            let l = line(r, *y, 14., k);
+            ui.text(way, l, 11.5 * k, 600, c.accent);
+            ui.text(v, rect(l.x + 13.0 * k, l.y, w, l.h), 11.5 * k, 400, c.text);
         }
     });
 }
@@ -900,11 +910,12 @@ fn compact_disk(f: &mut Flow, st: &State) {
     let [rd, wr] = disk_rates(disk(st).and_then(|d| d.io));
     let lines = [("R", rd, -14.5, c.accent), ("W", wr, 0.5, c.good)];
     let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&rate_text(93.1e6, false), 11.5, 400), f32::max).ceil() + 1.;
-    f.add(14. + w, |ui, r| {
+    let k = f.text_scale;
+    f.add(14. * k + w, |ui, r| {
         for (way, v, y, col) in &lines {
-            let l = rect(r.x, r.cy() + *y, r.w, 14.);
-            ui.text(way, l, 11.5, 600, *col);
-            ui.text(v, rect(l.x + 14., l.y, w, l.h), 11.5, 400, c.text);
+            let l = line(r, *y, 14., k);
+            ui.text(way, l, 11.5 * k, 600, *col);
+            ui.text(v, rect(l.x + 14. * k, l.y, w, l.h), 11.5 * k, 400, c.text);
         }
     });
 }
@@ -951,6 +962,9 @@ pub(super) fn progress_style(c: &Palette, pace: Pace) -> (Color, &'static str) {
 }
 
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    // The pill uses its own fixed media and notification layouts.
+    let k = if i == Island::Pill { 1.0 } else { st.cfg.bar.text_scale() };
+    f.text_scale = k;
     let c = f.c;
     if i.meter() && st.cfg.bar.meter_mode() == Some(Meters::Together) {
         return rings_on_bar(f, st, ctx);
@@ -1040,7 +1054,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if label {
                 let width = [Some(false), Some(true), None].into_iter().map(|s| f.wide(mic_state_text(s), 12.5, 500)).fold(0.0_f32, f32::max).ceil() + 4.0;
                 f.gap(8.0);
-                f.add(width, |ui, r| ui.text(mic_state_text(quiet), r, 12.5, 500, c.text));
+                f.add(width, |ui, r| ui.text(mic_state_text(quiet), r, 12.5 * k, 500, c.text));
                 f.gap(12.0);
             }
             return;
@@ -1083,7 +1097,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         let widest = if case { std::borrow::Cow::Owned(format!("{widest} A")) } else { std::borrow::Cow::Borrowed(widest) };
                         // A single IME glyph should sit in the middle of the reserved slot.
                         let w = f.wide(&label, 12.5, 600).max(f.wide(&widest, 12.5, 600)).ceil() + 1.0;
-                        f.add(w, |ui, r| ui.center(&label, r, 12.5, 600, c.dim));
+                        f.add(w, |ui, r| ui.center(&label, r, 12.5 * k, 600, c.dim));
                     });
                 }
                 let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
@@ -1167,7 +1181,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                 w = w.max(width(&layout.indicator(Some(sign), case.then_some(true))));
                             }
                         }
-                        f.add(w.ceil() + 1., |ui, r| ui.center(&label, r, 12.5, 600, c.accent));
+                        f.add(w.ceil() + 1., |ui, r| ui.center(&label, r, 12.5 * k, 600, c.accent));
                     });
                 }
                 if st.islands_on(ctx.monitor).any(|i| i == Island::Clock) {
@@ -1196,12 +1210,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
                     return f.add(w, |ui, r| {
                         if st.cfg.status.reverse_date {
-                            ui.center(&date, rect(r.x, r.cy() - 15.0, r.w, 14.0), 11.0, 400, c.dim);
-                            ui.center(&time, rect(r.x, r.cy() - 1.0, r.w, 17.0), 12.5, 600, c.text);
+                            ui.center(&date, line(r, -15.0, 14.0, k), 11.0 * k, 400, c.dim);
+                            ui.center(&time, line(r, -1.0, 17.0, k), 12.5 * k, 600, c.text);
                             return;
                         }
-                        ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
-                        ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
+                        ui.center(&time, line(r, -16.0, 17.0, k), 12.5 * k, 600, c.text);
+                        ui.center(&date, line(r, 1.0, 14.0, k), 11.0 * k, 400, c.dim);
                     });
                 }
                 if !date.is_empty() && !st.cfg.status.reverse_date {
@@ -1560,8 +1574,9 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     let all = st.tasks_on(ctx.monitor);
     let n = all.iter().filter(|t| titled(t)).count() as f32;
     let gap = if pin_split(st, &all).is_some() { PIN_GAP } else { 0. };
-    let each = ((ctx.w * 0.42 - gap - all.len() as f32 * st.cfg.bar.icon_spacing) / n.max(1.0)).min(130.0).floor();
-    if each < 44.0 {
+    let k = st.cfg.bar.text_scale();
+    let each = ((ctx.w * 0.42 - gap - all.len() as f32 * st.cfg.bar.icon_spacing) / n.max(1.0)).min(130.0 * k).floor();
+    if each < 44.0 * k {
         (0.0, 0.0)
     } else {
         (each, each * n)
@@ -1681,7 +1696,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.out.sprites.push(Sprite {
                     key: format!("title:{key}"),
                     r: rect(r.right() - 2.0, r.y, title - 6.0, r.h),
-                    draw: Drawn::Title(name.clone(), on, if on { c.text } else { c.dim }),
+                    draw: Drawn::Title(name.clone(), on, if on { c.text } else { c.dim }, st.cfg.bar.text_scale()),
                     badge: None,
                     magnify: false,
                 });
@@ -1911,7 +1926,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Battery | Pill::Copied) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, spacing: 1.0 };
+        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, spacing: 1.0, text_scale: 1.0 };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
@@ -2684,6 +2699,25 @@ mod tests {
         assert!(st.read_banner(8));
     }
     #[test]
+    fn taskbar_type_reflows_without_resizing_the_icons_or_pill() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(1080.));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        st.cfg.status.two_lines = true;
+        let fixed = |st: &State| [Island::Start, Island::Pill].map(|i| size(st, &sh, ctx, i));
+        let initial = fixed(&st);
+        let mut previous = 0.;
+        for value in [80, 100, 125] {
+            st.cfg.bar.text_size = value;
+            assert_eq!(initial, fixed(&st));
+            let clock = size(&st, &sh, ctx, Island::Clock);
+            assert!(clock.0 > previous && clock.1 == H);
+            previous = clock.0;
+            e.draw(&st, ctx, clock, |ui| draw(ui, Island::Clock));
+        }
+    }
+    #[test]
     fn switching_ime_modes_keeps_the_same_slot_and_clock_position() {
         use super::*;
         use crate::ui::tests::{screen, state, Easel};
@@ -3258,7 +3292,7 @@ mod tests {
             let key = format!("notes#{id}");
             let icon = out.sprites.iter().find(|s| s.key == key).unwrap();
             let title = out.sprites.iter().find(|s| s.key == format!("title:{key}")).unwrap();
-            assert!(matches!(&title.draw, Drawn::Title(name, on, _) if name == "Same title" && *on == (id == 2)));
+            assert!(matches!(&title.draw, Drawn::Title(name, on, ..) if name == "Same title" && *on == (id == 2)));
             assert!(!title.magnify && title.badge.is_none() && title.r.x > icon.r.right());
             (icon.r.x, title.r.x)
         };

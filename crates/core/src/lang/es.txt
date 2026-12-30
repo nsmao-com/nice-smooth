@@ -520,6 +520,7 @@ Language = Idioma
 Automatic = Automático
 What to call you = Cómo quieres que te llame
 Size = Tamaño
+Taskbar text size = Tamaño del texto de la barra de tareas
 Normal = Normal
 Clock = Reloj
 Week starts on Monday = La semana empieza el lunes

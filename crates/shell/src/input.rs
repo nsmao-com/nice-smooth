@@ -1427,6 +1427,7 @@ impl App {
             Slide::LyricOffset => self.set(|c| c.pill.lyric_offset = ((v * 60.).round() as i16 - 30) * 100),
             Slide::StartY => self.set(|c| c.search.start_y = (v * 200. - 100.).round() as i8),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
+            Slide::BarText => self.set(|c| c.bar.text_size = Bar::TEXT_MIN + ((Bar::TEXT_MAX - Bar::TEXT_MIN) as f32 * v / 5.).round() as u8 * 5),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
             Slide::IconSpacing => self.set(|c| c.bar.icon_spacing = (Bar::SPACING_MIN + (Bar::SPACING_MAX - Bar::SPACING_MIN) * v).round()),
         }

@@ -517,6 +517,7 @@ Language = Jazyk
 Automatic = Automaticky
 What to call you = Jak vás oslovovat
 Size = Velikost
+Taskbar text size = Velikost textu na hlavním panelu
 Normal = Normální
 Clock = Hodiny
 Week starts on Monday = Týden začíná v pondělí

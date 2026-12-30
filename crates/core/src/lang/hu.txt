@@ -515,6 +515,7 @@ Language = Nyelv
 Automatic = Automatikus
 What to call you = Hogyan szólítson?
 Size = Méret
+Taskbar text size = Tálca szövegmérete
 Normal = Normál
 Clock = Óra
 Week starts on Monday = A hét hétfőn kezdődik

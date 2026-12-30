@@ -518,6 +518,7 @@ Language = Dil
 Automatic = Otomatik
 What to call you = Size nasıl hitap edelim
 Size = Boyut
+Taskbar text size = Görev çubuğu metin boyutu
 Normal = Normal
 Clock = Saat
 Week starts on Monday = Hafta pazartesi başlasın

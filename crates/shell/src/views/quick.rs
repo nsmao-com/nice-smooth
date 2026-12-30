@@ -72,7 +72,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, cell: f32, show_text: bo
         ui.picture(&IconRef::File(format!("tray:{i}")), icon.center(size, size));
         if show_text {
             r.cut_right(8.0);
-            ui.text(&tip, r, 12.0, 500, ui.c.text);
+            ui.text(&tip, r, 12.0 * ui.st.cfg.bar.text_scale(), 500, ui.c.text);
         }
     }
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));

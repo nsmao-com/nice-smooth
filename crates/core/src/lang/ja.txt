@@ -516,6 +516,7 @@ Language = 言語
 Automatic = 自動
 What to call you = あなたの呼び名
 Size = サイズ
+Taskbar text size = タスクバーの文字サイズ
 Normal = 標準
 Clock = 時計
 Week starts on Monday = 週の始まりを月曜日にする

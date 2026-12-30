@@ -516,6 +516,7 @@ Language = Język
 Automatic = Automatycznie
 What to call you = Jak się do Ciebie zwracać
 Size = Rozmiar
+Taskbar text size = Rozmiar tekstu na pasku zadań
 Normal = Normalny
 Clock = Zegar
 Week starts on Monday = Tydzień zaczyna się w poniedziałek

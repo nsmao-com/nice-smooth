@@ -346,6 +346,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::General => &[
             "general.language",
             "general.size",
+            "bar.text_size",
             "general.clock",
             "general.week_starts_monday",
             "general.replace_taskbar",
@@ -648,6 +649,7 @@ fn general(l: &mut List) {
     l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
     let size = st.size.unwrap_or(cfg.general.size);
     l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
+    l.amount(tr("Taskbar text size"), &format!("{}%", cfg.bar.text_size), (cfg.bar.text_size - Bar::TEXT_MIN) as f32 / (Bar::TEXT_MAX - Bar::TEXT_MIN) as f32, Slide::BarText);
     l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
     l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
     l.section("Windows");
@@ -1527,13 +1529,8 @@ fn tile(l: &mut List, t: Tile, places: Option<(bool, bool)>) {
 }
 
 pub(super) fn preview_orders(cfg: &Config) -> [(&'static str, PreviewOrder, bool); 4] {
-    [
-        (tr("Front first"), PreviewOrder::Front),
-        (tr("Oldest first"), PreviewOrder::Oldest),
-        (tr("Newest first"), PreviewOrder::Newest),
-        (tr("Left to right"), PreviewOrder::Position),
-    ]
-    .map(|(label, order)| (label, order, order == cfg.bar.preview_order))
+    [(tr("Front first"), PreviewOrder::Front), (tr("Oldest first"), PreviewOrder::Oldest), (tr("Newest first"), PreviewOrder::Newest), (tr("Left to right"), PreviewOrder::Position)]
+        .map(|(label, order)| (label, order, order == cfg.bar.preview_order))
 }
 
 pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, StartAt, bool)> {

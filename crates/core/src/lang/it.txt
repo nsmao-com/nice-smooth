@@ -517,6 +517,7 @@ Language = Lingua
 Automatic = Automatico
 What to call you = Come chiamarti
 Size = Dimensioni
+Taskbar text size = Dimensione testo barra delle applicazioni
 Normal = Normale
 Clock = Orologio
 Week starts on Monday = La settimana inizia di lunedì

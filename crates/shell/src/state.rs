@@ -243,6 +243,7 @@ pub enum Slide {
     StartY,
     Corners,
     IconSize,
+    BarText,
     IconSpacing,
     Growth,
     Recent,
@@ -3279,9 +3280,7 @@ pub mod tests {
         assert_eq!(previews(&st), [1, 2, 3]);
         st.cfg.bar.preview_order = PreviewOrder::Newest;
         assert_eq!(previews(&st), [3, 2, 1]);
-        let spatial = |st: &State, point: fn(isize) -> Option<(i32, i32, i32)>| {
-            st.ordered_by("a", 1, PreviewOrder::Position, |w| point(w.hwnd)).iter().map(|w| w.hwnd).collect::<Vec<_>>()
-        };
+        let spatial = |st: &State, point: fn(isize) -> Option<(i32, i32, i32)>| st.ordered_by("a", 1, PreviewOrder::Position, |w| point(w.hwnd)).iter().map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!(spatial(&st, |h| Some(if h == 3 { (-1920, -100, 0) } else { (0, 0, 0) })), [3, 1, 2]);
         assert_eq!(spatial(&st, |h| (h != 1).then_some((0, 20, -(h as i32)))), [3, 2, 1]);
         assert_eq!(st.windows_on("a", 1)[0].hwnd, 2);

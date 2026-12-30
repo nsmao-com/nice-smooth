@@ -517,6 +517,7 @@ Language = Sprache
 Automatic = Automatisch
 What to call you = Dein Name
 Size = Größe
+Taskbar text size = Textgröße der Taskleiste
 Normal = Normal
 Clock = Uhr
 Week starts on Monday = Woche beginnt am Montag

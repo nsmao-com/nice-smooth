@@ -670,6 +670,8 @@ pub struct Bar {
     pub preview_delay: u16,
     /// Maximum thumbnail card dimensions as a percentage of 230 × 170.
     pub preview_size: u16,
+    /// Scale taskbar text independently of icon size and display scale.
+    pub text_size: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     /// Centre-to-centre distance for app buttons without titles, in logical pixels.
@@ -1332,6 +1334,7 @@ impl Bar {
         self.strip_distance = self.strip_distance.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, Self::DISTANCE_MAX).round());
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
+        self.text_size = self.text_size.clamp(Self::TEXT_MIN, Self::TEXT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         self.icon_spacing = if self.icon_spacing.is_finite() { self.icon_spacing.clamp(Bar::SPACING_MIN, Bar::SPACING_MAX).round() } else { Bar::SPACING_DEFAULT };
     }
@@ -1390,6 +1393,13 @@ impl Bar {
     pub const PREVIEW_DELAY_MAX: u16 = 1000;
     pub const HIDE_DELAY_MAX: u16 = 5000;
     pub const SHOW_DELAY_MAX: u16 = 1000;
+    pub const TEXT_MIN: u8 = 80;
+    pub const TEXT_MAX: u8 = 125;
+
+    pub fn text_scale(&self) -> f32 {
+        self.text_size as f32 / 100.0
+    }
+
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const SPACING_MIN: f32 = 38.0;
@@ -1851,6 +1861,7 @@ impl Default for Bar {
             preview_order: PreviewOrder::Front,
             preview_delay: 250,
             preview_size: 100,
+            text_size: 100,
             icon_size: 26.0,
             icon_spacing: Bar::SPACING_DEFAULT,
             separate_pins: false,
@@ -2841,6 +2852,15 @@ resized = ["hotspot","unknown","hotspot"]"#,
         c.bar.select_layout(true);
         c.bar.finish_focus_layout();
         assert!(c.bar.focus_layout && !c.bar.restore_layout);
+    }
+    #[test]
+    fn bar_text_is_independent_of_display_and_icon_size() {
+        assert_eq!(Bar::default().text_scale(), 1.);
+        for (input, expected) in [(0, 80), (115, 115), (200, 125)] {
+            let cfg = Config::parse(&format!("[general]\nsize = 75\n[bar]\ntext_size = {input}\nicon_size = 19"));
+            assert_eq!((cfg.general.size, cfg.bar.text_size, cfg.bar.icon_size), (75., expected, 19.));
+            assert_eq!(Config::parse(&cfg.text().unwrap()).bar.text_size, expected);
+        }
     }
     #[test]
     fn desktop_follows_apps_until_placed_by_hand() {

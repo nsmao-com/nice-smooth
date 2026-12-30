@@ -515,6 +515,7 @@ Language = 언어
 Automatic = 자동
 What to call you = 호칭
 Size = 크기
+Taskbar text size = 작업 표시줄 글자 크기
 Normal = 보통
 Clock = 시계
 Week starts on Monday = 월요일부터 한 주 시작

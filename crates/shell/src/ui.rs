@@ -219,7 +219,7 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     /// A window's label travels with its icon but does not grow under the pointer.
-    Title(String, bool, Color),
+    Title(String, bool, Color, f32),
     Dot(Color),
     /// The mark of Start.
     Mark,
@@ -239,7 +239,7 @@ impl PartialEq for Drawn {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
-            (Drawn::Title(a, ao, ac), Drawn::Title(b, bo, bc)) => a == b && ao == bo && ac == bc,
+            (Drawn::Title(a, ao, ac, ak), Drawn::Title(b, bo, bc, bk)) => a == b && ao == bo && ac == bc && ak == bk,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Folder(a), Drawn::Folder(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
@@ -654,7 +654,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
-        Drawn::Title(name, on, color) => p.text(name, r, Ui::style(12.5, if *on { 600 } else { 400 }, *color, Align::Left)),
+        Drawn::Title(name, on, color, k) => p.text(name, r, Ui::style(12.5 * *k, if *on { 600 } else { 400 }, *color, Align::Left)),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Folder(apps) => {
             folder_plate(p, c, r, r.h * 0.28);

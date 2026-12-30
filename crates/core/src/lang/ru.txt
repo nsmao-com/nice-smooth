@@ -518,6 +518,7 @@ Language = Язык
 Automatic = Авто
 What to call you = Как к вам обращаться
 Size = Размер
+Taskbar text size = Размер текста на панели задач
 Normal = Стандарт
 Clock = Часы
 Week starts on Monday = Начинать неделю с понедельника
