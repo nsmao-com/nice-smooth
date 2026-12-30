@@ -6,7 +6,7 @@ use smooth_core::config::{Count, Island, Seat, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
-use smooth_core::usage::{seats, Plan, Window};
+use smooth_core::usage::{history, seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Gpu};
@@ -539,9 +539,11 @@ fn trouble(p: &Plan, now: i64) -> Option<String> {
     let soon = p.windows.iter().filter(|w| w.used < 99.5).filter_map(|w| Some((w.runs_out(now)?, w)));
     soon.min_by_key(|s| s.0).map(|(s, w)| format!("{}: {}", window_name(w), tr("at this pace runs out in {}").replace("{}", &span(s))))
 }
+const TREND: f32 = 96.;
 fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
     let lines = trouble(p, now).is_some() as u8 + (p.spare > 0) as u8 + !p.balance.is_empty() as u8 + (st.last_provider.as_ref() == Some(&p.id)) as u8;
-    26.0 + HEAD + (p.windows.len() + p.extras.len()) as f32 * LIMIT + lines as f32 * LINE
+    let expanded = st.trend.is_some_and(|(key, _)| p.windows.iter().chain(&p.extras).enumerate().any(|(i, w)| p.available(w, now) && history::key(p, w, i) == key));
+    26.0 + HEAD + (p.windows.len() + p.extras.len()) as f32 * LIMIT + lines as f32 * LINE + if expanded { TREND } else { 0. }
 }
 enum PlanRow<'a> {
     Suggest(String),
@@ -654,13 +656,20 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
         ui.right(&p.balance, line.cut_right(150.0), 13.0, 600, c.text);
         ui.text(tr("Balance"), line, 13.0, 400, c.dim);
     }
-    for w in p.windows.iter().chain(&p.extras) {
+    for (index, w) in p.windows.iter().chain(&p.extras).enumerate() {
         let mut l = q.cut_top(LIMIT);
         if !p.available(w, now) {
             ui.text(tr("No numbers yet"), l, 13.0, 400, c.faint);
             continue;
         }
+        let key = history::key(p, w, index);
+        let open = st.trend.is_some_and(|(selected, _)| selected == key);
+        let zoom = st.trend == Some((key, true));
         let w = w.current(now);
+        let name = window_name(&w);
+        let spot = ui.spot(l, &format!("{} · {name}", p.name), 6., Act::Trend(key, zoom));
+        spot.detail = limit(&st.cfg.ai, w.used);
+        spot.role = Role::Toggle(open);
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
@@ -675,7 +684,8 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
         };
         let long = ui.p.measure(&when, 12.0, 400) + 6.0;
         ui.right(&when, t.cut_right(long), 12.0, 400, c.faint);
-        ui.text(&window_name(&w), t, 13.0, 400, c.dim);
+        ui.p.icon(if open { g::UP } else { g::DOWN }, t.cut_left(14.), 9., c.dim);
+        ui.text(&name, t, 12.5, 500, c.text);
         let bar = rect(l.x, l.y + 5.0, l.w, 7.0);
         ui.p.fill(bar, 3.5, load_track(&c, v));
         if shown > 0.0 {
@@ -685,6 +695,9 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
         if let Some(g) = w.gone(now) {
             let x = bar.x + bar.w * st.cfg.ai.shown(g);
             ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
+        }
+        if open {
+            trend(ui, q.cut_top(TREND), &trend_plot(st, key, &w, now, zoom), key, zoom);
         }
     }
     if let Some(t) = trouble(p, now) {
@@ -701,6 +714,123 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
         let range = if days.len() == 1 { first } else { format!("{} – {}", first, days[days.len() - 1].0.key()) };
         ui.right(&range, hdr, 12., 400, c.dim);
         day_chart(ui, q.cut_top(68.), days, 0., |v| p.daily.amount(v));
+    }
+}
+
+struct TrendPlot {
+    points: Vec<(f32, f32, String)>,
+    values: Vec<f32>,
+    start: String,
+    end: String,
+    zoomable: bool,
+    reset: bool,
+}
+
+fn trend_plot(st: &State, key: u64, w: &Window, now: i64, zoom: bool) -> TrendPlot {
+    let readings = st.limit_history.readings(key, now, w, zoom);
+    let (first, last) = (readings.first().map_or(now, |p| p.0), readings.last().map_or(now, |p| p.0));
+    let reset = !zoom && w.resets_at > now;
+    let start = if zoom { now - 5 * 3600 } else { first };
+    let end = if reset { w.resets_at } else { now };
+    let stamp = |at: i64, full: bool| {
+        let local = smooth_platform::util::to_local(at);
+        let day = Date::of(local);
+        let time = smooth_core::date::clock(smooth_core::date::minutes(local), st.h24());
+        if full {
+            format!("{} {time}", smooth_core::i18n::long_date(day))
+        } else if day == st.today() {
+            time
+        } else {
+            format!("{:02}-{:02} {time}", day.m, day.d)
+        }
+    };
+    let ai = &st.cfg.ai;
+    // Leave a gap before a future reset, but don't let it compress the
+    // first few hours of a week into a single pixel.
+    let span = if reset { (end - start).min((now - start).max(60) * 5 / 4) } else { end - start }.max(1);
+    let mut points = vec![];
+    let mut values = vec![];
+    if !readings.is_empty() {
+        // Evenly spaced drawing samples; hit targets retain actual reading times.
+        let steps = if first == last { 0 } else { 160 };
+        let mut index = 0;
+        for i in 0..=steps {
+            let t = first + (last - first) * i / steps.max(1);
+            while index + 1 < readings.len() && readings[index + 1].0 <= t {
+                index += 1;
+            }
+            values.push(ai.shown(readings[index].1 / 100.));
+        }
+        // Format local timestamps only for the first point and the last in each column.
+        let position = |at: i64| (at - start) as f32 / span as f32;
+        for (i, &(at, used)) in readings.iter().enumerate() {
+            let x = position(at);
+            if i > 0 && readings.get(i + 1).is_some_and(|next| (position(next.0) * 32.) as usize == (x * 32.) as usize) {
+                continue;
+            }
+            points.push((x, ai.shown(used / 100.), format!("{} · {}", stamp(at, true), limit(ai, used))));
+        }
+    }
+    TrendPlot { points, values, start: stamp(start, false), end: stamp(end, false), reset, zoomable: w.length > 5 * 3600 }
+}
+
+fn trend(ui: &mut Ui, mut a: Rect, plot: &TrendPlot, key: u64, zoom: bool) {
+    let foot = a.cut_bottom(28.);
+    let chart = a.inset(4., 5.);
+
+    if plot.points.is_empty() || plot.values.is_empty() {
+        ui.center(tr("No numbers yet"), chart, 11.5, 400, ui.c.dim);
+    } else {
+        for i in 0..3 {
+            let gy = chart.y + chart.h * (i as f32 / 2.);
+            ui.p.fill(rect(chart.x, gy.round(), chart.w, 1.), 0., ui.c.track);
+        }
+
+        let (x0, _, _) = plot.points[0];
+        let &(x1, y1, _) = plot.points.last().unwrap();
+        let px0 = chart.x + x0.clamp(0., 1.) * chart.w;
+        let px1 = chart.x + x1.clamp(0., 1.) * chart.w;
+        let span_w = (px1 - px0).max(1.);
+
+        ui.p.chart(rect(px0, chart.y, span_w, chart.h), &plot.values, 2., ui.c.accent, true);
+
+        let end_y = chart.bottom() - y1.clamp(0., 1.) * chart.h;
+        ui.p.circle(px1, end_y, 3., ui.c.accent);
+
+        let n = plot.points.len();
+        for (i, (rx, ry, label)) in plot.points.iter().enumerate() {
+            let left_rx = if i == 0 { 0. } else { 0.5 * (plot.points[i - 1].0 + *rx) };
+            let right_rx = if i + 1 == n { 1. } else { 0.5 * (*rx + plot.points[i + 1].0) };
+            let hx = chart.x + left_rx.clamp(0., 1.) * chart.w;
+            let hw = ((right_rx.clamp(0., 1.) - left_rx.clamp(0., 1.)) * chart.w).max(0.);
+            let s = ui.spot(rect(hx, chart.y, hw, chart.h), label, 3., Act::None);
+            s.tip = Some(label.clone());
+            s.role = Role::Progress;
+            s.value = ry.clamp(0., 1.);
+        }
+    }
+
+    let toggle = if zoom { tr("All") } else { tr("Last 5h") };
+    let width = (ui.p.measure(toggle, 13., 600) + 22.).max(62.);
+    let side_w = if plot.zoomable { (foot.w - width - 8.) * 0.5 } else { foot.w * 0.5 };
+    let left_r = rect(foot.x, foot.y, side_w, foot.h);
+    let right_r = rect(foot.right() - side_w, foot.y, side_w, foot.h);
+
+    if !plot.start.is_empty() {
+        ui.text(&plot.start, left_r, 11.5, 400, ui.c.dim);
+    }
+
+    if plot.zoomable {
+        ui.button(foot.center(width, 24.), None, toggle, Kind::Normal, Act::Trend(key, !zoom));
+    }
+
+    if !plot.end.is_empty() {
+        ui.right(&plot.end, right_r, 11.5, 400, ui.c.dim);
+        if plot.reset {
+            let text_est_w = (ui.p.measure(&plot.end, 11.5, 400) + 2.).min(right_r.w - 16.);
+            let icon_x = (right_r.right() - text_est_w - 15.).max(right_r.x);
+            ui.p.icon(g::CLOCK, rect(icon_x, right_r.y, 13., right_r.h), 12., ui.c.dim);
+        }
     }
 }
 
@@ -1060,6 +1190,40 @@ mod tests {
         st.cfg.bar.memory_alert = true;
         assert_eq!(strip(&st, ctx).len(), 4);
     }
+    #[test]
+    fn expanding_a_week_leaves_the_next_row_clickable_and_zoom_shows_only_recent_readings() {
+        let easel = Easel::new();
+        let mut st = example();
+        let now = utc(&st);
+        let w = Window { label: String::new(), used: 10., length: 7 * DAY, resets_at: now + DAY };
+        let mut p = Plan { id: "A".into(), name: "Work".into(), windows: vec![w.clone(), Window { length: 18000, resets_at: now + 3600, ..w.clone() }], seen: now - DAY, ..Default::default() };
+        let key = history::key(&p, &w, 0);
+        st.limit_history.observe(&p, now, None);
+        p.seen = now - 3600;
+        p.windows[0].used = 25.;
+        st.limit_history.observe(&p, now, None);
+        st.accounts.push(p);
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1440., h: 540. };
+        let paint = |st: &State| easel.draw(st, ctx, (340., plans_height(st)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
+        let height = plans_height(&st);
+        assert_eq!(paint(&st).iter().filter(|s| matches!(s.act, Act::Trend(_, false))).count(), 2);
+        st.trend = Some((key, false));
+        assert_eq!(plans_height(&st), height + TREND);
+        let open = paint(&st);
+        let toggle = open.iter().find(|s| matches!(s.act,Act::Trend(k,true) if k==key)).unwrap();
+        assert!(open.iter().any(|s| matches!(s.act,Act::Trend(k,false) if k!=key) && s.r.y >= toggle.r.bottom()));
+        let full = trend_plot(&st, key, &w, now, false);
+        assert!(full.reset && full.points.len() == 2 && full.points[1].0 < 1.);
+        assert_eq!(full.values.last(), Some(&0.75));
+        st.cfg.ai.count = Count::Used;
+        st.trend = Some((key, true));
+        let zoom = trend_plot(&st, key, &w, now, true);
+        assert_eq!(zoom.points.len(), 1);
+        assert!((zoom.points[0].0 - 0.8).abs() < 0.001);
+        assert_eq!(zoom.values, [0.25]);
+        assert!(paint(&st).iter().any(|s| matches!(s.act,Act::Trend(k,false) if k==key)));
+    }
+
     #[test]
     fn daily_bars_leave_room_for_hover_and_disappear_when_folded() {
         let easel = Easel::new();

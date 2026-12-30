@@ -4,6 +4,7 @@ use crate::date::{Date, DAY};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub mod history;
 pub mod magpie;
 
 #[derive(Clone, Debug, PartialEq)]

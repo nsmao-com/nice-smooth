@@ -986,6 +986,10 @@ impl App {
                     jobs::magpie_panel(&self.link);
                 }
             }
+            Act::Trend(key, zoom) => {
+                self.st.trend = Some((key, zoom)).filter(|v| Some(*v) != self.st.trend);
+                self.dirty |= topic::LIMITS;
+            }
             Act::FoldPlans(name) => {
                 if !self.st.folded.remove(&name) {
                     self.st.folded.insert(name);

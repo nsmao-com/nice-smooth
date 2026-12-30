@@ -241,6 +241,14 @@ is only read while the home panel, the pill or login codes need it.
 
 ## Limits from anywhere
 
+Open **AI limits** on the bar and click a session or week to see the percentage readings Smooth has received.
+Point at the graph for a value and its local time. The line stops at the latest reading; the clock marks the next known reset.
+For longer limits, **Last 5h** zooms in on the same limit. It does not switch accounts or fetch more data.
+
+History stays in memory by default. Enable **Keep limit history** in AI limits settings to keep it across restarts.
+The local `limit-history.json` stores numeric IDs, percentages and times for up to 32 days, without account names or
+source URLs. Switching it off clears the saved history. A new reset period or Codex sign-in starts a new series.
+
 *Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
 can put a limit on the bar:
 

@@ -1380,6 +1380,8 @@ pub struct Ai {
     pub codex: bool,
     /// Read only the cached limits from the running local Magpie gateway.
     pub magpie: bool,
+    /// Keep quota samples across restarts. Otherwise only this session.
+    pub history: bool,
     pub live: bool,
     pub recover: Vec<String>,
     /// Files and https addresses with numbers of one's own.
@@ -1713,6 +1715,7 @@ impl Default for Ai {
             claude: true,
             codex: true,
             magpie: false,
+            history: false,
             live: false,
             recover: vec![],
             sources: vec![],

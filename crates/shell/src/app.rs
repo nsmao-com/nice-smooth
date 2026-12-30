@@ -269,6 +269,7 @@ const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
 const RECENT_TIMERS: &str = "recent-timers.json";
 const USAGE: &str = "data-usage.json";
+const LIMIT_HISTORY: &str = "limit-history.json";
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -281,6 +282,7 @@ pub struct Unsaved {
     pub habits: bool,
     pub recent_timers: bool,
     pub usage: bool,
+    pub limit_history: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -573,6 +575,9 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        if st.cfg.ai.history {
+            st.limit_history = store::load(&file(LIMIT_HISTORY));
+        }
         if st.cfg.bar.data_usage {
             st.usage = store::load(&file(USAGE));
         }
@@ -4038,9 +4043,13 @@ impl App {
     /// Say when a limit is nearly used up, and when it is back.
     fn limits(&mut self) {
         let now = util::now();
+        let mut changed = self.st.limit_history.expire(now);
         let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
         let mut news = vec![];
         for (p, seat) in self.st.accounts.iter().zip(seats) {
+            if seat != Seat::Hidden {
+                changed |= self.st.limit_history.observe(p, now, self.st.found.codex_since);
+            }
             for w in p.windows.iter().filter(|w| p.available(w, now)) {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
@@ -4049,6 +4058,15 @@ impl App {
                         news.push((p.name.clone(), t, is));
                     }
                 }
+            }
+        }
+        if changed {
+            if self.st.cfg.ai.history {
+                self.unsaved.limit_history = true;
+                self.after(Tick::Save, 5000);
+            }
+            if self.st.trend.is_some() {
+                self.dirty |= topic::LIMITS;
             }
         }
         if !news.is_empty() && !self.quiet() {
@@ -4430,6 +4448,13 @@ impl App {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
+            if was.ai.history != now.ai.history {
+                if !now.ai.history {
+                    self.st.limit_history = Default::default();
+                    self.st.trend = None;
+                }
+                self.unsaved.limit_history = true;
+            }
             if was.ai.magpie && !now.ai.magpie {
                 jobs::MAGPIE.next();
                 jobs::ROUTES.next();
@@ -4547,6 +4572,11 @@ impl App {
         if u.usage {
             ok &= to.save(file(USAGE), &st.usage).is_ok();
         }
+        if u.limit_history {
+            // Turning persistence off clears the saved copy, even when new
+            // in-memory observations have arrived before the write.
+            ok &= if st.cfg.ai.history { to.save(file(LIMIT_HISTORY), &st.limit_history).is_ok() } else { to.write(file(LIMIT_HISTORY), b"{}".to_vec()).is_ok() };
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -4565,6 +4595,7 @@ impl App {
             Some(HABITS) => u.habits = true,
             Some(RECENT_TIMERS) => u.recent_timers = true,
             Some(USAGE) => u.usage = true,
+            Some(LIMIT_HISTORY) => u.limit_history = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);
