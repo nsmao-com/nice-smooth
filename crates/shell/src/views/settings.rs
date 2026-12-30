@@ -314,6 +314,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
         Island::TaskView => tr("Task View"),
+        Island::Switcher => tr("Switch windows"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
@@ -1281,10 +1282,10 @@ fn apps(l: &mut List) {
 
 fn switcher(l: &mut List) {
     let cfg = &l.ui.st.cfg;
-    if !cfg.general.alt_tab {
+    if !cfg.general.alt_tab && cfg.bar.zone(Island::Switcher).is_none() {
         return;
     }
-    l.section("Alt+Tab");
+    l.section(if cfg.general.alt_tab { "Alt+Tab" } else { tr("Switch windows") });
     l.pick(
         tr("Virtual desktops"),
         "",
@@ -1539,6 +1540,8 @@ fn keys(l: &mut List) {
     l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del or Ctrl+W closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
     if cfg.general.alt_tab {
         l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
+    }
+    if cfg.general.alt_tab || cfg.bar.zone(Island::Switcher).is_some() {
         l.toggle(tr("Close buttons in Alt+Tab"), "", cfg.general.switch_close, |c| c.general.switch_close ^= true);
     }
     l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);

@@ -270,6 +270,7 @@ pub enum Island {
     Tray,
     Desktops,
     TaskView,
+    Switcher,
     ShowDesktop,
     RecycleBin,
     Microphone,
@@ -290,6 +291,7 @@ impl Island {
         Island::Batteries,
         Island::Pill,
         Island::TaskView,
+        Island::Switcher,
         Island::Apps,
         Island::Memory,
         Island::Cpu,
@@ -831,7 +833,7 @@ impl Bar {
             return self.edge;
         }
         match island {
-            Island::Apps | Island::TaskView | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
+            Island::Apps | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
             _ => Edge::Top,
         }
     }
@@ -972,8 +974,8 @@ impl Bar {
         };
         let before = SavedLayout { layout: other, rows: Self::ZONES.map(|z| self.row(z).clone()) };
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | TaskView | RecycleBin | ShowDesktop));
-        let apps = [TaskView, Apps].into_iter().filter(is);
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | TaskView | Switcher | RecycleBin | ShowDesktop));
+        let apps = [TaskView, Switcher, Apps].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         let corner = [RecycleBin, ShowDesktop].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {

@@ -416,6 +416,7 @@ impl App {
             Act::NewDesktop => self.at_desks(desks::add),
             Act::CloseDesktop => self.at_desks(desks::close),
             Act::TaskView => self.at_desks(desks::task_view),
+            Act::SwitchWindows => self.switch_from_bar(at.monitor),
             Act::TouchKeyboard => {
                 let link = self.link.clone();
                 util::thread("touch keyboard", move || {

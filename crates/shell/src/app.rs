@@ -480,6 +480,8 @@ pub struct App {
     pub opened: Option<((i32, i32), Instant)>,
     /// The screen the windows to choose from were gathered for.
     pub switch_on: isize,
+    /// A grid opened without an Alt chord receives ordinary focused key events.
+    pub switch_button: bool,
     choice: Option<wins::Activation>,
     /// The finger on a touch screen.
     pub finger: Option<crate::input::Touching>,
@@ -713,6 +715,7 @@ impl App {
             switch_cursor: None,
             opened: None,
             switch_on: 0,
+            switch_button: false,
             choice: None,
             finger: None,
             pen: None,
@@ -1642,7 +1645,7 @@ impl App {
                 }
                 // WM_ACTIVATE is queued. A Win press can hand focus back to
                 // us before the native launcher's deactivation is processed.
-                if !on && self.panel() == Some(&What::Start) && wins::foreground() == h {
+                if !on && (self.panel() == Some(&What::Start) || self.switch_button) && wins::foreground() == h {
                     return;
                 }
                 self.active = on;
@@ -1657,7 +1660,7 @@ impl App {
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
                 let here = |p: &Option<Panel>| p.as_ref().is_some_and(|p| self.screen(p.monitor).is_none_or(|s| s.input == h));
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(in_the_middle) {
+                if !on && !self.soft && here(&self.shown.panel) && (self.switch_button || !self.panel().is_some_and(in_the_middle)) {
                     self.close(false);
                 } else if !on {
                     if here(&self.shown.menu) {
@@ -2926,6 +2929,9 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     fn start_over(&mut self) {
+        if self.switch_button {
+            self.clear_switch();
+        }
         let settings = self.settings_place(self.shown.settings());
         let focused = settings.is_some_and(|p| self.screen(p.monitor).is_some_and(|s| wins::foreground() == s.input));
         self.end_peek();
@@ -3779,6 +3785,9 @@ impl App {
     }
 
     fn open_panel(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>, focus: bool) {
+        if self.switch_button && what != What::Switcher {
+            self.clear_switch();
+        }
         self.close_more_preview();
         if matches!(what, What::Settings(_) | What::Welcome(_)) {
             self.shown.parked = None;
@@ -3857,7 +3866,7 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
-        if focus && !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+        if focus && !self.run.hands_off && (!switcher || self.switch_button || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
@@ -3866,7 +3875,7 @@ impl App {
                     }
                     win::focus(h);
                 }
-                if switcher && wins::foreground() == h {
+                if switcher && !self.switch_button && wins::foreground() == h {
                     win::release_cursor();
                     self.switch_cursor = Some(self.pointer());
                 }

@@ -115,7 +115,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::TaskView | Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
+            Island::TaskView | Island::Switcher | Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             Island::Pill if matches!(s.act, Act::RestoreOutput(_)) => Some(s.label.clone()),
@@ -341,6 +341,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::RecycleBin => Some((tr("Recycle Bin").into(), Act::Url(BIN.into()))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::TaskView => Some((tr("Task View").into(), Act::TaskView)),
+        Island::Switcher => Some((tr("Switch windows").into(), Act::SwitchWindows)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
@@ -951,6 +952,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     ui.p.fill(rect(x + 4.5, y - 1.5, 17.0, 15.0), 4.0, c.solid);
                     ui.p.fill(rect(x + 6.0, y, 14.0, 12.0), 3.0, c.text);
                 }
+            })
+        }
+        Island::Switcher => {
+            return f.add(H, |ui, r| {
+                let (x, y) = (r.cx() - 9., r.cy() - 9.);
+                let (cell, step) = (7.5, 10.5);
+                let (active, other) = if c.edge.is_some() { (c.text, c.text) } else { (c.accent, c.dim) };
+                ui.p.fill(rect(x, y, cell, cell), 1.5, active);
+                ui.p.fill(rect(x + step, y, cell, cell), 1.5, c.text);
+                ui.p.fill(rect(x, y + step, cell, cell), 1.5, other);
+                ui.p.fill(rect(x + step, y + step, cell, cell), 1.5, other);
             })
         }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -2592,6 +2604,27 @@ mod tests {
         assert_eq!(dims(&st, ctx), plain);
         st.cfg.bar.toggle_tray_text("calendar");
         assert!(st.cfg.bar.tray_text.is_empty());
+    }
+    #[test]
+    fn switch_windows_button_is_independent_of_task_view_and_alt_tab() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::config::{Layout, Zone};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        let i = Island::Switcher;
+        assert!(st.cfg.bar.zone(i).is_none());
+        st.cfg.general.alt_tab = false;
+        st.cfg.bar.put(i, Some(Zone::Middle));
+        st.cfg.bar.arrange(Layout::Windows);
+        assert_eq!(st.cfg.bar.zone(i), Some(Zone::Left));
+        st.cfg.bar.split = true;
+        assert_eq!(st.cfg.bar.edge_for(i), st.cfg.bar.edge_for(Island::Apps));
+        let dim = size(&st, &e.gfx.shared, ctx, i);
+        assert_eq!(dim, (H, H));
+        let out = e.draw(&st, ctx, dim, |ui| draw(ui, i));
+        assert!(matches!(out.spots[0].act, Act::SwitchWindows));
+        assert!(matches!(out.spots[0].alt, Act::Open(What::Menu(Menu::BarIsland(Island::Switcher)))));
+        assert_eq!(out.spots[0].tip.as_deref(), Some(tr("Switch windows")));
     }
     #[test]
     fn task_view_button_opens_the_desktop_menu_on_right_click() {

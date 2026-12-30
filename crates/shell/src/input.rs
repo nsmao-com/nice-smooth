@@ -1933,6 +1933,25 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        if !menu && self.switch_button && self.panel() == Some(&What::Switcher) {
+            // The button never arms the low-level Alt hook. An actual Alt+Tab
+            // chord, if enabled, still owns its own events and release.
+            if !keys::SWITCHING.load(Relaxed) && !win::held(VK_MENU) && !win::held(VK_LWIN) && !win::held(VK_RWIN) {
+                self.key_used = true;
+                self.switch_cursor = Some(self.pointer());
+                self.st.pointed = None;
+                if k == VK_TAB && !ctrl {
+                    self.choose(if shift { -1 } else { 1 });
+                } else if k == VK_DELETE || ctrl && k == VK_W {
+                    if !repeat && !self.run.hands_off {
+                        self.switch_key(VK_DELETE);
+                    }
+                } else if !ctrl {
+                    self.switch_key(k);
+                }
+            }
+            return;
+        }
         let system = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::System));
         if system {
             self.cancel(Tick::PowerMenu);
@@ -2580,10 +2599,10 @@ impl App {
         util::thread("open", move || crate::acts::launch(&tools, &program));
     }
     /// Gather the windows to choose from. `same`: only those of the app in front.
-    fn begin_switch(&mut self, back: bool, same: bool) {
+    fn gather_switch(&mut self, monitor: isize, back: bool, same: bool) {
         use smooth_core::tasks::{begin, by_use, nearby};
         self.windows();
-        self.switch_on = self.here();
+        self.switch_on = monitor;
         let st = &mut self.st;
         let everywhere = st.cfg.switcher.desktops.includes_other_desktops(wins::all_desktops().1);
         let stacked: Vec<isize> = st.wins.iter().map(|w| w.hwnd).filter(|h| everywhere || !wins::elsewhere(*h)).collect();
@@ -2599,6 +2618,18 @@ impl App {
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
+    }
+    pub fn switch_from_bar(&mut self, monitor: isize) {
+        if keys::SWITCHING.load(Relaxed) || self.panel() == Some(&What::Switcher) {
+            return;
+        }
+        self.cancel(Tick::Switcher);
+        self.gather_switch(monitor, false, false);
+        self.switch_button = true;
+        self.open(What::Switcher, Some(monitor), None);
+    }
+    fn begin_switch(&mut self, back: bool, same: bool) {
+        self.gather_switch(self.here(), back, same);
         // Give a borderless game time to lower its window before Alt comes up.
         // Elsewhere a quick tap still switches without drawing a panel.
         if self.fullscreen_game && !self.run.hands_off && !self.switch_all.is_empty() {
@@ -2635,6 +2666,8 @@ impl App {
     }
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
+        self.switch_button = false;
+        self.switch_cursor = None;
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.st.switch_selected = 0;

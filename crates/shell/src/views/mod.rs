@@ -111,7 +111,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Notifications) | What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,
         What::Island(I::Todos) | What::Widget(I::Todos) => LISTS | EDIT | VIEW,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop | I::TouchKeyboard | I::TaskView) => 0,
+        What::Island(I::ShowDesktop | I::TouchKeyboard | I::TaskView | I::Switcher) => 0,
         What::Island(I::Batteries) => NET | POWER,
         What::Island(I::Desktops | I::RecycleBin) => APPS,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,

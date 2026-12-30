@@ -194,6 +194,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
             return Some(vec![]);
         }
+        "bar-switcher" => {
+            st.cfg.bar.move_to(Island::Switcher, smooth_core::config::Zone::Middle, Some(Island::Apps));
+            return Some(vec![]);
+        }
         "bar-task-view" => {
             st.cfg.bar.move_to(Island::TaskView, smooth_core::config::Zone::Middle, Some(Island::Pill));
             return Some(vec![]);
