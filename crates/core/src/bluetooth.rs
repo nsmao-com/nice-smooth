@@ -116,7 +116,8 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
             continue;
         }
         let ends: Vec<_> = sound.iter().filter(|e| numbers().any(|n| n == e.0)).collect();
-        d.container = ends.first().map(|e| e.0).or(numbers().next()).unwrap_or(0);
+        // The connect/disconnect command must go to the live transport.
+        d.container = ends.iter().find(|e| e.1).or(ends.first()).map(|e| e.0).or(numbers().next()).unwrap_or(0);
         d.audio = !ends.is_empty();
         if d.audio {
             // Only the sound tells whether headphones are connected: the other half of them may stay with us without it.
@@ -240,7 +241,7 @@ mod tests {
     fn headphones_are_connected_when_their_sound_is() {
         // Paired both ways, and one of them stays connected without any sound. The others have a number for each way.
         let all = vec![paired("Buds", 1, false, false), paired("Buds", 1, true, true), paired("Mouse", 2, true, true), paired("Big", 3, true, false), paired("Big", 4, false, true)];
-        let v = devices(all, &[], &[(1, false), (1, false), (4, false), (4, true), (0, true)]);
+        let v = devices(all, &[], &[(1, false), (1, false), (3, false), (4, false), (4, true), (0, true)]);
         assert_eq!(v.iter().map(|d| (d.container, d.audio, d.connected)).collect::<Vec<_>>(), [(4, true, true), (2, false, true), (1, true, false)]);
     }
     #[test]

@@ -474,6 +474,7 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 }
 
 const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+const PRESENT: &HSTRING = h!("System.Devices.Aep.IsPresent");
 fn property<T: RuntimeType + 'static>(p: &windows_collections::IMapView<HSTRING, IInspectable>, name: &HSTRING) -> Option<T> {
     p.Lookup(name).ok()?.cast::<windows::Foundation::IReference<T>>().ok()?.Value().ok()
 }
@@ -511,30 +512,100 @@ pub fn unpair(container: u128) -> Result<bool> {
     Ok(true)
 }
 
-fn paired() -> Vec<Bluetooth> {
+// A previous radio can leave a second Classic pairing for one physical
+// address. LE addresses can be private and rotate; leave those to containers.
+fn classic_address(s: &str) -> Option<u64> {
+    let mut digits = s.trim().to_owned();
+    if digits.len() == 17 {
+        let sep = digits.as_bytes()[2];
+        if !matches!(sep, b':' | b'-') || !digits.bytes().enumerate().all(|(i, b)| (i % 3 == 2) == (b == sep)) {
+            return None;
+        }
+        digits.retain(|c| c != sep as char);
+    }
+    if digits.len() != 12 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u64::from_str_radix(&digits, 16).ok()?;
+    (n != 0 && n != 0xffff_ffff_ffff).then_some(n)
+}
+
+struct Endpoint {
+    device: Paired,
+    address: Option<u64>,
+    present: Option<bool>,
+}
+
+fn endpoints(low_energy: bool, selector: Result<HSTRING>) -> Result<Vec<Endpoint>> {
     const MAJOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
     const MINOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Minor");
     const APPEARANCE: &HSTRING = h!("System.Devices.Aep.Bluetooth.Le.Appearance");
-    let ask = |low_energy: bool, selector: Result<HSTRING>| -> Result<Vec<Paired>> {
-        let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, CONTAINER, MAJOR, MINOR, APPEARANCE]))?.join()?;
-        let one = |d: DeviceInformation| {
-            let p = d.Properties().ok()?;
-            let class = property(&p, MAJOR).zip(property(&p, MINOR));
-            Some(Paired {
+    const ADDRESS: &HSTRING = h!("System.Devices.Aep.DeviceAddress");
+    let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, PRESENT, ADDRESS, CONTAINER, MAJOR, MINOR, APPEARANCE]))?.join()?;
+    let one = |d: DeviceInformation| {
+        let p = d.Properties().ok()?;
+        let class = property(&p, MAJOR).zip(property(&p, MINOR));
+        let address = if low_energy { None } else { property::<HSTRING>(&p, ADDRESS).and_then(|s| classic_address(&s.to_string())) };
+        Some(Endpoint {
+            address,
+            present: property(&p, PRESENT),
+            device: Paired {
                 name: d.Name().ok()?.to_string(),
                 connected: property(&p, CONNECTED).unwrap_or(false),
                 low_energy,
                 container: property::<GUID>(&p, CONTAINER).map_or(0, |g| g.to_u128()),
                 kind: kind(class, property(&p, APPEARANCE)),
-            })
-        };
-        Ok(all.into_iter().filter_map(one).collect())
+            },
+        })
     };
-    let all: Vec<Paired> = sorts().into_iter().flat_map(|(le, s)| ask(le, s).unwrap_or_default()).collect();
-    let batteries = if all.iter().any(|d| d.connected) { levels(BTH_NODES).unwrap_or_default() } else { vec![] };
+    Ok(all.into_iter().filter_map(one).collect())
+}
+
+#[derive(Default)]
+struct Nodes {
+    levels: Vec<Level>,
+    present: HashMap<u128, bool>,
+}
+
+fn reconcile(all: Vec<Endpoint>, mut nodes: Nodes, sound: &[(u128, bool)]) -> Vec<Bluetooth> {
+    let mut chosen: Vec<Endpoint> = vec![];
+    let mut retired = vec![];
+    let rank = |e: &Endpoint| {
+        let c = e.device.container;
+        let audio = c != 0 && !e.device.kind.input();
+        (audio && sound.contains(&(c, true)), e.present != Some(false), e.present == Some(true), audio && sound.contains(&(c, false)), e.device.connected, c != 0)
+    };
+    for mut e in all.into_iter().filter(|e| !e.device.name.is_empty()) {
+        let c = e.device.container;
+        // Missing properties are common. Only an explicit absence overrides
+        // a cached connection. Keep the pairing so it can still be reconnected.
+        e.present = e.present.or_else(|| nodes.present.get(&c).copied());
+        if e.present == Some(false) {
+            e.device.connected = false;
+            retired.push(c);
+        }
+        if let Some(old) = chosen.iter_mut().find(|other| e.address.is_some() && other.address == e.address) {
+            if rank(&e) > rank(old) {
+                std::mem::swap(old, &mut e);
+            }
+            retired.push(e.device.container);
+        } else {
+            chosen.push(e);
+        }
+    }
+    // Don't let the name fallback give a discarded radio's charge to a
+    // different headset. A shared container can still have a live LE node.
+    nodes.levels.retain(|l| l.container == 0 || !retired.contains(&l.container) || chosen.iter().any(|e| e.device.container == l.container && e.present != Some(false)));
+    devices(chosen.into_iter().map(|e| e.device).collect(), &nodes.levels, sound)
+}
+
+fn paired() -> Vec<Bluetooth> {
+    let all: Vec<_> = sorts().into_iter().flat_map(|(le, s)| endpoints(le, s).unwrap_or_default()).collect();
     let sound: Vec<_> = headset::ends().iter().map(|e| (e.of, e.open)).collect();
-    let mut list = devices(all, &batteries, &sound);
-    fill_input_levels(&mut list, || levels(HID_NODES).unwrap_or_default());
+    let read = all.iter().any(|e| e.device.connected || (e.device.container != 0 && sound.contains(&(e.device.container, true))));
+    let nodes = if read { levels(BTH_NODES).unwrap_or_default() } else { Nodes::default() };
+    let mut list = reconcile(all, nodes, &sound);
+    fill_input_levels(&mut list, || levels(HID_NODES).unwrap_or_default().levels);
     list
 }
 const BTH_NODES: &HSTRING = h!("System.Devices.DeviceInstanceId:~<\"BTH\"");
@@ -554,20 +625,33 @@ fn fill_input_levels(list: &mut [Bluetooth], read: impl FnOnce() -> Vec<Level>) 
 }
 /// What Windows knows about batteries hangs on the devices its drivers have made: of headsets, and of what has the battery
 /// service, which it reads by itself. Nothing is asked of the device.
-fn levels(selector: &HSTRING) -> Result<Vec<Level>> {
+fn levels(selector: &HSTRING) -> Result<Nodes> {
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     const DEVICE: &HSTRING = h!("System.Devices.ContainerId");
-    let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(selector, &names(&[BATTERY, DEVICE]), DeviceInformationKind::Device)?.join()?;
-    let one = |d: DeviceInformation| {
-        let p = d.Properties().ok()?;
-        Some(Level { percent: property(&p, BATTERY)?, name: d.Name().unwrap_or_default().to_string(), container: property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128()) })
-    };
-    Ok(all.into_iter().filter_map(one).collect())
+    const HERE: &HSTRING = h!("System.Devices.Present");
+    let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(selector, &names(&[BATTERY, DEVICE, HERE]), DeviceInformationKind::Device)?.join()?;
+    let mut nodes = Nodes::default();
+    for d in all {
+        let Ok(p) = d.Properties() else { continue };
+        let container = property::<GUID>(&p, DEVICE).map_or(0, |g| g.to_u128());
+        let present = property::<bool>(&p, HERE);
+        if container != 0 {
+            // A single absent service does not make the whole device absent.
+            *nodes.present.entry(container).or_default() |= present != Some(false);
+        }
+        if present == Some(false) {
+            continue;
+        }
+        if let Some(percent) = property(&p, BATTERY) {
+            nodes.levels.push(Level { percent, name: d.Name().unwrap_or_default().to_string(), container });
+        }
+    }
+    Ok(nodes)
 }
 /// Says when a paired device connects or leaves, for as long as the watchers are kept.
 fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
     let start = |selector: Result<HSTRING>| -> Result<DeviceWatcher> {
-        let w = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED]))?;
+        let w = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&selector?, &names(&[CONNECTED, PRESENT]))?;
         let (added, updated, removed) = (changed.clone(), changed.clone(), changed.clone());
         w.Added(&TypedEventHandler::new(move |w: windows::core::Ref<DeviceWatcher>, _| {
             // It begins with everything that is there already.
@@ -578,7 +662,8 @@ fn watch_devices(changed: &Post<()>) -> Vec<DeviceWatcher> {
         }))?;
         w.Updated(&TypedEventHandler::new(move |_, u: windows::core::Ref<DeviceInformationUpdate>| {
             // The strength of the signal is an update as well.
-            if u.ok()?.Properties()?.HasKey(CONNECTED)? {
+            let p = u.ok()?.Properties()?;
+            if p.HasKey(CONNECTED)? || p.HasKey(PRESENT)? {
                 updated(());
             }
             Ok(())
@@ -855,13 +940,42 @@ mod tests {
         assert_eq!(list.map(|d| d.battery), [None, Some(88), None, Some(0), None]);
     }
     #[test]
+    fn stale_radios_cannot_supply_a_connection_or_battery() {
+        let address = classic_address("01:23:45:67:89:AB");
+        assert_eq!(address, Some(0x0123_4567_89ab));
+        assert_eq!(classic_address("01-23-45-67-89-ab"), address);
+        assert_eq!(classic_address("0123456789ab"), address);
+        for bad in ["", "000000000000", "ff:ff:ff:ff:ff:ff", "0:123:45:67:89:ab", "+123456789ab"] {
+            assert_eq!(classic_address(bad), None);
+        }
+        let headset = |container, address, present| Endpoint { device: Paired { name: "Buds".into(), container, connected: true, ..Default::default() }, address, present };
+        let old = || Nodes { present: HashMap::from([(1, false)]), levels: vec![Level { name: "Buds".into(), container: 1, percent: 90 }] };
+        let v = reconcile(vec![headset(1, address, None), headset(2, address, Some(false))], old(), &[(2, false)]);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].audio && v[0].container == 2);
+        assert!(!v[0].connected && v[0].battery.is_none());
+        for reverse in [true, false] {
+            let mut all = vec![headset(1, address, None), headset(2, address, Some(true)), headset(3, Some(5), None)];
+            if reverse {
+                all.reverse();
+            }
+            let v = reconcile(all, old(), &[(1, false), (2, true)]);
+            assert_eq!(v.len(), 2);
+            assert!(v.iter().all(|d| d.connected && d.battery.is_none()));
+            assert_eq!(v.iter().find(|d| d.audio).unwrap().container, 2);
+        }
+        let v = reconcile(vec![headset(1, None, None), headset(2, None, None)], old(), &[]);
+        assert_eq!(v.len(), 2);
+        assert!(v[0].connected && !v[1].connected);
+    }
+    #[test]
     #[ignore = "reads the Windows device catalog"]
     fn battery_selectors_are_accepted_by_windows() {
         let (tx, rx) = channel();
         crate::util::thread("battery selectors", move || {
-            let _ = tx.send([BTH_NODES, HID_NODES].map(|selector| levels(selector).is_ok()));
+            let _ = tx.send(([BTH_NODES, HID_NODES].map(|selector| levels(selector).is_ok()), sorts().map(|(le, s)| endpoints(le, s).is_ok())));
         });
-        assert_eq!(rx.recv_timeout(Duration::from_secs(30)).unwrap(), [true, true]);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(30)).unwrap(), ([true, true], [true, true]));
     }
 
     #[test]
