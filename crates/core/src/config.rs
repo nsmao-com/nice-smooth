@@ -567,6 +567,8 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    pub hide_delay: u16,
+    pub show_delay: u16,
     pub reveal_alerts: bool,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
@@ -699,6 +701,10 @@ pub struct OnScreen {
     pub off: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide: Option<Hide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_delay: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_delay: Option<u16>,
     /// None follows the global open-app policy, including "All on main".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_apps: Option<bool>,
@@ -787,6 +793,27 @@ impl Bar {
             return Hide::Never;
         }
         self.screens.get(screen).and_then(|s| s.hide).unwrap_or(self.hide)
+    }
+    /// Milliseconds before hiding and before showing at the edge, respectively.
+    pub fn delays(&self, screen: Option<&str>) -> (u16, u16) {
+        let s = screen.and_then(|key| self.screens.get(key));
+        (s.and_then(|s| s.hide_delay).unwrap_or(self.hide_delay), s.and_then(|s| s.show_delay).unwrap_or(self.show_delay))
+    }
+    pub fn set_hide_delay(&mut self, screen: Option<&str>, ms: u16) {
+        let ms = ms.min(Self::HIDE_DELAY_MAX);
+        let local = (ms != self.hide_delay).then_some(ms);
+        match screen {
+            Some(key) => self.on_screen(key, |s| s.hide_delay = local),
+            None => self.hide_delay = ms,
+        }
+    }
+    pub fn set_show_delay(&mut self, screen: Option<&str>, ms: u16) {
+        let ms = ms.min(Self::SHOW_DELAY_MAX);
+        let local = (ms != self.show_delay).then_some(ms);
+        match screen {
+            Some(key) => self.on_screen(key, |s| s.show_delay = local),
+            None => self.show_delay = ms,
+        }
     }
     pub fn edge_for(&self, island: Island) -> Edge {
         if !self.split {
@@ -1054,6 +1081,8 @@ impl Bar {
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
             s.without.retain(|i| *i != Island::Pill);
+            s.hide_delay = s.hide_delay.map(|ms| ms.min(Self::HIDE_DELAY_MAX));
+            s.show_delay = s.show_delay.map(|ms| ms.min(Self::SHOW_DELAY_MAX));
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
         if self.desktop_by_apps {
@@ -1068,6 +1097,8 @@ impl Bar {
             self.corner_delay = 500;
         }
         self.preview_delay = self.preview_delay.min(Self::PREVIEW_DELAY_MAX);
+        self.hide_delay = self.hide_delay.min(Self::HIDE_DELAY_MAX);
+        self.show_delay = self.show_delay.min(Self::SHOW_DELAY_MAX);
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
@@ -1129,6 +1160,8 @@ impl Bar {
     }
     pub const DISTANCE_MAX: f32 = 24.0;
     pub const PREVIEW_DELAY_MAX: u16 = 1000;
+    pub const HIDE_DELAY_MAX: u16 = 5000;
+    pub const SHOW_DELAY_MAX: u16 = 1000;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const SPACING_MIN: f32 = 38.0;
@@ -1517,6 +1550,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_delay: 0,
+            show_delay: 30,
             reveal_alerts: false,
             edge_glow: true,
             edge_glow_apps: false,
@@ -2515,6 +2550,25 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(c.bar.corners_on("tv"), [HotAction::Off, HotAction::Previous, HotAction::Off, HotAction::Off]);
         assert_eq!(c.bar.corners_on("main")[0], HotAction::Next);
+    }
+    #[test]
+    fn hide_and_show_delays_follow_the_shared_settings_independently() {
+        let mut cfg = Config::default();
+        let bar = &mut cfg.bar;
+        assert_eq!(bar.delays(Some("desk")), (0, 30));
+        bar.set_hide_delay(Some("desk"), 800);
+        bar.set_show_delay(None, 120);
+        assert_eq!(bar.delays(Some("desk")), (800, 120));
+        bar.set_show_delay(Some("tv"), 500);
+        bar.set_hide_delay(None, 150);
+        assert_eq!(bar.delays(Some("tv")), (150, 500));
+        bar.set_hide_delay(Some("desk"), 150);
+        assert!(!bar.screens.contains_key("desk"));
+        let saved = Config::parse(&toml::to_string_pretty(&cfg).unwrap());
+        assert_eq!(saved.bar.delays(Some("tv")), (150, 500));
+        let cfg = Config::parse("[bar]\nhide_delay=5200\nshow_delay=2000\n[bar.screens.tv]\nhide_delay=6000\nshow_delay=3000");
+        assert_eq!(cfg.bar.delays(None), (5000, 1000));
+        assert_eq!(cfg.bar.delays(Some("tv")), (5000, 1000));
     }
     #[test]
     fn a_screen_differs_only_where_it_was_told_to() {

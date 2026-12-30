@@ -151,6 +151,18 @@ fn on_fullscreen_edge(m: &util::Monitor, edge: Edge, (x, y): (i32, i32)) -> bool
     (m.x..m.x + m.w).contains(&x) && (0..(2.0 * m.scale).round().max(2.0) as i32).contains(&depth)
 }
 
+/// Repaints cannot postpone a hide. Returning to the bar or entering full screen cancels it.
+fn hide_deadline(since: &mut Option<Instant>, leaving: bool, ms: u16, now: Instant) -> Option<Instant> {
+    if leaving && ms != 0 {
+        let due = *since.get_or_insert(now) + Duration::from_millis(ms.into());
+        if now < due {
+            return Some(due);
+        }
+    }
+    *since = None;
+    None
+}
+
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
@@ -197,7 +209,7 @@ pub enum Tick {
     Banner,
     /// What is being dragged hangs straight again.
     Level,
-    Reveal,
+    Reveal(isize),
     /// A finger has rested long enough to mean the right button.
     Hold,
     /// Is the window on the pointer still wanted there?
@@ -1319,11 +1331,11 @@ impl App {
                     self.close(false);
                 }
             }
-            Tick::Reveal => {
+            Tick::Reveal(id) => {
                 // A window may have come into the corner by now.
                 self.look_around();
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                if self.screen(id).is_some_and(|s| s.side != Side::Here && !self.covered.contains(&id) && self.at_edge(s)) {
+                    self.revealed = Some(id);
                     self.look_around();
                 }
             }
@@ -3175,7 +3187,13 @@ impl App {
                 news: pointed || shot || self.news(id, full),
                 clock: !full && !self.game && self.st.cfg.bar.keep_clock && self.st.cfg.status.shows(Symbol::Clock) && self.st.cfg.bar.is_on(Island::Clock, self.st.key(id)),
             });
-            if s.side != side {
+            let ms = self.st.cfg.bar.delays(Some(self.st.key(id))).0;
+            let leaving = !full && s.side == Side::Here && side != Side::Here;
+            if let Some(due) = hide_deadline(&mut self.screens[n].hiding_since, leaving, ms, Instant::now()) {
+                self.at(Tick::Look, due);
+                continue;
+            }
+            if self.screens[n].side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
                 self.dirty |= topic::CLOCK;
@@ -4799,6 +4817,20 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hiding_waits_once_and_a_return_cancels_the_deadline() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut since = None;
+        assert_eq!(hide_deadline(&mut since, true, 0, start), None);
+        assert_eq!(hide_deadline(&mut since, true, 500, start), Some(at(500)));
+        assert_eq!(hide_deadline(&mut since, true, 500, at(300)), Some(at(500)));
+        assert_eq!(hide_deadline(&mut since, false, 500, at(400)), None);
+        assert_eq!(hide_deadline(&mut since, true, 500, at(450)), Some(at(950)));
+        assert_eq!(hide_deadline(&mut since, true, 500, at(950)), None);
+        assert!(since.is_none());
+    }
 
     #[test]
     fn a_late_graphics_device_is_retried_but_not_forever() {

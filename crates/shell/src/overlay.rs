@@ -296,6 +296,8 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
+    /// Start of the current uninterrupted request to leave this screen.
+    pub hiding_since: Option<Instant>,
     /// The pill is out without the others, so it takes the middle of the screen.
     alone: bool,
     /// What was out of sight goes to its new place unseen.
@@ -392,6 +394,7 @@ impl Overlay {
             held: None,
             region: vec![],
             side: if covered { Side::Gone } else { Side::Here },
+            hiding_since: None,
             alone: false,
             unseen: false,
             kept_off: covered,

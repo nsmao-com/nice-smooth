@@ -200,6 +200,11 @@ impl App {
                 // Automatic checks only pretend to have a pointer, so Windows says it is not here.
                 if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
                     if let Some(n) = self.index(h) {
+                        let id = self.screens[n].m.id;
+                        self.cancel(Tick::Reveal(id));
+                        if self.revealed == Some(id) && self.st.cfg.bar.delays(Some(self.st.key(id))).0 > 0 {
+                            self.after(Tick::Look, 0);
+                        }
                         self.point(n, None);
                     }
                 }
@@ -225,21 +230,26 @@ impl App {
     // The mouse.
 
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
-    fn at_the_edge(&mut self, n: usize) {
+    fn at_the_edge(&mut self, n: usize, direct: bool) {
+        let id = self.screens[n].m.id;
+        let tick = Tick::Reveal(id);
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].side == Side::Here || self.covered.contains(&id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
         if !self.at_edge(&self.screens[n]) {
+            self.cancel(tick);
             return;
         }
-        if self.st.cfg.bar.edge_glow {
+        if !self.waiting(tick) && self.st.cfg.bar.edge_glow {
             let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
             self.screens[n].touched(&self.st, self.motion, x);
         }
-        self.after(Tick::Reveal, 30);
+        // A click, touch or file drag should not pay the accidental-hover delay.
+        let delay = if direct { 30 } else { self.st.cfg.bar.delays(Some(self.st.key(id))).1 };
+        self.after(tick, delay.into());
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -255,8 +265,11 @@ impl App {
         if let Grab::Sheet(grip) = self.grab {
             return self.drag_settings(pos, grip);
         }
+        if self.screens[n].hiding_since.is_some() {
+            self.after(Tick::Look, 0);
+        }
         if !self.st.cfg.bar.click_edge {
-            self.at_the_edge(n);
+            self.at_the_edge(n, false);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -870,7 +883,7 @@ impl App {
         let Some((slot, place)) = hit else {
             // The edge click only reveals the bar. Never pass it on to the button that appears.
             if self.st.cfg.bar.click_edge && button == Button::Left && self.panel().is_none() {
-                self.at_the_edge(n);
+                self.at_the_edge(n, true);
             }
             // Between the islands of a bar in one piece. Next to a panel this is outside, as anywhere else.
             if self.screens[n].on_band(&self.st, x, y) {
@@ -1149,6 +1162,8 @@ impl App {
                 }
             }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
+            Slide::HideDelay(key) => self.set(|c| c.bar.set_hide_delay(key.as_deref(), (Bar::HIDE_DELAY_MAX as f32 * v / 50.0).round() as u16 * 50)),
+            Slide::ShowDelay(key) => self.set(|c| c.bar.set_show_delay(key.as_deref(), (Bar::SHOW_DELAY_MAX as f32 * v / 10.0).round() as u16 * 10)),
             Slide::StripGap => self.set(|c| c.bar.strip_distance = Some((Bar::DISTANCE_MAX * v).round())),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
@@ -2544,7 +2559,7 @@ impl App {
                 return;
             }
             self.last = (sx, sy);
-            self.at_the_edge(n);
+            self.at_the_edge(n, true);
             self.point(n, None);
             let on = self.screens[n].hit(&self.st, at.0, at.1);
             let spot = on.and_then(|(s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| (matches!(s.act, Act::Slide(_)), s.take.is_some()));
@@ -2685,7 +2700,7 @@ impl App {
         match at {
             Some((sx, sy)) => {
                 self.last = (sx, sy);
-                self.at_the_edge(n);
+                self.at_the_edge(n, true);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 self.dropping = true;
                 self.point(n, Some((x, y)));
@@ -2704,6 +2719,7 @@ impl App {
                 self.cancel(Tick::Unhover);
             }
             None => {
+                self.cancel(Tick::Reveal(self.screens[n].m.id));
                 self.point(n, None);
                 self.dropping = false;
                 self.after(Tick::Unhover, 350)

@@ -371,6 +371,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.apps_on",
             "bar.floating_panels",
             "bar.hide",
+            "bar.hide_delay",
+            "bar.show_delay",
             "bar.reveal_alerts",
             "bar.edge_glow",
             "bar.edge_glow_apps",
@@ -699,6 +701,20 @@ fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
     let hint = if l.ui.st.cfg.bar.click_edge { tr("Click the edge to show the bar") } else { tr("Touch the screen edge to bring it back") };
     l.pick(tr("Hide by itself"), hint, &items.map(|(name, h)| (name, now == h, set(h))));
 }
+fn hiding_delays(l: &mut List, now: Hide, screen: Option<&str>) {
+    if matches!(now, Hide::Never) {
+        return;
+    }
+    let bar = &l.ui.st.cfg.bar;
+    let (hide, show) = bar.delays(screen);
+    let click_edge = bar.click_edge;
+
+    l.amount(tr("Hide delay"), &format!("{hide} ms"), hide as f32 / Bar::HIDE_DELAY_MAX as f32, Slide::HideDelay(screen.map(str::to_owned)));
+
+    if !click_edge {
+        l.amount(tr("Show delay at the edge"), &format!("{show} ms"), show as f32 / Bar::SHOW_DELAY_MAX as f32, Slide::ShowDelay(screen.map(str::to_owned)));
+    }
+}
 fn hiding_note(l: &mut List, now: Hide) {
     match now {
         Hide::Never => {}
@@ -765,6 +781,7 @@ fn bar(l: &mut List) {
                     Rc::new(move |c: &mut Config| c.bar.on_screen(&key, |s| s.hide = (h != all).then_some(h)))
                 });
                 hiding_note(l, now);
+                hiding_delays(l, now, Some(&key));
             }
             let s = cfg.bar.screens.get(&key).cloned().unwrap_or_default();
             l.pick(
@@ -814,6 +831,7 @@ fn bar(l: &mut List) {
     if !cfg.bar.split {
         hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
         hiding_note(l, cfg.bar.hide);
+        hiding_delays(l, cfg.bar.hide, None);
     }
     if cfg.bar.split || cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
