@@ -1713,17 +1713,18 @@ pub fn singing(st: &State) -> bool {
     st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
-    let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
-    let song = [t.title.as_str(), t.artist.as_str()];
+    let line = st.line().and_then(|i| st.lyrics.as_ref()?.get(i)).map(|l| l.text.as_str()).filter(|l| !l.trim().is_empty());
     let (line, below) = match line {
-        Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
-        None => (song[0], song[1].to_string()),
+        Some(l) => (l, ""),
+        None => (t.title.as_str(), t.artist.as_str()),
     };
     // A long line is written smaller before it is cut short.
     let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, r.cy() - 18.0, r.w, 20.0) };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, r.cy() + 1.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    if !below.is_empty() {
+        ui.center(below, rect(r.x, r.cy() + 1.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    }
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
@@ -2381,6 +2382,23 @@ mod tests {
             let panel = e.draw(&st, ctx, initial, |ui| draw(ui, Island::Status));
             let key = panel.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))).unwrap();
             assert_eq!(key.detail, if on { "English · EN A" } else { "English · EN a" });
+        }
+    }
+    #[test]
+    fn lyrics_center_only_the_sung_line_and_restore_the_title_in_gaps() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        st.track = Some(crate::state::tests::track("music", true));
+        let e = Easel::new();
+        let area = rect(0., 0., 300., 48.);
+        for (time, words, active) in [(0., "Line", true), (0., " ", false), (120., "Later", false)] {
+            st.lyrics = Some([smooth_core::lyrics::Line { at: time, text: words.into() }].into());
+            let t = st.track.as_ref().unwrap();
+            let out = e.draw(&st, screen(768.), (area.w, area.h), |ui| sung(ui, &st, t, area));
+            let (r, label, _) = out.verse.unwrap();
+            assert_eq!(r.cy() == area.cy(), active);
+            assert_eq!(label, if active { words } else { &t.title });
         }
     }
     #[test]
