@@ -792,7 +792,14 @@ pub struct FileDialog {
 
 impl FileDialog {
     fn run(self, name: &str, pick: impl FnOnce() -> Option<Msg> + Send + 'static) {
-        thread(name, move || self.finish(pick()));
+        // The usual worker starts in the multithreaded apartment. Shell
+        // dialogs and the image decoder following them need a live STA.
+        let link = self.link.clone();
+        let back = self.back;
+        let worker = std::thread::Builder::new().name(name.into());
+        if worker.spawn(move || self.finish(crate::pick::in_apartment(pick))).is_err() {
+            Self { link, back }.finish(None);
+        }
     }
 
     pub(crate) fn finish(self, result: Option<Msg>) {

@@ -12,11 +12,21 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Blocks, so call it on its own thread.
+pub fn in_apartment<T>(pick: impl FnOnce() -> Option<T>) -> Option<T> {
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() };
+        }
+    }
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()? };
+    let _apartment = Apartment;
+    pick()
+}
+
+/// Blocks, so call it on its own STA thread.
 fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<String> {
     unsafe {
-        CoUninitialize();
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let d: IFileDialog = CoCreateInstance(kind, None, CLSCTX_ALL).ok()?;
         let name = HSTRING::from(name);
         d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
@@ -51,12 +61,19 @@ const LOOKING: u8 = 1;
 const TAKEN: u8 = 2;
 const DROPPED: u8 = 3;
 
-fn under(x: i32, y: i32) -> Color {
+fn sample(c: u32) -> Option<Color> {
+    // CLR_INVALID has all 32 bits set; white has just the low 24.
+    (c != u32::MAX).then(|| smooth_core::color::rgb((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff)))
+}
+fn under(x: i32, y: i32) -> Option<Color> {
     unsafe {
         let dc = GetDC(None);
+        if dc.is_invalid() {
+            return None;
+        }
         let c = GetPixel(dc, x, y).0;
         ReleaseDC(None, dc);
-        smooth_core::color::rgb((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff))
+        sample(c)
     }
 }
 fn finish(state: u8) -> LRESULT {
@@ -122,9 +139,9 @@ pub fn colour(link: &Link) {
                 break;
             }
             // What is under a resting pointer may change as well.
-            let now = (under(x, y), x, y, state == TAKEN);
-            if last != Some(now) {
-                last = Some(now);
+            let now = under(x, y).map(|c| (c, x, y, state == TAKEN));
+            if last != now || state == TAKEN {
+                last = now;
                 link.send(Msg::Picked(last));
             }
             if state == TAKEN {
@@ -134,4 +151,30 @@ pub fn colour(link: &Link) {
         }
         STATE.store(IDLE, SeqCst);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_samples_are_not_white() {
+        assert_eq!(sample(u32::MAX), None);
+        assert_eq!(sample(0xffffff), Some(smooth_core::color::rgb(0xffffff)));
+        assert_eq!(sample(0x332211), Some(smooth_core::color::rgb(0x112233)));
+    }
+
+    #[test]
+    fn cancellation_releases_the_apartment_on_the_dialog_thread() {
+        std::thread::spawn(|| {
+            assert_eq!(in_apartment(|| in_apartment(|| None::<()>)), None);
+            unsafe {
+                CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+                assert_eq!(in_apartment(|| Some(1)), None);
+                CoUninitialize();
+            }
+        })
+        .join()
+        .unwrap();
+    }
 }
