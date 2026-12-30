@@ -148,6 +148,16 @@ const WINDOW_DRAG: f32 = 14.0;
 /// How long the pill shows the volume or the brightness.
 const LEVEL: Duration = Duration::from_millis(1500);
 
+fn quick_hover(st: &State, slot: Slot, act: &Act) -> bool {
+    st.cfg.quick.hover && slot == Slot::Bar(Island::Status) && matches!(act, Act::Toggle(What::Quick(Quick::Main)))
+}
+
+/// A panel may be floating or may have replaced the island in its bar slot.
+/// A tooltip inside either presentation is not a request to leave it.
+fn hover_content(panel: &Panel, monitor: isize, content: &What) -> bool {
+    panel.monitor == monitor && panel.what == *content
+}
+
 impl App {
     fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
@@ -703,6 +713,29 @@ impl App {
         self.tray_hover.to(icon, x, y, place);
     }
 
+    fn in_hover_panel(&self, n: usize, slot: Slot) -> bool {
+        let screen = &self.screens[n];
+        self.shown.panel.as_ref().is_some_and(|p| screen.surface(slot).is_some_and(|s| hover_content(p, screen.m.id, &s.what)))
+    }
+
+    /// A resize can send a leave event without another move. Check the live
+    /// position on the panel's screen before acting on the old dismissal.
+    pub(crate) fn pointer_in_hover_panel(&mut self) -> bool {
+        if self.touched.is_some() || self.dropping {
+            return false;
+        }
+        let Some(panel) = self.shown.panel.as_ref() else { return false };
+        let Some(n) = self.screens.iter().position(|s| s.m.id == panel.monitor) else { return false };
+        let (sx, sy) = self.pointer();
+        let screen = &self.screens[n];
+        let (x, y) = screen.desktop_point(sx, sy);
+        if !screen.hit(&self.st, x, y).is_some_and(|(slot, _)| self.in_hover_panel(n, slot)) {
+            return false;
+        }
+        self.point(n, Some((x, y)));
+        true
+    }
+
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
@@ -729,8 +762,14 @@ impl App {
             (_, Some(_)) => delay,
             _ => 450,
         };
+        let quick = hit.zip(spot.as_ref()).is_some_and(|((_, slot, _), (act, _))| quick_hover(&self.st, slot, act));
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = hit.is_some_and(|(win, slot, _)| {
+                self.index(win).is_some_and(|n| {
+                    self.in_hover_panel(n, slot)
+                        || self.shown.panel.as_ref().is_some_and(|p| p.monitor == self.screens[n].m.id && matches!(slot, Slot::Bar(i) if crate::overlay::panel_owner(&p.what) == Some(i)))
+                })
+            });
             match (windows, self.panel()) {
                 (Some(((a, h), monitor)), Some(What::Windows(b))) if a == b && h == self.st.preview_one && self.is_open(&What::Windows(b.clone()), monitor) => self.cancel(Tick::Unhover),
                 // Crossing from another hover panel (e.g. a screenshot) must also arm
@@ -743,9 +782,11 @@ impl App {
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
             }
-            if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
+            if windows.is_none() && (quick || spot.as_ref().is_some_and(|s| s.1.is_some())) {
                 self.after(Tick::Tip, rest);
             }
+        } else if self.shown.panel.is_none() && quick {
+            self.after(Tick::Tip, rest);
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
@@ -816,6 +857,12 @@ impl App {
                 return;
             }
         }
+        if quick_hover(&self.st, slot, &s.act) && self.is_island(n, slot) {
+            if self.shown.panel.is_none() && self.finger.is_none() && !self.in_tray_menu() {
+                self.open_soft(What::Quick(Quick::Main), mon, r);
+            }
+            return;
+        }
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
@@ -823,12 +870,12 @@ impl App {
             self.tray_hover.rest();
         }
         // An open panel says more than the bubble, which would lie on top of it.
-        if matches!(slot, Slot::Bar(_)) && !self.soft && self.shown.panel.is_some() {
+        if self.is_island(n, slot) && !self.soft && self.shown.panel.is_some() {
             return;
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             // One inside it leaves it open, or nobody could reach its buttons.
-            if self.soft && slot != Slot::Pop {
+            if self.soft && !self.in_hover_panel(n, slot) {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
@@ -3140,6 +3187,46 @@ mod tests {
         assert!(app == press_target(&st, &Act::One("video".into(), 7), "Playing"));
         assert!(app != press_target(&st, &Act::One("video".into(), 8), "Video"));
         assert!(press_target(&st, &Act::None, "A") != press_target(&st, &Act::None, "B"));
+    }
+
+    #[test]
+    fn hover_quick_settings_only_from_the_status_button_when_enabled() {
+        let mut st = crate::ui::tests::state();
+        let status = Slot::Bar(Island::Status);
+        let quick = Act::Toggle(What::Quick(Quick::Main));
+        assert!(!quick_hover(&st, status, &quick));
+        st.cfg.quick.hover = true;
+        assert!(quick_hover(&st, status, &quick));
+        assert!(!quick_hover(&st, Slot::Pop, &quick));
+        assert!(!quick_hover(&st, status, &Act::Toggle(What::Calendar)));
+        assert!(!quick_hover(&st, status, &Act::Toggle(What::Quick(Quick::Bluetooth))));
+    }
+
+    #[test]
+    fn tips_on_screenshot_tools_and_tray_buttons_belong_to_the_open_panel() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, ctx, e) = (state(), screen(1152.), Easel::new());
+        st.stash.push(smooth_core::stash::StashKind::Image("picture.png".into()), 0, None);
+        st.shot = Some(Shot { id: st.stash.items[0].id, until: Instant::now(), away: false });
+        st.cfg.bar.tray_arrow = false;
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.tray.push(icon);
+        for (what, island) in [(What::Shot, Island::Pill), (What::Quick(Quick::Main), Island::Status)] {
+            let p = Panel { what: what.clone(), monitor: 1, from: Rect::default() };
+            for floating in [true, false] {
+                st.cfg.bar.floating_panels = floating;
+                assert_eq!(crate::overlay::grows_from(&st, &what, 1), (!floating).then_some(island));
+                let bounds = crate::views::size(&st, &e.gfx.shared, ctx, &what);
+                let out = e.draw(&st, ctx, bounds, |ui| crate::views::draw(ui, &what));
+                let button = out.spots.iter().find(|s| s.tip.is_some() && matches!(s.act, Act::Edit(_) | Act::Tray(0))).unwrap();
+                assert!(button.r.bottom() <= bounds.1 && button.r.right() <= bounds.0);
+                assert!(hover_content(&p, 1, &what));
+                assert!(!hover_content(&p, 2, &what));
+                assert!(!hover_content(&p, 1, &What::Island(island)));
+                assert!(!hover_content(&p, 1, &What::Calendar));
+            }
+        }
     }
 
     #[test]

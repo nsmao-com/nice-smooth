@@ -181,6 +181,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-meters" => What::Menu(Menu::Meters),
         "hidden-clock" => What::Island(Island::Clock),
         "status" => What::Island(Island::Status),
+        "settings-quick" => What::Settings(Page::Quick),
         "settings-language" => {
             st.drafts.insert(Field::Find, TextBox::new(tr("Compact language code")));
             What::Settings(Page::Islands)

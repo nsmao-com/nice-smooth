@@ -501,7 +501,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.pause_on_exit",
             "home.timer_history",
         ],
-        Page::Quick => &["quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Quick => &["quick.hover", "quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -1312,6 +1312,7 @@ fn home(l: &mut List) {
 
 fn quick(l: &mut List) {
     let st = l.ui.st;
+    l.toggle(tr("Open Quick settings on hover"), tr("Point to the network, sound or battery icons"), st.cfg.quick.hover, |c| c.quick.hover ^= true);
     if st.cfg.quick.shortcuts.len() < 4 {
         l.field(tr("Add shortcut"), tr("Program or folder"), Field::Shortcut, r"C:\…");
     }

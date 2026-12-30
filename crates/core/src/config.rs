@@ -1284,6 +1284,8 @@ pub struct SoundPreset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickCfg {
+    /// Pointing at the status icons can open the panel without taking focus.
+    pub hover: bool,
     /// Those that are shown, in their order.
     #[serde(deserialize_with = "known")]
     pub tiles: Vec<Tile>,
@@ -1643,6 +1645,7 @@ impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
         Self {
+            hover: false,
             shortcuts: vec![],
             sound_presets: vec![],
             tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],

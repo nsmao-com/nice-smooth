@@ -1391,7 +1391,7 @@ impl App {
                         // The menu or a captured slider can take the pointer outside
                         // the panel. Recheck after release, even without another move.
                         self.after(Tick::Unhover, 260);
-                    } else {
+                    } else if !self.pointer_in_hover_panel() {
                         self.close(false);
                     }
                 }
@@ -3680,6 +3680,16 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.cancel(Tick::Unhover);
+        if what == What::Quick(Quick::Main) {
+            // Use the same refresh and device watches as a click, without focus.
+            self.open_panel(what, Some(monitor), Some(from), false);
+            self.soft = true;
+            return;
+        }
+        if matches!(self.panel(), Some(What::Quick(_))) {
+            self.watch(None);
+        }
         self.park_settings();
         self.st.qr = None;
         self.st.preview_one = None;
@@ -4149,7 +4159,7 @@ impl App {
     }
 
     /// Is the menu of a tray icon open, or about to be? The bar does not leave from under it.
-    fn in_tray_menu(&self) -> bool {
+    pub(crate) fn in_tray_menu(&self) -> bool {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
