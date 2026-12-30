@@ -685,6 +685,7 @@ Round off square icons = 四角いアイコンの角を丸める
 Marks under open apps = 開いているアプリの印
 Dots = ドット
 Lines = 線
+Separate pinned and running apps = ピン留めしたアプリと起動中のアプリを分ける
 Recently used apps = 最近使ったアプリ
 Recycle Bin = ごみ箱
 Behind the apps, to drop files on = アプリの後ろに表示され、ファイルをドロップできます

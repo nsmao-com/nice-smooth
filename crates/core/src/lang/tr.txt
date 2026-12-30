@@ -687,6 +687,7 @@ Round off square icons = Kare simgelerin köşelerini yuvarla
 Marks under open apps = Açık uygulamaların altındaki işaretler
 Dots = Noktalar
 Lines = Çizgiler
+Separate pinned and running apps = Sabitlenmiş ve çalışan uygulamaları ayır
 Recently used apps = Son kullanılan uygulamalar
 Recycle Bin = Geri Dönüşüm Kutusu
 Behind the apps, to drop files on = Uygulamaların ardında, üzerine dosya bırakmak için

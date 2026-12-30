@@ -1340,6 +1340,15 @@ pub fn button(st: &State, t: &smooth_core::tasks::Task, monitor: isize) -> AppBu
     }
 }
 
+pub const PIN_GAP: f32 = 10.;
+
+pub fn pin_split(st: &State, tasks: &[smooth_core::tasks::Task]) -> Option<usize> {
+    if !st.cfg.bar.separate_pins || !tasks.first()?.pinned {
+        return None;
+    }
+    tasks.iter().position(|t| !t.pinned && !t.windows.is_empty())
+}
+
 /// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
 /// screen, and go when that is too little to read.
 pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -1348,7 +1357,8 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
     let all = st.tasks_on(ctx.monitor);
     let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
-    let each = ((ctx.w * 0.42 - all.len() as f32 * st.cfg.bar.icon_spacing) / n.max(1.0)).min(130.0).floor();
+    let gap = if pin_split(st, &all).is_some() { PIN_GAP } else { 0. };
+    let each = ((ctx.w * 0.42 - gap - all.len() as f32 * st.cfg.bar.icon_spacing) / n.max(1.0)).min(130.0).floor();
     if each < 44.0 {
         (0.0, 0.0)
     } else {
@@ -1435,7 +1445,14 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         });
     }
     let n = tasks.len().min(ctx.apps);
+    let split = pin_split(st, &tasks[..n]);
     for (i, t) in tasks[..n].iter().enumerate() {
+        if split == Some(i) {
+            let sep = c.edge.unwrap_or_else(|| c.dim.alpha(0.55));
+            f.add(PIN_GAP, |ui, r| {
+                ui.p.fill(r.center(1., 20.), 0.5, sep);
+            });
+        }
         let title = if t.windows.is_empty() { 0.0 } else { title };
         f.add(slot + title, |ui, all| {
             let r = rect(all.x, all.y, slot, all.h);
@@ -2635,6 +2652,43 @@ mod tests {
         assert_eq!(wide - size(&st, &sh, ctx, Island::Apps).0, st.cfg.bar.icon_spacing);
     }
 
+    #[test]
+    fn pin_separator_only_takes_space_between_visible_groups() {
+        use super::*;
+        use smooth_core::tasks::Task;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        let task = |id: &str, pinned, windows| Task { id: id.into(), pinned, windows };
+        st.tasks = vec![task("open", false, vec![1]), task("closed", true, vec![]), task("both", true, vec![2, 3]), task("recent", false, vec![])];
+        let mut ctx = Ctx { apps: 4, monitor: 1, w: 1100., h: 600. };
+        let width = |st: &State, ctx| size(st, &easel.gfx.shared, ctx, Island::Apps).0;
+        let original = width(&st, ctx);
+        st.cfg.bar.separate_pins = true;
+        let tasks = st.tasks_on(1);
+        assert_eq!(tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["closed", "both", "open", "recent"]);
+        assert_eq!(width(&st, ctx), original + PIN_GAP);
+        assert_eq!(pin_split(&st, &tasks[..2]), None);
+        assert_eq!(pin_split(&st, &tasks[2..]), None);
+        assert_eq!(pin_split(&st, &tasks), Some(2));
+        st.cfg.bar.several = Several::Apart;
+        assert_eq!(pin_split(&st, &st.tasks_on(1)), Some(3));
+        st.cfg.bar.several = Several::Next;
+        for w in (550..1100).step_by(13) {
+            ctx.w = w as f32;
+            let row = crate::layout::islands(&st, &easel.gfx.shared, &mut ctx, None);
+            let r = row.iter().find(|p| p.0 == Island::Apps).unwrap().1;
+            assert!(r.x >= 0. && r.right() <= ctx.w);
+            let out = easel.draw(&st, ctx, (r.w, r.h), |ui| draw(ui, Island::Apps));
+            let buttons = out.spots.iter().filter(|s| matches!(s.act, Act::App(_))).collect::<Vec<_>>();
+            assert_eq!(buttons.len(), ctx.apps);
+            assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Widget(Island::Apps)))), ctx.apps < tasks.len());
+            if ctx.apps >= 3 {
+                assert_eq!(buttons[2].r.cx() - buttons[1].r.cx(), st.cfg.bar.icon_spacing + PIN_GAP);
+            }
+        }
+        st.cfg.bar.separate_pins = false;
+        assert_eq!(st.apps_on(1), st.tasks);
+    }
     #[test]
     fn spacing_moves_sprites_and_hit_targets_together_in_overflow() {
         use super::*;

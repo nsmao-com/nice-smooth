@@ -683,6 +683,7 @@ Round off square icons = Скруглять квадратные значки
 Marks under open apps = Метки под открытыми приложениями
 Dots = Точки
 Lines = Линии
+Separate pinned and running apps = Разделять закреплённые и запущенные приложения
 Recently used apps = Недавние приложения
 Recycle Bin = Корзина
 Behind the apps, to drop files on = За приложениями, на неё можно перетаскивать файлы

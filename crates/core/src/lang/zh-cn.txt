@@ -685,6 +685,7 @@ Round off square icons = 将方形图标变圆角
 Marks under open apps = 已打开应用下的标记
 Dots = 圆点
 Lines = 线条
+Separate pinned and running apps = 分隔固定应用与运行中的应用
 Recently used apps = 最近使用的应用
 Recycle Bin = 回收站
 Behind the apps, to drop files on = 位于应用之后，可将文件拖放到上面

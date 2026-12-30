@@ -689,6 +689,7 @@ Round off square icons = Redondear los iconos cuadrados
 Marks under open apps = Marcas bajo las aplicaciones abiertas
 Dots = Puntos
 Lines = Líneas
+Separate pinned and running apps = Separar las aplicaciones ancladas de las que están en ejecución
 Recently used apps = Aplicaciones usadas recientemente
 Recycle Bin = Papelera de reciclaje
 Behind the apps, to drop files on = Detrás de las aplicaciones, para soltar archivos

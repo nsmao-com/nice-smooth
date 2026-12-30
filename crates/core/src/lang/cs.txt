@@ -682,6 +682,7 @@ Round off square icons = Zaoblit hranaté ikony
 Marks under open apps = Značky pod otevřenými aplikacemi
 Dots = Tečky
 Lines = Čáry
+Separate pinned and running apps = Oddělit připnuté a spuštěné aplikace
 Recently used apps = Naposledy použité aplikace
 Recycle Bin = Koš
 Behind the apps, to drop files on = Za aplikacemi, lze na něj přetáhnout soubory

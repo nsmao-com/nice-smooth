@@ -684,6 +684,7 @@ Round off square icons = Szögletes ikonok lekerekítése
 Marks under open apps = Jelek a megnyitott alkalmazások alatt
 Dots = Pontok
 Lines = Vonalak
+Separate pinned and running apps = Rögzített és futó alkalmazások elkülönítése
 Recently used apps = Legutóbb használt alkalmazások
 Recycle Bin = Lomtár
 Behind the apps, to drop files on = Az alkalmazások után, fájlok ráhúzásához

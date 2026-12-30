@@ -601,6 +601,8 @@ pub struct Bar {
     pub icon_size: f32,
     /// Centre-to-centre distance for app buttons without titles, in logical pixels.
     pub icon_spacing: f32,
+    /// Keep pinned buttons together before other open apps.
+    pub separate_pins: bool,
     pub magnify: bool,
     /// How many times its size an icon has under the pointer.
     pub growth: f32,
@@ -1591,6 +1593,7 @@ impl Default for Bar {
             preview_delay: 250,
             icon_size: 26.0,
             icon_spacing: Bar::SPACING_DEFAULT,
+            separate_pins: false,
             magnify: true,
             growth: 1.4,
             hop: true,

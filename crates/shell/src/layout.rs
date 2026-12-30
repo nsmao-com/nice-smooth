@@ -110,13 +110,20 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     // The apps take what the others leave.
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar.icon_spacing + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
-    let apps = order.contains(&Island::Apps).then(|| (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1));
+    let apps = order.contains(&Island::Apps).then(|| {
+        let tasks = st.tasks_on(ctx.monitor);
+        (tasks.len(), bar::titles(st, *ctx).1, bar::pin_split(st, &tasks))
+    });
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
         let free = ctx.w - margin * 2.0 - others;
-        if let Some((n, titles)) = apps {
+        if let Some((n, titles, split)) = apps {
             let (least, room) = (10.0 + always, free - titles);
             ctx.apps = fit_apps(n, bar.icon_spacing, least, room);
+            if let Some(at) = split.filter(|&at| at < ctx.apps) {
+                // If only pins fit, there is no divider before More.
+                ctx.apps = fit_apps(n, bar.icon_spacing, least + bar::PIN_GAP, room).max(at);
+            }
             if ctx.apps >= n.min(4) && room >= least {
                 break;
             }

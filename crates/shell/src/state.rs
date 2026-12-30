@@ -1930,10 +1930,17 @@ impl State {
     }
     /// The apps of one screen.
     pub fn apps_on(&self, monitor: isize) -> Vec<Task> {
-        if !self.own_only(monitor) {
-            return self.tasks.clone();
+        let mut apps = if self.own_only(monitor) {
+            smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
+        } else {
+            self.tasks.clone()
+        };
+        // Keep the user's interleaved order intact for when the option is off.
+        // Numbered shortcuts use this same list, before splitting off windows.
+        if self.cfg.bar.separate_pins {
+            apps.sort_by_key(|t| (!t.pinned, !t.pinned && t.windows.is_empty()));
         }
-        smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
+        apps
     }
     pub fn more_target(&self, act: &Act) -> bool {
         self.more_preview.as_ref().is_some_and(|p| match act {

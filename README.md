@@ -24,6 +24,8 @@ the bottom or at the top. It can hide by itself, always or only while a window r
 and it comes out from under the pointer, spreading to both sides.
 
 Under *Settings → Apps*, adjust *App icon spacing* (38–62 px, normally 42) without resizing icons or the bar.
+Turn on *Separate pinned and running apps* to keep pins first, with a divider before the other open apps.
+Drag within either group to reorder it. Opening a pinned app does not add it to the second group.
 If the row fills up, open *More apps* to reach the rest.
 Under *Settings → Islands*, turn on *Reserve room for the pill* to keep its neighbours steady when music starts.
 Smooth uses spare space only, up to a 340 px slot. A wider notification can still move its neighbours.

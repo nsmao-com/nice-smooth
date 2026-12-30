@@ -1367,7 +1367,13 @@ impl App {
         let key = key.clone();
         let scale = self.screens[n].scale;
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
+        let mut all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
+        if self.st.cfg.bar.separate_pins {
+            let Some((_, _, id)) = all.iter().find(|c| *c.1 == key) else { return };
+            let pinned = |id: &str| self.st.pins().iter().any(|p| p == id);
+            let group = pinned(id);
+            all.retain(|(_, _, id)| pinned(id) == group);
+        }
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
         let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), p.r.cx() + s.rect.x)).collect();
         // Not over the Start button or another island.

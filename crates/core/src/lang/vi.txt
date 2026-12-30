@@ -687,6 +687,7 @@ Round off square icons = Bo góc biểu tượng vuông
 Marks under open apps = Dấu dưới ứng dụng đang mở
 Dots = Dấu chấm
 Lines = Gạch
+Separate pinned and running apps = Tách ứng dụng đã ghim và ứng dụng đang chạy
 Recently used apps = Ứng dụng dùng gần đây
 Recycle Bin = Thùng rác
 Behind the apps, to drop files on = Sau các ứng dụng, để thả tệp vào

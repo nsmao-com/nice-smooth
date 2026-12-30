@@ -167,6 +167,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-grouped" => {
+            st.cfg.bar.separate_pins = true;
+            st.tasks.retain(|t| t.pinned || !t.windows.is_empty());
+            return Some(vec![]);
+        }
         "bar-memory" | "bar-network" => {
             st.cfg.bar.meters = smooth_core::config::Meters::Full;
             What::Island(if name == "bar-memory" { Island::Memory } else { Island::Network })

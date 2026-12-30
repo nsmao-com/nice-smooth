@@ -3155,7 +3155,11 @@ impl App {
                 ids.push(id);
             }
         }
-        smooth_core::tasks::put(&mut st.order, &ids, after);
+        let after = match after {
+            Some(id) if st.cfg.bar.separate_pins && !st.pins().iter().any(|p| p == id) => st.order.iter().rev().find(|id| st.pins().contains(id)).cloned(),
+            _ => after.map(str::to_owned),
+        };
+        smooth_core::tasks::put(&mut st.order, &ids, after.as_deref());
         for link in all.iter().filter(|s| smooth_core::tasks::link_path(&s.file) && ids.contains(&s.file)) {
             st.pin_links.retain(|s| s.file != link.file);
             st.pin_links.push(link.clone());
