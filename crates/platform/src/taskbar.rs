@@ -318,12 +318,22 @@ pub fn cover() {
         return;
     }
     if explorer_bars().into_iter().filter(|h| cover_one(*h)).count() > 0 {
-        ask(|| {
-            if !RETURNED.load(SeqCst) && hidden() {
-                clear_all();
-            }
-        });
+        check_cover();
     }
+}
+/// Auto-hide can slide an existing taskbar back without a SHOW event. Never
+/// enumerate processes on the pointer thread or queue up behind a slow Explorer.
+pub fn check_cover() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if RETURNED.load(SeqCst) || PENDING.swap(true, SeqCst) {
+        return;
+    }
+    ask(|| {
+        if !RETURNED.load(SeqCst) && hidden() {
+            clear_all();
+        }
+        PENDING.store(false, SeqCst);
+    });
 }
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
 pub fn cover_again() {
@@ -341,6 +351,7 @@ pub fn cover_again() {
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
+    RETURNED.store(true, SeqCst);
     ask(restore);
     if !time.is_zero() {
         finish(time);
@@ -348,6 +359,7 @@ pub fn give_back(time: Duration) {
 }
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
+    RETURNED.store(true, SeqCst);
     crate::tray::return_tasks();
     let Ok(t) = std::fs::read_to_string(note()) else { return };
     let bars = explorer_bars();
@@ -355,7 +367,6 @@ pub fn restore() {
         // Explorer is not running; it will start with a visible taskbar and the note stays for later.
         return;
     }
-    RETURNED.store(true, SeqCst);
     let show = || {
         for h in &bars {
             unsafe {
@@ -516,6 +527,12 @@ mod tests {
                     assert_eq!(clear(h), first);
                     assert_eq!(alpha(h), Some(0));
                 }
+                // An auto-hide animation may restore opacity or replace the
+                // layered style without ever hiding and showing the window.
+                SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA).unwrap();
+                assert!(clear(h) && is_clear(h));
+                SetWindowLongPtrW(h, GWL_EXSTYLE, before & !(WS_EX_LAYERED.0 as isize));
+                assert!(clear(h) && is_clear(h));
                 solid(h);
                 assert_eq!(GetWindowLongPtrW(h, GWL_EXSTYLE), before);
                 assert!(alpha(h).is_none_or(|a| a == 255) && GetPropW(h, CLEAR).is_invalid());

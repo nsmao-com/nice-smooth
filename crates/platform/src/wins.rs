@@ -1009,9 +1009,10 @@ pub fn watch(post: Post<Change>) {
                 MOVED.set(Some(now));
                 Change::Moved
             }
-            EVENT_OBJECT_SHOW => {
+            EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    _ if ev == EVENT_OBJECT_UNCLOAKED => return tell(Change::List),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }

@@ -1091,7 +1091,7 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
-    /// Which of them, in search, in that list and in the switcher.
+    /// Which of them, in search and in that list.
     pub selected: usize,
     /// What is selected in that list has all the room.
     pub peek: bool,
@@ -1110,6 +1110,8 @@ pub struct State {
     pub forget_device: Option<u128>,
     pub removing_device: Option<u128>,
     pub switch: Vec<isize>,
+    /// Search and clipboard updates can arrive while Alt is held.
+    pub switch_selected: usize,
     /// The window under the pointer in the switcher.
     pub pointed: Option<isize>,
     pub monitor: isize,
@@ -1369,6 +1371,7 @@ impl State {
             forget_device: None,
             removing_device: None,
             switch: vec![],
+            switch_selected: 0,
             pointed: None,
             monitor: 0,
             main: 0,

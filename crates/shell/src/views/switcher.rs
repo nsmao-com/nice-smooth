@@ -64,7 +64,7 @@ pub fn draw(ui: &mut Ui) {
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
         let (x, y) = cell(i, st.switch.len(), cols);
         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
-        let on = i == st.selected;
+        let on = i == st.switch_selected;
         if on {
             ui.out.ring = Some((r, 16.0));
         }
@@ -140,6 +140,17 @@ mod tests {
     #[test]
     fn minimized_windows_have_a_picture_too() {
         assert_eq!(drawn(&mut state(), &[(1, "", false), (2, "", true)]), [1, 2]);
+    }
+    #[test]
+    fn clipboard_or_search_selection_cannot_move_the_switcher_ring() {
+        let mut st = state();
+        st.switch_selected = 1;
+        st.selected = 0;
+        let cards = out(&mut st, &[(4, "a", false), (7, "b", false)]);
+        let chosen: Vec<_> = cards.spots.iter().filter(|s| s.role == Role::Radio(true)).collect();
+        assert_eq!(chosen.len(), 1);
+        assert!(matches!(chosen[0].act, Act::Window(7)));
+        assert_eq!(cards.ring.unwrap().0, chosen[0].r);
     }
     #[test]
     fn close_buttons_target_their_own_window_even_when_titles_match() {

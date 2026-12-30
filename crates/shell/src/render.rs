@@ -444,7 +444,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => {
-            st.pointed = st.switch.get(st.selected).copied();
+            st.pointed = st.switch.get(st.switch_selected).copied();
             What::Switcher
         }
         "windows" => What::Windows("Notes".into()),
@@ -845,7 +845,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             ("pill-volume", Some(v)) => st.sound.volume = v,
             ("pill-timer", Some(v)) => st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs_f32(v), ..Timer::new(600, false) }),
             ("switcher", Some(v)) => {
-                st.selected = v as usize;
+                st.switch_selected = v as usize;
                 st.switch.truncate(6);
             }
             ("search", _) if !value.is_empty() => {
@@ -1167,7 +1167,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.badges.insert(61, Bitmap::new(32, 32, round));
     st.numbers.insert(st.apps[1].id.to_lowercase(), "3".into());
     st.switch = st.wins.iter().map(|w| w.hwnd).collect();
-    st.selected = 1;
+    st.switch_selected = 1;
     let mut cover = vec![];
     for y in 0..96u32 {
         for x in 0..96u32 {

@@ -232,6 +232,16 @@ impl App {
     /// The pointer moved on screen `n`; if the bar is away, see whether it is being called.
     fn at_the_edge(&mut self, n: usize, direct: bool) {
         let id = self.screens[n].m.id;
+        // Explorer can slide up under a visible Smooth bar too. Check once
+        // on entry and once after the edge animation, including file drags.
+        let m = &self.screens[n].m;
+        if (m.y + m.h - 3..m.y + m.h).contains(&self.last.1) && !self.run.trial && self.st.cfg.general.replace_taskbar && !self.waiting(Tick::CheckCover) {
+            smooth_platform::taskbar::check_cover();
+            self.after(Tick::CheckCover, 250);
+        }
+        if !direct && self.st.cfg.bar.click_edge {
+            return;
+        }
         let tick = Tick::Reveal(id);
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
@@ -268,9 +278,7 @@ impl App {
         if self.screens[n].hiding_since.is_some() {
             self.after(Tick::Look, 0);
         }
-        if !self.st.cfg.bar.click_edge {
-            self.at_the_edge(n, false);
-        }
+        self.at_the_edge(n, false);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
             Grab::None => {
@@ -616,8 +624,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             let chosen = over.filter(|_| !self.st.cfg.switcher.by_click);
-            if let Some(i) = self.st.switch.iter().position(|x| Some(*x) == chosen).filter(|i| *i != self.st.selected) {
-                self.st.selected = i;
+            if let Some(i) = self.st.switch.iter().position(|x| Some(*x) == chosen).filter(|i| *i != self.st.switch_selected) {
+                self.st.switch_selected = i;
                 self.dirty |= topic::VIEW;
             }
         }
@@ -714,6 +722,9 @@ impl App {
             }
             _ => None,
         };
+        self.deferred_preview = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)))
+            && matches!(&spot, Some((Act::App(_) | Act::One(..), _)))
+            && (windows.is_none() || !self.allows_preview());
         // The pictures of its windows are what one points at an app for.
         let delay = u64::from(self.st.cfg.bar.preview_delay);
         let rest = match (calling, windows) {
@@ -741,11 +752,15 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.menu.is_none() && can_preview(self.panel(), self.st.field) || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.allows_preview() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
+    fn allows_preview(&self) -> bool {
+        self.shown.menu.is_none() && (self.soft || can_preview(self.panel(), self.st.field))
+    }
     pub fn hide_tip(&mut self) {
+        self.deferred_preview = false;
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
@@ -766,10 +781,11 @@ impl App {
     pub fn show_tip(&mut self) {
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
+        let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
+        self.deferred_preview = !self.dropping && slot == Slot::Bar(Island::Apps) && matches!(s.act, Act::App(_) | Act::One(..));
         if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
             return;
         }
-        let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
         if self.dropping {
             // It comes forward, so that the file can be dropped there. Nothing is started or put away.
@@ -794,7 +810,8 @@ impl App {
                 self.refresh_bin();
             }
             if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
-                if self.soft || can_preview(self.panel(), self.st.field) {
+                if self.allows_preview() {
+                    self.deferred_preview = false;
                     self.open_soft(What::Windows(id.into()), mon, r);
                     self.st.preview_one = one;
                     self.dirty |= topic::APPS;
@@ -2223,6 +2240,15 @@ impl App {
                 } else if hit == over {
                     if let Some((_, slot, place)) = over {
                         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
+                        // A pinned app may gain its first window, or a menu may
+                        // close, without the pointer ever leaving this button.
+                        if self.deferred_preview && !self.dropping {
+                            let screen = &self.screens[n];
+                            let act = place.and_then(|p| screen.spot(slot, p)).map(|(s, _)| &s.act);
+                            if let Some(act) = act.filter(|act| preview_ready(&self.st, screen.m.id, act, self.allows_preview())) {
+                                self.previews(hit, Some((act.clone(), None)));
+                            }
+                        }
                     }
                 } else {
                     self.point(n, Some((x, y)));
@@ -2244,6 +2270,12 @@ impl App {
 
     pub fn key(&mut self, k: keys::Key) {
         use keys::Key;
+        // After pointing, a keyboard choice still wins until the next real
+        // pointer movement, even if filtering puts a new card under the cursor.
+        if matches!(k, Key::Switch(_) | Key::SwitchApp(_) | Key::SwitchKey(_)) && self.panel() == Some(&What::Switcher) {
+            self.switch_cursor = Some(self.pointer());
+            self.st.pointed = None;
+        }
         let toggle = |a: &mut App, w: What, any: bool| {
             let here = a.here();
             let open = a.shown.panel.as_ref().filter(|_| !a.soft).map(|p| (&p.what, p.monitor));
@@ -2351,7 +2383,7 @@ impl App {
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
-                let to = self.st.switch.get(self.st.selected).copied();
+                let to = self.st.switch.get(self.st.switch_selected).copied();
                 if let Some(h) = to {
                     self.activate_choice(h);
                 }
@@ -2401,7 +2433,7 @@ impl App {
             list = nearby(list, |h| st.wins.iter().any(|w| w.hwnd == h && w.monitor == self.switch_on));
         }
         let minimized = list.first().is_some_and(|h| wins::minimized(*h));
-        st.selected = begin(&list, &self.recent, minimized, back);
+        st.switch_selected = begin(&list, &self.recent, minimized, back);
         st.switch = list.clone();
         self.switch_all = list;
         st.drafts.remove(&Field::Filter);
@@ -2416,7 +2448,7 @@ impl App {
     fn choose(&mut self, by: isize) {
         let n = self.st.switch.len();
         if n > 0 {
-            self.st.selected = (self.st.selected as isize + by).rem_euclid(n as isize) as usize;
+            self.st.switch_selected = (self.st.switch_selected as isize + by).rem_euclid(n as isize) as usize;
             self.dirty |= topic::VIEW;
         }
     }
@@ -2436,6 +2468,7 @@ impl App {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
+        self.st.switch_selected = 0;
         self.st.pointed = None;
         self.switch_all.clear();
     }
@@ -2457,7 +2490,7 @@ impl App {
             return;
         }
         self.switch_all.retain(|x| *x != h);
-        self.st.selected = smooth_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
+        self.st.switch_selected = smooth_core::tasks::leave(&mut self.st.switch, self.st.switch_selected, h);
         self.dirty |= topic::VIEW;
         if self.switch_all.is_empty() {
             self.end_switch(true);
@@ -2471,7 +2504,7 @@ impl App {
             VK_RIGHT => return self.choose(1),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
-                if let Some(h) = self.st.switch.get(self.st.selected).copied() {
+                if let Some(h) = self.st.switch.get(self.st.switch_selected).copied() {
                     self.close_window(h);
                 }
                 return;
@@ -2480,7 +2513,7 @@ impl App {
             VIRTUAL_KEY(0x31..=0x39) if !filter => {
                 let i = (k.0 - VK_1.0) as usize;
                 if i < self.st.switch.len() {
-                    self.st.selected = i;
+                    self.st.switch_selected = i;
                     self.key(keys::Key::SwitchDone);
                 }
                 return;
@@ -2502,9 +2535,9 @@ impl App {
             Act::Window(w) => Some((w, s.r)),
             _ => None,
         });
-        let Some(&current) = self.st.switch.get(self.st.selected) else { return };
+        let Some(&current) = self.st.switch.get(self.st.switch_selected) else { return };
         if let Some(i) = switch_row(cards, current, dy).and_then(|w| self.st.switch.iter().position(|h| *h == w)) {
-            self.st.selected = i;
+            self.st.switch_selected = i;
             self.dirty |= topic::VIEW;
         }
     }
@@ -2522,7 +2555,7 @@ impl App {
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
-        self.st.selected = 0;
+        self.st.switch_selected = 0;
         self.dirty |= topic::VIEW | topic::EDIT;
         if self.waiting(Tick::Switcher) {
             self.later(Tick::Switcher, 0);
@@ -2893,6 +2926,10 @@ fn can_preview(panel: Option<&What>, field: Option<Field>) -> bool {
     panel.is_none() || matches!(panel, Some(What::Settings(_))) && field.is_none()
 }
 
+fn preview_ready(st: &State, monitor: isize, act: &Act, allowed: bool) -> bool {
+    allowed && st.cfg.bar.previews != smooth_core::config::Previews::Never && st.preview_target(act, monitor).is_some()
+}
+
 /// What moving the pointer means for the window that is shown whole.
 #[derive(Debug, PartialEq)]
 enum Peek {
@@ -3091,6 +3128,26 @@ mod tests {
         assert!(press_target(&st, &Act::None, "A") != press_target(&st, &Act::None, "B"));
     }
 
+    #[test]
+    fn a_stationary_hover_can_become_ready_without_changing_its_owner() {
+        use smooth_core::config::Previews;
+        let mut st = crate::ui::tests::state();
+        let app = Act::App("sheet".into());
+        st.cfg.bar.previews = Previews::Always;
+        assert!(!preview_ready(&st, 1, &app, true));
+        for hwnd in [1, 2] {
+            st.owner.insert(hwnd, "sheet".into());
+            st.wins.push(wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+            assert!(!preview_ready(&st, 1, &app, false));
+            assert!(preview_ready(&st, 1, &app, true));
+            st.cfg.bar.previews = Previews::Several;
+            assert_eq!(preview_ready(&st, 1, &app, true), hwnd == 2);
+        }
+        st.away.push(2);
+        assert!(!preview_ready(&st, 1, &app, true));
+        st.cfg.bar.previews = Previews::Never;
+        assert!(!preview_ready(&st, 1, &app, true));
+    }
     #[test]
     fn preview_focus_follows_the_action_not_its_position_or_title() {
         assert_ne!(preview_owner(&Act::App("a".into())), preview_owner(&Act::App("b".into())));

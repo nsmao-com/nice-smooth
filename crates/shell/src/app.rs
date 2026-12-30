@@ -185,6 +185,7 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    CheckCover,
     /// The pointer has rested on the preview of a window.
     Peek,
     Tip,
@@ -426,6 +427,8 @@ pub struct App {
     pub unanswered: Option<(String, isize)>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
+    /// This hover has not yet had a chance to show its app's windows.
+    pub deferred_preview: bool,
     /// Another program's file or text hangs on it, over our windows.
     pub dropping: bool,
     /// The list whose edge it is at.
@@ -438,7 +441,7 @@ pub struct App {
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
     pub last: (i32, i32),
-    /// Cursor position when the switcher opened; hover selection waits until it moves.
+    /// Position at the last keyboard choice; hover selection waits until the pointer moves.
     pub switch_cursor: Option<(i32, i32)>,
     /// Where and when a click opened the panel.
     pub opened: Option<((i32, i32), Instant)>,
@@ -478,6 +481,7 @@ pub struct App {
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
     reached: Vec<isize>,
+    last_cover_check: Instant,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
     fullscreen_edge: FullscreenEdge,
@@ -654,6 +658,7 @@ impl App {
             agents_at: None,
             unanswered: None,
             hover: None,
+            deferred_preview: false,
             edge: None,
             dropping: false,
             peeked: None,
@@ -685,6 +690,7 @@ impl App {
             tray_menu: None,
             covered: vec![],
             reached: vec![],
+            last_cover_check: Instant::now(),
             revealed: None,
             fullscreen_edge: FullscreenEdge::default(),
             corner: None,
@@ -1290,6 +1296,10 @@ impl App {
             }
             Tick::Haul => self.haul(),
             Tick::Look => {
+                if self.visible && !self.run.trial && self.st.cfg.general.replace_taskbar && self.last_cover_check.elapsed() >= Duration::from_secs(2) && !self.waiting(Tick::CheckCover) {
+                    self.last_cover_check = Instant::now();
+                    taskbar::check_cover();
+                }
                 self.follow_active();
                 // Win+Shift+Arrow moves a window to another screen without a word.
                 let own = self.screens.iter().any(|s| self.st.own_only(s.m.id));
@@ -1308,6 +1318,10 @@ impl App {
                 self.after(Tick::Look, self.pause());
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::CheckCover => {
+                self.last_cover_check = Instant::now();
+                taskbar::check_cover();
+            }
             Tick::Tip => self.show_tip(),
             Tick::PowerMenu => self.power_menu_due(),
             Tick::Peek => self.peek_now(),
@@ -2134,7 +2148,7 @@ impl App {
             }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
-                    taskbar::cover();
+                    // The WinEvent thread has already hidden any opaque bars.
                     self.after(Tick::Cover, 300);
                 }
             }
