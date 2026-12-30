@@ -476,12 +476,21 @@ pub fn icon_file(icon: &str) -> &str {
 /// The pin an app is on the bar as. It can be the file of a shortcut that has the name of the app, and then its windows
 /// go there instead of next to it. Two such shortcuts, say of two profiles, leave open which one is meant.
 pub fn pinned_as<'a, 's>(app: &'a str, pins: &'a [String], shortcuts: impl IntoIterator<Item = &'s Shortcut>) -> &'a str {
+    exact_pin(app, pins, shortcuts).unwrap_or(app)
+}
+
+/// An explicit window ID can name a dropped profile link that isn't in
+/// Start or Explorer's pins. Check it before falling back to a shared exe.
+pub fn exact_pin<'a, 's>(app: &str, pins: &'a [String], shortcuts: impl IntoIterator<Item = &'s Shortcut>) -> Option<&'a str> {
+    if app.is_empty() {
+        return None;
+    }
     let pin = |id: &str| pins.iter().find(|p| p.eq_ignore_ascii_case(id));
     if let Some(p) = pin(app) {
-        return p;
+        return Some(p);
     }
-    let mut files = shortcuts.into_iter().filter(|s| !app.is_empty() && s.id.eq_ignore_ascii_case(app)).filter_map(|s| pin(&s.file));
-    files.next().filter(|f| files.all(|o| o == *f)).map_or(app, |f| f)
+    let mut files = shortcuts.into_iter().filter(|s| s.id.eq_ignore_ascii_case(app)).filter_map(|s| pin(&s.file));
+    files.next().filter(|f| files.all(|o| o == *f)).map(String::as_str)
 }
 
 #[cfg(test)]
@@ -786,6 +795,19 @@ mod tests {
         assert_eq!(own_shortcut("Browser", &shortcuts, &apps), None, "an app of its own");
         assert_eq!(own_shortcut("", &shortcuts, &apps), None);
         assert_eq!(own_shortcut("Browser.UserData.Profile3", &shortcuts, &apps), None);
+    }
+    #[test]
+    fn late_profile_ids_move_windows_off_the_shared_exe_and_onto_their_links() {
+        let links = ["Work", "Personal"].map(|profile| Shortcut { id: format!("Example.{profile}"), file: format!(r"C:\Pins\{profile}.lnk"), with_args: true, ..Default::default() });
+        let pins: Vec<_> = links.iter().map(|s| s.file.clone()).collect();
+        let mut order = pins.clone();
+        let window = |h, app| (h, exact_pin(app, &pins, &links).unwrap_or("Shared").to_owned());
+        assert_eq!(arrange(&mut order, &pins, &[window(1, ""), window(2, "")], &[]).len(), 3);
+        let updated = arrange(&mut order, &pins, &[window(1, "Example.Personal"), window(2, "example.work")], &[]);
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[0].windows, [2]);
+        assert_eq!(updated[1].windows, [1]);
+        assert_eq!(exact_pin("Example.Other", &pins, &links), None);
     }
     #[test]
     fn windows_go_to_the_shortcut_their_app_is_pinned_as() {

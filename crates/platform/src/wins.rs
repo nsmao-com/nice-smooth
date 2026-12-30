@@ -40,9 +40,8 @@ pub struct Win {
     pub monitor: isize,
 }
 
-#[derive(Clone)]
 struct Owner {
-    aumid: String,
+    process_id: String,
     exe: String,
     pid: u32,
 }
@@ -206,9 +205,17 @@ pub fn foreground_app_pid(front: isize) -> u32 {
     }
 }
 
-fn owner_of(h: HWND) -> Owner {
+/// Cache only process properties. The window can publish a profile ID after
+/// its first appearance, change profiles, or remove its override entirely.
+fn owner_of(h: HWND, owners: &mut HashMap<isize, Owner>) -> (&Owner, String) {
     let pid = window_pid(h, &class(h));
-    Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+    let load = || Owner { process_id: process_aumid(pid).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid };
+    let o = owners.entry(id(h)).or_insert_with(load);
+    if o.pid != pid {
+        *o = load();
+    }
+    let app = window_aumid(h).unwrap_or_else(|| o.process_id.clone());
+    (o, app)
 }
 
 impl Lister {
@@ -253,13 +260,13 @@ impl Lister {
                         return None;
                     }
                 }
-                let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
-                if blank && (o.pid == 0 || o.exe.is_empty() && o.aumid.trim().is_empty()) {
+                let (o, aumid) = owner_of(h, &mut owners);
+                if blank && (o.pid == 0 || o.exe.is_empty() && aumid.trim().is_empty()) {
                     return None;
                 }
                 let monitor = monitor_of(id(h));
                 let topmost = ex.contains(WS_EX_TOPMOST);
-                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, topmost, minimized, monitor }, aside))
+                Some((Win { hwnd: id(h), title: t, aumid, exe: o.exe.clone(), pid: o.pid, topmost, minimized, monitor }, aside))
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
@@ -340,7 +347,7 @@ pub fn exists(h: isize) -> bool {
 }
 /// A preview can outlive its window. Recheck the owner, including Store app frames.
 fn preview_matches(h: isize, owner: u32) -> bool {
-    owner != 0 && exists(h) && !elsewhere(h) && owner_of(hwnd(h)).pid == owner
+    owner != 0 && exists(h) && !elsewhere(h) && window_pid(hwnd(h), &class(hwnd(h))) == owner
 }
 /// Use the window's own command, so apps that minimize to their tray can do so.
 pub fn minimize_preview(h: isize, owner: u32) -> bool {
@@ -1249,6 +1256,25 @@ mod tests {
         assert_eq!([to(3, true), to(1, true), to(2, true)], [Some(1), Some(2), Some(3)]);
         assert_eq!([to(3, false), to(1, false), to(9, false)], [Some(2), Some(3), None]);
         assert_eq!(beside(&all[..1], 1, true), None, "nowhere to go");
+    }
+    #[test]
+    fn a_cached_window_can_acquire_change_and_drop_its_profile_id() {
+        use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+        unsafe {
+            let w = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("profile"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            let mut owners = HashMap::new();
+            let (_, original) = owner_of(w, &mut owners);
+            let store: IPropertyStore = SHGetPropertyStoreForWindow(w).unwrap();
+            for name in ["Example.Work", "Example.Other"] {
+                store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(name)).unwrap();
+                assert_eq!(owner_of(w, &mut owners).1, name);
+            }
+            store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::default()).unwrap();
+            assert_eq!(owner_of(w, &mut owners).1, original);
+            assert_eq!(owners.len(), 1);
+            drop(store);
+            DestroyWindow(w).unwrap();
+        }
     }
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

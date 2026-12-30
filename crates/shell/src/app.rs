@@ -3188,7 +3188,9 @@ impl App {
         let mut owner = HashMap::new();
         for (w, _) in &all {
             let was = st.owner.get(&w.hwnd).map_or("", |o| o);
-            let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+            let own = smooth_core::tasks::exact_pin(&w.aumid, &pins, st.shortcuts.iter().chain(&st.pin_links))
+                .or_else(|| smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps))
+                .map(str::to_string);
             // The profiles of a browser stay apart, as soon as they say what they are.
             let mut profile = |app: &str| {
                 if smooth_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid) {
