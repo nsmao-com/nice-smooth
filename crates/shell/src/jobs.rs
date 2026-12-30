@@ -138,7 +138,14 @@ pub enum Msg {
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
     DesktopChanged,
-    Wallpapers(Vec<String>),
+    Wallpapers(u64, os::wallpaper::Gallery),
+    WallpaperDialog {
+        turn: u64,
+        monitor: isize,
+        import: bool,
+        result: Result<Option<String>, String>,
+    },
+    WallpaperApplied(u64, String, bool),
     FileClosed(crate::app::SettingsPlace),
     ChosenIcon(String, String),
     /// What is in the recycle bin now.
@@ -465,9 +472,11 @@ pub fn forget_recent(link: &Link, path: String) {
         link.send(Msg::Recent(os::apps::recent(6)))
     });
 }
-pub fn wallpapers(link: &Link) {
-    let link = link.clone();
-    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+pub fn wallpapers(link: &Link, request: u64, folder: String, x: i32, y: i32) {
+    let out = link.clone();
+    if !os::util::try_thread("wallpapers", move || out.send(Msg::Wallpapers(request, os::wallpaper::gallery(&folder, x, y)))) {
+        link.send(Msg::Wallpapers(request, os::wallpaper::Gallery { unavailable: true, ..Default::default() }));
+    }
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
@@ -884,6 +893,13 @@ pub struct FileDialog {
 }
 
 impl FileDialog {
+    pub fn wallpaper(self, turn: u64, monitor: isize, folder: String, import: bool) {
+        self.run("wallpaper dialog", move || {
+            let result = if import { crate::pick::wallpaper().map(|p| os::wallpaper::import(&folder, &p)).transpose().map_err(|e| e.to_string()) } else { Ok(crate::pick::wallpaper_folder(&folder)) };
+            Some(Msg::WallpaperDialog { turn, monitor, import, result })
+        });
+    }
+
     fn run(self, name: &str, pick: impl FnOnce() -> Option<Msg> + Send + 'static) {
         // The usual worker starts in the multithreaded apartment. Shell
         // dialogs and the image decoder following them need a live STA.

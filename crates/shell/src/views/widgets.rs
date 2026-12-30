@@ -376,14 +376,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         Island::ScreenTime => screen(ui, a),
-        Island::Wallpaper => {
-            title(ui, &mut a, tr("Wallpaper"), "");
-            a.cut_top(4.0);
-            let foot = a.cut_bottom(34.0);
-            a.cut_bottom(10.0);
-            ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
-            ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
-        }
+        Island::Wallpaper => wallpaper(ui, a),
         Island::Apps => {
             let n = st.tasks_on(ui.ctx.monitor).len().saturating_sub(ui.ctx.apps);
             ui.out.body = Some((ui.p.area().inset(12.0, 12.0), n.div_ceil(APP_COLS) as f32 * APP_H));
@@ -1369,21 +1362,77 @@ pub fn body(ui: &mut Ui, w: &What) {
         return;
     }
     if *w == What::Widget(Island::Apps) {
-        return more_apps(ui);
+        more_apps(ui);
     }
-    if *w != What::Widget(Island::Wallpaper) {
+}
+
+fn wallpaper(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let count = st.gallery.as_ref().filter(|g| !g.unavailable).map(|g| g.files.len().to_string()).unwrap_or_default();
+    title(ui, &mut a, tr("Wallpaper"), &count);
+    a.cut_top(6.0);
+    let mut tool = a.cut_top(32.0);
+    let folder = &st.cfg.look.wallpaper_folder;
+    if folder.is_empty() {
+        ui.button(tool, Some(g::FOLDER), tr("Choose folder"), Kind::Normal, Act::ChooseWallpaperFolder);
+    } else {
+        let reset = tool.cut_right(32.);
+        tool.cut_right(6.);
+        let add = tool.cut_right(32.);
+        tool.cut_right(6.);
+        let label = std::path::Path::new(folder).file_name().and_then(|n| n.to_str()).unwrap_or(folder);
+        ui.button(tool, Some(g::FOLDER), label, Kind::Normal, Act::ChooseWallpaperFolder).tip = Some(folder.clone());
+        if st.gallery.as_ref().is_some_and(|g| !g.unavailable) {
+            ui.icon_button(add, g::ADD, tr("Import wallpaper"), Act::ImportWallpaper);
+        }
+        ui.icon_button(reset, g::REFRESH, tr("Reset"), Act::ResetWallpaperFolder);
+    }
+    a.cut_top(10.);
+    let mut foot = a.cut_bottom(34.);
+    a.cut_bottom(10.);
+    let pages = st.gallery.as_ref().map_or(0, |g| g.pages());
+    let page = st.wall_page;
+    if pages > 1 {
+        let mut pager = foot.cut_right(164.);
+        foot.cut_right(8.);
+        let prev = pager.cut_left(34.);
+        let next = pager.cut_right(34.);
+        if page > 0 {
+            ui.icon_button(prev, g::LEFT, tr("Previous page"), Act::WallpaperPage(page - 1));
+        }
+        if page + 1 < pages {
+            ui.icon_button(next, g::RIGHT, tr("Next page"), Act::WallpaperPage(page + 1));
+        }
+        ui.center(&format!("{} / {}", page + 1, pages), pager, 12., 500, c.dim);
+    }
+    ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
+    let Some(gallery) = &st.gallery else {
+        ui.center("…", a, 12., 500, c.dim);
+        return;
+    };
+    if gallery.files.is_empty() {
+        ui.empty(a, g::PICTURE, if gallery.unavailable { tr("Folder unavailable") } else { tr("No wallpapers in this folder") }, "");
         return;
     }
-    for row in st.wallpapers.chunks(3) {
-        for (p, r) in row.iter().zip(a.cut_top(88.0).columns(3, 8.0)) {
-            let r = rect(r.x, r.y, r.w, r.h - 8.0);
+    let row_h = ((a.h - 16.) / 3.).max(0.);
+    for row in gallery.visible(page).chunks(3) {
+        for (p, r) in row.iter().zip(a.cut_top(row_h).columns(3, 8.0)) {
             match st.icon(&format!("wall:{p}")) {
                 Some(b) => ui.p.image(&b, r, 12.0, 1.0),
                 None => ui.plate(r, 12.0, ui.c.card),
             }
+            let current = p.eq_ignore_ascii_case(&gallery.current);
+            if current {
+                let (x, y) = (r.right() - 16., r.y + 16.);
+                ui.p.circle(x, y, 10., c.accent);
+                ui.p.icon(g::CHECK, rect(x - 8., y - 8., 16., 16.), 11., c.on_accent);
+            }
             let name = smooth_platform::util::file_stem(p);
-            ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
+            let spot = ui.spot(r, &name, 12.0, Act::Wallpaper(p.clone()));
+            spot.tip = Some(name);
+            spot.role = Role::Toggle(current);
         }
+        a.cut_top(8.);
     }
 }
 
@@ -1392,6 +1441,27 @@ mod tests {
     use super::*;
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
+
+    #[test]
+    fn wallpaper_pages_load_only_visible_images_and_mark_the_active_desktop() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1280., h: 720. };
+        let panel = What::Widget(Island::Wallpaper);
+        st.cfg.look.wallpaper_folder = "Pictures".into();
+        st.gallery = Some(smooth_platform::wallpaper::Gallery { files: (0..11).map(|n| format!("{n}.jpg")).collect(), current: "10.jpg".into(), ..Default::default() });
+        for (page, count) in [(0, 9), (1, 2)] {
+            st.wall_page = page;
+            st.wanted.borrow_mut().clear();
+            let out = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+            let pics = out.spots.iter().filter(|s| matches!(s.act, Act::Wallpaper(_))).collect::<Vec<_>>();
+            assert_eq!(pics.len(), count);
+            assert_eq!(st.wanted.borrow().iter().filter(|k| k.starts_with("wall:")).count(), count);
+            assert_eq!(pics.iter().filter(|s| matches!(s.role, Role::Toggle(true))).count(), page);
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::WallpaperPage(to) if to == 1 - page)));
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::ImportWallpaper)));
+        }
+    }
 
     #[test]
     fn disk_shortcut_resets_and_drives_scroll_without_moving_the_header_or_footer() {

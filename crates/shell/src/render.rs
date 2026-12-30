@@ -873,7 +873,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.only = one.map(|_| st.displays[1].key.clone());
                 What::Settings(page(one.unwrap_or(p))?)
             }
-            Some(("widget", i)) => What::Widget(island(i)?),
+            Some(("widget", i)) => {
+                let widget = island(i)?;
+                if widget == Island::Wallpaper {
+                    st.gallery = Some(os::wallpaper::gallery(&st.cfg.look.wallpaper_folder, 0, 0));
+                }
+                What::Widget(widget)
+            }
             Some(("pill", mode)) => {
                 if !mode.starts_with("music") {
                     st.track = None;
@@ -1582,7 +1588,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
-    st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
 }

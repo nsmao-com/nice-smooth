@@ -2529,6 +2529,11 @@ impl App {
             }
             Msg::Dropped(all, after, screen) => self.pin_dropped(&all, after.as_deref(), screen.as_deref()),
             Msg::Icon(k, p) => {
+                if let Some(path) = k.strip_prefix("wall:") {
+                    if !st.gallery.as_ref().is_some_and(|g| g.visible(st.wall_page).iter().any(|p| p == path)) {
+                        return;
+                    }
+                }
                 if p.is_none() && st.icons.borrow().get(&k).is_some_and(Option::is_some) {
                     // A slower failed load must not replace a good picture.
                     return;
@@ -2821,9 +2826,40 @@ impl App {
                 }
             }
             Msg::DesktopChanged => self.wallpaper(),
-            Msg::Wallpapers(v) => {
-                st.wallpapers = v;
+            Msg::Wallpapers(request, gallery) => {
+                if request != st.wall_request {
+                    return;
+                }
+                st.wall_page = gallery.page_of(st.wall_reveal.take().as_deref().unwrap_or(&gallery.current));
+                st.gallery = Some(gallery);
                 self.dirty |= topic::WALL;
+            }
+            Msg::WallpaperApplied(request, path, ok) => {
+                if request == st.wall_request {
+                    st.wall_applying = false;
+                    if ok {
+                        if let Some(g) = &mut st.gallery {
+                            g.current = path;
+                        }
+                        self.dirty |= topic::WALL;
+                    }
+                }
+                if !ok {
+                    self.say(tr("That did not work"), tr("Wallpaper"));
+                }
+            }
+            Msg::WallpaperDialog { turn, monitor, import, result } => {
+                let mut reveal = None;
+                match result {
+                    Ok(Some(path)) if import => reveal = Some(path),
+                    Ok(Some(folder)) => self.set(|cfg| cfg.look.wallpaper_folder = folder),
+                    Ok(None) => {}
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                if self.panel_turn == turn && self.shown.panel.is_none() && self.shown.menu.is_none() && !self.game && !self.covered.contains(&monitor) && self.screen(monitor).is_some() {
+                    self.open_panel(What::Widget(Island::Wallpaper), Some(monitor), None, false);
+                    self.st.wall_reveal = reveal;
+                }
             }
             Msg::FileClosed(place) => {
                 if place.still_current(self.panel_turn, &self.shown) {
@@ -4093,7 +4129,10 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        let fresh = self.panel() != Some(&what) || (what == What::Start && self.st.monitor != monitor);
+        let fresh = self.panel() != Some(&what) || (matches!(what, What::Start | What::Widget(Island::Wallpaper)) && self.st.monitor != monitor);
+        if fresh && self.panel() == Some(&What::Widget(Island::Wallpaper)) {
+            self.clear_gallery();
+        }
         // Clicking to keep a hover preview open should keep the page under the pointer.
         if !matches!(what, What::Windows(_)) || !self.is_open(&what, monitor) || self.st.preview_one.is_some() {
             self.st.preview_page = 0;
@@ -4182,6 +4221,32 @@ impl App {
             let _ = self.to.net.send(net::Cmd::Watch(net));
         }
     }
+    fn clear_gallery(&mut self) {
+        self.st.wall_request += 1;
+        self.st.gallery = None;
+        self.st.wall_reveal = None;
+        self.st.wall_applying = false;
+        self.st.wall_page = 0;
+        self.st.icons.borrow_mut().retain(|k, _| !k.starts_with("wall:"));
+    }
+
+    fn load_gallery(&mut self) {
+        self.clear_gallery();
+        if let Some(s) = self.screen(self.st.monitor) {
+            jobs::wallpapers(&self.link, self.st.wall_request, self.st.cfg.look.wallpaper_folder.clone(), s.m.x + s.m.w / 2, s.m.y + s.m.h / 2);
+        }
+    }
+
+    pub fn wall_page(&mut self, page: usize) {
+        if self.st.wall_page != page && self.st.gallery.as_ref().is_some_and(|g| page < g.pages()) {
+            self.hide_tip();
+            self.show_focus(None);
+            self.st.wall_page = page;
+            self.st.icons.borrow_mut().retain(|k, _| !k.starts_with("wall:"));
+            self.dirty |= topic::WALL;
+        }
+    }
+
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.edit_app = None;
@@ -4256,7 +4321,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
-            What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Wallpaper) => self.load_gallery(),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Meters => {
                 self.looks = 0;
@@ -4317,6 +4382,7 @@ impl App {
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
+            What::Widget(Island::Wallpaper) => self.clear_gallery(),
             What::Start => self.theirs.closed(),
             _ => {}
         }
@@ -5373,6 +5439,9 @@ impl App {
         }
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
+        }
+        if was.look.wallpaper_folder != now.look.wallpaper_folder && self.panel() == Some(&What::Widget(Island::Wallpaper)) {
+            self.load_gallery();
         }
         self.dirty = topic::ALL;
     }

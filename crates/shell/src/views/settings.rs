@@ -357,6 +357,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Look => &[
             "look.theme",
+            "look.wallpaper_folder",
             "look.glass",
             "look.tint",
             "bar.island_gap",
@@ -738,6 +739,8 @@ fn look(l: &mut List) {
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), tr("Search local fonts"), font, wide, Menu::Fonts);
+    let folder = if cfg.look.wallpaper_folder.is_empty() { tr("Auto") } else { &cfg.look.wallpaper_folder };
+    l.button(tr("Wallpaper folder"), folder, tr("Open"), Act::Open(What::Widget(Island::Wallpaper)));
     l.toggle(tr("Always show scrollbars"), "", cfg.look.scrollbars, |c| c.look.scrollbars ^= true);
     l.section(tr("Motion"));
     l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));

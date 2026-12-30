@@ -1770,6 +1770,12 @@ impl App {
                     }
                 }
             }
+            if self.panel() == Some(&What::Widget(Island::Wallpaper)) && self.front() == Some((n, slot)) {
+                let steps = self.window_steps(turn.delta);
+                let last = self.st.gallery.as_ref().map_or(0, |g| g.pages().saturating_sub(1));
+                self.wall_page(self.st.wall_page.saturating_add_signed(-(steps as isize)).min(last));
+                return;
+            }
             if slot == Slot::Sheet && self.panel() == Some(&What::Switcher) {
                 let steps = self.window_steps(turn.delta);
                 if steps != 0 {
@@ -2245,6 +2251,11 @@ impl App {
             VK_ESCAPE if !menu && self.st.more_preview.is_some() => {
                 self.close_more_preview();
                 return;
+            }
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END if !menu && !ctrl && !shift && self.panel() == Some(&What::Widget(Island::Wallpaper)) => {
+                if let Some(to) = self.st.gallery.as_ref().and_then(|g| preview_destination(k, self.st.wall_page, g.pages())) {
+                    self.wall_page(to);
+                }
             }
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,

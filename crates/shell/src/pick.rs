@@ -41,6 +41,24 @@ fn ask(kind: &GUID, name: &str, pattern: PCWSTR, suggest: PCWSTR) -> Option<Stri
 pub fn picture() -> Option<String> {
     ask(&FileOpenDialog, tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), PCWSTR::null())
 }
+pub fn wallpaper() -> Option<String> {
+    ask(&FileOpenDialog, tr("Import wallpaper"), w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.jxl"), PCWSTR::null())
+}
+pub fn wallpaper_folder(folder: &str) -> Option<String> {
+    unsafe {
+        let d: IFileDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        d.SetTitle(&HSTRING::from(tr("Wallpaper folder"))).ok()?;
+        d.SetOptions(d.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR).ok()?;
+        if !folder.is_empty() {
+            let item: Result<IShellItem> = SHCreateItemFromParsingName(&HSTRING::from(folder), None);
+            if let Ok(item) = item {
+                let _ = d.SetFolder(&item);
+            }
+        }
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
 pub fn timer_sound() -> Option<String> {
     ask(&FileOpenDialog, tr("Timer sound"), w!("*.wav"), PCWSTR::null())
 }

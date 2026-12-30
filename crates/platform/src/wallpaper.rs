@@ -110,52 +110,164 @@ pub fn watch(post: Post<()>) {
     });
 }
 
-/// Change the picture of the screen at that point only.
-pub fn set(path: &str, x: i32, y: i32) -> bool {
-    let change = |d: IDesktopWallpaper| match monitor(&d, x, y) {
-        Some(m) => unsafe { d.SetWallpaper(&m, &HSTRING::from(path)) },
-        None => unsafe { d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path)) },
-    };
-    desktop().and_then(change).is_ok()
+/// Resolve the device once at open time. Never pass Windows a null monitor:
+/// a missing or disconnected screen must not change every desktop.
+pub fn set(path: &str, device: &str) -> bool {
+    !device.is_empty() && desktop().and_then(|d| unsafe { d.SetWallpaper(&HSTRING::from(device), &HSTRING::from(path)) }).is_ok()
 }
 
-/// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
-pub fn choices(max: usize) -> Vec<String> {
-    let mut dirs = vec![];
-    if let Picture::File(f) = current(0, 0) {
-        dirs.extend(std::path::Path::new(&f).parent().filter(|p| !p.ends_with("Themes")).map(|p| p.to_path_buf()));
+#[derive(Default)]
+pub struct Gallery {
+    pub files: Vec<String>,
+    pub current: String,
+    pub device: String,
+    pub unavailable: bool,
+}
+
+impl Gallery {
+    const PAGE: usize = 9;
+
+    pub fn pages(&self) -> usize {
+        self.files.len().div_ceil(Self::PAGE)
     }
-    if let Some(h) = std::env::var_os("USERPROFILE") {
-        dirs.push(std::path::Path::new(&h).join(r"Pictures\Wallpapers"));
+
+    pub fn visible(&self, page: usize) -> &[String] {
+        self.files.chunks(Self::PAGE).nth(page).unwrap_or_default()
     }
-    if let Some(w) = std::env::var_os("WINDIR") {
-        let web = std::path::Path::new(&w).join(r"Web\Wallpaper");
-        dirs.extend(std::fs::read_dir(web).into_iter().flatten().flatten().map(|d| d.path()));
+
+    pub fn page_of(&self, file: &str) -> usize {
+        self.files.iter().position(|p| p.eq_ignore_ascii_case(file)).unwrap_or(0) / Self::PAGE
     }
-    let mut out: Vec<String> = vec![];
-    for d in dirs {
-        let mut v: Vec<_> = std::fs::read_dir(d)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|f| f.path())
-            .filter(|p| p.extension().is_some_and(|e| ["jpg", "jpeg", "png", "bmp", "webp", "jxl"].contains(&e.to_string_lossy().to_lowercase().as_str())))
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        v.sort();
-        for p in v {
-            if !out.contains(&p) {
-                out.push(p);
-            }
+}
+
+fn image_path(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["jpg", "jpeg", "png", "bmp", "webp", "gif", "tif", "tiff", "jxl"].contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn pictures(dir: &std::path::Path) -> std::io::Result<Vec<String>> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if image_path(&path) && entry.file_type().is_ok_and(|t| t.is_file()) {
+            files.push(path.to_string_lossy().into_owned());
         }
     }
-    out.truncate(max);
-    out
+    files.sort();
+    Ok(files)
+}
+
+/// Scan only the chosen directory. With no custom source retain the original
+/// mix of neighbouring files, Pictures\Wallpapers and Windows backgrounds.
+pub fn gallery(folder: &str, x: i32, y: i32) -> Gallery {
+    use std::path::Path;
+    let mut g = Gallery::default();
+    if let Ok(d) = desktop() {
+        if let Some(m) = monitor(&d, x, y) {
+            g.device = m.to_string();
+            g.current = unsafe { d.GetWallpaper(&m) }.map(take).unwrap_or_default();
+        }
+    }
+    if !folder.is_empty() {
+        match pictures(Path::new(folder)) {
+            Ok(files) => g.files = files,
+            Err(_) => g.unavailable = true,
+        }
+        return g;
+    }
+    let mut dirs = vec![];
+    if !g.current.is_empty() {
+        dirs.extend(Path::new(&g.current).parent().filter(|p| !p.ends_with("Themes")).map(Path::to_path_buf));
+    }
+    if let Some(h) = std::env::var_os("USERPROFILE") {
+        dirs.push(Path::new(&h).join(r"Pictures\Wallpapers"));
+    }
+    if let Some(w) = std::env::var_os("WINDIR") {
+        let web = Path::new(&w).join(r"Web\Wallpaper");
+        dirs.extend(std::fs::read_dir(web).into_iter().flatten().flatten().map(|d| d.path()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for dir in dirs {
+        if seen.insert(dir.as_os_str().to_ascii_lowercase()) {
+            g.files.extend(pictures(&dir).unwrap_or_default());
+        }
+    }
+    g
+}
+
+pub fn choices(max: usize) -> Vec<String> {
+    let mut files = gallery("", 0, 0).files;
+    files.truncate(max);
+    files
+}
+
+/// A failed or cancelled import never replaces an existing image.
+pub fn import(folder: &str, file: &str) -> std::io::Result<String> {
+    use std::fs::File;
+    use std::io::{Error, ErrorKind};
+    use std::path::Path;
+    let (dir, src) = (Path::new(folder), Path::new(file));
+    if !dir.is_absolute() || !image_path(src) || !src.is_file() || image::load(file, 32).is_err() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let (Some(stem), Some(ext)) = (src.file_stem(), src.extension()) else { return Err(ErrorKind::InvalidInput.into()) };
+    let mut input = File::open(src)?;
+    for n in 1..=9999 {
+        let mut name = stem.to_owned();
+        if n > 1 {
+            name.push(format!(" ({n})"));
+        }
+        name.push(".");
+        name.push(ext);
+        let path = dir.join(name);
+        let mut output = match File::create_new(&path) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            result => result?,
+        };
+        if let Err(e) = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all()) {
+            drop(output);
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        return Ok(path.to_string_lossy().into_owned());
+    }
+    Err(Error::from(ErrorKind::AlreadyExists))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn importing_twice_preserves_the_existing_picture() {
+        use std::fs;
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../film/src/discord.png");
+        let dir = std::env::temp_dir().join(format!("Smooth-gallery-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&dir).unwrap();
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let first = import(dir.to_str().unwrap(), source).unwrap();
+        let second = import(dir.to_str().unwrap(), source).unwrap();
+        unsafe { CoUninitialize() };
+        assert!(second.ends_with("discord (2).png"));
+        assert_eq!(pictures(&dir).unwrap().len(), 2);
+        assert_eq!(fs::read(&first).unwrap(), fs::read(source).unwrap());
+        assert_eq!(fs::read(&second).unwrap(), fs::read(&first).unwrap());
+        fs::remove_file(first).unwrap();
+        fs::remove_file(second).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn gallery_keeps_the_last_page_and_rejects_non_images() {
+        let g = Gallery { files: (0..100).map(|i| format!("photo{i}.PNG")).collect(), ..Gallery::default() };
+        assert_eq!(g.pages(), 12);
+        assert_eq!(g.page_of("Photo99.png"), 11);
+        assert_eq!(g.visible(11), ["photo99.PNG"]);
+        assert!(g.visible(12).is_empty());
+        assert!(image_path(std::path::Path::new("x.TiFf")));
+        assert!(!image_path(std::path::Path::new("x.jpg.exe")));
+        assert!(!set("ignored", ""));
+    }
 
     #[test]
     fn a_point_belongs_to_one_screen() {

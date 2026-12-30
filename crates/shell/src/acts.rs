@@ -1066,10 +1066,24 @@ impl App {
             }
 
             Act::Wallpaper(p) => {
-                let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
-                util::thread("set wallpaper", move || {
-                    wallpaper::set(&p, x, y);
-                })
+                let Some(g) = &self.st.gallery else { return };
+                if self.st.wall_applying || self.st.monitor != at.monitor || !g.visible(self.st.wall_page).contains(&p) {
+                    return;
+                }
+                let (link, request, device) = (self.link.clone(), self.st.wall_request, g.device.clone());
+                self.st.wall_applying = util::try_thread("set wallpaper", move || {
+                    let ok = wallpaper::set(&p, &device);
+                    link.send(jobs::Msg::WallpaperApplied(request, p, ok));
+                });
+                if !self.st.wall_applying {
+                    self.say(tr("That did not work"), tr("Wallpaper"));
+                }
+            }
+            Act::WallpaperPage(page) => self.wall_page(page),
+            Act::ResetWallpaperFolder => self.set(|cfg| cfg.look.wallpaper_folder.clear()),
+            Act::ChooseWallpaperFolder | Act::ImportWallpaper => {
+                let folder = self.st.cfg.look.wallpaper_folder.clone();
+                self.file_dialog().wallpaper(self.panel_turn, at.monitor, folder, matches!(a, Act::ImportWallpaper));
             }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
