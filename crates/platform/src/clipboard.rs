@@ -100,18 +100,45 @@ pub fn reader() -> isize {
     unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
 }
 
+fn history_source(program: &str) -> bool {
+    // Requesting even a plain-text representation can force Illustrator to
+    // render a delayed clipboard object in the middle of its own copy/paste.
+    !program.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case("Illustrator.exe"))
+}
+
+/// Background history only. Check the source without opening the clipboard.
+/// A new owner gets a separate update and must pass its own checks.
+pub fn read_history(reader: isize, host: isize, last: &mut u32) -> Option<(Clip, String)> {
+    let source = owner();
+    if source == host {
+        return None;
+    }
+    let from = owner_program().unwrap_or_default();
+    if !history_source(&from) {
+        return None;
+    }
+    read_from(reader, last, Some(source)).map(|clip| (clip, from))
+}
+
 /// For keeping, so secrets are left out.
+pub fn read_changed(reader: isize, last: &mut u32) -> Option<Clip> {
+    read_from(reader, last, None)
+}
+
 /// Several notifications may refer to the same clipboard contents. Check while
 /// open, before copying or decoding a potentially large bitmap. Zero is unknown.
 /// Nobody tells twice, so this waits up to two seconds for its turn: not for the thread with the windows.
-pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
+fn read_from(reader: isize, last: &mut u32, source: Option<isize>) -> Option<Clip> {
+    let current = || {
+        let sequence = unsafe { GetClipboardSequenceNumber() };
+        (sequence == 0 || sequence != *last) && source.is_none_or(|expected| expected == owner())
+    };
+    if !current() {
+        return None;
+    }
     unsafe {
-        let _open = Open::within(owner, 400)?;
-        let sequence = GetClipboardSequenceNumber();
-        if sequence != 0 && sequence == *last {
-            return None;
-        }
-        if secret() {
+        let _open = Open::within(reader, 400)?;
+        if !current() || secret() {
             return None;
         }
         let clip = read_open()?;
@@ -285,6 +312,14 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_illustrator_executable_is_left_to_handle_delayed_copies() {
+        assert!(!history_source(r"C:\Adobe\Illustrator 2024\Illustrator.exe"));
+        assert!(!history_source("ILLUSTRATOR.EXE"));
+        for other in ["", r"C:\Illustrator.exe\app.exe", "MyIllustrator.exe", "Illustrator.exe.bak", "Photoshop.exe"] {
+            assert!(history_source(other));
+        }
+    }
     #[test]
     fn pages_with_passwords_are_told_apart() {
         assert!(from_passwords(b"https://passwords.google.com/entry/1?x=2\0"));
