@@ -45,8 +45,8 @@ pub enum Key {
     Mute,
     /// Keys that may have changed the language of the keyboard, or how its input method writes.
     Language,
-    /// Caps Lock, or Num Lock with `true`, was pressed and is on from now, or off.
-    Lock(bool, bool),
+    /// Key label and the toggle state Windows will remember.
+    Lock(&'static str, bool),
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
 }
@@ -551,6 +551,17 @@ pub fn pasting_by_hand() -> bool {
     [VK_CONTROL, VK_V].iter().all(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
+fn lock_hint(key: VIRTUAL_KEY, h: Held) -> Option<&'static str> {
+    match key {
+        VK_CAPITAL => Some("Caps Lock"),
+        VK_NUMLOCK => Some("Num Lock"),
+        VK_SCROLL | VK_INSERT if h.ctrl || h.shift || h.alt || h.win => None,
+        VK_SCROLL => Some("Scroll Lock"),
+        VK_INSERT => Some("Overtype"),
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let mut forwarded = None;
@@ -581,16 +592,18 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
-                if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
+                let modifiers = || Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
+                let mut h = modifiers();
+                if matches!(v, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_INSERT) && LOCKS.load(Relaxed) {
                     // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
                     let was = GetKeyState(v.0 as i32) & 1 != 0;
                     if down && !held(v) {
                         // The key has not done its work yet.
-                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
+                        if let Some(label) = lock_hint(v, h) {
+                            STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(label, !was))));
+                        }
                     }
                 }
-                let modifiers = || Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
-                let mut h = modifiers();
                 // A remapper or Windows can start its own switcher after our
                 // first Tab. Leave this chord to it, including the Alt release.
                 if (on.switching || h.alt && STATE.with_borrow(|(m, _)| m.alt_kept)) && crate::wins::switcher_in_front(crate::wins::foreground()) {
@@ -730,6 +743,18 @@ mod tests {
         locked: false,
     };
 
+    #[test]
+    fn insert_and_scroll_shortcuts_are_not_lock_changes() {
+        let plain = Held { win: false, alt: false, ctrl: false, shift: false };
+        assert_eq!(lock_hint(VK_INSERT, plain), Some("Overtype"));
+        assert_eq!(lock_hint(VK_SCROLL, plain), Some("Scroll Lock"));
+        for h in [Held { ctrl: true, ..plain }, Held { shift: true, ..plain }, Held { alt: true, ..plain }, Held { win: true, ..plain }] {
+            assert_eq!(lock_hint(VK_INSERT, h), None);
+            assert_eq!(lock_hint(VK_SCROLL, h), None);
+            assert_eq!(lock_hint(VK_CAPITAL, h), Some("Caps Lock"));
+            assert_eq!(lock_hint(VK_NUMLOCK, h), Some("Num Lock"));
+        }
+    }
     #[test]
     fn desk_numbers_are_opt_in_and_never_repeat() {
         let chord = [(VK_LCONTROL.0, true), (LWIN, true), (0x39, true), (0x39, true), (0x39, false), (LWIN, false), (VK_LCONTROL.0, false)];
