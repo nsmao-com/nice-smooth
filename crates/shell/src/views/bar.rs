@@ -37,6 +37,7 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    spacing: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -47,7 +48,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         self.x += w;
     }
     fn gap(&mut self, w: f32) {
-        self.x += w;
+        self.x += w * self.spacing;
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
@@ -72,7 +73,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st, ctx.monitor) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, spacing: 1.0 };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -125,7 +126,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Pill if st.cfg.pill.compact && st.pill(ctx.monitor) == Pill::Media => Some(s.label.clone()),
             Island::Brightness | Island::Clipboard | Island::Notifications | Island::Todos | Island::Music => Some(s.label.clone()),
             // What was left out, and which number it is.
-            i if i.meter() && st.cfg.bar.meters != Meters::Full => Some(format!("{} · {}", s.label, s.detail)),
+            i if i.meter() && !matches!(st.cfg.bar.meters, Meters::Full | Meters::Tight) => Some(format!("{} · {}", s.label, s.detail)),
             Island::Pill if st.cfg.pill.at_rest == AtRest::Dot && st.pill(ctx.monitor) == Pill::Idle => Some(s.label.clone()),
             _ => None,
         };
@@ -141,7 +142,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     } else {
         0.0
     };
-    island(&mut Flow { ui: Some(ui), sh, c, x, h }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x, h, spacing: 1.0 }, st, ctx, i);
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -153,8 +154,8 @@ pub fn meters(st: &State) -> [(u32, String); 5] {
 pub fn curves(st: &State) -> u32 {
     use super::topic::*;
     match st.cfg.bar.meters {
-        Meters::Full if matches!(gpu(st).1, GpuShows::Load | GpuShows::All) => CPU | GPU | TRAFFIC,
-        Meters::Full => CPU | TRAFFIC,
+        Meters::Full | Meters::Tight if matches!(gpu(st).1, GpuShows::Load | GpuShows::All) => CPU | GPU | TRAFFIC,
+        Meters::Full | Meters::Tight => CPU | TRAFFIC,
         _ => 0,
     }
 }
@@ -1218,7 +1219,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    let form = if i.meter() { st.cfg.bar.meters } else { Meters::Full };
+    // Only gaps shrink. Text, graph widths and the whole click target height stay full size.
+    let form = match st.cfg.bar.meters {
+        _ if !i.meter() => Meters::Full,
+        Meters::Tight => {
+            f.spacing = 0.7;
+            Meters::Full
+        }
+        mode => mode,
+    };
     if form == Meters::Icons {
         let glyph = match i {
             Island::Cpu => Some(g::CPU),
@@ -1902,7 +1911,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Battery | Pill::Copied) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h };
+        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, spacing: 1.0 };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {
@@ -3375,6 +3384,31 @@ mod tests {
         st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
         st.stats.gpus[0] = Gpu { load: 0.43, used: 2 << 30, total: 8 << 30, celsius: Some(50.0), ..Default::default() };
         assert_eq!(detail(&st, Island::Gpu, 1), format!("{} · {} · 122 °F", percent(0.43), bytes(2 << 30)));
+    }
+    #[test]
+    fn tight_meters_preserve_the_full_readout_and_charts() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920., h: 1080. };
+        let mut st = State::new(Default::default(), plain());
+        st.stats.gpus = vec![Gpu { celsius: Some(50.0), load: 0.53, used: 2 << 30, total: 8 << 30, ..Default::default() }];
+        for gpu in GpuShows::ALL {
+            st.cfg.bar.gpu = *gpu;
+            for i in Island::ALL.iter().copied().filter(|i| i.meter() || *i == Island::Status) {
+                st.cfg.bar.meters = Meters::Full;
+                let full = size(&st, &sh, ctx, i);
+                let expected = (detail(&st, i, 1), curves(&st));
+                st.cfg.bar.meters = Meters::Tight;
+                let tight = size(&st, &sh, ctx, i);
+                assert_eq!(tight.1, full.1);
+                assert_eq!((detail(&st, i, 1), curves(&st)), expected);
+                if i.meter() {
+                    assert!(tight.0 < full.0, "{i:?} {gpu:?}: {tight:?}, {full:?}");
+                } else {
+                    assert_eq!(tight, full);
+                }
+            }
+        }
     }
     #[test]
     fn full_meters_keep_space_for_changing_digits_and_advance_traffic() {

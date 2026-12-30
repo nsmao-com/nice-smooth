@@ -130,6 +130,7 @@ Show memory only on alert = 仅在内存告警时显示
 Above 85% for 10s · Below 75% for 30s = 高于 85% 持续 10 秒显示，低于 75% 持续 30 秒隐藏
 Memory, processor and the like = 内存、处理器等
 Full = 完整
+Full with tighter spacing = 完整显示，间距更紧
 Compact = 紧凑
 Only the number = 仅数字
 AI limits = AI 额度

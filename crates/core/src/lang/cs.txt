@@ -131,6 +131,7 @@ Show memory only on alert = Paměť jen při upozornění
 Above 85% for 10s · Below 75% for 30s = Nad 85 % po 10 s · Pod 75 % po 30 s
 Memory, processor and the like = Paměť, procesor a podobně
 Full = Úplné
+Full with tighter spacing = Plné s menšími rozestupy
 Compact = Kompaktní
 Only the number = Jen číslo
 AI limits = Limity AI

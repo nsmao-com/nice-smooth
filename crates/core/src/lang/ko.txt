@@ -129,6 +129,7 @@ Show memory only on alert = 경고 시에만 메모리 표시
 Above 85% for 10s · Below 75% for 30s = 85% 초과 10초 · 75% 미만 30초
 Memory, processor and the like = 메모리, 프로세서 등
 Full = 전체
+Full with tighter spacing = 좁은 간격으로 모두 표시
 Compact = 간단히
 Only the number = 숫자만
 AI limits = AI 사용량 한도

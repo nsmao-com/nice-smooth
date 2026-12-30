@@ -129,6 +129,7 @@ Show memory only on alert = Memória csak riasztáskor
 Above 85% for 10s · Below 75% for 30s = 85% felett 10 mp-ig · 75% alatt 30 mp-ig
 Memory, processor and the like = Memória, processzor és hasonlók
 Full = Teljes
+Full with tighter spacing = Teljes, szűkebb térközzel
 Compact = Kompakt
 Only the number = Csak a szám
 AI limits = AI-korlátok

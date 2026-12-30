@@ -132,6 +132,7 @@ Show memory only on alert = Belleği yalnızca uyarıda göster
 Above 85% for 10s · Below 75% for 30s = 10 sn boyunca %85 üstü · 30 sn boyunca %75 altı
 Memory, processor and the like = Bellek, işlemci ve benzerleri
 Full = Tam
+Full with tighter spacing = Daha dar aralıklarla tam görünüm
 Compact = Kompakt
 Only the number = Yalnızca sayı
 AI limits = Yapay zekâ limitleri

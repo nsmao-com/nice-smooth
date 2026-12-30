@@ -117,7 +117,7 @@ choice!(
 );
 choice!(
     /// Together puts the visible meters on one island with a shared overview.
-    Meters { Full, Compact, Number, Icons, Together }
+    Meters { Full, Tight, Compact, Number, Icons, Together }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on

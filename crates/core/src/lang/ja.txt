@@ -130,6 +130,7 @@ Show memory only on alert = 警告時のみメモリを表示
 Above 85% for 10s · Below 75% for 30s = 85% 超が10秒で表示 · 75% 未満が30秒で非表示
 Memory, processor and the like = メモリ、CPU など
 Full = すべて
+Full with tighter spacing = すべて表示（間隔を狭く）
 Compact = コンパクト
 Only the number = 数字のみ
 AI limits = AIの利用枠

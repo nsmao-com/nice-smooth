@@ -128,6 +128,7 @@ Show memory only on alert = Mémoire uniquement en cas d’alerte
 Above 85% for 10s · Below 75% for 30s = Plus de 85 % pendant 10 s · Moins de 75 % pendant 30 s
 Memory, processor and the like = Mémoire, processeur, etc.
 Full = Complètes
+Full with tighter spacing = Complet avec moins d’espacement
 Compact = Compactes
 Only the number = Chiffre seul
 AI limits = Limites IA

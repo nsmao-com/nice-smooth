@@ -282,9 +282,10 @@ pub fn date_name(st: &State, d: DateShows) -> String {
     }
 }
 
-pub fn meter_modes() -> [(Option<Meters>, &'static str); 6] {
+pub fn meter_modes() -> [(Option<Meters>, &'static str); 7] {
     [
         (Some(Meters::Full), tr("Full")),
+        (Some(Meters::Tight), tr("Full with tighter spacing")),
         (Some(Meters::Compact), tr("Compact")),
         (Some(Meters::Number), tr("Only the number")),
         (Some(Meters::Icons), tr("Icons")),

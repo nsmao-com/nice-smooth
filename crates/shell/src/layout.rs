@@ -1347,7 +1347,7 @@ mod tests {
         let (mut ctx, mut st) = screen(1920., 1080.);
         st.cfg.bar.order = vec![Island::Disk, Island::Cpu, Island::Pill];
         st.cfg.bar.disk = DiskShows::Free;
-        for (mode, combine) in [(Meters::Full, false), (Meters::Compact, false), (Meters::Number, false), (Meters::Full, true)] {
+        for (mode, combine) in [(Meters::Full, false), (Meters::Tight, false), (Meters::Compact, false), (Meters::Number, false), (Meters::Full, true)] {
             st.cfg.bar.meters = mode;
             st.cfg.bar.combine = combine;
             st.stats.disks.clear();

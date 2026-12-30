@@ -132,6 +132,7 @@ Show memory only on alert = Память только при перегрузк�
 Above 85% for 10s · Below 75% for 30s = Выше 85% в течение 10 с · Ниже 75% в течение 30 с
 Memory, processor and the like = Память, процессор и прочее
 Full = Полностью
+Full with tighter spacing = Полный вид с меньшими отступами
 Compact = Компактно
 Only the number = Только число
 AI limits = Лимиты ИИ
