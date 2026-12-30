@@ -1140,7 +1140,7 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::App(exe) => {
-                for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
+                for x in self.st.sound.sessions.iter_mut().filter(|x| audio::same_program(&x.exe, exe)) {
                     (x.volume, x.muted) = (v, false);
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
@@ -1503,7 +1503,7 @@ impl App {
         }
         if self.st.cfg.bar.wheel == Wheel::Volume {
             if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0]) {
-                let level = self.shown.level.as_ref().filter(|v| v.exe == w.exe && v.monitor == monitor && v.from == from && v.until > Instant::now()).and_then(|v| v.level);
+                let level = self.shown.level.as_ref().filter(|v| audio::same_program(&v.exe, &w.exe) && v.monitor == monitor && v.from == from && v.until > Instant::now()).and_then(|v| v.level);
                 self.shown.level = Some(crate::overlay::AppLevel { exe: w.exe.clone(), monitor, from, level, until: Instant::now() + LEVEL });
                 let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
             }
@@ -1535,7 +1535,7 @@ impl App {
         match s {
             Slide::Volume => Some(self.st.sound.volume),
             Slide::Brightness(m) | Slide::Display(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
-            Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map(|x| x.volume),
+            Slide::App(exe) => self.st.sound.sessions.iter().find(|x| audio::same_program(&x.exe, exe)).map(|x| x.volume),
             _ => None,
         }
     }

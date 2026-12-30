@@ -220,6 +220,10 @@ thread_local! {
     /// The darkest and the brightest of the monitors that were asked.
     static RANGES: std::cell::RefCell<std::collections::HashMap<isize, (u32, u32)>> = Default::default();
 }
+fn write_level(x: f32, lo: u32, hi: u32, write: impl FnOnce(u32) -> bool) -> Option<f32> {
+    let target = lo + ((hi - lo) as f32 * x).round() as u32;
+    write(target).then_some(x)
+}
 /// A monitor on a cable, through DDC/CI. Each call takes tens of milliseconds.
 fn external(id: isize, set: Option<f32>) -> Option<f32> {
     unsafe {
@@ -231,22 +235,20 @@ fn external(id: isize, set: Option<f32>) -> Option<f32> {
         let mut out = None;
         for p in &v {
             let h = p.hPhysicalMonitor;
+            let write = |target| SetMonitorBrightness(h, target) != 0;
             // While a slider is dragged there is no time to ask again. Two monitors that show the same can differ.
             let known = RANGES.with_borrow(|r| r.get(&id).copied()).filter(|_| v.len() == 1);
             if let Some((x, (lo, hi))) = set.zip(known) {
-                if SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32) != 0 {
+                if write_level(x, lo, hi, write).is_some() {
                     out = set;
                     continue;
                 }
             }
             let (mut lo, mut now, mut hi) = (0, 0, 0);
             if GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo {
-                out = Some((now.saturating_sub(lo)) as f32 / (hi - lo) as f32);
+                let actual = now.saturating_sub(lo) as f32 / (hi - lo) as f32;
                 RANGES.with_borrow_mut(|r| r.insert(id, (lo, hi)));
-                if let Some(x) = set {
-                    SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32);
-                    out = set;
-                }
+                out = set.and_then(|x| write_level(x, lo, hi, write)).or(Some(actual));
             }
         }
         let _ = DestroyPhysicalMonitors(&v);
@@ -467,10 +469,12 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                     (current.mirrors.is_empty() && current.path.eq_ignore_ascii_case(path)).then_some(*id)
                 })
             };
+            let mut corrected = false;
             for (m, v) in set {
-                if level(m, mine, Some(v)).is_some() {
+                if let Some(applied) = level(m, mine, Some(v)) {
                     if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
-                        s.level = v;
+                        s.level = applied;
+                        corrected |= applied != v;
                     }
                 }
             }
@@ -495,6 +499,8 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                         }
                     }
                 }
+            }
+            if look || corrected {
                 post(screens.clone());
             }
         }
@@ -515,6 +521,11 @@ mod tests {
         assert_eq!(own_panel(&desk, Some(&[])), None, "lid shut, or a desktop computer");
         assert_eq!(own_panel(&desk, None), Some(1));
         assert_eq!(own_panel(&desk[1..], None), Some(2));
+    }
+    #[test]
+    fn external_brightness_only_reports_writes_the_monitor_accepted() {
+        assert_eq!(write_level(0.75, 20, 100, |raw| raw == 80), Some(0.75));
+        assert_eq!(write_level(0.75, 20, 100, |_| false), None);
     }
     #[test]
     #[ignore = "needs Windows device enumeration; does not change brightness"]

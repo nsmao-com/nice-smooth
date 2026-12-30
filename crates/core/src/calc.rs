@@ -13,7 +13,10 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
         (true, true) => ungroup(&s, '.', ','),
         (true, false) => s,
     };
-    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    let mut s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    if s.contains(['%', '％']) {
+        s = s.replace('％', "%").replace('的', "*").replace(" de ", "*").replace(" von ", "*").replace(" di ", "*");
+    }
     if !s.chars().any(|c| c.is_ascii_digit() || c == 'e') && !s.contains("pi") {
         return None;
     }
@@ -226,6 +229,11 @@ mod tests {
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
         ok("15% of 80", "12");
+        for s in ["15% de 80", "15% VON 80", "15% di 80", "80 的 15%", "80的15％"] {
+            ok(s, "12");
+        }
+        assert_eq!(eval("12,5% de 80", true, false), Some(10.));
+        assert_eq!(eval("3 de 5", false, false), None);
         ok("1,5 * 2", "3");
         ok("0.1+0.2", "0.3");
         ok("sqrt(2)*10", "14.1421356237");

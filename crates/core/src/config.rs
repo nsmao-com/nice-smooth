@@ -1936,6 +1936,12 @@ impl Config {
         self.quick.shortcuts.truncate(4);
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
+        // Keep the first position of each identity, independently for each list.
+        for ids in [&mut self.bar.hidden_apps, &mut self.bar.always_show, &mut self.alerts.muted, &mut self.bar.tray_pins, &mut self.bar.tray_order, &mut self.bar.tray_hidden, &mut self.bar.tray_text]
+        {
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
+        }
         let mut seen = std::collections::HashSet::new();
         self.quick.tiles.retain(|t| seen.insert(*t));
         seen.clear();
@@ -2217,6 +2223,17 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(Config::given("[bar]\nhide = \"always\"").unwrap().bar.hide, Hide::Always);
     }
 
+    #[test]
+    fn repeated_app_and_tray_rules_keep_their_first_position() {
+        let mut c = Config::default();
+        for ids in [&mut c.bar.hidden_apps, &mut c.bar.always_show, &mut c.alerts.muted, &mut c.bar.tray_order, &mut c.bar.tray_pins, &mut c.bar.tray_hidden, &mut c.bar.tray_text] {
+            *ids = ["b", "a", "b", "c", "a"].map(String::from).to_vec();
+        }
+        c.repair();
+        for ids in [&c.bar.hidden_apps, &c.bar.always_show, &c.alerts.muted, &c.bar.tray_order, &c.bar.tray_pins, &c.bar.tray_hidden, &c.bar.tray_text] {
+            assert_eq!(ids.as_slice(), ["b", "a", "c"]);
+        }
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();

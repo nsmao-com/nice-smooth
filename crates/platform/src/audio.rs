@@ -41,6 +41,10 @@ pub struct Session {
     pub muted: bool,
     pub playing: bool,
 }
+/// Keep full paths distinct, including the empty path for system sounds.
+pub fn same_program(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || (!a.is_ascii() || !b.is_ascii()) && a.to_lowercase() == b.to_lowercase()
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sound {
     pub volume: f32,
@@ -242,7 +246,7 @@ fn sessions(d: &IMMDevice) -> Vec<Session> {
     for (c, v, exe) in controls(d).unwrap_or_default() {
         unsafe {
             let s = Session { exe, volume: v.GetMasterVolume().unwrap_or(1.0), muted: v.GetMute().is_ok_and(|m| m.as_bool()), playing: c.GetState().is_ok_and(|s| s == AudioSessionStateActive) };
-            match out.iter_mut().find(|o| o.exe == s.exe) {
+            match out.iter_mut().find(|o| same_program(&o.exe, &s.exe)) {
                 Some(o) => o.playing |= s.playing,
                 None => out.push(s),
             }
@@ -486,13 +490,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
                     Cmd::Session(exe, x) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| same_program(&c.2, exe)) {
                             let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
                             let _ = s.SetMute(false, std::ptr::null());
                         }
                     }
                     Cmd::SessionStep(exe, n) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| same_program(&c.2, exe)) {
                             let x = ((s.GetMasterVolume().unwrap_or(1.0) * 100.0).round() + *n as f32) / 100.0;
                             let x = x.clamp(0.0, 1.0);
                             let _ = s.SetMasterVolume(x, std::ptr::null());
@@ -501,7 +505,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                     Cmd::SessionMute(exe, m) => {
-                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| c.2 == *exe) {
+                        for (_, s, _) in controls(d).unwrap_or_default().iter().filter(|c| same_program(&c.2, exe)) {
                             let _ = s.SetMute(*m, std::ptr::null());
                         }
                     }
@@ -921,6 +925,13 @@ mod tests {
         let mut d = Dance::default();
         let v = (0..90).filter_map(|_| d.step([-55.0; BANDS])).last().unwrap();
         assert!(v[0] < 0.3, "{v:?}");
+    }
+    #[test]
+    fn mixer_matches_the_whole_program_path_without_case() {
+        assert!(same_program(r"C:\Apps\MÜSIC\Player.EXE", r"c:\apps\müsic\player.exe"));
+        assert!(!same_program(r"C:\Apps\Player.exe", r"D:\Apps\Player.exe"));
+        assert!(!same_program("", "player.exe"));
+        assert!(same_program("", ""));
     }
     #[test]
     fn the_player_decides_which_output() {

@@ -1245,12 +1245,15 @@ impl App {
                 if self.shown.level.as_ref().is_some_and(|v| v.until <= now) {
                     self.shown.level = None;
                 }
-                // A card stays while it is pointed at.
-                if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
-                    t.until = t.until.max(now + Duration::from_secs(1));
-                }
+                // At the deadline State::pill already sees the next item. Check the
+                // actual surface under the pointer, not a different screen's pill.
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
-                    self.st.toast = None;
+                    let held = self.hover.and_then(|(win, slot, _)| {
+                        let screen = self.screens.iter().find(|s| s.input == win)?;
+                        let surface = screen.surface(slot)?;
+                        Some((&surface.what, &surface.page.out))
+                    });
+                    expire_notice(&mut self.st.toast, held, now);
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
@@ -1328,7 +1331,13 @@ impl App {
             }
             Tick::Unhover => {
                 if self.soft {
-                    self.close(false);
+                    if keep_hover(self.shown.menu.is_some() || self.in_tray_menu(), &self.grab) {
+                        // The menu or a captured slider can take the pointer outside
+                        // the panel. Recheck after release, even without another move.
+                        self.after(Tick::Unhover, 260);
+                    } else {
+                        self.close(false);
+                    }
                 }
             }
             Tick::Reveal(id) => {
@@ -1962,7 +1971,7 @@ impl App {
             Msg::Sound(mut s) => {
                 let preset = s.preset.take();
                 if let Some((exe, value)) = s.stepped.take() {
-                    if let Some(target) = self.shown.level.as_mut().filter(|v| v.exe == exe) {
+                    if let Some(target) = self.shown.level.as_mut().filter(|v| audio::same_program(&v.exe, &exe)) {
                         target.level = Some(value);
                         self.dirty |= topic::SOUND;
                     }
@@ -4823,6 +4832,24 @@ fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Ite
     wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd) && !wins::elsewhere(w.hwnd))
 }
 
+fn keep_hover(menu: bool, grab: &crate::input::Grab) -> bool {
+    menu || !matches!(grab, crate::input::Grab::None)
+}
+
+fn expire_notice(toast: &mut Option<Toast>, held: Option<(&What, &crate::ui::Out)>, now: Instant) {
+    let Some(t) = toast.as_mut() else { return };
+    let pointing = match held {
+        Some((What::Note, _)) => true,
+        Some((What::Island(Island::Pill), out)) => out.spots.iter().any(|spot| matches!(spot.act, Act::NoteDismiss(id) if id == t.note.id)),
+        _ => false,
+    };
+    if pointing {
+        t.until = now + Duration::from_secs(1);
+    } else {
+        *toast = None;
+    }
+}
+
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
     (listening && playing).then_some(incoming)
 }
@@ -4831,6 +4858,32 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_hover_panel_waits_for_menus_and_captured_sliders() {
+        use crate::input::Grab;
+        assert!(keep_hover(true, &Grab::None));
+        assert!(keep_hover(false, &Grab::Slide(Slide::Volume, rect(0., 0., 100., 10.))));
+        assert!(!keep_hover(false, &Grab::None));
+    }
+    #[test]
+    fn only_the_pill_showing_this_notification_can_hold_it_open() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let pill = What::Island(Island::Pill);
+        let draw = |st: &State| easel.draw(st, screen(1024.), (360., 62.), |ui| views::draw(ui, &pill));
+        let idle = draw(&st);
+        let note = notify::Note { id: 8, app: "Mail".into(), aumid: String::new(), title: "News".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        let end = Instant::now() + Duration::from_secs(60);
+        st.toast = Some(Toast { note, until: end, to: To::Sender });
+        let visible = draw(&st);
+        let mut toast = st.toast.clone();
+        expire_notice(&mut toast, Some((&pill, &visible)), end);
+        assert_eq!(toast.as_ref().unwrap().until, end + Duration::from_secs(1));
+        expire_notice(&mut toast, None, end + Duration::from_secs(1));
+        assert!(toast.is_none());
+        expire_notice(&mut st.toast, Some((&pill, &idle)), end);
+        assert!(st.toast.is_none());
+    }
     #[test]
     fn hiding_waits_once_and_a_return_cancels_the_deadline() {
         let start = Instant::now();
