@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.38
+
+### Nice Smooth
+
+- Adjust Preview size from 50% to 300% in Apps and windows. The grid adapts to the screen and keeps every window reachable (upstream #2159).
+- While dragging a file, pause over a preview arrow to turn one page. Move off and back to turn another, or hold over a window to bring it forward (upstream #2150).
+- Turn on Only the hovered icon to enlarge one icon from its center without moving the neighboring buttons (upstream #2160).
+- Clear everything stays at the top of the notification list. Expand all senders together, collapse them to the newest message each, or open individual groups (upstream #2156).
+- Add the window switcher to the bar to choose a window with the mouse without holding Alt (upstream #2079).
+- Keep playback buttons visible beside lyrics and the waveform in the full music pill, even when the pointer is elsewhere (upstream #2146).
+- Right-click an app to see task headings and local shortcut icons in its jump list (upstream #2149).
+- Point at a file in a jump list to check its path before opening. Paths stay hidden on private screens (upstream #2149).
+- App badges follow Windows by default. Turn off that link to show badges in Smooth independently (upstream #2148).
+- If you move the running portable copy and the original file is gone, installation and Start with Windows now ask Windows for its current location (upstream #2142, #2152).
+
 ## 0.6.37
 
 ### Nice Smooth
