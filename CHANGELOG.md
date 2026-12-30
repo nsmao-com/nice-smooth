@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.49
+
+### Nice Smooth
+
+- Hold an app over another on the bar to make a folder. Right-click to rename it, take an app out or ungroup it. Start folders stay separate (#2249).
+- Each screen showing only its own apps can have its own pins. Drag an app to the other bar or use **Move to screen…**. Bars showing all apps still share their pins (#1911).
+- Turn on **New window on this screen** to request a new window when an app is open only on another screen. Apps that reuse their existing window keep it where it is (#2257).
+- Choose **Left to right** in **Apps and windows → Window preview order** to follow the positions of your screens and windows instead of the order you clicked them (#2258).
+- Under **When in the way**, choose **Only avoid the active window** on any screen. A background window touching the bar will no longer hide it (#2263).
+- Paste a full file or folder path into Start to open it, even with file indexing off (#2252).
+- In **Start and search**, turn on typing while pointing at Start. Rest the pointer on the button and type or paste to search without a click (#2253).
+- Adjust **Taskbar text size** from 80% to 125% under **General** without changing the icons or the size of the bar (#2250).
+- Use **Full with tighter spacing** for the same performance readings and charts in less space (#2251).
+- Hover highlights now follow the corner settings of the bar and its individual islands, including square corners (#2260).
+
 ## 0.6.48
 
 ### Nice Smooth

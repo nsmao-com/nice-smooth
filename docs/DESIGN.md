@@ -81,6 +81,11 @@ A folder on the bar (`core/folders.rs`) is only a note in `bar.folders` of which
 plain lists of apps, so matching windows, mending pins and an older version of Smooth know nothing of folders. `State::tasks_on`
 puts the apps of a folder behind one button, whose id is the key of the folder.
 
+The main bar and bars showing every app share `bar.pins`. Other bars use `bar.screen_pins` by display key, not by the temporary
+monitor handle. Matching windows uses the union of the connected bars' pins. `State::apps_on` then applies the local pin flags
+and filters windows before splitting or grouping them. A drag across bars previews both lists; only a drop changes the settings.
+Disconnecting a screen keeps its saved pins, profiles and folder membership.
+
 Measured, because the documentation says otherwise: what the Windows spring animation calls `Period` is `1/ω`, not the time of one
 oscillation.
 
@@ -323,6 +328,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 - In Xbox mode every screen counts as covered by a game, and the bar reserves no space. Windows says when that mode begins and ends.
 - Pointing at “Show desktop” shows the desktop by the same effect of Windows as the preview of a window, if peeking is on.
 - “Show desktop” puts the desktop in front of a program in full screen without minimising it. What is behind the desktop covers nothing.
+- `Hide::Covered` checks every visible window. `Hide::Active` uses the same geometry but considers only the foreground window,
+  or the previous app while Smooth has the keyboard. Full-screen detection is separate from both.
 - The space between an island and the edge belongs to the island. The pointer that called the bar is right there, so it already points at something,
   and the edge is easy to hit.
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
@@ -343,6 +350,10 @@ one of them at most). `core/layout.rs` places them.
 - Out in a corner of the screen a click means the island next to it.
 
 ## Moving windows
+
+For `bar.open_here`, normal launches still go through the desktop shell. A request records the destination and existing window
+handles and process IDs before dispatch. After a successful launch, only a new matching window can use that request. An app
+that simply activates an old window is left alone. Requests expire after eight seconds or on a screen rebuild.
 
 Pointing at a preview can show the window whole, if that is switched on. Windows has no public call for it, only `dwmapi` number 113
 (`wins::peek`). It ends with whatever closes the previews, and the guard ends it for a program that is gone.
