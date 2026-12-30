@@ -208,9 +208,22 @@ pub fn calendar_file(typed: &str) -> Option<String> {
     Some(std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned())
 }
 
-/// A username, @mention or pasted GitHub profile address.
+/// A username, @mention, profile, repository page or clone address.
 pub fn github_user(text: &str) -> &str {
+    let text = text.trim();
     let path = text.split_once(['?', '#']).map_or(text, |(path, _)| path);
+    let address = path.split_once("://").map_or(path, |(_, rest)| rest);
+    let address = address.strip_prefix("git@").unwrap_or(address);
+    if let Some((host, path)) = address.split_once(['/', ':']) {
+        if host.eq_ignore_ascii_case("github.com") || host.eq_ignore_ascii_case("www.github.com") {
+            let mut parts = path.split('/').filter(|p| !p.is_empty());
+            return match parts.next() {
+                Some("orgs" | "users") => parts.next().unwrap_or(""),
+                Some(user) => user.trim_start_matches('@'),
+                None => "",
+            };
+        }
+    }
     path.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("")
 }
 
@@ -381,6 +394,17 @@ mod tests {
     }
     #[test]
     fn reads_github_user() {
+        for input in [
+            "https://github.com/ada/engine",
+            "github.com/ada/engine.git",
+            "https://GitHub.com/ada/engine/issues/5",
+            "git@github.com:ada/engine.git",
+            "ssh://git@github.com/ada/engine.git",
+            "github.com/orgs/ada/people",
+        ] {
+            assert_eq!(github_user(input), "ada", "{input}");
+        }
+        assert_eq!(github_user("https://github.com/"), "");
         for input in ["ada", "@ada", "https://github.com/ada/", "https://github.com/ada?tab=repositories", "https://github.com/ada/#readme", "https://github.com/ada?tab=repositories&q=org/repo"] {
             assert_eq!(github_user(input), "ada", "{input}");
         }

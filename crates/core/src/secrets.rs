@@ -35,9 +35,20 @@ const NAMES: [&str; 14] =
 /// Is this text a secret, or is there one in it?
 pub fn looks_secret(text: &str) -> bool {
     let head = text.char_indices().nth(20_000).map_or(text, |(i, _)| &text[..i]).trim();
-    // An address may have something of the kind in it, and is still an address.
+    // A key-like path is not a credential. A password before the host is.
+    if head.contains("://") && head.split_whitespace().any(address_password) {
+        return true;
+    }
     let words = head.split_whitespace().filter(|w| !w.contains("://"));
     private_key(head) || words.flat_map(|w| w.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))).any(key) || bearer(head) || given(head)
+}
+
+fn address_password(word: &str) -> bool {
+    word.split("://").skip(1).any(|rest| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let Some((user_info, host)) = authority.rsplit_once('@') else { return false };
+        !host.is_empty() && user_info.split_once(':').is_some_and(|(_, password)| secret_value(password))
+    })
 }
 
 /// The beginning of a private key, with something behind it.
@@ -82,9 +93,13 @@ fn given(t: &str) -> bool {
         return false;
     }
     let name = name.replace(['_', '-', '.'], "").to_ascii_lowercase();
+    NAMES.iter().any(|n| name.ends_with(n)) && secret_value(value)
+}
+
+fn secret_value(value: &str) -> bool {
     // `<yours>`, `${NAME}` and `read(name)` are only where it goes.
     let place = value.contains(['<', '(', '{', '[', '$']) || value.contains(char::is_whitespace);
-    NAMES.iter().any(|n| name.ends_with(n)) && value.len() >= 8 && !place && mixed(value, 1)
+    value.len() >= 8 && !place && mixed(value, 1)
 }
 
 #[cfg(test)]
@@ -111,6 +126,9 @@ mod tests {
             format!("Here is the token, mind it: {}.", made("glpat-", 20)),
             format!("SERVICE_KEY=\"{}\"\nPORT=80", made("sk-", 48)),
             "DB_PASSWORD=hunter2hunter2".into(),
+            format!("DATABASE_URL=postgres://user:{}@db.example:5432/shop", made("", 15)),
+            format!("git clone https://deploy:{}@git.example/project.git", made("", 12)),
+            format!("redis://:{}@[::1]:6379", made("", 12)),
             "export CLIENT_SECRET='9f8e7d6c5b4a'".into(),
             "\"apiKey\": \"abcd1234efgh\",".into(),
             "password: Summer2026!".into(),
@@ -128,6 +146,10 @@ mod tests {
             "be6c3218a0d94c1f7be2239f4d5a6b7c8d9e0f12",
             "https://a.example/owner/repo/commit/be6c3218a0d94c1f7be2239f4d5a6b7c8d9e0f12",
             &link,
+            "ssh://git@github.com/owner/repo.git",
+            "https://a.example:8080/path/user:example123@host",
+            "https://a.example?q=you:example123@host",
+            "postgres://user:${DB_PASS}@db.example/shop",
             "https://a.example/reset?password=1&next=token",
             "550e8400-e29b-41d4-a716-446655440000",
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  smooth.exe",
