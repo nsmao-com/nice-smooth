@@ -185,6 +185,10 @@ For a notification at the top centre without moving the bar, choose *Settings �
 Click *Preview* to try it. Point at the island to keep it open, or use the down arrow to read a saved message in full.
 The island leaves no space behind when it disappears. The pill on the bar still works independently.
 
+With a bar on multiple screens, choose a display by name under *Settings → Notifications → On which screen*.
+Smooth keeps popups and login codes off the other screens, even if the chosen display disconnects.
+Reconnect it or choose *All screens*, *Main screen* or *The one in use* to change where they appear.
+
 If a message shows twice, as a banner of Windows and in Smooth, choose one of them under *Settings → Notifications*. To keep Smooth’s message,
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.

@@ -1435,6 +1435,8 @@ pub struct Alerts {
     pub highlight_sender: bool,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
+    /// When nonempty, show notices only on this saved display, never a substitute.
+    pub display: String,
     pub codes: bool,
     /// Also over a video or a game.
     pub over_full: bool,
@@ -1772,6 +1774,7 @@ impl Default for Alerts {
             flashing: false,
             highlight_sender: false,
             screen: TellOn::All,
+            display: String::new(),
             codes: true,
             over_full: false,
             seconds: 6,

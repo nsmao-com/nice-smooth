@@ -4827,6 +4827,10 @@ impl App {
             self.after(Tick::Calendars, 10 * 60_000);
         }
         if was.alerts != now.alerts {
+            if was.alerts.screen != now.alerts.screen || was.alerts.display != now.alerts.display {
+                self.st.told_on = self.teller();
+                self.st.copy_notice = None;
+            }
             if was.alerts.local_agents != now.alerts.local_agents {
                 let enabled = now.alerts.local_agents != Agents::Off;
                 win::accept_sessions(self.host, enabled);

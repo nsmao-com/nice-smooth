@@ -642,6 +642,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-language" => What::Menu(Menu::Language),
         "menu-fonts" => What::Menu(Menu::Fonts),
         "menu-screens" => What::Menu(Menu::Screens),
+        "menu-alert-screen" | "settings-alert-screen" => {
+            st.cfg.bar.all_screens = true;
+            st.cfg.alerts.display = st.displays[1].key.clone();
+            if name == "menu-alert-screen" {
+                What::Menu(Menu::AlertScreen)
+            } else {
+                What::Settings(Page::Alerts)
+            }
+        }
         "menu-power" => What::Menu(Menu::Power),
         "menu-power-keys" => What::Menu(Menu::PowerKeys),
         "menu-bar" => What::Menu(Menu::Bar),

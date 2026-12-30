@@ -531,6 +531,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.flashing",
             "alerts.highlight_sender",
             "alerts.screen",
+            "alerts.display",
             "alerts.codes",
             "alerts.over_full",
             "alerts.seconds",
@@ -1479,8 +1480,11 @@ fn alerts(l: &mut List) {
     } else if cfg.alerts.in_pill {
         l.toggle(tr("Hide the banners of Windows"), tr("Keep Windows notifications on. Calls, alarms and reminders keep their buttons."), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
     }
-    if cfg.bar.all_screens {
-        l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
+    if cfg.bar.all_screens || !cfg.alerts.display.is_empty() {
+        let choices = st.notice_choices();
+        let label = choices.iter().find(|(_, selected, _)| *selected).map(|(n, _, _)| n.as_str()).unwrap_or_else(|| tr("Not connected"));
+        let widest = choices.iter().map(|(n, _, _)| n.as_str()).chain([label]).map(|n| l.ui.p.measure(n, 13., 600)).fold(0., f32::max);
+        l.select(tr("On which screen"), "", label, widest, Menu::AlertScreen);
     }
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
     if cfg.alerts.in_pill {

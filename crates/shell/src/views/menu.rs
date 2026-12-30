@@ -392,6 +392,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::AlertScreen => st.notice_choices().into_iter().map(|(label, selected, act)| i(if selected { g::CHECK } else { NONE }, &label, act)).collect(),
         Menu::Screens => {
             let now = st.only().map(|d| &d.key);
             let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
@@ -800,6 +801,27 @@ mod tests {
                 assert_eq!(keyed.spots.iter().any(|s| s.access_key == Some(letter) && matches!(s.act, Act::Session(x) if x == session)), expected.is_some());
             }
         }
+    }
+    #[test]
+    fn notification_destination_uses_the_display_key_and_can_return_to_auto() {
+        let mut st = crate::ui::tests::state();
+        st.displays = [(1, "a"), (2, "b"), (3, "no-bar")].map(|(monitor, key)| Display { monitor, key: key.into(), name: format!("Display {monitor}"), mirrors: vec![] }).into();
+        st.bars = vec![1, 2];
+        let menu = |st: &State| items(st, crate::ui::tests::screen(768.), &Menu::AlertScreen);
+        let choices = menu(&st);
+        assert_eq!(choices.len(), 5);
+        let selected = choices[4].as_ref().unwrap();
+        assert_eq!(selected.label, "Display 2");
+        let Act::Set(change) = &selected.act else { panic!() };
+        change(&mut st.cfg);
+        st.cfg = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!(st.cfg.alerts.display, "b");
+        let choices = menu(&st);
+        assert_eq!(choices[4].as_ref().unwrap().glyph, g::CHECK);
+        let Act::Set(change) = &choices[2].as_ref().unwrap().act else { panic!() };
+        change(&mut st.cfg);
+        assert!(st.cfg.alerts.display.is_empty());
+        assert_eq!(st.cfg.alerts.screen, smooth_core::config::TellOn::Used);
     }
     #[test]
     fn output_rule_selection_never_switches_the_device() {

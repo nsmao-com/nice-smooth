@@ -103,6 +103,7 @@ pub enum Menu {
     HotCorner(Option<String>, usize),
     /// The screens to change the settings for.
     Screens,
+    AlertScreen,
     /// The ways to show the date.
     Date,
     /// The layouts of the keyboard to choose from.
@@ -2096,9 +2097,39 @@ impl State {
     pub fn line(&self) -> Option<usize> {
         lyrics::line_at(self.lyrics.as_ref()?, self.music()?.now())
     }
+    pub fn notice_choices(&self) -> Vec<(String, bool, Act)> {
+        use smooth_core::config::TellOn;
+        let alerts = &self.cfg.alerts;
+        let mut items = Vec::new();
+        for (mode, label) in [(TellOn::All, tr("All screens")), (TellOn::Main, tr("Main screen")), (TellOn::Used, tr("The one in use"))] {
+            let act = Act::Set(Rc::new(move |c| {
+                c.alerts.display.clear();
+                c.alerts.screen = mode;
+            }));
+            items.push((label.to_string(), alerts.display.is_empty() && alerts.screen == mode, act));
+        }
+        for d in self.displays.iter().filter(|d| self.bars.contains(&d.monitor) && !d.key.is_empty()) {
+            let selected = !alerts.display.is_empty() && d.outputs().any(|k| k == alerts.display);
+            let key = d.key.clone();
+            let act = Act::Set(Rc::new(move |c| c.alerts.display.clone_from(&key)));
+            items.push((d.name.clone(), selected, act));
+        }
+        items
+    }
+
+    /// Resolve a named screen at draw time: monitor handles change on hotplug.
+    fn notice_on(&self, monitor: isize, selected: Option<isize>) -> bool {
+        let key = &self.cfg.alerts.display;
+        if key.is_empty() {
+            selected.is_none_or(|m| m == monitor)
+        } else {
+            self.bars.contains(&monitor) && self.displays.iter().any(|d| d.monitor == monitor && d.outputs().any(|k| k == key))
+        }
+    }
+
     /// Is this a screen that tells about what is new?
     pub fn tells(&self, monitor: isize) -> bool {
-        self.told_on.is_none_or(|m| m == monitor) && !self.private_previews(monitor)
+        self.notice_on(monitor, self.told_on) && !self.private_previews(monitor)
     }
     /// Reuse the actual notice, including its screen choice and expiry. Do
     /// not identify senders on private screens or for local timer/preview cards.
@@ -2157,7 +2188,7 @@ impl State {
             Pill::Battery
         } else {
             let below = self.pill_below(monitor);
-            if self.copy_notice.is_some_and(|(until, screen)| until > now && screen.is_none_or(|m| m == monitor))
+            if self.copy_notice.is_some_and(|(until, screen)| until > now && self.notice_on(monitor, screen))
                 && self.cfg.feeds.copy_hint
                 && self.cfg.feeds.clipboard
                 && !self.private_previews(monitor)
@@ -2981,6 +3012,34 @@ pub mod tests {
         st.toast.as_mut().unwrap().to = To::Sender;
         st.toast.as_mut().unwrap().until = Instant::now();
         assert_eq!(st.highlighted_sender(1), None);
+    }
+    #[test]
+    fn named_notices_stay_off_other_screens_after_hotplug_and_respect_privacy() {
+        let mut st = crate::ui::tests::state();
+        st.cfg.alerts.display = "desk".into();
+        st.displays = [(1, "main"), (2, "desk")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.bars = vec![1, 2];
+        let until = Instant::now() + Duration::from_secs(60);
+        st.code = Some(Code { digits: "482913".into(), from: "Bank".into(), copied: false, until });
+        st.told_on = Some(1);
+        assert_eq!([st.pill(1), st.pill(2)], [Pill::Idle, Pill::Code]);
+        st.code = None;
+        let note =
+            os::notify::Note { id: 4, app: "Mail".into(), aumid: "mail".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        st.toast = Some(Toast { note, until, to: To::Sender });
+        st.cfg.alerts.card = Corner::TopIsland;
+        assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopIsland)]);
+        st.displays.pop();
+        st.bars = vec![1];
+        st.told_on = None;
+        assert_eq!(st.card(1), None);
+        st.displays.push(Display { monitor: 7, key: "desk".into(), name: "Screen".into(), mirrors: vec!["projector".into()] });
+        assert_eq!(st.card(7), None);
+        st.bars.push(7);
+        assert_eq!(st.card(7), Some(Corner::TopIsland));
+        st.cfg.bar.on_screen("projector", |s| s.private_previews = true);
+        assert_eq!(st.card(7), None);
+        assert_eq!(st.card(1), None);
     }
     #[test]
     fn news_is_told_on_one_screen_or_on_all() {
