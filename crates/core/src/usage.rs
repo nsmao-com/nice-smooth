@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 pub mod history;
 pub mod magpie;
+pub mod opencode;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -142,7 +143,7 @@ impl Window {
 impl Plan {
     /// A cached gateway window past its reset is unknown, not a full allowance.
     pub fn available(&self, w: &Window, now: i64) -> bool {
-        w.resets_at == 0 || w.resets_at > now || !(self.id.starts_with("magpie:") || self.id.starts_with("gemini:"))
+        w.resets_at == 0 || w.resets_at > now || !(self.id.starts_with("magpie:") || self.id.starts_with("gemini:") || self.id.starts_with("opencode:"))
     }
 
     /// The one number that stands for the whole plan.
@@ -558,6 +559,36 @@ mod tests {
         ] {
             assert_eq!(gemini_account(input), None);
         }
+    }
+    #[test]
+    fn opencode_uses_readings_not_configured_caps() {
+        let config = r#"// local settings
+        {"version":6, "providers":{"off":[], "custom":[
+            {"id":"free","mode":"local-estimate","label":"DeepSeek // Free","windows":[{"id":"daily","requestLimit":400}, {"id":"unused"},]},
+            /* hidden */ {"id":"other","enabled":false,"mode":"local-estimate","windows":[{"id":"daily"}]},
+        ]}}"#;
+        let state = r#"{"version":2,"entries":{
+            "quota-providers|a":{"providerId":"quota-providers","checkedAtMs":1800000010000,"rows":[
+                {"login":"free","row":{"id":"quota-providers.custom.free.daily","providerId":"quota-providers","label":"Daily requests","percentRemaining":62.5,"observedAtMs":1800000000000,"windowStartedAt":"2027-01-15T00:00:00Z","resetsAt":"2027-01-16T00:00:00Z"}},
+                {"login":"other","row":{"id":"quota-providers.custom.other.daily","providerId":"quota-providers","percentRemaining":80}}
+            ]},
+            "quota-providers|b":{"providerId":"quota-providers","checkedAtMs":1799999999000,"rows":[]}
+        }}"#;
+        let read = |cfg: &str, text: &str| opencode::plans(cfg, text, 1800000020).unwrap_or_default();
+        let plans = read(config, state);
+        assert_eq!(plans.len(), 1);
+        let p = &plans[0];
+        assert_eq!((&*p.id, &*p.name, p.seen), ("opencode:free", "DeepSeek // Free", 1800000000));
+        assert_eq!(p.windows.len(), 1);
+        let w = &p.windows[0];
+        assert_eq!((w.used, w.length), (37.5, DAY));
+        assert!(p.main(Number::Fullest, w.resets_at).is_none());
+        assert!(read(config, "{}").is_empty());
+        assert!(read(config, &state.replace("62.5", "null")).is_empty());
+        assert!(read(config, &state.replace("1799999999000", "1800000015000")).is_empty());
+        assert!(read(&config.replace("[]", r#"["quota-providers"]"#), state).is_empty());
+        assert!(read(&format!("{config}/*"), state).is_empty());
+        assert_eq!(read(config, &state.replace("62.5", "0"))[0].windows[0].used, 100.);
     }
     #[test]
     fn gemini_buckets_keep_their_own_times_and_never_invent_a_reset() {

@@ -1756,6 +1756,8 @@ pub struct Ai {
     pub codex: bool,
     /// Read the active Antigravity Tools account's local quota cache.
     pub gemini: bool,
+    /// Pair OpenCode Quota's custom definitions with its local readings.
+    pub opencode: bool,
     /// Read only the cached limits from the running local Magpie gateway.
     pub magpie: bool,
     /// Keep quota samples across restarts. Otherwise only this session.
@@ -2189,6 +2191,7 @@ impl Default for Ai {
             claude: true,
             codex: true,
             gemini: false,
+            opencode: false,
             magpie: false,
             history: false,
             live: false,

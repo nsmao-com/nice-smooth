@@ -1663,6 +1663,10 @@ impl App {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
+                        if crate::jobs::opencode_settings(from.as_ref()) {
+                            c.ai.opencode = true;
+                            c.ai.sources.retain(|s| *s != from);
+                        }
                         if !c.ai.sources.contains(&from) {
                             c.ai.sources.push(from)
                         }

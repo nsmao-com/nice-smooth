@@ -597,7 +597,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.search_key",
             "switcher.same_app",
         ],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.gemini", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.gemini", "ai.opencode", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"],
         Page::Feeds => &["weather.units", "weather.air", "weather.model"],
         Page::Privacy => &["feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1899,6 +1899,12 @@ fn ai(l: &mut List) {
         if cfg.ai.gemini && !st.reading_limits && !st.accounts.iter().any(|p| p.id.starts_with("gemini:")) { tr("No limits in there") } else { tr("Reads what it writes down on this PC") },
         cfg.ai.gemini,
         |c| c.ai.gemini ^= true,
+    );
+    l.toggle(
+        "OpenCode Quota",
+        if cfg.ai.opencode && !st.reading_limits && !st.accounts.iter().any(|p| p.id.starts_with("opencode:")) { tr("No limits in there") } else { tr("Reads what it writes down on this PC") },
+        cfg.ai.opencode,
+        |c| c.ai.opencode ^= true,
     );
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

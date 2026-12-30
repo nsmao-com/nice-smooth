@@ -716,10 +716,16 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
         if cfg.t3 {
             all.extend(t3);
         }
+        let mut quota_file = None;
         for s in &cfg.sources {
             if !LIMITS.counts(turn) {
                 link.send(Msg::Limits(turn, None));
                 return;
+            }
+            if opencode_settings(s.as_ref()) {
+                quota_file = Some((found.own.len(), Path::new(s)));
+                found.own.push(0);
+                continue;
             }
             let own = match s.starts_with("https://") {
                 true => usage::own(&fetched(s, force), s, os::util::now()),
@@ -732,6 +738,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
         if cfg.gemini && LIMITS.counts(turn) {
             all.extend(antigravity_home().and_then(|root| gemini_cache(&root, |path| Some((os::util::read(path)?, age(path)?)))));
         }
+        if cfg.opencode && LIMITS.counts(turn) {
+            let plans = opencode_cache(quota_file.map(|(_, file)| file)).unwrap_or_default();
+            if let Some((i, _)) = quota_file {
+                found.own[i] = plans.len();
+            }
+            all.extend(plans);
+        }
         all = usage::merge(all);
         // Built-in services first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
@@ -739,7 +752,8 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
             "claude" => 0,
             "codex" => 1,
             id if id.starts_with("gemini:") => 2,
-            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            id if id.starts_with("opencode:") => 3,
+            _ => 4 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         let current = home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since;
@@ -807,6 +821,24 @@ fn claude_app(f: Dated) -> Option<Plan> {
     }
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
 }
+pub fn opencode_settings(path: &Path) -> bool {
+    path.is_absolute() && path.ends_with("opencode-quota/settings.jsonc")
+}
+
+fn opencode_cache(file: Option<&Path>) -> Option<Vec<Plan>> {
+    let (config, state) = opencode_paths(|key| std::env::var_os(key).filter(|s| !s.is_empty()).map(PathBuf::from))?;
+    let text = os::util::read(file.unwrap_or(&config))?;
+    let snapshot = os::util::read(&state)?;
+    usage::opencode::plans(&text, &snapshot, os::util::now())
+}
+
+fn opencode_paths(env: impl Fn(&str) -> Option<PathBuf>) -> Option<(PathBuf, PathBuf)> {
+    let home = |name, default| env(name).or_else(|| Some(env("USERPROFILE")?.join(default)));
+    let config = env("OPENCODE_CONFIG_DIR").or_else(|| Some(home("XDG_CONFIG_HOME", ".config")?.join("opencode")))?;
+    let state = home("XDG_STATE_HOME", ".local/state")?;
+    Some((config.join("opencode-quota/settings.jsonc"), state.join("opencode/opencode-quota/snapshot-v6.json")))
+}
+
 fn antigravity_home() -> Option<PathBuf> {
     std::env::var_os("ANTIGRAVITY_TOOLS_HOME").filter(|p| !p.is_empty()).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(".antigravity_tools")))
 }
@@ -1017,6 +1049,18 @@ mod tests {
         pages.lock().unwrap()[0].at = Instant::now().checked_sub(Duration::from_secs(300));
         assert_eq!(kept(&pages, "failed", false, || None), "");
         assert_eq!(kept(&pages, "failed", false, || Some("recovered".into())), "recovered");
+    }
+    #[test]
+    fn opencode_cache_follows_the_plugin_roots() {
+        assert!(!smooth_core::config::Ai::default().opencode);
+        let (config, state) = opencode_paths(|key| (key == "USERPROFILE").then(|| PathBuf::from("C:/me"))).unwrap();
+        assert_eq!(config, Path::new("C:/me/.config/opencode/opencode-quota/settings.jsonc"));
+        assert!(opencode_settings(&config));
+        assert!(!opencode_settings(Path::new("https://example.org/opencode-quota/settings.jsonc")));
+        assert_eq!(state, Path::new("C:/me/.local/state/opencode/opencode-quota/snapshot-v6.json"));
+        let (config, state) = opencode_paths(|key| Some(PathBuf::from(key))).unwrap();
+        assert_eq!(config, Path::new("OPENCODE_CONFIG_DIR/opencode-quota/settings.jsonc"));
+        assert_eq!(state, Path::new("XDG_STATE_HOME/opencode/opencode-quota/snapshot-v6.json"));
     }
     #[test]
     fn gemini_reads_only_the_selected_cache_and_drops_an_inflight_switch() {
