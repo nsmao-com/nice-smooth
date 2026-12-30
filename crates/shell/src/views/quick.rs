@@ -262,7 +262,21 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Main => main(ui, a),
         Quick::Tray => {
             let mut a = a;
-            head(ui, &mut a, tr("Show on the bar"), None);
+            let mut header = a;
+            if ui.st.cfg.general.replace_taskbar {
+                let mut top = header;
+                let mut top = top.cut_top(36.0);
+                if ui.st.tray_refreshing {
+                    header.cut_right(104.);
+                    ui.text(tr("Refreshing…"), top.cut_right(96.), 12., 400, ui.c.dim);
+                } else {
+                    header.cut_right(36.);
+                    let r = top.cut_right(32.).center(28., 28.);
+                    ui.icon_button(r, g::REFRESH, tr("Refresh"), Act::RefreshTray).tip = Some(tr("Refresh").into());
+                }
+            }
+            head(ui, &mut header, tr("Show on the bar"), None);
+            a.cut_top(48.);
             let n = every_tray(ui.st).len();
             if n == 0 {
                 ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
@@ -1542,6 +1556,23 @@ mod tests {
             .spots
             .iter()
             .any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Power))) && matches!(&s.alt, Act::Url(url) if url == "ms-settings:powersleep") && s.r.y > 0.5 * size(&st, ctx, Quick::Main).1));
+    }
+    #[test]
+    fn a_missing_tray_can_be_refreshed_even_when_it_is_empty() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel, ctx) = (state(), Easel::new(), screen(420.));
+        let button = |st: &State| {
+            let panel = easel.draw(st, ctx, size(st, ctx, Quick::Tray), |ui| draw(ui, Quick::Tray));
+            assert!(panel.body.is_none());
+            panel.spots.iter().any(|s| matches!(s.act, Act::RefreshTray))
+        };
+        st.cfg.general.replace_taskbar = true;
+        assert!(button(&st));
+        st.tray_refreshing = true;
+        assert!(!button(&st));
+        st.tray_refreshing = false;
+        st.cfg.general.replace_taskbar = false;
+        assert!(!button(&st));
     }
     #[test]
     fn every_tray_row_is_reachable_on_short_screens() {

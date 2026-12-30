@@ -877,6 +877,17 @@ impl App {
                 self.dirty |= topic::POWER;
             }
 
+            Act::RefreshTray => {
+                if !self.st.tray_refreshing && self.st.cfg.general.replace_taskbar {
+                    if tray::refresh(self.st.tray.clone()) {
+                        self.st.tray_refreshing = true;
+                        self.later(Tick::TrayRefresh, 2500);
+                        self.dirty |= topic::TRAY | topic::VIEW;
+                    } else {
+                        self.say(tr("Tray icons"), tr("That did not work"));
+                    }
+                }
+            }
             Act::Tray(i) => {
                 let Some(icon) = self.st.tray.get(i).map(tray::Icon::id) else { return };
                 let again = self.tray_click.take().is_some_and(|(k, t)| k == icon && t.elapsed() < tray::double_click_time());

@@ -264,11 +264,49 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     }
 }
 
-/// A program that was running before us sent its icon to Explorer, and may from then on only change it. Such a change can say
-/// all there is to know, and then the icon is taken over.
-fn adopt(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> bool {
-    let all = NIF_MESSAGE.0 | NIF_ICON.0;
-    r.hwnd != 0 && r.flags & all == all && apply(list, &Request { what: ADD, ..r.clone() }, image, drop) == Some(true)
+/// Explorer may have received ADD before us. Later changes can carry the
+/// picture and the callback separately. Never keep a borrowed icon handle.
+#[derive(Default)]
+struct Fragments(Vec<(u32, Icon)>);
+
+impl Fragments {
+    fn remove(&mut self, r: &Request) -> Option<(u32, Icon)> {
+        let at = self.0.iter().position(|(_, i)| i.matches(r.named(), r.hwnd, r.uid))?;
+        Some(self.0.remove(at))
+    }
+
+    /// Only for requests Explorer accepted. Do not display an incomplete
+    /// entry or let it suppress further attempts to ask the program.
+    fn adopt(&mut self, r: &Request, pid: u32, image: impl Fn(isize) -> Option<Pixels>) -> Option<Icon> {
+        let previous = self.remove(r);
+        if pid == 0 || r.hwnd == 0 || !matches!(r.what, MODIFY | SETVERSION) {
+            return None;
+        }
+        let mut parts = vec![];
+        if let Some((owner, i)) = previous {
+            if owner == pid && i.hwnd == r.hwnd {
+                parts.push(i);
+            }
+        }
+        if parts.is_empty() {
+            parts.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: r.named(), ..Default::default() });
+        }
+        apply(&mut parts, r, image, drop)?;
+        let mut icon = parts.pop()?;
+        let all = NIF_MESSAGE.0 | NIF_ICON.0;
+        let complete = r.what == MODIFY && r.flags & all == all;
+        if complete || icon.callback != 0 && icon.image.is_some() {
+            icon.pin_key = pin_key(r, icon.guid != 0);
+            return Some(icon);
+        }
+        if icon.image.as_ref().is_none_or(|p| p.bgra.len() <= 256 * 256 * 4) {
+            if self.0.len() == 64 {
+                self.0.remove(0);
+            }
+            self.0.push((pid, icon));
+        }
+        None
+    }
 }
 
 /// On TaskbarCreated some programs (e.g. Proton VPN) delete their icon before adding it
@@ -409,6 +447,7 @@ fn put_progress(all: &mut HashMap<isize, Progress>, window: isize, m: u32, l: is
 
 struct Host {
     icons: Vec<Icon>,
+    fragments: Fragments,
     badges: Badges,
     progress: HashMap<isize, Progress>,
     post: Post<Event>,
@@ -688,6 +727,22 @@ fn call(owners: Vec<isize>) {
     }
 }
 
+/// One user-requested pass, separate from the automatic startup retry budget.
+/// Healthy owners don't have to delete and recreate their existing icons.
+pub fn refresh(icons: Vec<Icon>) -> bool {
+    let host = WINDOW.load(Relaxed);
+    if host == 0 {
+        return false;
+    }
+    crate::util::thread("tray-refresh", move || {
+        let ask = Asked::default().unanswered(owners(), &icons, window_pid);
+        if WINDOW.load(Relaxed) == host {
+            call(ask);
+        }
+    });
+    true
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
@@ -712,6 +767,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
                     let image = |i| image::from_hicon(HICON(i as _));
+                    if matches!(r.what, ADD | DELETE) {
+                        host.fragments.remove(&r);
+                    }
                     match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
@@ -722,13 +780,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         // Explorer knows this icon, so it is a real one that we missed. Its program hears that there is none, and
                         // may add it in the proper way, with all we cannot learn from a change.
                         None => {
-                            if r.what == MODIFY && through.0 != 0 {
-                                ok = LRESULT(0);
-                                if adopt(&mut host.icons, &r, image) {
+                            let mut adopted = false;
+                            if matches!(r.what, MODIFY | SETVERSION) && through.0 != 0 {
+                                if let Some(icon) = host.fragments.adopt(&r, window_pid(r.hwnd), image) {
+                                    adopted = icon.image.is_some() && icon.callback != 0;
+                                    host.icons.push(icon);
                                     events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                                 }
+                                if !adopted && r.what == MODIFY {
+                                    ok = LRESULT(0);
+                                }
                             }
-                            if host.asked.missed_add(&r, through.0 != 0, window_pid) {
+                            if !adopted && host.asked.missed_add(&r, through.0 != 0, window_pid) {
                                 ask.push(r.hwnd);
                             }
                         }
@@ -785,6 +848,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
+                        host.fragments.0.clear();
+                    } else {
+                        host.fragments.0.retain(|(pid, i)| window_pid(i.hwnd) == *pid);
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     if back {
@@ -825,7 +891,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host { icons: vec![], fragments: Fragments::default(), badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1051,13 +1117,44 @@ mod tests {
     #[test]
     fn a_change_that_says_everything_brings_the_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, flags| adopt(l, &parse(&wire(MODIFY, 7, flags, "x")).unwrap(), |_| None);
+        let go = |l: &mut Vec<Icon>, flags| {
+            let icon = Fragments::default().adopt(&parse(&wire(MODIFY, 7, flags, "x")).unwrap(), 42, |_| None);
+            let added = icon.is_some();
+            l.extend(icon);
+            added
+        };
         assert!(!go(&mut l, NIF_TIP.0 | NIF_MESSAGE.0), "no picture");
         assert!(!go(&mut l, NIF_TIP.0 | NIF_ICON.0), "nobody to tell about clicks");
         assert!(l.is_empty());
         assert!(go(&mut l, 7));
         assert_eq!((l[0].uid, l[0].callback, l[0].tip.as_str()), (7, 1234, "x"));
         assert_eq!(apply(&mut l, &parse(&wire(ADD, 7, 7, "x")).unwrap(), |_| None, drop), Some(false), "added properly later, it stays one icon");
+    }
+    #[test]
+    fn separate_tray_updates_recover_clicks_version_and_picture_for_the_same_owner_only() {
+        let mut pending = Fragments::default();
+        let mut version = parse(&wire(SETVERSION, 7, 0, "")).unwrap();
+        version.version = 4;
+        let callback = parse(&wire(MODIFY, 7, NIF_TIP.0 | NIF_MESSAGE.0, "Inbox")).unwrap();
+        let mut picture = parse(&wire(MODIFY, 7, NIF_ICON.0, "")).unwrap();
+        picture.hicon = 42;
+        let image = |h| (h == 42).then(|| Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        for (first, second) in [(&callback, &picture), (&picture, &callback)] {
+            assert!(pending.adopt(&version, 99, image).is_none());
+            assert!(pending.adopt(first, 99, image).is_none());
+            let icon = pending.adopt(second, 99, image).unwrap();
+            assert_eq!((icon.tip.as_str(), icon.callback, icon.version), ("Inbox", 1234, 4));
+            assert!(icon.available() && pending.0.is_empty());
+        }
+        assert!(pending.adopt(&picture, 99, image).is_none());
+        assert!(pending.adopt(&callback, 100, image).is_none());
+        pending.remove(&callback);
+        assert!(pending.adopt(&picture, 100, image).is_none());
+        for uid in 1..=80 {
+            picture.uid = uid;
+            assert!(pending.adopt(&picture, 100, image).is_none());
+        }
+        assert_eq!(pending.0.len(), 64);
     }
     #[test]
     fn a_click_is_told_in_the_way_that_was_asked_for() {

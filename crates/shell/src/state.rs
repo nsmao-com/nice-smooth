@@ -429,6 +429,7 @@ pub enum Act {
     Mode(os::power::Mode),
     Plan(u128),
     Tray(usize),
+    RefreshTray,
     TrayMenu(usize),
     Wallpaper(String),
     ScreenDay(i64),
@@ -981,6 +982,7 @@ pub struct State {
     pub bright: Option<u8>,
     pub tray: Vec<os::tray::Icon>,
     pub tray_blink: Option<String>,
+    pub tray_refreshing: bool,
     pub tray_drag: Option<TrayDrag>,
 
     pub weather: Option<Weather>,
@@ -1249,6 +1251,7 @@ impl State {
             bright: None,
             tray: vec![],
             tray_blink: None,
+            tray_refreshing: false,
             tray_drag: None,
             weather: None,
             forecast: 0,

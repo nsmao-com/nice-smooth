@@ -159,6 +159,7 @@ pub enum Tick {
     DeskKey,
     Minute,
     TrayBlink,
+    TrayRefresh,
     Second,
     /// The next second on the clock of the bar.
     Clock,
@@ -1285,6 +1286,10 @@ impl App {
             Tick::TrayBlink => {
                 self.st.tray_blink = None;
                 self.dirty |= topic::TRAY;
+            }
+            Tick::TrayRefresh => {
+                self.st.tray_refreshing = false;
+                self.dirty |= topic::TRAY | topic::VIEW;
             }
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
