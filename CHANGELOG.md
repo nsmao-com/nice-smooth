@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.45
+
+### Nice Smooth
+
+- The music pill no longer leaves a button-sized gap on the right when a player offers Previous but not Next. Hovering gives the title the extra room.
+- Keep two bar arrangements under Bar → Layout. Focus starts as a copy of Standard. Right-click the bar to switch, keeping island positions and per-screen exclusions separate (upstream #1783).
+- Switch layouts automatically for a focus timer. The previous layout comes back when you finish or cancel, unless you switched manually (upstream #1783).
+- Place volume and brightness feedback at any edge of a full-screen app without bringing up the bar. The pill is still the default (upstream #2230).
+- Point at a notification to pause its countdown. When you move away it resumes with the time you had left (upstream #2069).
+- Follow a playing session when Windows keeps selecting a paused player, without overriding your chosen source (upstream #2231).
+- Long lyrics wrap in Home and the standalone player. Click anywhere on a wrapped line to seek without the list jumping (upstream #2129).
+- Keep the song title in the pill while reading synced lyrics in the player. Turn off Lyrics in the pill under Islands.
+- Pick a colour for the current lyric in the pill and player. Smooth adjusts it for contrast (upstream #617).
+- Move synced lyrics up to three seconds earlier or later in 100 ms steps. Positive values show words sooner without changing playback or seek times.
+
 ## 0.6.44
 
 ### Nice Smooth
