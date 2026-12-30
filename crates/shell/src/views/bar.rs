@@ -1698,8 +1698,8 @@ pub fn doing(p: Phase) -> &'static str {
 pub fn greeting(st: &State) -> String {
     let hello = match minutes(st.now) / 60 {
         5..=11 => tr("Good morning"),
-        12..=17 => tr("Good afternoon"),
-        18..=22 => tr("Good evening"),
+        hour @ 12..=22 if hour < st.cfg.home.evening => tr("Good afternoon"),
+        12..=22 => tr("Good evening"),
         _ => tr("Good night"),
     };
     let name = if st.cfg.general.name.is_empty() { st.user.split(' ').next().unwrap_or("") } else { &st.cfg.general.name };
@@ -2301,6 +2301,25 @@ mod tests {
         }
         st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
         assert!(st.cfg.pill.waveform);
+    }
+    #[test]
+    fn evening_changes_on_the_selected_hour_in_both_greetings() {
+        use super::*;
+        let mut st = crate::ui::tests::state();
+        st.cfg.general.name.clear();
+        st.user.clear();
+        st.cfg.pill.at_rest = AtRest::Greeting;
+        for start in 16..=19 {
+            st.cfg.home.evening = start;
+            for (minute, label) in [(start * 60 - 1, "Good afternoon"), (start * 60, "Good evening"), (23 * 60, "Good night")] {
+                st.now = 60 * minute;
+                assert_eq!(greeting(&st), tr(label));
+                assert_eq!(resting(&st), tr(label));
+            }
+        }
+        st.cfg.home.evening = 0;
+        st.cfg.repair();
+        assert_eq!(st.cfg.home.evening, 18);
     }
     #[test]
     fn persistent_keys_keep_wave_and_lyrics_in_place_on_hover() {

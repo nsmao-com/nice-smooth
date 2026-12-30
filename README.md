@@ -154,6 +154,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search; <kbd>→</kbd> at the end of what you typed reaches the buttons of the chosen result |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | request administrator access for that app. You can also Ctrl+Shift+click an app on the bar, in Start or in search. Windows still asks for permission. |
 | <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | the menu of that app on the main screen, including its jump list when enabled |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on Start | the tools of Windows, a terminal, and shutting down |

@@ -15,6 +15,8 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Win+Ctrl+Shift+1…9 requests the standard administrator launch.
+    AppAdmin(usize),
     /// Alt+Win+1…9: the same menu as a right click.
     AppMenu(usize),
     /// Ctrl+Win+1…9, counted from 0.
@@ -257,7 +259,7 @@ impl Machine {
             }
         }
         let mut out = self.decide(vk, down, was, injected, on, now);
-        if let Some(Key::Desktop(n) | Key::AppMenu(n)) = out.key {
+        if let Some(Key::Desktop(n) | Key::AppMenu(n) | Key::AppAdmin(n)) = out.key {
             self.held_digits[n] = true;
         }
         if !down {
@@ -376,6 +378,10 @@ impl Machine {
                 self.kept = true;
                 self.alt_kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppMenu((vk - 0x31) as usize)) };
+            }
+            if ctrl && !self.alt && self.shift && on.win && (0x31..=0x39).contains(&vk) {
+                self.kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppAdmin((vk - 0x31) as usize)) };
             }
             if ctrl && !self.alt && !self.shift && on.desk_keys && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
@@ -824,6 +830,7 @@ mod tests {
     #[test]
     fn a_shortcut_lets_go_of_every_key() {
         let (ctrl, win) = (VK_LCONTROL, VK_LWIN);
+        assert_eq!(strokes(&[win], VK_V), [(win, false), (VK_V, false), (VK_V, true), (win, true)]);
         assert_eq!(strokes(&[ctrl, win], VK_RIGHT), [(ctrl, false), (win, false), (VK_RIGHT, false), (VK_RIGHT, true), (win, true), (ctrl, true)]);
         assert_eq!(strokes(&[win], VK_TAB), [(win, false), (VK_TAB, false), (VK_TAB, true), (win, true)]);
     }
@@ -950,6 +957,19 @@ mod tests {
             let v = run(&mut Machine::default(), &ALL, &[(extra.0, true), (VK_RMENU.0, true), (LWIN, true), (0x31, true)]);
             assert_eq!(v[3], Verdict::default());
         }
+    }
+    #[test]
+    fn admin_chord_works_in_any_order_without_repeating() {
+        let (w, c, s) = (LWIN, VK_LCONTROL.0, VK_LSHIFT.0);
+        for [a, b, d] in [[w, c, s], [w, s, c], [c, w, s], [c, s, w], [s, w, c], [s, c, w]] {
+            let chord = [(a, true), (b, true), (d, true), (0x39, true), (0x39, true), (d, false), (b, false), (a, false), (0x39, true), (0x39, false)];
+            let v = run(&mut Machine::default(), &ALL, &chord);
+            assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::AppAdmin(8)]);
+            assert!(v[3].mask && v[4].swallow && v[8].swallow && v[9].swallow);
+            assert!(!run(&mut Machine::default(), &On { win: false, ..ALL }, &chord)[3].swallow);
+        }
+        let v = run(&mut Machine::default(), &ALL, &[(c, true), (VK_RMENU.0, true), (s, true), (w, true), (0x31, true)]);
+        assert_eq!(v[4], Verdict::default());
     }
     #[test]
     fn numbered_apps() {

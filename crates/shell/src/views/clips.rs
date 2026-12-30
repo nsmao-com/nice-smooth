@@ -36,6 +36,14 @@ pub fn draw(ui: &mut Ui) {
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
     top.cut_right(10.0);
+    let label = tr("Windows clipboard history");
+    if !st.clips.is_empty() || !st.draft(Field::Clips).trim().is_empty() || !st.cfg.feeds.clipboard {
+        let b = top.cut_left(TOP);
+        top.cut_left(10.);
+        ui.plate(b, 14., c.well);
+        ui.p.icon(g::STASH, b, 16., c.dim);
+        ui.spot(b, label, 14., Act::WindowsClips).tip = Some(label.to_string());
+    }
     // What is kept for good stays, so there has to be something else to clear.
     if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
         let b = top.cut_left(TOP);
@@ -82,7 +90,10 @@ pub fn draw(ui: &mut Ui) {
             ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
             return;
         }
-        return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
+        ui.empty(rect(a.x, a.y, a.w, a.h - 40.), g::STASH, tr("Nothing here yet"), tr("Windows keeps a separate clipboard history"));
+        let btn_w = (ui.p.measure(label, 13.0, 600) + 32.0).max(160.0).min(a.w);
+        ui.button(rect(a.cx() - btn_w * 0.5, a.cy() + 26., btn_w, 32.), None, label, Kind::Normal, Act::WindowsClips);
+        return;
     }
     let chosen = st.clips.get(st.selected).and_then(|id| st.stash.get(*id));
     if let Some(i) = chosen.filter(|_| st.peek) {

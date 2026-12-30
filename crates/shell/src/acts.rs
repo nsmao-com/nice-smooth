@@ -548,6 +548,14 @@ impl App {
                 jobs::words(&self.link, path);
             }
             Act::Peek => self.peek(),
+            Act::WindowsClips => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_V};
+                // Restore the paste target. Our keyboard hook ignores shortcuts marked OURS.
+                self.close(true);
+                if !smooth_platform::keys::shortcut(&[VK_LWIN], VK_V) {
+                    self.say(tr("Windows clipboard history"), tr("Windows did not allow it"));
+                }
+            }
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {

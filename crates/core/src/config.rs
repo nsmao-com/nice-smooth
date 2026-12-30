@@ -1378,6 +1378,8 @@ impl QuickCfg {
 pub struct Home {
     pub height: HomeHeight,
     pub greeting: bool,
+    /// Local hour when the home panel and the resting pill switch greetings.
+    pub evening: i64,
     pub media: bool,
     /// The pill shows a new song for a moment, whatever else it has to say.
     pub new_songs: bool,
@@ -1759,6 +1761,7 @@ impl Default for Home {
         Self {
             height: HomeHeight::Normal,
             greeting: true,
+            evening: 18,
             media: true,
             new_songs: false,
             timer: true,
@@ -2043,6 +2046,9 @@ impl Config {
         self.quick.shortcuts.truncate(4);
         *size = if size.is_finite() { size.clamp(General::SIZE_MIN, General::SIZE_MAX).round() } else { 100.0 };
         self.bar.repair();
+        if !(16..=19).contains(&self.home.evening) {
+            self.home.evening = 18;
+        }
         // Keep the first position of each identity, independently for each list.
         for ids in [&mut self.bar.hidden_apps, &mut self.bar.always_show, &mut self.alerts.muted, &mut self.bar.tray_pins, &mut self.bar.tray_order, &mut self.bar.tray_hidden, &mut self.bar.tray_text]
         {

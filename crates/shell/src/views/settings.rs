@@ -498,6 +498,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Home => &[
             "home.height",
             "home.greeting",
+            "home.evening",
             "home.media",
             "home.timer",
             "home.stash",
@@ -1322,6 +1323,7 @@ fn home(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("What the pill opens"));
     l.toggle(tr("Greeting"), "", cfg.home.greeting, |c| c.home.greeting ^= true);
+    l.pick(tr("Good evening"), "", picks!(cfg.home.evening, home.evening; "16:00" => 16, "17:00" => 17, "18:00" => 18, "19:00" => 19));
     l.pick(tr("Panel height"), "", picks!(cfg.home.height, home.height; tr("Compact") => HomeHeight::Compact, tr("Normal") => HomeHeight::Normal, tr("Tall") => HomeHeight::Tall));
     l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
     l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -1578,6 +1580,7 @@ fn keys(l: &mut List) {
         ("Win", tr("Start and search")),
         ("Win + 1…9", tr("Open or switch to an app on the bar")),
         ("Win + Shift + 1…9", tr("New window of that app")),
+        ("Win + Ctrl + Shift + 1…9", tr("Run as administrator")),
         ("Win + A", tr("Quick settings")),
         ("Win + X", tr("System tools")),
         ("Win + N", tr("Notifications")),
@@ -1588,8 +1591,8 @@ fn keys(l: &mut List) {
         ("Ctrl + ↵", tr("Open a result as administrator")),
         ("Esc", tr("Close")),
     ] {
-        if let Some(q) = l.row(t, "", 190.0) {
-            let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+        let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+        if let Some(q) = l.row(t, "", (w + 16.0).max(190.0)) {
             let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
             l.ui.plate(r, 8.0, l.ui.c.track);
             l.ui.center(k, r, 12.5, 600, l.ui.c.dim);

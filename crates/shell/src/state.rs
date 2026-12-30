@@ -364,6 +364,7 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    WindowsClips,
     /// Copy the words in a picture.
     Words(String),
     ReadQr(u64),

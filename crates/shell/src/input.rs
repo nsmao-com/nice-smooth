@@ -35,6 +35,7 @@ pub enum Grab {
         button: Button,
         /// Whether Shift was held.
         shift: bool,
+        admin: bool,
         x: f32,
         y: f32,
         drag: Option<String>,
@@ -1123,7 +1124,9 @@ impl App {
                     _ => None,
                 };
                 let target = press_target(&self.st, &spot.act, &spot.label);
-                Grab::Press { win: h, slot, place, target, button, shift: win::held(VK_SHIFT), x, y, drag, pin, take: spot.take }
+                let shift = win::held(VK_SHIFT);
+                let admin = shift && win::held(VK_CONTROL) && !win::held(VK_MENU);
+                Grab::Press { win: h, slot, place, target, button, shift, admin, x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -1166,7 +1169,7 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, target, button: b, shift, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, target, button: b, shift, admin, pin, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
@@ -1182,7 +1185,8 @@ impl App {
                 match button {
                     Button::Left => {
                         let opens = matches!(spot.act, Act::Toggle(_));
-                        self.act(spot.act.app().filter(|_| shift).cloned().map_or(spot.act, Act::NewWindow), at);
+                        let act = if admin { admin_click(&self.st, &spot.act) } else { None };
+                        self.act(act.unwrap_or_else(|| spot.act.app().filter(|_| shift).cloned().map_or(spot.act, Act::NewWindow)), at);
                         self.opened = opens.then(|| (self.pointer(), Instant::now()));
                     }
                     Button::Right => {
@@ -2543,12 +2547,17 @@ impl App {
                 );
                 self.act(Act::Open(What::Menu(Menu::App(id))), At { monitor, slot, from, x: from.cx(), y: from.cy() });
             }
-            Key::App(n, new) => {
+            Key::App(n, _) | Key::AppAdmin(n) => {
                 self.park_settings();
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
-                    self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
+                    let act = match k {
+                        Key::AppAdmin(_) if !id.starts_with("steam:") => Act::Admin(id),
+                        Key::App(_, true) => Act::NewWindow(id),
+                        _ => Act::App(id),
+                    };
+                    self.act(act, at);
                 }
             }
             Key::VolumeUp => self.volume(2),
@@ -3210,13 +3219,38 @@ pub(crate) enum PressTarget {
     Section(u32, isize),
     Preview(PreviewControl, Option<u32>),
     App(String, Option<isize>),
+    Launch(String, String),
     Program(String, Vec<smooth_core::stats::Instance>),
     Tray(smooth_platform::tray::IconId),
     Notice(u64, String),
     Label(String),
 }
 
+fn admin_click(st: &State, act: &Act) -> Option<Act> {
+    match act {
+        Act::App(id) | Act::One(id, _) | Act::NewWindow(id) | Act::Launch(id) | Act::StartTile(Tile::App(id)) if !id.starts_with("steam:") => Some(Act::Admin(id.clone())),
+        Act::Result(i) => st.results.get(*i)?.more.iter().find(|m| matches!(m.2, Act::Admin(_))).map(|m| m.2.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn admin_click_only_targets_app_launches() {
+    let st = crate::ui::tests::state();
+    for act in [Act::App("a".into()), Act::One("a".into(), 9), Act::Launch("a".into()), Act::StartTile(Tile::App("a".into())), Act::NewWindow("a".into())] {
+        assert!(matches!(admin_click(&st, &act), Some(Act::Admin(id)) if id == "a"));
+    }
+    for act in [Act::App("steam:123".into()), Act::Result(usize::MAX), Act::Close, Act::Url("file".into())] {
+        assert!(admin_click(&st, &act).is_none());
+    }
+}
+
 fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
+    if let Some(Act::Admin(id)) = admin_click(st, act) {
+        if !matches!(act, Act::App(_) | Act::One(..)) {
+            return PressTarget::Launch(id, label.into());
+        }
+    }
     match act {
         Act::NoteOpen(id) | Act::NoteDismiss(id) | Act::ReadNote(Some(id)) => return PressTarget::Notice(*id, label.into()),
         Act::RemoveSection(id) => return PressTarget::Section(*id, 0),
