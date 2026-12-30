@@ -2009,8 +2009,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                         }
                     });
                 } else if !stay && st.cfg.pill.keys && (t.can_prev || t.can_next) {
-                    // Short titles still need room for three keys without resizing on hover.
-                    f.gap((COVER + 3. * KEY + 8. - f.x - 16.).max(0.));
+                    // Reserve only the controls this player can actually show.
+                    f.gap((COVER + playback_width(t) + 8. - f.x - 16.).max(0.));
                 }
                 if stay {
                     f.gap(6.);
@@ -2023,7 +2023,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
             // A folded cover has no title space to borrow. Reserve it once, before lyrics arrive.
-            let width = if cover { COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics && st.cfg.pill.pill_lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. } } else { keys.width };
+            let width = if cover {
+                COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics && st.cfg.pill.pill_lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. }
+            } else {
+                // Next can become available while an earlier hover is still held.
+                keys.width.max(COVER + playback_width(t) + 8.)
+            };
             let room = width - COVER;
             let keys = playback_width(t) + 8.0;
             let left = room - keys - 6.0;
@@ -2404,6 +2409,20 @@ mod tests {
                 let offsets: Vec<_> = controls.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).map(|s| width - s.r.right()).collect();
                 assert_eq!(offsets, [68., 38., 8.]);
             }
+        }
+        st.keys = None;
+        let track = st.track.as_mut().unwrap();
+        track.title = "X".into();
+        track.can_next = false;
+        let width = view(&st).0;
+        assert_eq!(width, COVER + 60. + 16.);
+        st.keys = Some(Keys { monitor: ctx.monitor, width, hold: false });
+        for next in [false, true] {
+            st.track.as_mut().unwrap().can_next = next;
+            let (hover, controls) = view(&st);
+            assert_eq!(hover, if next { COVER + 3. * KEY + 8. } else { width });
+            let last = controls.spots.iter().rfind(|s| matches!(s.act, Act::Media(_))).unwrap();
+            assert_eq!(hover - last.r.right(), 8.);
         }
         st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
         assert!(st.cfg.pill.waveform);
