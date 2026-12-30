@@ -909,6 +909,7 @@ Move to {} = {} に移動
 New folder with {} = {} と新しいフォルダー
 Right-click an app to pin it here = アプリを右クリックするとここにピン留めできます
 Recent = 最近
+By name = 名前順
 All apps = すべてのアプリ
 Go to a letter = 文字へ移動
 As administrator = 管理者として実行

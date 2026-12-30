@@ -258,9 +258,35 @@ impl OwnEvent {
 pub struct ScreenTime {
     /// Day → app → seconds.
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
+    /// Optional activation order for Start. No window titles or timestamps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_apps: Vec<String>,
 }
 
 impl ScreenTime {
+    const RECENT_LIMIT: usize = 256;
+
+    pub fn visit(&mut self, id: &str) -> bool {
+        if id.is_empty() || self.recent_apps.first().is_some_and(|a| a == id) {
+            return false;
+        }
+        self.recent_apps.retain(|a| a != id);
+        self.recent_apps.insert(0, id.into());
+        self.recent_apps.truncate(Self::RECENT_LIMIT);
+        true
+    }
+
+    pub fn trim_visits(&mut self, search: &crate::config::SearchCfg) -> bool {
+        let old = self.recent_apps.len();
+        if search.recent_grid() {
+            self.recent_apps.retain(|id| !search.hidden.contains(id));
+            self.recent_apps.truncate(Self::RECENT_LIMIT);
+        } else {
+            self.recent_apps.clear();
+        }
+        old != self.recent_apps.len()
+    }
+
     pub fn add(&mut self, day: Date, app: &str, secs: i64) {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
         let oldest = day.add(-60).key();
@@ -298,6 +324,29 @@ pub fn forget(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visits_are_bounded_distinct_and_do_not_change_daily_totals() {
+        let old = serde_json::json!({"days":{"2026-12-01":{"a":42}}});
+        let mut s: ScreenTime = serde_json::from_value(old.clone()).unwrap();
+        assert!(!s.visit(""));
+        for i in 0..300 {
+            assert!(s.visit(&i.to_string()));
+        }
+        assert!(s.visit("100"));
+        assert!(!s.visit("100"));
+        assert_eq!(s.recent_apps.len(), 256);
+        assert_eq!(s.recent_apps[..2], ["100", "299"]);
+        assert_eq!(s.recent_apps.iter().filter(|a| *a == "100").count(), 1);
+        let mut search = crate::config::SearchCfg { recent_first: true, hidden: vec!["100".into()], ..Default::default() };
+        assert!(s.trim_visits(&search));
+        assert_eq!(s.recent_apps[0], "299");
+        let saved = serde_json::to_string(&s).unwrap();
+        let mut loaded: ScreenTime = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.recent_apps, s.recent_apps);
+        search.recent_first = false;
+        assert!(loaded.trim_visits(&search));
+        assert_eq!(serde_json::to_value(loaded).unwrap(), old);
+    }
     #[test]
     fn midnight_and_legacy_appointments_survive_a_save() {
         let old = |start| serde_json::from_value::<OwnEvent>(serde_json::json!({"title":"Train","start":start})).unwrap();

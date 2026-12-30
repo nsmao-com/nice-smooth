@@ -717,6 +717,10 @@ impl App {
             quit: false,
         };
         a.tidy();
+        if a.st.screen.trim_visits(&a.st.cfg.search) {
+            a.unsaved.screen = true;
+            a.after(Tick::Save, 1000);
+        }
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
@@ -1846,6 +1850,22 @@ impl App {
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
+        // A brief foreground visit counts even if it lasted less than a second.
+        // The window list can also refresh without an activation; don't rewrite it then.
+        let id = &self.used.0;
+        let search = &self.st.cfg.search;
+        if self.visible
+            && search.recent_grid()
+            && !id.is_empty()
+            && self.st.screen.recent_apps.first() != Some(id)
+            && !search.hidden.contains(id)
+            && self.st.apps.iter().any(|a| a.id == *id)
+            && self.st.screen.visit(id)
+        {
+            self.unsaved.screen = true;
+            self.after(Tick::Save, 60_000);
+            self.dirty |= topic::APPS;
+        }
     }
 
     fn track(&mut self, t: Option<media::Track>) {
@@ -4512,6 +4532,9 @@ impl App {
         }
         if was.status.keyboard != now.status.keyboard || was.status.keyboard_case != now.status.keyboard_case {
             self.look_at_keyboard();
+        }
+        if was.search != now.search && self.st.screen.trim_visits(&now.search) {
+            self.unsaved.screen = true;
         }
         if (was.search.folders, was.search.apps_as) != (now.search.folders, now.search.apps_as) {
             self.apps_at = None;

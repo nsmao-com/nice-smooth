@@ -908,6 +908,7 @@ Move to {} = Áthelyezés ide: {}
 New folder with {} = Új mappa ezzel: {}
 Right-click an app to pin it here = Kattints jobb gombbal egy alkalmazásra, hogy ide tűzd
 Recent = Legutóbbi
+By name = Név szerint
 All apps = Minden alkalmazás
 Go to a letter = Ugrás egy betűhöz
 As administrator = Rendszergazdaként

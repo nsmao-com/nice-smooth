@@ -913,6 +913,7 @@ Move to {} = Mover a {}
 New folder with {} = Nueva carpeta con {}
 Right-click an app to pin it here = Haz clic derecho en una aplicación para anclarla aquí
 Recent = Recientes
+By name = Por nombre
 All apps = Todas las aplicaciones
 Go to a letter = Ir a una letra
 As administrator = Como administrador

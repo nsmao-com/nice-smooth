@@ -508,6 +508,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.places",
             "search.all_apps",
             "search.apps_as",
+            "search.recent_first",
             "search.folders",
             "bar.start_button",
         ],
@@ -1382,6 +1383,8 @@ fn search(l: &mut List) {
         l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
+        } else {
+            l.pick(tr("All apps"), "", picks!(cfg.search.recent_first, search.recent_first; tr("By name") => false, tr("Recent") => true));
         }
         for id in &cfg.search.hidden {
             l.button(&st.start_name(id), tr("Hidden from All apps"), tr("Show again"), super::menu::visibility(id, true));

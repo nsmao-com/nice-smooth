@@ -911,6 +911,7 @@ Move to {} = Şuraya taşı: {}
 New folder with {} = {} ile yeni klasör
 Right-click an app to pin it here = Buraya sabitlemek için bir uygulamaya sağ tıklayın
 Recent = Son kullanılanlar
+By name = Ada göre
 All apps = Tüm uygulamalar
 Go to a letter = Bir harfe git
 As administrator = Yönetici olarak

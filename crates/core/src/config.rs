@@ -206,6 +206,9 @@ pub fn site(address: &str) -> Option<&str> {
 }
 
 impl SearchCfg {
+    pub fn recent_grid(&self) -> bool {
+        self.all_apps && self.apps_as == AppsAs::Grid && self.recent_first
+    }
     /// A display name in Smooth, never the Windows shortcut or its launch identity.
     pub fn name_for<'a>(&'a self, id: &str, original: &'a str) -> &'a str {
         self.aliases.get(id).map(String::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(original)
@@ -1334,6 +1337,8 @@ pub struct SearchCfg {
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
+    /// Locally remember the order of foreground apps for the All apps grid.
+    pub recent_first: bool,
     /// The list has the folders of the Start menu of Windows.
     pub folders: bool,
     /// App ids that are not among them; the search still finds those.
@@ -1661,6 +1666,7 @@ impl Default for SearchCfg {
             places: false,
             all_apps: true,
             apps_as: AppsAs::Grid,
+            recent_first: false,
             folders: false,
             hidden: vec![],
             aliases: BTreeMap::new(),

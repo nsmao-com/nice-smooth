@@ -907,6 +907,7 @@ Move to {} = Переместить в {}
 New folder with {} = Новая папка с {}
 Right-click an app to pin it here = Нажмите правой кнопкой на приложение, чтобы закрепить его
 Recent = Недавние
+By name = По имени
 All apps = Все приложения
 Go to a letter = Перейти к букве
 As administrator = От имени администратора

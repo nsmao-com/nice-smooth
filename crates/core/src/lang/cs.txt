@@ -906,6 +906,7 @@ Move to {} = Přesunout do {}
 New folder with {} = Nová složka s {}
 Right-click an app to pin it here = Klikněte na aplikaci pravým tlačítkem pro připnutí
 Recent = Nedávné
+By name = Podle názvu
 All apps = Všechny aplikace
 Go to a letter = Přejít na písmeno
 As administrator = Jako správce

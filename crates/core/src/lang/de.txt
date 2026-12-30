@@ -906,6 +906,7 @@ Move to {} = Nach {} verschieben
 New folder with {} = Neuer Ordner mit {}
 Right-click an app to pin it here = Rechtsklick auf eine App, um sie hier anzuheften
 Recent = Zuletzt verwendet
+By name = Nach Name
 All apps = Alle Apps
 Go to a letter = Zu einem Buchstaben springen
 As administrator = Als Administrator

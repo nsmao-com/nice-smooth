@@ -47,12 +47,19 @@ fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
 }
-/// Windows gives us apps in their usual order. Only a renamed grid needs
-/// reordering; the list sorts its own folder contents and headings.
-fn grid_apps(st: &State) -> Vec<&smooth_platform::apps::App> {
+fn recent_grid(st: &State, monitor: isize) -> bool {
+    st.cfg.search.recent_grid() && !st.private_previews(monitor)
+}
+
+/// Keep the normal name order (including aliases) for all unvisited apps.
+fn grid_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
     let mut apps = listed(st);
     if !st.cfg.search.aliases.is_empty() {
         apps.sort_by_cached_key(|a| smooth_core::search::plain(st.cfg.search.name_for(&a.id, &a.name)));
+    }
+    if recent_grid(st, monitor) && !st.screen.recent_apps.is_empty() {
+        let rank: std::collections::HashMap<_, _> = st.screen.recent_apps.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+        apps.sort_by_cached_key(|a| rank.get(a.id.as_str()).copied().unwrap_or(usize::MAX));
     }
     apps
 }
@@ -72,7 +79,10 @@ fn row_height(r: &Row) -> f32 {
 pub fn letters(st: &State, monitor: isize) -> Vec<(char, f32)> {
     let mut y = pins_height(st, usize::MAX) + files_height(st, monitor) + HEADING;
     match st.cfg.search.apps_as {
-        AppsAs::Grid => applist::letters(grid_apps(st).iter().map(|a| st.cfg.search.name_for(&a.id, &a.name))).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
+        AppsAs::Grid if recent_grid(st, monitor) => vec![],
+        AppsAs::Grid => {
+            applist::letters(grid_apps(st, monitor).iter().map(|a| st.cfg.search.name_for(&a.id, &a.name))).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect()
+        }
         AppsAs::List => {
             let mut out = vec![];
             for r in rows(st) {
@@ -586,14 +596,16 @@ pub fn body(ui: &mut Ui) {
         return;
     }
     let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    if has_apps {
+    let recent_order = recent_grid(st, ui.ctx.monitor);
+    let show_order = has_apps && st.cfg.search.apps_as == AppsAs::Grid && !st.private_previews(ui.ctx.monitor);
+    if has_apps && !recent_order {
         let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
         let az = top.cut_right(w).center(w, 24.0);
         ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
         ui.center(AZ, az, 12.0, 600, c.dim);
     }
     if !st.cfg.search.hidden.is_empty() {
-        if has_apps {
+        if has_apps && !recent_order {
             top.cut_right(4.0);
         }
         let label = format!("{} {}", tr("Hidden apps"), st.cfg.search.hidden.len());
@@ -601,12 +613,26 @@ pub fn body(ui: &mut Ui) {
         let r = top.cut_right(w).center(w, 28.0);
         ui.button(r, None, &label, Kind::Quiet, Act::Open(What::Menu(Menu::HiddenApps)));
     }
-    ui.text(tr("All apps"), top, 13.0, 600, c.dim);
+    let title = tr("All apps");
+    if show_order {
+        let (by_name, recent) = (tr("By name"), tr("Recent"));
+        let title_w = ui.p.measure(title, 13., 600).ceil() + 2.;
+        let item_w = ui.p.measure(by_name, 12.5, 600).max(ui.p.measure(recent, 12.5, 600)).ceil() + 20.;
+        let width = item_w * 2. + 6.;
+        if top.w >= title_w + 10. + width {
+            let title_rect = top.cut_left(title_w);
+            top.cut_left(10.);
+            let order = |on| Act::Set(std::rc::Rc::new(move |cfg| cfg.search.recent_first = on));
+            ui.segments(top.cut_left(width).center(width, 28.), &[(by_name.into(), !recent_order, order(false)), (recent.into(), recent_order, order(true))]);
+            top = title_rect;
+        }
+    }
+    ui.text(title, top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
     let cols = cols(st, false);
-    for row in grid_apps(st).chunks(cols) {
+    for row in grid_apps(st, ui.ctx.monitor).chunks(cols) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
             let q = r.inset(4.0, 3.0);
             let name = st.cfg.search.name_for(&app.id, &app.name);
@@ -891,7 +917,7 @@ mod tests {
         assert_eq!(st.start_name("first"), "Zebra");
         assert_eq!(st.app_name("first"), "Alpha");
         assert_eq!(st.start_name("second"), "Alpha");
-        assert_eq!(grid_apps(&st)[0].id, "second");
+        assert_eq!(grid_apps(&st, 1)[0].id, "second");
         for query in ["Alpha", "Zebra"] {
             let hits = crate::search::results(&st, query);
             assert!(hits.iter().any(|h| h.title == "Zebra" && h.sub == "Alpha" && matches!(&h.act, Act::Launch(id) if id == "first")));
@@ -913,6 +939,42 @@ mod tests {
         assert!(st.cfg.search.aliases.is_empty());
     }
 
+    #[test]
+    fn recent_grid_tracks_foreground_order_and_keeps_private_screens_alphabetical() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        st.cfg.search.pinned = false;
+        st.apps = ["Alpha", "Beta", "Delta", "Hidden", "Zoo"].map(|id| smooth_platform::apps::App { id: id.into(), name: id.into(), ..Default::default() }).into();
+        st.cfg.search.hidden.push("Hidden".into());
+        st.displays.push(Display { monitor: 2, key: "tv".into(), name: "tv".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        let ctx = Ctx { monitor: 1, ..screen(800.) };
+        let e = Easel::new();
+        let draw = |st: &State| e.draw(st, ctx, (480., list_height(st, 1)), body).spots;
+        let named = draw(&st);
+        let choose = |spots: &[Spot], cfg: &mut Config, name: &str| {
+            let button = spots.iter().find(|s| s.label == name && matches!(s.role, Role::Radio(_))).unwrap();
+            let Act::Set(set) = &button.act else { panic!() };
+            set(cfg);
+        };
+        choose(&named, &mut st.cfg, tr("Recent"));
+        for id in ["Delta", "Zoo", "Hidden", "Missing"] {
+            st.screen.visit(id);
+        }
+        let ids = |st: &State, m| grid_apps(st, m).iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&st, 1), ["Zoo", "Delta", "Alpha", "Beta"]);
+        assert_eq!(ids(&st, 2), ["Alpha", "Beta", "Delta", "Zoo"]);
+        assert!(letters(&st, 1).is_empty() && !letters(&st, 2).is_empty());
+        let by_recent = draw(&st);
+        assert!(!by_recent.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Letters)))));
+        assert!(matches!(by_recent.iter().find(|s|matches!(s.act,Act::Launch(_))).unwrap().act, Act::Launch(ref id) if id=="Zoo"));
+        st.cfg.search.apps_as = AppsAs::List;
+        assert!(!letters(&st, 1).is_empty());
+        st.cfg.search.apps_as = AppsAs::Grid;
+        choose(&by_recent, &mut st.cfg, tr("By name"));
+        assert_eq!(ids(&st, 1), ids(&st, 2));
+        assert!(!letters(&st, 1).is_empty());
+    }
     #[test]
     fn all_apps_keeps_the_restore_button_even_when_every_app_is_hidden() {
         use crate::ui::tests::{screen, Easel};

@@ -280,7 +280,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Home
         }
-        "start" => What::Start,
+        "start" | "start-recent" => {
+            if name == "start-recent" {
+                st.cfg.search.recent_first = true;
+                for app in st.apps.iter().take(3) {
+                    st.screen.visit(&app.id);
+                }
+            }
+            // Use the same initial order as the app catalogue worker.
+            st.apps.sort_by_cached_key(|a| smooth_core::search::plain(&a.name));
+            What::Start
+        }
         "start-groups" | "start-group-name" => {
             use smooth_core::start::Tile;
             let mut pins = st.start_pins();

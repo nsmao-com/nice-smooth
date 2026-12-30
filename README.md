@@ -65,7 +65,10 @@ Scroll through all matches or use ↑/↓ and Page Up/Page Down. Choosing an app
 one you meant by those letters. If Smooth itself runs as administrator, normal launches go through the desktop's Explorer
 instead of inheriting Smooth's privileges. Choose **Run as administrator** explicitly when you need it.
 Pinned apps can be dragged into order, and onto one another to make a folder.
-Below them are all apps, as tiles or as a list with letters. Start opens out of the pill, at its button or in the middle of the screen, and the web is
+Below them are all apps, as tiles or as a list with letters. Choose **Recent** beside **All apps** in the grid to put
+the programs you just used first. Smooth keeps the order of up to 256 app IDs locally, without window titles or timestamps.
+Choosing **By name** clears that order. Private screens always show the grid by name.
+Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.

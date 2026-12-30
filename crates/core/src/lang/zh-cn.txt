@@ -909,6 +909,7 @@ Move to {} = 移动到 {}
 New folder with {} = 与 {} 新建文件夹
 Right-click an app to pin it here = 右键单击应用即可固定到这里
 Recent = 最近使用
+By name = 按名称
 All apps = 所有应用
 Go to a letter = 转到字母
 As administrator = 以管理员身份运行
