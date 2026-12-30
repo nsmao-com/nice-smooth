@@ -2983,7 +2983,7 @@ impl App {
         let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
         let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t)));
         let lines = found.and_then(|(all, t)| {
-            let chosen = lyrics::pick(all.as_ref()?, t.duration);
+            let chosen = lyrics::pick_for(all.as_ref()?, t.duration, smooth_core::i18n::language_code());
             Some(chosen.map_or_else(|| [].into(), |s| self.lyric_display.lines(smooth_core::i18n::language_code(), &t.title, t.matching_artist(), &s.lines)))
         });
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
@@ -3004,12 +3004,14 @@ impl App {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
         let url = lyrics::address(&t.title, t.matching_artist(), t.duration);
+        let fallback = lyrics::first_credit(&t.title, t.matching_artist(), t.duration);
+        let duration = t.duration;
         if self.songs.len() > 200 {
             self.songs.clear();
         }
         self.songs.insert(key.clone(), if url.is_some() { None } else { Some(vec![]) });
         if let Some(url) = url {
-            jobs::songs(&self.link, key, url);
+            jobs::songs(&self.link, key, url, fallback, duration);
         }
         self.lyrics();
     }

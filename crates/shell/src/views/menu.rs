@@ -880,7 +880,7 @@ mod tests {
     fn notification_menu_toggles_the_same_mute_as_the_bar() {
         let mut st = crate::ui::tests::state();
         let ctx = crate::ui::tests::screen(1280.);
-        let entry = |st: &State, menu| items(st,ctx,&menu).into_iter().flatten().find(|item| item.label == tr("Mute notifications")).unwrap();
+        let entry = |st: &State, menu| items(st, ctx, &menu).into_iter().flatten().find(|item| item.label == tr("Mute notifications")).unwrap();
         for (menu, checked) in [(Menu::Notice("Chat".into()), false), (Menu::App("Chat".into()), true)] {
             let item = entry(&st, menu);
             assert_eq!(item.glyph == g::CHECK, checked);

@@ -15,6 +15,40 @@ pub struct Line {
 pub struct Song {
     pub duration: f64,
     pub lines: Arc<[Line]>,
+    script: Script,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Script {
+    Latin,
+    Han,
+    Japanese,
+    Korean,
+    Cyrillic,
+    Other,
+}
+
+impl Script {
+    // Count once on the worker, not on every media position update.
+    fn of(lines: &[Line]) -> Self {
+        let mut counts = [0usize; 6];
+        for c in lines.iter().flat_map(|l| l.text.chars()).filter(|c| c.is_alphabetic()) {
+            let script = match c {
+                'A'..='Z' | 'a'..='z' | 'À'..='ɏ' | 'Ḁ'..='ỿ' => Self::Latin,
+                '一'..='鿿' | '㐀'..='䶿' => Self::Han,
+                'ぁ'..='ヿ' | 'ｦ'..='ﾟ' => Self::Japanese,
+                '가'..='힣' | 'ㄱ'..='ㆎ' => Self::Korean,
+                'Ѐ'..='ӿ' => Self::Cyrillic,
+                _ => Self::Other,
+            };
+            counts[script as usize] += 1;
+        }
+        // Japanese commonly uses more kanji than kana.
+        if counts[Self::Japanese as usize] > 0 {
+            counts[Self::Japanese as usize] += counts[Self::Han as usize];
+        }
+        [Self::Latin, Self::Han, Self::Japanese, Self::Korean, Self::Cyrillic, Self::Other].into_iter().max_by_key(|s| counts[*s as usize]).unwrap()
+    }
 }
 
 /// Seconds in `mm:ss`, `mm:ss.xx` or `mm:ss:xx`.
@@ -91,19 +125,42 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
     }
     Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&song), encode(artist)))
 }
+/// Ask for the full credit first. A comma may be part of a band's name.
+pub fn first_credit(title: &str, artist: &str, duration: f64) -> Option<String> {
+    let (first, rest) = artist.split_once([',', '，', '、', ';'])?;
+    if first.trim().is_empty() || rest.trim().is_empty() {
+        return None;
+    }
+    let title = title.split_once(" - ").filter(|(a, _)| a.trim().eq_ignore_ascii_case(artist.trim())).map_or(title, |(_, song)| song);
+    address(title, first.trim(), duration)
+}
 /// The recordings in an answer that say when each line is sung.
 pub fn songs(json: &str) -> Vec<Song> {
     let v: Value = serde_json::from_str(json).unwrap_or_default();
     let song = |x: &Value| {
         let lines = parse(x["syncedLyrics"].as_str()?);
-        (lines.len() > 1).then_some(Song { duration: x["duration"].as_f64()?, lines: lines.into() })
+        (lines.len() > 1).then_some(Song { duration: x["duration"].as_f64()?, script: Script::of(&lines), lines: lines.into() })
     };
     v.as_array().into_iter().flatten().filter_map(song).collect()
 }
 /// The recording that is as long as what is playing. In another one the words would come at the wrong time.
 pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
+    closest(songs, duration, None)
+}
+pub fn pick_for<'a>(songs: &'a [Song], duration: f64, language: &str) -> Option<&'a Song> {
+    let wanted = match language.split('-').next()? {
+        "zh" => Script::Han,
+        "ja" => Script::Japanese,
+        "ko" => Script::Korean,
+        "ru" => Script::Cyrillic,
+        _ => Script::Latin,
+    };
+    closest(songs, duration, Some(wanted))
+}
+fn closest(songs: &[Song], duration: f64, preferred: Option<Script>) -> Option<&Song> {
     let off = |s: &Song| (s.duration - duration).abs();
-    songs.iter().filter(|s| duration > 0.0 && off(s) <= 3.0).min_by(|a, b| off(a).total_cmp(&off(b)))
+    let other = |s: &Song| preferred.is_some_and(|p| p != s.script);
+    songs.iter().filter(|s| duration > 0.0 && off(s) <= 3.0).min_by(|a, b| other(a).cmp(&other(b)).then_with(|| off(a).total_cmp(&off(b))))
 }
 /// The line at `t`, unless the first one is still to come.
 pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
@@ -141,6 +198,28 @@ mod tests {
         }
         assert_eq!(address("Band - A Song (Official Audio)", "Band - Topic", 200.0).unwrap(), "https://lrclib.net/api/search?track_name=A%20Song&artist_name=Band");
         assert_eq!((address("Talk", "", 200.0), address("Talk", "Channel", 5000.0), address(" ", "x", 200.0)), (None, None, None));
+    }
+    #[test]
+    fn only_relax_multi_artist_credits() {
+        assert_eq!(first_credit("A, B - Track (From \"Movie\")", "A, B", 100.), address("Track", "A", 100.));
+        assert_eq!(first_credit("Track", "甲、乙", 100.), address("Track", "甲", 100.));
+        for artist in ["", "Solo", ", B", "A, "] {
+            assert!(first_credit("Track", artist, 100.).is_none());
+        }
+    }
+    #[test]
+    fn prefer_the_ui_script_only_inside_the_timing_window() {
+        let recording = |duration, text: &str| {
+            let lines = parse(&format!("[00:01]{text}\n[00:02]{text}"));
+            Song { duration, script: Script::of(&lines), lines: lines.into() }
+        };
+        let all = [recording(100., "abc"), recording(102., "文字"), recording(101., "汉字"), recording(103., "日本語かな"), recording(104., "한글")];
+        assert_eq!(pick_for(&all, 100., "zh-cn"), Some(&all[2]));
+        assert_eq!(pick_for(&all, 101., "en"), Some(&all[0]));
+        assert_eq!(pick_for(&all, 100., "ja"), Some(&all[3]));
+        assert_eq!(pick_for(&all, 100., "ko"), Some(&all[0]));
+        assert_eq!(pick_for(&all, 101., "ko"), Some(&all[4]));
+        assert_eq!(pick_for(&all, 110., "en"), None);
     }
     #[test]
     fn takes_the_recording_of_the_same_length() {

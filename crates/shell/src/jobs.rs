@@ -505,14 +505,36 @@ pub fn weather(link: &Link, t: &Town, air: bool, model: smooth_core::config::Wea
         link.send(Msg::Weather(turn, w))
     });
 }
-pub fn songs(link: &Link, key: String, url: String) {
+fn recordings(url: &str, fallback: Option<&str>, duration: f64, mut fetch: impl FnMut(&str) -> Option<Vec<Song>>) -> Option<Vec<Song>> {
+    let mut found = fetch(url)?;
+    if let Some(other) = fallback.filter(|_| lyrics::pick(&found, duration).is_none()) {
+        found.extend(fetch(other)?);
+    }
+    Some(found)
+}
+
+#[test]
+fn lyrics_retry_only_a_definitive_miss() {
+    for (result, calls) in [(None, 1), (Some(200.), 1), (Some(210.), 2)] {
+        let mut requested = vec![];
+        let found = recordings("full", Some("first"), 200., |url| {
+            requested.push(url.to_owned());
+            let duration = if url == "full" { result? } else { 200. };
+            Some(lyrics::songs(&serde_json::json!([{"duration":duration, "syncedLyrics":"[00:01]a\n[00:02]b"}]).to_string()))
+        });
+        assert_eq!(requested.len(), calls);
+        assert_eq!(found.is_some_and(|all| lyrics::pick(&all, 200.).is_some()), result.is_some());
+    }
+}
+
+pub fn songs(link: &Link, key: String, url: String, fallback: Option<String>, duration: f64) {
     let link = link.clone();
     thread("lyrics", move || {
-        let found = match os::web::get(&url) {
+        let found = recordings(&url, fallback.as_deref(), duration, |url| match os::web::get(url) {
             Ok(j) => Some(lyrics::songs(&j)),
             Err(e) if os::web::missing(&e) => Some(vec![]),
             Err(_) => None,
-        };
+        });
         link.send(Msg::Songs(key, found))
     });
 }
