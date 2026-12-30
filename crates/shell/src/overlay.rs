@@ -1305,6 +1305,21 @@ impl Overlay {
             return if pinned { TrayDrop::Keep } else { TrayDrop::Pin(None) };
         }
         let Some(tray) = self.surface(Slot::Bar(Island::Tray)).filter(|s| s.rect.inset(-14.0, -14.0).contains(x, y)) else { return TrayDrop::Keep };
+        // Keep the edges for insertion. The preview replaces the target with a gap
+        // bearing the dragged icon's key, so keep that exchange while over it.
+        if let Some(d) = st.tray_drag.as_ref().filter(|d| d.overflow) {
+            for spot in &tray.page.out.spots {
+                let Some(target) = &spot.drag else { continue };
+                if spot.r.inset(spot.r.w * 0.22, 0.0).contains(x - tray.rect.x, y - tray.rect.y) {
+                    if target != key {
+                        return TrayDrop::Swap(target.clone());
+                    }
+                    if matches!(d.to, TrayDrop::Swap(_)) {
+                        return d.to.clone();
+                    }
+                }
+            }
+        }
         // The gap for the one on the pointer does not count.
         let centres = tray.page.out.spots.iter().filter_map(|p| Some((p.drag.as_ref()?, p.r.cx() + tray.rect.x))).filter(|p| p.0 != key);
         TrayDrop::Pin(centres.filter(|p| p.1 > x).map(|p| p.0.clone()).next())

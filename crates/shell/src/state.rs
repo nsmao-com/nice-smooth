@@ -817,6 +817,8 @@ pub struct TrayDrag {
     pub key: String,
     /// Taken from the bar, not from a panel.
     pub pinned: bool,
+    /// Quick settings may also list icons that were already visible.
+    pub overflow: bool,
     pub to: TrayDrop,
 }
 impl TrayDrag {
@@ -1782,10 +1784,14 @@ impl State {
         let bar = &self.cfg.bar;
         let mut all: Vec<usize> = (0..self.tray.len()).filter(|i| self.tray[*i].available() && !bar.tray_hidden.contains(&self.tray[*i].pin_key)).collect();
         all.sort_by_key(|i| bar.tray_order.iter().position(|k| *k == self.tray[*i].pin_key).unwrap_or(usize::MAX));
-        if let Some(TrayDrag { key, to: TrayDrop::Among(there), .. }) = &self.tray_drag {
+        if let Some(TrayDrag { key, to: to @ (TrayDrop::Among(there) | TrayDrop::Swap(there)), .. }) = &self.tray_drag {
             let at = |k: &String| all.iter().position(|i| self.tray[*i].pin_key == *k);
-            if let (Some(from), Some(to)) = (at(key), at(there)) {
-                smooth_core::layout::move_item(&mut all, from, to);
+            if let (Some(from), Some(dest)) = (at(key), at(there)) {
+                if matches!(to, TrayDrop::Swap(_)) {
+                    all.swap(from, dest);
+                } else {
+                    smooth_core::layout::move_item(&mut all, from, dest);
+                }
             }
         }
         all
@@ -2311,6 +2317,23 @@ pub mod tests {
             assert_eq!(now(Animations::On, Saving::Always), (true, true));
             assert_eq!(now(Animations::Off, Saving::Never), (false, false));
         }
+    }
+    #[test]
+    fn overflow_swap_previews_both_places_and_cancels_without_saving() {
+        let mut st = with(vec![]);
+        for key in ["a", "b", "c"] {
+            let mut icon = os::tray::Icon::default();
+            icon.pin_key = key.into();
+            icon.image = Some(std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+            st.tray.push(icon);
+        }
+        st.cfg.bar.tray_pins = vec!["a".into()];
+        st.tray_drag = Some(TrayDrag { key: "c".into(), pinned: false, overflow: true, to: TrayDrop::Swap("a".into()) });
+        assert_eq!(st.tray_pins(), [2]);
+        assert_eq!(st.tray_icons(), [2, 1, 0]);
+        st.tray_drag = None;
+        assert_eq!(st.tray_pins(), [0]);
+        assert_eq!(st.tray_icons(), [0, 1, 2]);
     }
     #[test]
     fn tray_reuses_only_unchanged_bitmaps_and_invalidates_on_theme_change() {

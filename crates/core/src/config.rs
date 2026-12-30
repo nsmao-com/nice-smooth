@@ -992,6 +992,17 @@ impl Bar {
     pub fn drop_tray(&mut self, key: &str, to: &TrayDrop) {
         match to {
             TrayDrop::Keep | TrayDrop::Among(_) => return,
+            TrayDrop::Swap(other) => {
+                let Some(slot) = self.tray_pins.iter().position(|k| k == other) else { return };
+                if let Some(source) = self.tray_pins.iter().position(|k| k == key) {
+                    // Pinned but behind the overflow count: keep both pins.
+                    self.tray_pins.swap(source, slot);
+                } else {
+                    self.tray_pins[slot] = key.to_owned();
+                    self.tray_hidden.retain(|k| k != key);
+                }
+                return;
+            }
             TrayDrop::Pin(Some(before)) if before == key => return,
             _ => self.tray_pins.retain(|k| k != key),
         }
@@ -1051,6 +1062,8 @@ pub enum TrayDrop {
     Keep,
     /// Onto the bar, before that pin or last.
     Pin(Option<String>),
+    /// From overflow onto the middle of a visible pin.
+    Swap(String),
     /// Off the bar.
     Out,
     /// In a panel, to the place of that one.
@@ -2130,6 +2143,19 @@ resized = ["hotspot","unknown","hotspot"]"#,
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
         c.pill.visible = false;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn swapping_a_tray_icon_keeps_the_slot_and_offline_pins() {
+        let mut b = Config::default().bar;
+        b.tray_pins = ["a", "offline", "b", "c"].map(String::from).to_vec();
+        b.tray_hidden = vec!["other".into()];
+        let swap = TrayDrop::Swap("b".into());
+        b.drop_tray("c", &swap);
+        assert_eq!(b.tray_pins, ["a", "offline", "c", "b"]);
+        b.drop_tray("x", &swap);
+        b.drop_tray("a", &swap);
+        assert_eq!(b.tray_pins, ["a", "offline", "c", "x"]);
+        assert_eq!(b.tray_hidden, ["other"]);
     }
     #[test]
     fn tray_icons_stay_where_they_are_dropped() {

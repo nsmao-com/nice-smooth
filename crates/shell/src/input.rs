@@ -307,7 +307,9 @@ impl App {
                         self.feel(n, slot, place, None);
                         self.point(n, None);
                         self.grab = Grab::Tray;
-                        self.st.tray_drag = Some(TrayDrag { key, pinned: slot == Slot::Bar(Island::Tray), to: TrayDrop::Keep });
+                        let pinned = slot == Slot::Bar(Island::Tray);
+                        let visible = self.screens[n].surface(Slot::Bar(Island::Tray)).is_some_and(|s| s.page.out.spots.iter().any(|p| p.drag.as_ref() == Some(&key)));
+                        self.st.tray_drag = Some(TrayDrag { key, pinned, overflow: !pinned && !visible, to: TrayDrop::Keep });
                         self.dirty |= topic::TRAY;
                         self.drag_tray();
                     }
@@ -418,14 +420,15 @@ impl App {
         let Some(d) = self.st.tray_drag.take().filter(|_| !keep) else { return };
         self.set(|c| {
             d.pins(&mut c.bar);
-            if matches!(d.to, TrayDrop::Among(_)) {
+            if matches!(d.to, TrayDrop::Among(_) | TrayDrop::Swap(_)) {
                 c.bar.tray_order = smooth_core::layout::reorder(&c.bar.tray_order, &row);
             }
         });
     }
     /// Icons have come or gone: the one on the pointer may be among them, and a panel without any has nothing to show.
     pub fn check_tray(&mut self) {
-        if self.st.tray_drag.as_ref().is_some_and(|d| !self.st.tray.iter().any(|t| t.available() && t.pin_key == d.key)) {
+        let missing = |key: &str| !self.st.tray.iter().any(|t| t.available() && t.pin_key == key);
+        if self.st.tray_drag.as_ref().is_some_and(|d| missing(&d.key) || matches!(&d.to, TrayDrop::Swap(k) if missing(k))) {
             win::capture(None);
             self.let_go();
         }
