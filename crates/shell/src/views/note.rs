@@ -19,6 +19,16 @@ const CLOSE_SLOT: f32 = 46.0;
 const TEXT_GAP: f32 = 6.0;
 const MIN_ISLAND: f32 = 176.0;
 pub(super) const ISLAND_H: f32 = 68.;
+const SINGLE_H: f32 = 52.;
+
+/// Row height, icon slot and dismiss slot. The buttons keep their hit sizes.
+fn row_metrics(t: &Toast) -> (f32, f32, f32) {
+    if t.note.body.trim().is_empty() {
+        (SINGLE_H, 52., 40.)
+    } else {
+        (ISLAND_H, FACE_SLOT, CLOSE_SLOT)
+    }
+}
 
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
@@ -93,7 +103,7 @@ impl<'a> Summary<'a> {
         let title = sh.measure(self.title, ts, tw, None).0.ceil() + 2.0;
         let line = self.source.map_or(title, |s| {
             let site = sh.measure(s, 11.5, 400, None).0.ceil() + 2.0;
-            (title + 8.0 + site).max(2.0 * site)
+            title + 8.0 + site
         });
         line.max(sh.measure(&self.body, bs, bw, None).0.ceil() + 2.0)
     }
@@ -111,8 +121,11 @@ impl<'a> Summary<'a> {
 fn stack(st: &State, ctx: Ctx) -> impl Iterator<Item = Toast> + '_ {
     let now = std::time::Instant::now();
     let room = (ctx.h - crate::layout::strip(st) - 24.).max(0.);
-    let extra = ((room / ISLAND_H) as usize).saturating_sub(1);
-    st.stacked_notes(now).take(extra).map(move |n| Toast::new(n.clone(), now, To::Sender))
+    let mut left = room - st.toast.as_ref().map_or(ISLAND_H, |t| row_metrics(t).0);
+    st.stacked_notes(now).map(move |n| Toast::new(n.clone(), now, To::Sender)).take_while(move |t| {
+        left -= row_metrics(t).0;
+        left >= 0.
+    })
 }
 
 struct Card {
@@ -145,13 +158,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
         let width = |t: &Toast| {
             let lines = Summary::new(t, st.cfg.alerts.message_first, true);
             let action = extra(sh, t).map_or_else(|| if matches!(t.to, To::File(_)) || can_read(st, t) { 36.0 } else { 0.0 }, |a| a.3.clamp(56.0, 128.0) + 8.0);
-            (FACE_SLOT + CLOSE_SLOT + TEXT_GAP + action + lines.width(sh, 14.0)).clamp(MIN_ISLAND, 468.0)
+            let (_, face, close) = row_metrics(t);
+            (face + close + TEXT_GAP + action + lines.width(sh, 14.0)).clamp(MIN_ISLAND, 468.0)
         };
         let mut w = st.toast.as_ref().map_or(MIN_ISLAND, width);
-        let mut height = ISLAND_H;
+        let mut height = st.toast.as_ref().map_or(ISLAND_H, |t| row_metrics(t).0);
         for t in stack(st, ctx) {
             w = w.max(width(&t));
-            height += ISLAND_H;
+            height += row_metrics(&t).0;
         }
         return (w.min((ctx.w - 16.0).max(0.0)), height);
     }
@@ -169,7 +183,7 @@ pub fn draw(ui: &mut Ui) {
     if st.notice_corner() == Corner::TopIsland {
         ui.c = st.glass_palette(&What::Note);
         let mut area = a;
-        let first = area.cut_top(ISLAND_H);
+        let first = area.cut_top(row_metrics(t).0);
         let spot = ui.spot(first, &label, super::radius(st, &What::Note, a.h), act);
         spot.take = super::bar::offered(st);
         if let Some(menu) = sender_menu(t) {
@@ -177,10 +191,11 @@ pub fn draw(ui: &mut Ui) {
         }
         island(ui, t, first);
         for next in stack(st, ui.ctx) {
-            if area.h < ISLAND_H - 0.5 {
+            let height = row_metrics(&next).0;
+            if area.h < height - 0.5 {
                 break;
             }
-            let row = area.cut_top(ISLAND_H);
+            let row = area.cut_top(height);
             ui.p.fill(rect(row.x + FACE_SLOT, row.y, row.w - FACE_SLOT - CLOSE_SLOT, 1.), 0., ui.c.line);
             let (label, act) = whole(&next);
             let spot = ui.spot(row, &label, 24., act);
@@ -223,13 +238,15 @@ pub fn draw(ui: &mut Ui) {
 fn island(ui: &mut Ui, t: &Toast, mut a: Rect) {
     let (c, n) = (ui.c, &t.note);
 
-    let left_slot = a.cut_left(FACE_SLOT);
-    let icon_bg = left_slot.center(42.0, 42.0);
-    ui.p.fill(icon_bg, 21.0, c.card);
-    ui.p.stroke(icon_bg, 21.0, 1.0, c.line);
+    let (_, face_slot, close_slot) = row_metrics(t);
+    let left_slot = a.cut_left(face_slot);
+    let side = (left_slot.h - 16.).min(42.);
+    let icon_bg = left_slot.center(side, side);
+    ui.p.fill(icon_bg, side / 2., c.card);
+    ui.p.stroke(icon_bg, side / 2., 1.0, c.line);
     face(ui, t, icon_bg.center(34.0, 34.0));
 
-    let close_slot = a.cut_right(CLOSE_SLOT);
+    let close_slot = a.cut_right(close_slot);
     let dismiss = match &t.to {
         To::Preview => Act::EndPreview,
         To::LocalSession(k) => Act::CloseSessionNotice(k.clone()),
@@ -281,8 +298,15 @@ fn corner_card_keeps_text_clear_of_actions() {
         asks: false,
     };
     let mut t = Toast::new(note, std::time::Instant::now(), To::Sender);
+    assert_eq!(row_metrics(&t).0, SINGLE_H);
+    t.note.source = Some("notifications.example.com".into());
+    let summary = Summary::new(&t, false, true);
+    let site = sh.measure(summary.source.unwrap(), 11.5, 400, None).0.ceil() + 2.;
+    assert_eq!(summary.width(&sh, 14.), sh.measure("Mail", 14., 600, None).0.ceil() + 2. + 8. + site);
+    t.note.source = None;
     assert!(!Summary::new(&t, true, true).first);
     t.note.body = "First\nsecond".into();
+    assert_eq!(row_metrics(&t).0, ISLAND_H);
     let summary = Summary::new(&t, true, true);
     assert!(summary.first && summary.title == "Mail" && summary.body == "First second");
     assert!(!Summary::new(&t, false, true).first);

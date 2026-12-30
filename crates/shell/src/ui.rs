@@ -539,13 +539,15 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn headline_styled(&self, title: &str, site: Option<&str>, r: Rect, size: f32, weight: u16, color: Color) {
         let Some(site) = site else { return self.text(title, r, size, weight, color) };
         let wide = |s: &str| self.p.measure(s, 11.5, 400).ceil() + 2.0;
-        let w = wide(site).min(r.w * 0.5);
+        // Keep half for the trusted source, and let it use any space a short title leaves.
+        let title_w = self.p.measure(title, size, weight).ceil() + 2.0;
+        let w = wide(site).min((r.w - title_w - 8.0).max(r.w * 0.5).max(0.0));
         let mut site = site.to_string();
         // The end of an address tells whose it is.
         while wide(&site) > w && !site.contains(' ') && site.chars().count() > 2 {
             site = format!("…{}", site.chars().skip(2).collect::<String>());
         }
-        let t = (self.p.measure(title, size, weight).ceil() + 2.0).min(r.w - w - 8.0);
+        let t = title_w.min((r.w - w - 8.0).max(0.0));
         self.text(title, rect(r.x, r.y, t, r.h), size, weight, color);
         self.text(&site, rect(r.x + t + 8.0, r.y + 1.0, w, r.h), 11.5, 400, self.c.dim);
     }
