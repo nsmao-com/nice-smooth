@@ -1267,6 +1267,8 @@ pub struct PillCfg {
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
     pub keys: bool,
+    /// Keep controls beside the title rather than replacing it on hover.
+    pub always_keys: bool,
     /// Animate the five audio bands on the full music pill.
     pub waveform: bool,
     /// A line that shows how far the song is.
@@ -1690,6 +1692,11 @@ impl Default for Status {
         }
     }
 }
+impl PillCfg {
+    pub fn persistent_keys(&self) -> bool {
+        self.keys && self.always_keys && !self.cover_only && !self.compact
+    }
+}
 impl Default for PillCfg {
     fn default() -> Self {
         Self {
@@ -1712,6 +1719,7 @@ impl Default for PillCfg {
             music: true,
             quiet: vec![],
             keys: true,
+            always_keys: false,
             waveform: true,
             progress: false,
             player: false,

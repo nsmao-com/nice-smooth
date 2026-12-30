@@ -451,6 +451,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.return_from",
             "pill.music",
             "pill.keys",
+            "pill.always_keys",
             "pill.waveform",
             "pill.progress",
             "pill.player",
@@ -1173,7 +1174,11 @@ fn pill(l: &mut List) {
             c.pill.compact = false;
         });
         if !cfg.pill.compact && !cfg.pill.cover_only {
-            l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
+            let hint = if cfg.pill.persistent_keys() { "" } else { tr("Previous, pause and next while you point at the pill") };
+            l.toggle(tr("Keys for the music"), hint, cfg.pill.keys, |c| c.pill.keys ^= true);
+            if cfg.pill.keys {
+                l.toggle(tr("Always show"), tr("Keys for the music"), cfg.pill.always_keys, |c| c.pill.always_keys ^= true);
+            }
             l.toggle(tr("Music waveform"), "", cfg.pill.waveform, |c| c.pill.waveform ^= true);
         }
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);

@@ -1691,6 +1691,21 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
+fn playback_keys(f: &mut Flow, t: &smooth_platform::media::Track, step: f32) {
+    let solo = !t.can_prev && !t.can_next;
+    let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+    for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
+        if can {
+            f.add(step, |ui, r| {
+                ui.icon_button(r.center(30.0, 30.0), glyph, label, Act::Media(cmd));
+            });
+        } else if !solo {
+            // Keep Pause in place across playlist boundaries.
+            f.gap(step);
+        }
+    }
+}
+
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let (text, dim) = song_colours(st);
     let marquee = t.playing && t.duration > 0.0 && st.cfg.look.marquee && st.moves() && !st.saving();
@@ -1840,7 +1855,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             }
             let w = if t.duration > 0.0 { f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0 } else { 210.0 };
             let shown = w.clamp(60.0, 210.0);
-            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor) else {
+            let stay = st.cfg.pill.persistent_keys();
+            let Some(keys) = st.keys.filter(|k| !stay && k.monitor == ctx.monitor) else {
                 if cover {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                     f.gap(16.);
@@ -1867,11 +1883,17 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                             }
                         }
                     });
-                } else if st.cfg.pill.keys && (t.can_prev || t.can_next) {
+                } else if !stay && st.cfg.pill.keys && (t.can_prev || t.can_next) {
                     // Short titles still need room for three keys without resizing on hover.
                     f.gap((COVER + 3. * KEY + 8. - f.x - 16.).max(0.));
                 }
-                f.gap(16.0);
+                if stay {
+                    f.gap(6.);
+                    playback_keys(f, t, KEY);
+                    f.gap(8.);
+                } else {
+                    f.gap(16.);
+                }
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
@@ -1892,17 +1914,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
                 step
             };
-            let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
-            for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
-                if can {
-                    f.add(step, |ui, r| {
-                        ui.icon_button(r.center(30.0, 30.0), glyph, label, Act::Media(cmd));
-                    });
-                } else if !solo {
-                    // Keep Pause in place across playlist boundaries.
-                    f.gap(step);
-                }
-            }
+            playback_keys(f, t, step);
             f.x = width;
         }
         Pill::Timer => {
@@ -2230,6 +2242,44 @@ mod tests {
         assert!(keys.iter().all(|s| s.r.right() <= width));
         st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
         assert!(st.cfg.pill.waveform);
+    }
+    #[test]
+    fn persistent_keys_keep_wave_and_lyrics_in_place_on_hover() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        use crate::views::{change, key, Change};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        st.track = Some(crate::state::tests::track("music", true));
+        st.cfg.look.animations = smooth_core::config::Animations::On;
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0., text: "Line".into() }].into());
+        let view = |st: &State| {
+            let dim = size(st, &e.gfx.shared, ctx, Island::Pill);
+            let out = e.draw(st, ctx, dim, |ui| draw(ui, Island::Pill));
+            let buttons: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).map(|s| s.r).collect();
+            assert!(buttons.iter().all(|b| b.right() <= dim.0));
+            (dim, buttons, out.wave.is_some(), out.verse.map(|v| v.0))
+        };
+        assert!(view(&st).1.is_empty());
+        st.cfg = st.cfg.with("pill.always_keys=true").unwrap();
+        let before = view(&st);
+        assert!(before.2 && before.3.is_some());
+        assert_eq!(before.1.len(), 3);
+        let page = |st: &State| key(st, &What::Island(Island::Pill), ctx.monitor);
+        let plain = page(&st);
+        st.keys = Some(Keys { monitor: ctx.monitor, width: before.0 .0, hold: false });
+        assert_eq!(view(&st), before);
+        assert_eq!(change(&plain, &page(&st)), Change::InPlace);
+        st.keys = None;
+        st.cfg.pill.waveform = false;
+        st.track.as_mut().unwrap().can_prev = false;
+        st.track.as_mut().unwrap().can_next = false;
+        let solo = view(&st);
+        assert!(!solo.2 && solo.3.is_some());
+        assert_eq!(solo.1.len(), 1);
+        st.cfg.pill.keys = false;
+        assert!(view(&st).1.is_empty());
+        st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
+        assert!(!st.cfg.pill.always_keys);
     }
     #[test]
     fn live_titles_update_without_moving_or_restarting_the_pill() {

@@ -58,6 +58,8 @@ tracks with kana or Hangul are left alone. Character mapping can miss context-de
 To keep the song, lyrics and playback controls without the audio animation, turn off
 *Settings → Islands → Music waveform*. Smooth stops listening for levels when no waveform is visible.
 Long titles stop scrolling when playback pauses.
+In the full music pill, enable *Always show* under *Keys for the music* to keep playback buttons
+beside the title or lyric. Hovering then leaves the text and waveform in place.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
