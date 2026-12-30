@@ -84,7 +84,8 @@ pub fn parse(lrc: &str) -> Vec<Line> {
 
 /// The title without what shops and video sites add to it.
 fn plain(title: &str) -> String {
-    const EXTRA: [&str; 14] = ["feat", "ft.", "official", "video", "vídeo", "clipe", "audio", "áudio", "lyric", "remaster", "visuali", "explicit", "4k", " hd"];
+    const WORDS: [&str; 8] = ["feat", "featuring", "ft", "audio", "áudio", "explicit", "4k", "hd"];
+    const BEGINNINGS: [&str; 7] = ["official", "video", "vídeo", "clipe", "lyric", "remaster", "visuali"];
     let extra = |s: &str| {
         let lower = s.to_lowercase();
         let suffix = lower.trim_start_matches(['(', '[']).trim();
@@ -92,7 +93,7 @@ fn plain(title: &str) -> String {
             let source = source.trim();
             return [('"', '"'), ('“', '”'), ('‘', '’'), ('\'', '\'')].iter().any(|&(open, close)| source.strip_prefix(open).and_then(|s| s.strip_suffix(close)).is_some_and(|s| !s.trim().is_empty()));
         }
-        EXTRA.iter().any(|x| format!(" {lower}").contains(x))
+        lower.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&word) || BEGINNINGS.iter().any(|b| word.starts_with(b)))
     };
     let mut t = title.trim().to_string();
     while let Some(open) = t.char_indices().filter(|c| matches!(c.1, '(' | '[')).map(|c| c.0).find(|i| extra(t[*i..].split([')', ']']).next().unwrap_or(""))) {
@@ -117,14 +118,11 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
     if title.trim().is_empty() || artist.is_empty() || duration > 0.0 && !(40.0..1200.0).contains(&duration) {
         return None;
     }
-    let mut song = plain(title);
-    // Video sites put the artist in front.
-    if let Some((a, t)) = song.split_once(" - ") {
-        if a.to_lowercase() == artist.to_lowercase() {
-            song = t.to_string();
-        }
-    }
-    Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&song), encode(artist)))
+    // Remove a matching channel prefix before interpreting video labels:
+    // a word such as "Video" may itself be part of the title.
+    let name = |s: &str| s.split_whitespace().collect::<String>().to_lowercase();
+    let (artist, title) = title.split_once(" - ").filter(|(a, song)| !song.trim().is_empty() && name(a) == name(artist)).unwrap_or((artist, title));
+    Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&plain(title)), encode(artist.trim())))
 }
 /// Ask for the full credit first. A comma may be part of a band's name.
 pub fn first_credit(title: &str, artist: &str, duration: f64) -> Option<String> {
@@ -194,6 +192,8 @@ mod tests {
             ("Song (feat. Other) [Official Video]", "Song"),
             ("Song - 2011 Remaster", "Song"),
             ("Song (Part 2)", "Song (Part 2)"),
+            ("Song (Defeated)", "Song (Defeated)"),
+            ("Song (Remastered 2009) [HD]", "Song"),
             ("Song - Live", "Song - Live"),
             ("Song (From \"A Film\")", "Song"),
             ("Song - From “A Film”", "Song"),
@@ -207,6 +207,7 @@ mod tests {
             assert_eq!(plain(title), want);
         }
         assert_eq!(address("Band - A Song (Official Audio)", "Band - Topic", 200.0).unwrap(), "https://lrclib.net/api/search?track_name=A%20Song&artist_name=Band");
+        assert_eq!(address("A Band - Video Games (Official Video)", "ABandVEVO", 200.), address("Video Games", "A Band", 200.));
         assert_eq!((address("Talk", "", 200.0), address("Talk", "Channel", 5000.0), address(" ", "x", 200.0)), (None, None, None));
     }
     #[test]
