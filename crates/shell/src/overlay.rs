@@ -803,7 +803,7 @@ impl Overlay {
                                 self.bars.Children()?.InsertAtTop(&c.visual)?;
                             }
                         }
-                        if what == What::Island(Island::Apps) {
+                        if matches!(what, What::Island(Island::Apps | Island::Start)) {
                             s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                         }
                         painted

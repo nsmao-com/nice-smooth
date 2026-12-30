@@ -563,6 +563,7 @@ Peek at desktop = Podejrzyj pulpit
 Current desktop = Bieżący
 Click the edge to show the bar = Kliknij krawędź, aby pokazać pasek
 Keep the clock visible = Zostaw zegar na ekranie
+With apps = Z aplikacjami
 Shadow colour = Kolor cienia
 Enter #RRGGBB or clear to use black = Wpisz #RRGGBB lub wyczyść, aby użyć czerni
 Full width = Pełna szerokość

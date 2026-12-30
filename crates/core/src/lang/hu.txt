@@ -566,6 +566,7 @@ Peek at desktop = Asztal előnézete
 Current desktop = Jelenlegi
 Click the edge to show the bar = Sáv megjelenítése a szélre kattintva
 Keep the clock visible = Az óra maradjon látható
+With apps = Az appokkal
 Shadow colour = Árnyék színe
 Enter #RRGGBB or clear to use black = #RRGGBB vagy üresen hagyva fekete
 Full width = Teljes szélesség

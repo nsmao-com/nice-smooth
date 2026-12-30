@@ -111,12 +111,19 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar.icon_spacing + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
+    let separate = st.separate_start(ctx.monitor);
+    let slots = usize::from(!separate) + usize::from(bar.recycle_bin);
+    let always = slots as f32 * bar.icon_spacing + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
     let apps = order.contains(&Island::Apps).then(|| {
         let tasks = st.tasks_on(ctx.monitor);
         (tasks.len(), bar::titles(st, *ctx).1, bar::pin_split(st, &tasks))
     });
+    // With Start detached there may be nothing left to show in the apps glass.
+    let apps = apps.filter(|(n, _, _)| *n > 0 || always > 0. || owner == Some(Island::Apps));
+    if apps.is_none() {
+        items.retain(|i| i.kind != Island::Apps);
+    }
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + layout.gap).sum();
         let free = ctx.w - margin * 2.0 - others;
@@ -127,7 +134,10 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
                 // If only pins fit, there is no divider before More.
                 ctx.apps = fit_apps(n, bar.icon_spacing, least + bar::PIN_GAP, room).max(at);
             }
-            if ctx.apps >= n.min(4) && room >= least {
+            // fit_apps always offers at least one slot. A single app still needs
+            // its full width before we can stop removing lower-priority widgets.
+            let minimum = if n == 0 { least } else { least + bar.icon_spacing };
+            if ctx.apps >= n.min(4) && room >= minimum {
                 break;
             }
         } else if free + layout.gap >= 0.0 {
@@ -137,7 +147,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         // clicked goes after all that is to be read.
         let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::TaskView | Island::Switcher | Island::RecycleBin | Island::ShowDesktop | Island::TouchKeyboard), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
-        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
+        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && *i != Island::Start && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
     }
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
@@ -309,6 +319,7 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
     let there = islands(st, sh, &mut ctx, None);
     let empty = |i: Island| match i {
         Island::Tray => bar::size(st, sh, ctx, i).0 == 0.0,
+        Island::Apps => st.separate_start(ctx.monitor) && st.tasks_on(ctx.monitor).is_empty() && !st.cfg.bar.recycle_bin && bar::shield_on(st, ctx.monitor) != Some(Island::Apps),
         Island::Pill => st.pill_away(ctx.monitor),
         Island::Notifications => hide_notifications(st),
         Island::Progress => st.progress_rows(ctx.monitor).is_empty(),
@@ -1017,18 +1028,40 @@ mod tests {
         }
     }
     #[test]
+    fn detached_start_does_not_leave_an_empty_apps_island() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1366., 768.);
+        st.cfg.bar.put(Island::Start, Some(Zone::Left));
+        let row = islands(&st, &sh, &mut ctx, None);
+        assert!(row.iter().any(|p| p.0 == Island::Start && p.1.w == bar::H));
+        assert!(!row.iter().any(|p| p.0 == Island::Apps));
+        assert!(!no_room(&st, &sh, ctx).contains(&Island::Apps));
+        st.cfg.bar.recycle_bin = true;
+        assert!(islands(&st, &sh, &mut ctx, None).iter().any(|p| p.0 == Island::Apps));
+        st.cfg.bar.split = true;
+        assert_eq!(st.cfg.bar.edge_for(Island::Start), Edge::Bottom);
+        st.cfg.bar.put(Island::Start, None);
+        st.cfg.bar.recycle_bin = false;
+        assert!(islands(&st, &sh, &mut ctx, None).iter().any(|p| p.0 == Island::Apps));
+    }
+    #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();
         let mut st = screen(0.0, 0.0).1;
-        st.cfg.bar.order = Island::ALL.to_vec();
-        for w in [1920.0, 1366.0, 1080.0, 800.0] {
-            let mut ctx = screen(w, 900.0).0;
-            let v = islands(&st, &sh, &mut ctx, None);
-            for must in [Island::Pill, Island::Status, Island::Apps] {
-                assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
+        for (standalone, pinned) in [(false, false), (false, true), (true, true)] {
+            st.tasks = pinned.then(|| smooth_core::tasks::Task { id: "pinned".into(), pinned: true, ..Default::default() }).into_iter().collect();
+            st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| standalone || *i != Island::Start).collect();
+            for w in [1920.0, 1366.0, 1080.0, 800.0] {
+                let mut ctx = screen(w, 900.0).0;
+                let v = islands(&st, &sh, &mut ctx, None);
+                assert_eq!(ctx.apps, usize::from(pinned));
+                assert_eq!(v.iter().any(|i| i.0 == Island::Start), standalone);
+                for must in [Island::Pill, Island::Status, Island::Apps] {
+                    assert!(v.iter().any(|i| i.0 == must), "{must:?} on {w}");
+                }
+                let (first, last) = (v[0].1, v[v.len() - 1].1);
+                assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
             }
-            let (first, last) = (v[0].1, v[v.len() - 1].1);
-            assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
     }
     #[test]

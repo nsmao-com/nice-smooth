@@ -258,13 +258,27 @@ pub fn clips(link: &Link) -> Sender<Vec<String>> {
 }
 /// The longer side of a picture that is looked at closely.
 pub const BIG: u32 = 720;
+
+/// Keep existing keys for complete pairs of pixels; an odd last pixel counts too.
+fn picture_key(p: &Pixels) -> u64 {
+    let (pairs, tail) = p.bgra.as_chunks::<8>();
+    let mix = |h: u64, c: &[u8; 8]| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    let sum = pairs.iter().fold(p.w as u64 * 31 + p.h as u64, mix);
+    if tail.is_empty() {
+        return sum;
+    }
+    let mut last = [0; 8];
+    last[..tail.len()].copy_from_slice(tail);
+    mix(sum, &last)
+}
+
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
 /// folder of its own.
 fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     let shot = is_shot(from, os::keys::since_snip());
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
-    let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
+    let sum = picture_key(p);
     let own = dir.join(format!("{sum:016x}"));
     // Versions before 0.4 had no folders.
     let old = own.with_extension("png");
@@ -914,6 +928,19 @@ impl FileDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_pictures_include_the_last_pixel_without_renaming_even_sizes() {
+        for w in [1, 3, 9] {
+            let mut p = Pixels { w, h: 1, bgra: vec![255; 4 * w as usize] };
+            let original = picture_key(&p);
+            p.bgra[4 * (w as usize - 1)] = 0;
+            assert_ne!(original, picture_key(&p));
+        }
+        let pair = Pixels { w: 2, h: 1, bgra: vec![0, 1, 2, 255, 3, 4, 5, 255] };
+        let old = (63u64.rotate_left(5) ^ 0xff05_0403_ff02_0100).wrapping_mul(0x517c_c1b7_2722_0a95);
+        assert_eq!(picture_key(&pair), old);
+    }
 
     #[test]
     fn a_slow_account_lookup_does_not_hold_up_startup() {

@@ -565,6 +565,7 @@ Peek at desktop = Aperçu du bureau
 Current desktop = Actuel
 Click the edge to show the bar = Cliquer sur le bord pour afficher la barre
 Keep the clock visible = Garder l’horloge visible
+With apps = Avec les applis
 Shadow colour = Couleur de l’ombre
 Enter #RRGGBB or clear to use black = Saisir #RRGGBB ou effacer pour utiliser le noir
 Full width = Pleine largeur

@@ -108,6 +108,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Brightness | I::Microphone) => SOUND,
         What::Island(I::Music) => MEDIA | PLAYERS,
         What::Island(I::Clipboard) => VIEW,
+        What::Island(I::Start) => ICONS,
         What::Island(I::Notifications) | What::Widget(I::Notifications) => NOTES | ICONS | CLOCK | VIEW,
         What::Island(I::Todos) | What::Widget(I::Todos) => LISTS | EDIT | VIEW,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,

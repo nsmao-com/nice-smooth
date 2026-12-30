@@ -1092,7 +1092,7 @@ impl Page {
                     scale(holder, None, 1.0, cx.motion.feedback(), Duration::ZERO)?;
                 }
                 if let Some((holder, _)) = key.and_then(picture) {
-                    let factor = bar.grows().min((bar.icon_spacing - 4.).min(36.) / bar.icon_size);
+                    let factor = views::bar::single_growth(bar);
                     scale(holder, None, factor, cx.motion.feedback(), Duration::ZERO)?;
                 }
                 self.zoomed = key.map(str::to_owned);

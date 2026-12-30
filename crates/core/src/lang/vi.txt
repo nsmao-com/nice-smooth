@@ -569,6 +569,7 @@ Peek at desktop = Xem trước màn hình nền
 Current desktop = Hiện tại
 Click the edge to show the bar = Nhấp vào cạnh để hiện thanh tác vụ
 Keep the clock visible = Luôn hiển thị đồng hồ
+With apps = Cùng ứng dụng
 Shadow colour = Màu bóng
 Enter #RRGGBB or clear to use black = Nhập #RRGGBB hoặc để trống để dùng màu đen
 Full width = Toàn chiều rộng

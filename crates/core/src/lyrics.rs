@@ -60,6 +60,7 @@ fn time(s: &str) -> Option<f64> {
 }
 /// Lines like `[01:02.50] words`, with several times in front if they are sung again.
 pub fn parse(lrc: &str) -> Vec<Line> {
+    let lrc = lrc.strip_prefix('\u{feff}').unwrap_or(lrc);
     let (mut out, mut offset) = (vec![], 0.0);
     for l in lrc.lines() {
         let (mut rest, mut times) = (l.trim(), vec![]);
@@ -170,6 +171,15 @@ pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_leading_bom_is_metadata() {
+        let tracks = songs(r#"[{"duration":20,"syncedLyrics":"\ufeff[00:01]a\ufeffb\n[00:02]c"}]"#);
+        let lines = &pick(&tracks, 20.).unwrap().lines;
+        assert_eq!(lines[0].text, "a\u{feff}b");
+        assert_eq!(line_at(lines, 1.), Some(0));
+        assert_eq!(line_at(lines, 2.), Some(1));
+        assert_eq!(parse("\u{feff}[offset:500]\r\n[00:02]a")[0].at, 1.5);
+    }
     #[test]
     fn reads_lines_in_order() {
         let l = parse("[ar:Somebody]\n[00:12.50] First\n[01:02.00][00:30:25] Again \n[00:20.00]\nno time\n[99] [00:61.0] odd\n[00:01.5");

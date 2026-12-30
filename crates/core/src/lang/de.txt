@@ -564,6 +564,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+With apps = Bei Apps
 Shadow colour = Schattenfarbe
 Enter #RRGGBB or clear to use black = #RRGGBB eingeben oder für Schwarz leeren
 Full width = Volle Breite

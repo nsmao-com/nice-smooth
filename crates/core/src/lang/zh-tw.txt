@@ -567,6 +567,7 @@ Peek at desktop = 暫時預覽桌面
 Current desktop = 目前桌面
 Click the edge to show the bar = 按一下螢幕邊緣才顯示工作列
 Keep the clock visible = 隱藏工作列時保留時鐘
+With apps = 應用程式區內
 Shadow colour = 陰影顏色
 Enter #RRGGBB or clear to use black = 輸入 #RRGGBB，留空恢復黑色
 Full width = 填滿工作列

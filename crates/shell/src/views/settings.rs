@@ -319,6 +319,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Batteries => tr("Batteries of devices"),
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
+        Island::Start => tr("Start button"),
         Island::TaskView => tr("Task View"),
         Island::Switcher => tr("Switch windows"),
         Island::Pill => tr("Pill"),
@@ -978,7 +979,8 @@ fn islands(l: &mut List) {
     }
     for i in Island::ALL.iter().copied() {
         let now = cfg.bar.zone(i);
-        let places = [(tr("Off"), None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
+        let off = if i == Island::Start && cfg.bar.start_button != StartButton::Hidden { tr("With apps") } else { tr("Off") };
+        let places = [(off, None), (tr("Left"), Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (tr("Right"), Some(Zone::Right))];
         // The tray is there as soon as something is pinned to it.
         let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
         let by_apps = i == Island::ShowDesktop && cfg.bar.desktop_by_apps || i == Island::RecycleBin && cfg.bar.recycle_bin;
@@ -1491,7 +1493,14 @@ fn search(l: &mut List) {
         }
     }
     l.section(tr("Start"));
-    let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));
+    let look = |to: StartButton| {
+        Act::Set(Rc::new(move |c: &mut Config| {
+            if to == StartButton::Hidden {
+                c.bar.put(Island::Start, None);
+            }
+            c.bar.start_button = to;
+        }))
+    };
     let now = cfg.bar.start_button;
     let mut buttons = vec![
         (smooth_core::APP.to_string(), now == StartButton::Smooth, look(StartButton::Smooth)),

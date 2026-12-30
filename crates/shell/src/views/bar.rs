@@ -362,7 +362,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::TaskView => Some((tr("Task View").into(), Act::TaskView)),
         Island::Switcher => Some((tr("Switch windows").into(), Act::SwitchWindows)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::Status | Island::Start | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -968,6 +968,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             return;
         }
         Island::Apps => return apps(f, st, ctx),
+        Island::Start => return start_button(f, st, true),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::TaskView => {
@@ -1449,11 +1450,29 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
-/// Where the icon of an app goes, and the top of its dot. Icons grow away from the edge of the screen, so the dot is on
-/// the side of the edge.
-fn places(r: Rect, icon: f32, edge: Edge) -> (Rect, f32) {
-    let (up, dot) = if edge == Edge::Top { (-1.0, r.y + 2.6) } else { (1.0, r.bottom() - 6.0) };
-    (rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - up, icon, icon), dot)
+const MARK_HEIGHT: f32 = 3.4;
+const MARK_GAP: f32 = 2.0;
+
+/// Single-icon zoom grows about the centre rather than away from the mark.
+pub fn single_growth(bar: &Bar) -> f32 {
+    let room = (H - MARK_HEIGHT - MARK_GAP - 1.).floor().min(bar.icon_spacing - 4.);
+    bar.grows().min(room / bar.icon_size)
+}
+
+fn places(r: Rect, bar: &Bar) -> (Rect, f32) {
+    let icon = bar.icon_size;
+    let reserve = if bar.magnify && bar.single_magnify { icon * single_growth(bar) } else { icon };
+    // First move the mark towards the edge, then move the icon just enough
+    // to clear it. Mirror the pair for a top bar.
+    let centre = r.h / 2. - 1.;
+    let space = reserve / 2. + MARK_GAP;
+    let dot = (r.h - 6.).max(centre + space).min(r.h - MARK_HEIGHT - 1.);
+    let cy = centre.min(dot - space);
+    let (cy, dot) = match bar.edge_for(Island::Apps) {
+        Edge::Top => (r.bottom() - cy, r.bottom() - dot - MARK_HEIGHT),
+        Edge::Bottom => (r.y + cy, r.y + dot),
+    };
+    (rect(r.cx() - icon / 2., cy - icon / 2., icon, icon), dot)
 }
 
 /// What the icon of a task is about: its app, or one window when each has its own.
@@ -1537,7 +1556,7 @@ fn running_marks(ui: &mut Ui, key: &str, icon: Rect, dot: f32, count: usize, act
     for index in 0..n {
         let x = x0 + index as f32 * (w + gap);
         let sprite_key = if index == 0 { format!("dot:{key}") } else { format!("mark{index}:{key}") };
-        ui.out.sprites.push(Sprite { key: sprite_key, r: rect(x, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
+        ui.out.sprites.push(Sprite { key: sprite_key, r: rect(x, dot, w, MARK_HEIGHT), draw: Drawn::Dot(col), badge: None, magnify: false });
     }
 }
 
@@ -1551,9 +1570,30 @@ fn sender_frame(ui: &Ui, r: Rect) {
     ui.p.stroke(frame, radius, 1.5, c.edge.unwrap_or(c.accent));
 }
 
+fn start_button(f: &mut Flow, st: &State, separate: bool) {
+    let icon = st.cfg.bar.icon_size;
+    let slot = if separate { H } else { st.cfg.bar.icon_spacing };
+    f.add(slot, |ui, r| {
+        let a = if separate { r } else { r.center(36., 32.) };
+        let draw = match st.cfg.bar.start_button {
+            StartButton::Squares => Drawn::Squares,
+            StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
+            _ => Drawn::Mark,
+        };
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: !separate });
+        let s = ui.spot(a, tr("Start"), if separate { H / 2. } else { 11. }, Act::Toggle(What::Start));
+        if separate {
+            s.tip = Some(tr("Start").into());
+        } else if !(st.cfg.bar.magnify && st.cfg.bar.single_magnify) {
+            s.hit_pad = (slot - a.w) / 2.;
+        }
+        s.alt = Act::Open(What::Menu(Menu::System));
+        s.pic = Some(START.into());
+    });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
     let slot = st.cfg.bar.icon_spacing;
     // Single-icon zoom deliberately leaves a neutral point between neighbours.
     let single = st.cfg.bar.magnify && st.cfg.bar.single_magnify;
@@ -1563,21 +1603,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let sender = f.ui.as_ref().and_then(|_| st.highlighted_sender(ctx.monitor));
     // Without the button there has to be another way to Start, and something else on the island.
-    let start = st.cfg.bar.start_button;
-    if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
-        f.add(slot, |ui, r| {
-            let a = r.center(36.0, 32.0);
-            let draw = match start {
-                StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
-            };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
-            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-            s.hit_pad = padding(slot, a.w);
-            s.alt = Act::Open(What::Menu(Menu::System));
-            s.pic = Some(START.into());
-        });
+    if !st.separate_start(ctx.monitor) && (st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty()) {
+        start_button(f, st, false);
     }
     let n = tasks.len().min(ctx.apps);
     let split = pin_split(st, &tasks[..n]);
@@ -1625,10 +1652,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 (_, Some(Badge::Number(n))) => n.clone(),
                 _ => String::new(),
             };
-            let (mut icon, dot) = places(r, icon, st.cfg.bar.edge_for(Island::Apps));
-            if single {
-                icon = r.center(icon.w, icon.h);
-            }
+            let (icon, dot) = places(r, &st.cfg.bar);
             let draw = match st.task_icon(t) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
@@ -1646,7 +1670,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                     Pace::Paused => c.warn,
                     Pace::Failed => c.bad,
                 };
-                let mut line = |key: String, w, col| ui.out.sprites.push(Sprite { key, r: rect(icon.x, dot, w, 3.4), draw: Drawn::Dot(col), badge: None, magnify: false });
+                let mut line = |key: String, w, col| ui.out.sprites.push(Sprite { key, r: rect(icon.x, dot, w, MARK_HEIGHT), draw: Drawn::Dot(col), badge: None, magnify: false });
                 line(format!("dot:{key}"), (icon.w * p.percent as f32 / 100.0).max(4.0), col);
                 line(format!("line:{key}"), icon.w, c.faint.alpha(c.faint.a * 0.6));
             } else if !t.windows.is_empty() && (alert || st.cfg.bar.marks != Marks::None) {
@@ -2762,6 +2786,27 @@ mod tests {
         assert_eq!(out.spots[0].tip.as_deref(), Some(tr("Switch windows")));
     }
     #[test]
+    fn detached_start_keeps_the_icon_and_menu_without_a_second_button() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        use smooth_core::config::Zone;
+        let (mut st, e) = (State::new(Default::default(), plain()), Easel::new());
+        let ctx = screen(768.);
+        st.cfg.bar.start_button = StartButton::Squares;
+        st.cfg.bar.put(Island::Start, Some(Zone::Right));
+        let paint = |st: &State, i| e.draw(st, ctx, size(st, &e.gfx.shared, ctx, i), |ui| draw(ui, i));
+        let out = paint(&st, Island::Start);
+        assert_eq!(out.spots.len(), 1);
+        let spot = &out.spots[0];
+        assert!(matches!(spot.act, Act::Toggle(What::Start)));
+        assert!(matches!(spot.alt, Act::Open(What::Menu(Menu::System))));
+        assert!(matches!(out.sprites[0].draw, Drawn::Squares));
+        assert!(!paint(&st, Island::Apps).sprites.iter().any(|s| s.key == START));
+        let key = st.key(ctx.monitor).to_owned();
+        st.cfg.bar.on_screen(&key, |s| s.without.push(Island::Start));
+        assert!(paint(&st, Island::Apps).sprites.iter().any(|s| s.key == START));
+    }
+    #[test]
     fn task_view_button_opens_the_desktop_menu_on_right_click() {
         use super::*;
         use crate::ui::tests::{screen, Easel};
@@ -3210,13 +3255,21 @@ mod tests {
     fn a_magnified_icon_leaves_its_dot_free() {
         use super::*;
         use smooth_core::config::Bar;
-        let slot = rect(0.0, 0.0, Bar::SPACING_DEFAULT, PILL_H);
-        for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
-            let big = size * Bar::GROWTH_MAX;
-            let (icon, dot) = places(slot, size, Edge::Bottom);
-            assert!(icon.bottom() <= dot && icon.bottom() - big < icon.y);
-            let (icon, dot) = places(slot, size, Edge::Top);
-            assert!(dot + 3.4 <= icon.y && icon.y + big > icon.bottom());
+        let slot = rect(0.0, 0.0, Bar::SPACING_DEFAULT, H);
+        for size in Bar::ICON_SIZE_MIN as u8..=Bar::ICON_SIZE_MAX as u8 {
+            for single_magnify in [false, true] {
+                let mut bar = Bar { icon_size: size as f32, magnify: true, single_magnify, growth: Bar::GROWTH_MAX, ..Default::default() };
+                let extra = if single_magnify { (single_growth(&bar) - 1.) * bar.icon_size / 2. } else { 0. };
+                bar.edge = Edge::Bottom;
+                let (icon, dot) = places(slot, &bar);
+                assert!(icon.y >= extra && dot + MARK_HEIGHT <= H - 1.);
+                assert!(dot - icon.bottom() - extra >= MARK_GAP - 0.001);
+                bar.edge = Edge::Top;
+                let (top, mark) = places(slot, &bar);
+                assert!(top.bottom() + extra <= H && mark >= 0.999);
+                assert!(top.y - extra - mark - MARK_HEIGHT >= MARK_GAP - 0.001);
+                assert!((top.y + icon.bottom() - H).abs() < 0.001);
+            }
         }
     }
 

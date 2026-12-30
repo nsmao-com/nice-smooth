@@ -1925,12 +1925,16 @@ impl State {
             ScreenLayout::Follow => zone,
             ScreenLayout::Center => Zone::Middle,
             ScreenLayout::Edges => match i {
-                Island::Apps | Island::TaskView | Island::Switcher => Zone::Left,
+                Island::Start | Island::Apps | Island::TaskView | Island::Switcher => Zone::Left,
                 Island::ShowDesktop if self.cfg.bar.desktop_by_apps => Zone::Left,
                 Island::Pill => Zone::Middle,
                 _ => Zone::Right,
             },
         })
+    }
+    pub fn separate_start(&self, monitor: isize) -> bool {
+        let bar = &self.cfg.bar;
+        bar.zone(Island::Start).is_some() && bar.is_on(Island::Start, self.key(monitor))
     }
     pub fn visible_islands(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let key = self.key(monitor);

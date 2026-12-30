@@ -569,6 +569,7 @@ Peek at desktop = Masaüstünü önizle
 Current desktop = Geçerli
 Click the edge to show the bar = Çubuğu göstermek için kenara tıkla
 Keep the clock visible = Saati görünür tut
+With apps = Uygulamalarla
 Shadow colour = Gölge rengi
 Enter #RRGGBB or clear to use black = #RRGGBB girin veya siyah için temizleyin
 Full width = Tam genişlik

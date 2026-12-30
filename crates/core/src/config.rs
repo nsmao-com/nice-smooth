@@ -285,6 +285,7 @@ pub enum Island {
     RecycleBin,
     Microphone,
     TouchKeyboard,
+    Start,
 }
 
 impl Island {
@@ -300,6 +301,7 @@ impl Island {
         Island::Music,
         Island::Batteries,
         Island::Pill,
+        Island::Start,
         Island::TaskView,
         Island::Switcher,
         Island::Apps,
@@ -875,7 +877,7 @@ impl Bar {
             return self.edge;
         }
         match island {
-            Island::Apps | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
+            Island::Apps | Island::Start | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
             _ => Edge::Top,
         }
     }
@@ -943,6 +945,9 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
+        if i == Island::Start && to.is_some() && self.start_button == StartButton::Hidden {
+            self.start_button = StartButton::Smooth;
+        }
         if i == Island::RecycleBin {
             self.recycle_bin = false;
         }
@@ -1047,8 +1052,8 @@ impl Bar {
         };
         let before = SavedLayout { layout: other, rows: Self::ZONES.map(|z| self.row(z).clone()) };
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | TaskView | Switcher | RecycleBin | ShowDesktop));
-        let apps = [TaskView, Switcher, Apps].into_iter().filter(is);
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Start | TaskView | Switcher | RecycleBin | ShowDesktop));
+        let apps = [Start, TaskView, Switcher, Apps].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         let corner = [RecycleBin, ShowDesktop].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
@@ -1169,6 +1174,9 @@ impl Bar {
         }
         if seen.contains(&Island::RecycleBin) {
             self.recycle_bin = false;
+        }
+        if seen.contains(&Island::Start) && self.start_button == StartButton::Hidden {
+            self.start_button = StartButton::Smooth;
         }
         self.taken_off.retain(|i, _| !i.fixed() && !seen.contains(i));
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
@@ -2667,6 +2675,21 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(c.bar.right[0], ShowDesktop);
         let b = Config::parse("[bar]\nshadow = 130\npreview_order = 'unknown'").bar;
         assert_eq!((b.shadow, b.preview_order, b.desktop_by_apps), (100, PreviewOrder::Front, false));
+    }
+    #[test]
+    fn start_is_embedded_by_default_and_keeps_its_own_position_when_detached() {
+        let mut c = Config::default();
+        assert_eq!(c.bar.zone(Island::Start), None);
+        c.bar.start_button = StartButton::Hidden;
+        c.bar.put(Island::Start, Some(Zone::Right));
+        assert_eq!(c.bar.start_button, StartButton::Smooth);
+        let mut saved = Config::parse(&c.text().unwrap());
+        assert_eq!(saved.bar.zone(Island::Start), Some(Zone::Right));
+        saved.bar.arrange(Layout::Windows);
+        assert_eq!(saved.bar.left.first(), Some(&Island::Start));
+        assert_eq!(saved.bar.islands().filter(|&i| i == Island::Start).count(), 1);
+        saved.bar.reset_layout();
+        assert_eq!(saved.bar.zone(Island::Start), None);
     }
     #[test]
     fn task_view_is_optional_and_preserves_saved_orders() {

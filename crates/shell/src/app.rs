@@ -3847,7 +3847,7 @@ impl App {
             What::Calendar if self.st.islands_on(monitor).any(|i| i == Island::Clock) => Island::Clock,
             What::Clips if self.st.islands_on(monitor).any(|i| i == Island::Clipboard) => Island::Clipboard,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Start => crate::overlay::grows_from(&self.st, &what, monitor).unwrap_or(Island::Apps),
+            What::Start => crate::overlay::grows_from(&self.st, &what, monitor).unwrap_or(if self.st.separate_start(monitor) { Island::Start } else { Island::Apps }),
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };

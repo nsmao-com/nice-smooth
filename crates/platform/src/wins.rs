@@ -42,8 +42,23 @@ pub struct Win {
 
 struct Owner {
     process_id: String,
+    window_id: String,
     exe: String,
     pid: u32,
+}
+
+impl Owner {
+    fn refresh_id(&mut self, read: Option<String>) -> String {
+        // A successful empty property removes the override. A failed read doesn't.
+        if let Some(id) = read {
+            self.window_id = id;
+        }
+        if self.window_id.is_empty() {
+            self.process_id.clone()
+        } else {
+            self.window_id.clone()
+        }
+    }
 }
 
 /// Remembers who owns which window, so listing them is cheap.
@@ -161,8 +176,7 @@ fn window_aumid(h: HWND) -> Option<String> {
     unsafe {
         let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
         let v = s.GetValue(&PKEY_AppUserModel_ID).ok()?;
-        let t = v.to_string();
-        (!t.is_empty()).then_some(t)
+        Some(v.to_string())
     }
 }
 /// What a window of the browser `app` says about its profile: it tells the taskbar how to start its like again.
@@ -205,16 +219,16 @@ pub fn foreground_app_pid(front: isize) -> u32 {
     }
 }
 
-/// Cache only process properties. The window can publish a profile ID after
+/// Refresh the window property on each listing. It can publish a profile ID after
 /// its first appearance, change profiles, or remove its override entirely.
 fn owner_of(h: HWND, owners: &mut HashMap<isize, Owner>) -> (&Owner, String) {
     let pid = window_pid(h, &class(h));
-    let load = || Owner { process_id: process_aumid(pid).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid };
+    let load = || Owner { process_id: process_aumid(pid).unwrap_or_default(), window_id: String::new(), exe: process_path(pid).unwrap_or_default(), pid };
     let o = owners.entry(id(h)).or_insert_with(load);
     if o.pid != pid {
         *o = load();
     }
-    let app = window_aumid(h).unwrap_or_else(|| o.process_id.clone());
+    let app = o.refresh_id(window_aumid(h));
     (o, app)
 }
 
@@ -1286,6 +1300,15 @@ mod tests {
         assert_eq!([to(3, true), to(1, true), to(2, true)], [Some(1), Some(2), Some(3)]);
         assert_eq!([to(3, false), to(1, false), to(9, false)], [Some(2), Some(3), None]);
         assert_eq!(beside(&all[..1], 1, true), None, "nowhere to go");
+    }
+    #[test]
+    fn failed_profile_reads_keep_the_last_known_group() {
+        let mut owner = Owner { process_id: "Browser".into(), window_id: String::new(), exe: String::new(), pid: 1 };
+        assert_eq!(owner.refresh_id(None), "Browser");
+        assert_eq!(owner.refresh_id(Some("Work".into())), "Work");
+        assert_eq!(owner.refresh_id(None), "Work");
+        assert_eq!(owner.refresh_id(Some(String::new())), "Browser");
+        assert_eq!(owner.refresh_id(None), "Browser");
     }
     #[test]
     fn a_cached_window_can_acquire_change_and_drop_its_profile_id() {

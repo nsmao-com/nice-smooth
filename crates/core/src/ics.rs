@@ -402,15 +402,19 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     };
     let (places, mut dates, mut months) = (numbers("BYSETPOS"), numbers("BYMONTHDAY"), numbers("BYMONTH"));
     let freq = get("FREQ").unwrap_or("");
+    let year_days = if freq == "YEARLY" && get("BYYEARDAY").is_some() { Some(numbers("BYYEARDAY")) } else { None };
     // "The 20th Monday": days named in a yearly rule without months are counted through the whole year.
-    let all_year = freq == "YEARLY" && get("BYMONTH").or(get("BYWEEKNO")).or(get("BYYEARDAY")).is_none() && !(by.is_empty() && dates.is_empty());
+    let all_year = freq == "YEARLY" && get("BYMONTH").or(get("BYWEEKNO")).is_none() && (year_days.is_some() || !by.is_empty() || !dates.is_empty());
     if all_year {
         months.extend(1..=12);
     }
-    if matches!(freq, "MONTHLY" | "YEARLY") && by.is_empty() && dates.is_empty() {
+    if matches!(freq, "MONTHLY" | "YEARLY") && by.is_empty() && dates.is_empty() && year_days.is_none() {
         dates.push(d0.d as i64);
     }
     months.retain(|m| (1..=12).contains(m));
+    if year_days.is_some() && months.is_empty() {
+        return;
+    }
     // Go straight to the first days that matter, unless those before have to be counted.
     let every = match freq {
         "DAILY" => step,
@@ -431,9 +435,21 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         let fits = |first: &Date, day: i64| {
             let len = first.month_len() as i64;
             let w = (first.weekday() + day as usize) % 7;
-            let (before, behind) = if all_year {
+            let (before, behind) = if all_year || year_days.is_some() {
                 let date = first.days() + day;
-                (date - Date::new(first.y, 1, 1).days(), Date::new(first.y, 12, 31).days() - date)
+                let before = date - Date::new(first.y, 1, 1).days();
+                let behind = Date::new(first.y, 12, 31).days() - date;
+                // Resolve from either end of this year before applying BYSETPOS.
+                if let Some(days) = &year_days {
+                    if days.binary_search(&(before + 1)).is_err() && days.binary_search(&(-behind - 1)).is_err() {
+                        return false;
+                    }
+                }
+                if all_year {
+                    (before, behind)
+                } else {
+                    (day, len - day - 1)
+                }
             } else {
                 (day, len - 1 - day)
             };
@@ -853,6 +869,20 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn yearly_ordinals_follow_leap_years_and_filter_before_position() {
+        let days = |rule: &str| {
+            let event = format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20260101T090000\nRRULE:FREQ=YEARLY;{rule}\nEND:VEVENT");
+            list(&event, Date::new(2026, 1, 1), 1461).into_iter().map(|e| e.1[..10].to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(days("BYYEARDAY=60;COUNT=3"), ["2026-03-01", "2027-03-01", "2028-02-29"]);
+        assert_eq!(days("BYYEARDAY=366,0,-366"), ["2028-01-01", "2028-12-31"]);
+        assert_eq!(days("BYYEARDAY=-1,365,1,1;COUNT=3"), ["2026-01-01", "2026-12-31", "2027-01-01"]);
+        assert_eq!(days("BYYEARDAY=1,59,60,61;BYMONTH=2;BYMONTHDAY=-1;BYSETPOS=1;COUNT=3"), ["2026-02-28", "2027-02-28", "2028-02-29"]);
+        assert_eq!(days("BYYEARDAY=1,2,3,4,5,6,7;BYDAY=MO;COUNT=2"), ["2026-01-05", "2027-01-04"]);
+        assert_eq!(days("BYYEARDAY=1,60,-1;INTERVAL=2;BYSETPOS=-2;UNTIL=20280229"), ["2026-03-01", "2028-02-29"]);
+        assert!(days("BYYEARDAY=0,400").is_empty());
     }
     #[test]
     fn yearly_weekdays_without_a_month_are_counted_across_the_year() {
