@@ -1376,7 +1376,9 @@ impl App {
                 self.st.size = Some(General::size_at(v));
                 self.dirty |= topic::VIEW;
             }
-            Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Tint => self.set(|c| c.look.tint = (10.0 + (85.0 * v).round()) / 100.0),
+            Slide::IslandGap => self.set(|c| c.bar.island_gap = (Bar::ISLAND_GAP_MAX as f32 * v).round() as u8),
+            Slide::BorderWidth => self.set(|c| c.look.border_width = 1 + (3.0 * v).round() as u8),
             Slide::Colour => self.set(|c| c.look.colour = (100.0 * v).round() as u8),
             Slide::BarShadow => self.set(|c| c.bar.shadow = (100.0 * v).round() as u8),
             Slide::PreviewDelay => self.set(|c| c.bar.preview_delay = (Bar::PREVIEW_DELAY_MAX as f32 * v / 50.0).round() as u16 * 50),

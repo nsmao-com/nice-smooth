@@ -1087,7 +1087,7 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, what: &What) {
         p.fill(r, radius, pal.solid);
     }
     p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
-    p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
+    p.stroke(r, radius, pal.rim_width / p.scale, pal.rim.0);
 }
 
 fn scroll_thumb(p: &Painter, r: Rect, total: f32, offset: f32, c: Color) {
@@ -1199,7 +1199,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                         let bottom = edge == smooth_core::config::Edge::Bottom;
                         let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
                         p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                        p.stroke(r, 0.0, 1.0, st.pal.rim.0);
+                        p.stroke(r, 0.0, st.pal.rim_width / p.scale, st.pal.rim.0);
                     }
                 }
                 for (i, r) in all {

@@ -149,7 +149,7 @@ choice!(
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
     /// The thin line around the glass.
-    Border { Normal, Clear, Off }
+    Border { Normal, Clear, Off, Colour }
 );
 choice!(Theme { Dark, Light, Auto });
 choice!(
@@ -522,13 +522,17 @@ pub struct Switcher {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
-    /// 0.3 (clear) – 0.95 (nearly solid).
+    /// 0.1 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
     pub shadows: f32,
     /// How round the corners of islands and panels are, in per cent. At 0 they are square.
     pub corners: f32,
     pub border: Border,
+    /// Physical pixels, drawn inside the edge.
+    pub border_width: u8,
+    /// In coloured mode an empty value follows the accent.
+    pub border_colour: String,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     /// Rotate the accent once a minute without overwriting the manual choice.
@@ -614,6 +618,8 @@ pub struct Bar {
     pub flush: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
     pub distance: f32,
+    /// Space between neighbouring islands, independent of the screen edges.
+    pub island_gap: u8,
     /// Vertical gap with the background visible. Until adjusted, follow the normal gap.
     pub strip_distance: Option<f32>,
     pub backing: Backing,
@@ -1173,6 +1179,7 @@ impl Bar {
             self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
         }
         self.shadow = self.shadow.min(100);
+        self.island_gap = self.island_gap.min(Self::ISLAND_GAP_MAX);
         if !matches!(self.edge_glow_seconds, 1 | 2 | 3 | 5) {
             self.edge_glow_seconds = 2;
         }
@@ -1243,6 +1250,7 @@ impl Bar {
         }
     }
     pub const DISTANCE_MAX: f32 = 24.0;
+    pub const ISLAND_GAP_MAX: u8 = 24;
     pub const PREVIEW_DELAY_MAX: u16 = 1000;
     pub const HIDE_DELAY_MAX: u16 = 5000;
     pub const SHOW_DELAY_MAX: u16 = 1000;
@@ -1626,6 +1634,8 @@ impl Default for Look {
             shadows: 100.0,
             corners: 100.0,
             border: Border::Normal,
+            border_width: 1,
+            border_colour: String::new(),
             accent: String::new(),
             auto_accent: false,
             colour: 0,
@@ -1677,6 +1687,7 @@ impl Default for Bar {
             reserve_space: true,
             flush: false,
             distance: 8.0,
+            island_gap: 8,
             strip_distance: None,
             backing: Backing::Off,
             shadow: 100,
@@ -2130,7 +2141,11 @@ impl Config {
         if let Some(pins) = &mut self.bar.start_pins {
             pins.repair();
         }
-        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.1, 0.95) } else { 0.62 };
+        self.look.border_width = self.look.border_width.clamp(1, 4);
+        if Color::parse(&self.look.border_colour).is_none() {
+            self.look.border_colour.clear();
+        }
         self.look.colour = self.look.colour.min(100);
         for part in [&mut self.look.shadows, &mut self.look.corners] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
@@ -2970,6 +2985,9 @@ resized = ["hotspot","unknown","hotspot"]"#,
     }
     #[test]
     fn values_are_clamped() {
+        let c = Config::parse("[look]\ntint = 0.01\nborder_width = 8\nborder_colour = 'invalid'\n[bar]\nisland_gap = 255");
+        assert_eq!((c.look.tint, c.look.border_width, c.look.border_colour.as_str(), c.bar.island_gap), (0.1, 4, "", 24));
+        assert_eq!(Config::parse("[look]\nborder_width = 0").look.border_width, 1);
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         for (key, part) in [("shadows", (|l| l.shadows) as fn(&Look) -> f32), ("corners", |l| l.corners)] {

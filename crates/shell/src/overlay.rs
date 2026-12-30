@@ -1923,6 +1923,9 @@ mod tests {
         let slot = Slot::Bar(Island::Apps);
         for edge in [Edge::Bottom, Edge::Top] {
             st.cfg.bar.edge = edge;
+            st.cfg.look.border_width = if edge == Edge::Top { 4 } else { 1 };
+            st.cfg.look.border = smooth_core::config::Border::Colour;
+            st.colour();
             let mut shown = Shown::default();
             s.restyle(&st, motion, false, None)?;
             s.refresh(&st, motion, &shown, views::topic::ALL)?;

@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.42
+
+### Nice Smooth
+
+- Set island spacing from 0 to 24 px in Appearance without changing the distance to the edges of the screen or the spacing of app icons (upstream #2202).
+- Lower the glass tint to 10% for a clearer view of the background. The slider shows the percentage, and individual islands have a 10% option too (upstream #2207).
+- Adjust the glass border from 1 to 4 px. It grows inwards so the bar and its buttons stay in place (upstream #2202).
+- Choose Coloured under Border to follow your accent, or enter a separate #RRGGBB colour. Windows contrast themes keep their own outline (upstream #2202).
+- Turn an island back on in the same row to restore its position. The AI limits switch remembers the row too, even after a restart (upstream #2199).
+- Choose Background for song progress to tint the played part of the pill, or keep the thin line. High contrast uses the line (upstream #2197).
+- Keep Smooth below a screenshot tool's full-screen capture on each monitor, even when another monitor has focus (upstream #2198).
+- Enable WeChat flash alerts without turning on alerts for every flashing window. Repeated pulses from the tray and window are grouped (upstream #2195).
+- Turn on Show message first to put the message above the title and source in the pill and top island (upstream #2195).
+- Use the down arrow in the taskbar pill to read a saved notification in full without opening the sending app.
+
 ## 0.6.41
 
 ### Nice Smooth

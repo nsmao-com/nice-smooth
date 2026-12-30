@@ -12,7 +12,7 @@ pub const GAP: f32 = 8.0;
 pub fn row_layout(st: &State, ctx: Ctx) -> RowLayout {
     let bar = &st.cfg.bar;
     let centered = bar.screens.get(st.key(ctx.monitor)).is_some_and(|s| s.layout == ScreenLayout::Center);
-    RowLayout { width: ctx.w, gap: GAP, margin: bar.distance, align: if centered { Zone::Middle } else { bar.middle_align } }
+    RowLayout { width: ctx.w, gap: bar.island_gap as f32, margin: bar.distance, align: if centered { Zone::Middle } else { bar.middle_align } }
 }
 
 // A panel opens away from the end its group is attached to, without changing group membership.
@@ -76,10 +76,11 @@ pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mu
     if !st.cfg.pill.reserve_width {
         return None;
     }
-    let mut slack = ctx.w - 2.0 * st.cfg.bar.distance + GAP;
+    let gap = st.cfg.bar.island_gap as f32;
+    let mut slack = ctx.w - 2.0 * st.cfg.bar.distance + gap;
     let mut pill = None;
     for item in items {
-        slack -= item.w + GAP;
+        slack -= item.w + gap;
         if item.kind == Island::Pill {
             pill = Some(item);
         }
@@ -93,6 +94,7 @@ pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mu
 fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, whole: bool, edge: Edge) -> Vec<(Island, Rect)> {
     let bar = &st.cfg.bar;
     let margin = bar.distance;
+    let layout = row_layout(st, *ctx);
     let order: Vec<_> = st.islands_on(ctx.monitor).filter(|i| bar.edge_for(*i) == edge).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
@@ -116,7 +118,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         (tasks.len(), bar::titles(st, *ctx).1, bar::pin_split(st, &tasks))
     });
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + layout.gap).sum();
         let free = ctx.w - margin * 2.0 - others;
         if let Some((n, titles, split)) = apps {
             let (least, room) = (10.0 + always, free - titles);
@@ -128,7 +130,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
             if ctx.apps >= n.min(4) && room >= least {
                 break;
             }
-        } else if free + GAP >= 0.0 {
+        } else if free + layout.gap >= 0.0 {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
@@ -143,7 +145,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     }
     let natural = reserve_pill(st, *ctx, items.iter_mut());
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| st.zone_on(ctx.monitor, i.kind) == Some(z)).copied().collect::<Vec<_>>());
-    let mut placed = row_layout(st, *ctx).place_around([&left, &middle, &right], |i| bar.center_pill && i == Island::Pill);
+    let mut placed = layout.place_around([&left, &middle, &right], |i| bar.center_pill && i == Island::Pill);
     if let Some(w) = natural {
         if let Some(p) = placed.iter_mut().find(|p| p.kind == Island::Pill) {
             p.x += (p.w - w) * 0.5;
@@ -162,7 +164,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
                 Ordering::Greater => 0.0,
             },
         };
-        placed = grow(&placed, i, s.0, hold, ctx.w, GAP, margin);
+        placed = grow(&placed, i, s.0, hold, ctx.w, layout.gap, margin);
     }
     let bottom = edge == Edge::Bottom;
     let gap = if whole { bar.strip_gap() } else { margin };
@@ -199,15 +201,16 @@ pub fn swell(bar: &Bar, width: f32, places: &mut [(Island, Rect)]) -> Option<Rec
 
     let row: Vec<Placed<Island>> = places.iter().map(|(i, r)| Placed { kind: *i, x: r.x, w: r.w }).collect();
 
-    let left_need: f32 = row[..idx].iter().map(|p| p.w + GAP).sum();
-    let right_need: f32 = row[idx + 1..].iter().map(|p| p.w + GAP).sum();
+    let gap = bar.island_gap as f32;
+    let left_need: f32 = row[..idx].iter().map(|p| p.w + gap).sum();
+    let right_need: f32 = row[idx + 1..].iter().map(|p| p.w + gap).sum();
     let avail_l = (apps.x - left_need).max(0.0);
     let avail_r = (width - apps.right() - right_need).max(0.0);
     let dx = extra.min(avail_l).min(avail_r);
 
     let (x, w) = if dx > 0.0 {
         let target = Placed { kind: Island::Apps, x: (apps.x - dx).max(0.0), w: apps.w + dx * 2.0 };
-        let next = make_room(&row, target, width, GAP, 0.0);
+        let next = make_room(&row, target, width, gap, 0.0);
         if next.len() == row.len() {
             for ((kind, r), p) in places.iter_mut().zip(&next) {
                 if *kind != Island::Apps {
@@ -311,7 +314,7 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
     let same_row = |k| st.cfg.bar.edge_for(k) == st.cfg.bar.edge_for(i);
     let row: Vec<_> = places.iter().filter(|(k, _)| same_row(*k)).map(|(k, r)| Placed { kind: *k, x: r.x + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
-    let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
+    let row = make_room(&row, *panel, ctx.w, st.cfg.bar.island_gap as f32, st.cfg.bar.distance);
     places.retain_mut(|(k, r)| !same_row(*k) || row.iter().find(|p| p.kind == *k).map(|p| r.x = p.x).is_some());
 }
 
@@ -427,6 +430,31 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn island_spacing_survives_expansion_reservation_and_magnification() {
+        let (mut ctx, mut st) = screen(1280., 800.);
+        let sh = shared();
+        st.cfg.bar.order = vec![Island::Cpu, Island::Apps, Island::Pill, Island::Status];
+        st.cfg.bar.magnify = true;
+        let edge = reserved(&st, ctx, 1.25);
+        for gap in [0, 3, 8, 24] {
+            st.cfg.bar.island_gap = gap;
+            st.cfg.pill.reserve_width = false;
+            assert_eq!(reserved(&st, ctx, 1.25), edge);
+            let mut row = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(row.len(), 4);
+            assert!(row.windows(2).all(|p| p[1].1.x - p[0].1.right() == gap as f32));
+            let apps = row[1].1;
+            let glass = swell(&st.cfg.bar, ctx.w, &mut row).unwrap();
+            assert_eq!(row[1].1, apps);
+            assert!(row[0].1.right() + gap as f32 <= glass.x && glass.right() + gap as f32 <= row[2].1.x);
+            st.cfg.pill.reserve_width = true;
+            for open in [None, Some((Island::Status, (360., 300.)))] {
+                let row = islands(&st, &sh, &mut ctx, open);
+                assert!(row.windows(2).all(|p| p[1].1.x - p[0].1.right() >= gap as f32));
+            }
+        }
     }
     #[test]
     fn magnification_keeps_the_last_island_and_only_moves_near_neighbours() {

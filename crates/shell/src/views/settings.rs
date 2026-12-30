@@ -229,8 +229,11 @@ impl List<'_, '_, '_> {
     }
     /// A slider with the number it stands for.
     fn amount(&mut self, title: &str, label: &str, at: f32, slide: Slide) {
+        self.amount_with_hint(title, "", label, at, slide);
+    }
+    fn amount_with_hint(&mut self, title: &str, hint: &str, label: &str, at: f32, slide: Slide) {
         let label_w = if matches!(slide, Slide::PreviewSize) { 116.0 } else { 58.0 };
-        let Some(q) = self.row(title, "", 192.0 + label_w) else { return };
+        let Some(q) = self.row(title, hint, 192.0 + label_w) else { return };
         self.ui.slider(rect(q.right() - label_w - 140.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
         self.ui.right(label, rect(q.right() - label_w, q.y, label_w, q.h), 12.5, 400, color);
@@ -353,9 +356,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.theme",
             "look.glass",
             "look.tint",
+            "bar.island_gap",
             "look.shadows",
             "look.corners",
             "look.border",
+            "look.border_width",
+            "look.border_colour",
             "look.accent",
             "look.auto_accent",
             "look.colour",
@@ -660,15 +666,25 @@ fn look(l: &mut List) {
         } else {
             l.note(tr("Transparency effects are switched off in Windows, so the glass is solid."));
         }
-        if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-            let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-            l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
-        }
+        let val = percent((cfg.look.tint * 100.).round() as u8);
+        l.amount_with_hint(tr("Tint"), tr("How strongly the glass is coloured"), &val, (cfg.look.tint - 0.1) / 0.85, Slide::Tint);
         l.amount(tr("Shadows"), &percent(cfg.look.shadows), cfg.look.shadows / 100.0, Slide::Shadows);
     }
     l.amount(tr("Round corners"), &percent(cfg.look.corners), cfg.look.corners / 100.0, Slide::Corners);
+    l.amount(tr("Island spacing"), &format!("{} px", cfg.bar.island_gap), cfg.bar.island_gap as f32 / Bar::ISLAND_GAP_MAX as f32, Slide::IslandGap);
     if own {
-        l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
+        l.pick(
+            tr("Border"),
+            "",
+            picks!(cfg.look.border, look.border;
+            tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear, tr("Coloured") => Border::Colour),
+        );
+        if cfg.look.border != Border::Off {
+            l.amount(tr("Border width"), &format!("{} px", cfg.look.border_width), (cfg.look.border_width as f32 - 1.) / 3., Slide::BorderWidth);
+        }
+        if cfg.look.border == Border::Colour {
+            l.field(tr("Border colour"), tr("Enter #RRGGBB or clear to use the accent"), Field::BorderColour, "#RRGGBB");
+        }
     }
     l.pick(
         tr("Save power"),
@@ -1065,7 +1081,7 @@ fn islands(l: &mut List) {
     l.pick(
         tr("Tint"),
         "",
-        &[(tr("Automatic"), 0u8), ("30%", 30), ("60%", 60), ("100%", 100)]
+        &[(tr("Automatic"), 0u8), ("10%", 10), ("30%", 30), ("60%", 60), ("100%", 100)]
             .map(|(n, v)| (n, style.opacity == v, Rc::new(move |c: &mut Config| c.bar.styles.entry(island).or_default().opacity = v) as Change)),
     );
     l.pick(
@@ -2036,6 +2052,38 @@ mod tests {
         assert_eq!(sample[0].daily.recent(day).len(), 3);
     }
 
+    #[test]
+    fn glass_controls_follow_the_chosen_border_and_reset_together() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg = Config::parse("[look]\ntint=0.1\nborder_width=4\nborder_colour='#16ba83'\n[bar]\nisland_gap=24");
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1800.), |ui| body(ui, Page::Look)).spots;
+        let spots = paint(&st);
+        for (slide, value) in [(Slide::Tint, 0.), (Slide::IslandGap, 1.), (Slide::BorderWidth, 1.)] {
+            let spot = spots.iter().find(|s| matches!(&s.act, Act::Slide(a) if *a == slide)).unwrap();
+            assert_eq!(spot.value, value);
+        }
+        let choose = |st: &mut State, label: &'static str| {
+            let choice = spots.iter().find(|s| s.detail == tr("Border") && s.label == tr(label)).unwrap();
+            let Act::Set(set) = &choice.act else { panic!() };
+            set(&mut st.cfg);
+            st.colour();
+        };
+        choose(&mut st, "Coloured");
+        st.cfg = Config::parse(&st.cfg.text().unwrap());
+        st.sync_accent();
+        assert_eq!(st.draft(Field::BorderColour), "#16ba83");
+        assert_eq!((st.pal.rim.0.hex(), st.pal.rim_width, st.pal.tint.0.a), ("#16ba83".into(), 4., 0.1));
+        assert!(paint(&st).iter().any(|s| s.detail == tr("Border colour")));
+        st.cfg.look.border_colour.clear();
+        st.colour();
+        assert_eq!(st.pal.rim.0.hex(), st.pal.accent.hex());
+        choose(&mut st, "Off");
+        assert_eq!(st.pal.rim.0.a, 0.);
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::BorderWidth))));
+        let reset = st.cfg.reset(keys_of(Page::Look));
+        assert_eq!((reset.look, reset.bar.island_gap), (Look::default(), 8));
+    }
     #[test]
     fn music_progress_choices_round_trip_and_reset_with_islands() {
         use crate::ui::tests::{screen, state, Easel};

@@ -195,6 +195,7 @@ pub enum Field {
     /// What the pill says at rest.
     Words,
     Accent,
+    BorderColour,
     /// The address of a search engine of one's own.
     Engine,
     Filter,
@@ -216,6 +217,8 @@ pub enum Slide {
     App(String),
     Seek(u64),
     Tint,
+    IslandGap,
+    BorderWidth,
     Colour,
     BarShadow,
     PreviewDelay,
@@ -1513,11 +1516,13 @@ impl State {
             return;
         }
         self.pal = self.palette();
+        self.pal.rim_width = self.cfg.look.border_width as f32;
         let dark = self.pal.dark;
         let line = match self.cfg.look.border {
             Border::Normal => return,
             Border::Clear if dark => Color::WHITE.alpha(0.45),
             Border::Clear => Color::BLACK.alpha(0.30),
+            Border::Colour => Color::parse(&self.cfg.look.border_colour).unwrap_or(self.pal.accent).alpha(0.85),
             Border::Off => Color::WHITE.alpha(0.0),
         };
         self.pal.rim = (line, line.alpha(line.a * 0.6));
@@ -1601,8 +1606,10 @@ impl State {
         Ok(p)
     }
     pub fn sync_accent(&mut self) {
-        let hex = Color::parse(&self.cfg.look.accent).map(Color::hex).unwrap_or_default();
-        self.drafts.insert(Field::Accent, TextBox::new(&hex));
+        for (field, value) in [(Field::Accent, &self.cfg.look.accent), (Field::BorderColour, &self.cfg.look.border_colour)] {
+            let hex = Color::parse(value).map(Color::hex).unwrap_or_default();
+            self.drafts.insert(field, TextBox::new(&hex));
+        }
     }
     /// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
     /// it. In a search the best is always the first.
@@ -1949,7 +1956,7 @@ impl State {
         }
         if let What::Island(i) = w {
             if let Some(s) = self.cfg.bar.styles.get(i).filter(|s| s.opacity > 0 && p.edge.is_none()) {
-                let alpha = s.opacity.clamp(30, 100) as f32 / 100.0;
+                let alpha = s.opacity.clamp(10, 100) as f32 / 100.0;
                 p.tint = (p.tint.0.alpha(alpha), p.tint.1.alpha(alpha));
             }
         }

@@ -4866,7 +4866,7 @@ impl App {
             self.unsaved.recent_timers = true;
             self.dirty |= topic::TIMER;
         }
-        if was.look.accent != now.look.accent {
+        if was.look.accent != now.look.accent || was.look.border_colour != now.look.border_colour {
             self.st.sync_accent();
         }
         if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons || was.bar.styles != now.bar.styles {

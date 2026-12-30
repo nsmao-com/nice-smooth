@@ -147,7 +147,8 @@ fn typed_text() {
     let text = toml_of(&config::Config::default());
     feed(&[&text], |t| {
         let c = config::Config::parse(t);
-        assert!(c.bar.zone(config::Island::Apps).is_some() && (0.3..=0.95).contains(&c.look.tint));
+        assert!(c.bar.zone(config::Island::Apps).is_some() && (0.1..=0.95).contains(&c.look.tint));
+        assert!(c.bar.island_gap <= config::Bar::ISLAND_GAP_MAX && (1..=4).contains(&c.look.border_width));
     });
 }
 
