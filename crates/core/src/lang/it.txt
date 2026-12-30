@@ -563,6 +563,7 @@ Peek at desktop = Anteprima desktop
 Current desktop = Attuale
 Click the edge to show the bar = Mostra la barra con un clic sul bordo
 Keep the clock visible = Mantieni visibile l’orologio
+Mute notifications = Silenzia notifiche
 Focus rounds = Cicli di concentrazione
 Windows clipboard history = Cronologia appunti di Windows
 Windows keeps a separate clipboard history = Windows conserva una cronologia degli appunti separata

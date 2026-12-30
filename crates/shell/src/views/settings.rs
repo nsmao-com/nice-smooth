@@ -1549,8 +1549,7 @@ fn alerts(l: &mut List) {
     );
     l.section(tr("From other programs"));
     for id in &cfg.alerts.muted {
-        let k = id.clone();
-        l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), Act::Set(Rc::new(move |c| c.alerts.muted.retain(|x| *x != k))));
+        l.button(&st.app_name(id), tr("Muted"), tr("Unmute"), st.toggle_mute(id));
     }
     if cfg.alerts.in_pill {
         l.toggle(tr("When a window flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);

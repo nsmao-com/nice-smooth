@@ -569,6 +569,7 @@ Peek at desktop = Xem trước màn hình nền
 Current desktop = Hiện tại
 Click the edge to show the bar = Nhấp vào cạnh để hiện thanh tác vụ
 Keep the clock visible = Luôn hiển thị đồng hồ
+Mute notifications = Tắt tiếng thông báo
 Focus rounds = Số vòng tập trung
 Windows clipboard history = Lịch sử bảng tạm Windows
 Windows keeps a separate clipboard history = Windows lưu riêng lịch sử bảng tạm

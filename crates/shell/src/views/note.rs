@@ -106,6 +106,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
     (W, TOP + h + 14.0)
 }
+pub(super) fn sender_menu(t: &Toast) -> Option<Menu> {
+    (t.to == To::Sender && !t.note.aumid.is_empty()).then(|| Menu::Notice(t.note.aumid.clone()))
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
     let Some(t) = &st.toast else { return };
@@ -115,7 +119,11 @@ pub fn draw(ui: &mut Ui) {
         ui.c = st.glass_palette(&What::Note);
         let mut area = a;
         let first = area.cut_top(ISLAND_H);
-        ui.spot(first, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
+        let spot = ui.spot(first, &label, super::radius(st, &What::Note, a.h), act);
+        spot.take = super::bar::offered(st);
+        if let Some(menu) = sender_menu(t) {
+            spot.alt = Act::Open(What::Menu(menu));
+        }
         island(ui, t, first);
         for next in stack(st, ui.ctx) {
             if area.h < ISLAND_H - 0.5 {
@@ -124,12 +132,19 @@ pub fn draw(ui: &mut Ui) {
             let row = area.cut_top(ISLAND_H);
             ui.p.fill(rect(row.x + FACE_SLOT, row.y, row.w - FACE_SLOT - CLOSE_SLOT, 1.), 0., ui.c.line);
             let (label, act) = whole(&next);
-            ui.spot(row, &label, 24., act);
+            let spot = ui.spot(row, &label, 24., act);
+            if let Some(menu) = sender_menu(&next) {
+                spot.alt = Act::Open(What::Menu(menu));
+            }
             island(ui, &next, row);
         }
         return;
     }
-    ui.spot(a, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
+    let spot = ui.spot(a, &label, super::radius(st, &What::Note, a.h), act);
+    spot.take = super::bar::offered(st);
+    if let Some(menu) = sender_menu(t) {
+        spot.alt = Act::Open(What::Menu(menu));
+    }
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
     let readable = can_read(st, t);
     let extra_width = if readable || matches!(t.to, To::File(_)) { 30. } else { 0. };

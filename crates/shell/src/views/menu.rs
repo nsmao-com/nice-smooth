@@ -150,10 +150,15 @@ pub(super) fn visibility(id: &str, show: bool) -> Act {
     }))
 }
 
+fn mute(st: &State, id: &str) -> Option<Item> {
+    i(if st.sender_muted(id) { g::CHECK } else { NONE }, tr("Mute notifications"), st.toggle_mute(id))
+}
+
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let bad = |glyph, label: &str, act| Some(Item { picture: None, key: None, glyph, label: label.into(), act, bad: true });
     let says = |glyph, label| Some(Item { picture: None, key: None, glyph, label, act: Act::None, bad: false });
     match m {
+        Menu::Notice(id) => vec![mute(st, id), i(g::SETTINGS, tr("Notifications"), Act::Open(What::Settings(Page::Alerts)))],
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, ctx.monitor).len();
@@ -186,6 +191,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             icon_options(&mut v, st, id);
+            if !id.is_empty() {
+                v.push(mute(st, id));
+            }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -866,6 +874,19 @@ mod tests {
             let saved = Config::parse(&st.cfg.text().unwrap());
             assert_eq!(saved.pill.return_from, id);
             assert_eq!(st.sound, before);
+        }
+    }
+    #[test]
+    fn notification_menu_toggles_the_same_mute_as_the_bar() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(1280.);
+        let entry = |st: &State, menu| items(st,ctx,&menu).into_iter().flatten().find(|item| item.label == tr("Mute notifications")).unwrap();
+        for (menu, checked) in [(Menu::Notice("Chat".into()), false), (Menu::App("Chat".into()), true)] {
+            let item = entry(&st, menu);
+            assert_eq!(item.glyph == g::CHECK, checked);
+            let Act::Set(change) = item.act else { panic!() };
+            change(&mut st.cfg);
+            assert_ne!(st.sender_muted("Chat"), checked);
         }
     }
     #[test]

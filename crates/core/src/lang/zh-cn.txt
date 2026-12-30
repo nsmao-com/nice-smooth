@@ -567,6 +567,7 @@ Peek at desktop = 临时预览桌面
 Current desktop = 当前桌面
 Click the edge to show the bar = 点击屏幕边缘才显示任务栏
 Keep the clock visible = 隐藏任务栏时保留时钟
+Mute notifications = 静音此应用的通知
 Focus rounds = 专注轮数
 Windows clipboard history = Windows 剪贴板历史记录
 Windows keeps a separate clipboard history = Windows 的剪贴板历史记录与这里分开保存

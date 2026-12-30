@@ -927,6 +927,36 @@ impl Drop for Source {
 pub(crate) fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
+
+/// Desktop toast IDs can start with a known-folder GUID before Start is indexed.
+/// For identity comparisons only: never launch or probe a path supplied by a notification.
+pub fn notification_path(id: &str) -> Option<std::borrow::Cow<'_, str>> {
+    if !id.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")) {
+        return None;
+    }
+    if Path::new(id).is_absolute() {
+        return Some(id.into());
+    }
+    let (root, rest) = id.strip_prefix('{')?.split_once("}\\")?;
+    if rest.split('\\').any(|part| matches!(part, "" | "." | "..") || part.contains([':', '/'])) {
+        return None;
+    }
+    static ROOTS: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
+    let roots = ROOTS
+        .get_or_init(|| [FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_LocalAppData].iter().filter_map(|id| Some((format!("{id:?}"), known_dir(id)?))).collect());
+    let (_, path) = roots.iter().find(|(guid, _)| guid.eq_ignore_ascii_case(root))?;
+    Some(path.join(rest).to_str()?.to_owned().into())
+}
+
+#[test]
+fn notification_roots_are_limited_to_known_executable_locations() {
+    let id = r"{905E63B6-C1BF-494E-B29C-65B732D3D21A}\Example\App.exe";
+    let path = known_dir(&FOLDERID_ProgramFiles).unwrap().join(r"Example\App.exe");
+    assert_eq!(notification_path(id).as_deref(), path.to_str());
+    assert!(notification_path(&id.replace("Example", "..")).is_none());
+    assert!(notification_path(&id.replace("905E", "905F")).is_none());
+    assert!(notification_path("App.exe").is_none());
+}
 fn steam_dirs() -> Vec<PathBuf> {
     steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
 }

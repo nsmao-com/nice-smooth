@@ -571,6 +571,7 @@ Peek at desktop = Vista previa del escritorio
 Current desktop = Actual
 Click the edge to show the bar = Mostrar la barra al hacer clic en el borde
 Keep the clock visible = Mantener visible el reloj
+Mute notifications = Silenciar notificaciones
 Focus rounds = Rondas de concentración
 Windows clipboard history = Historial del portapapeles de Windows
 Windows keeps a separate clipboard history = Windows mantiene un historial del portapapeles aparte

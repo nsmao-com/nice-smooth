@@ -92,6 +92,7 @@ pub enum Menu {
     Bar,
     BarIsland(Island),
     KeepVisible,
+    Notice(String),
     /// The tools of Windows, as under Win+X.
     System,
     Power,
@@ -1652,12 +1653,49 @@ impl State {
         // a cached one while waiting, without queueing a second read.
         self.icon(&crate::icons::window_key(win, id)).or_else(|| self.icons.borrow().get(id).cloned().flatten())
     }
+    /// A path alone cannot choose between shortcuts that share a launcher.
+    fn notification_app(&self, path: &str) -> Option<&os::apps::App> {
+        let mut found = self.apps.iter().filter(|a| a.target.eq_ignore_ascii_case(path));
+        let app = found.next()?;
+        (!app.shared && !app.id.is_empty() && found.next().is_none()).then_some(app)
+    }
+    fn same_sender(&self, a: &str, b: &str) -> bool {
+        if a.eq_ignore_ascii_case(b) {
+            return true;
+        }
+        match (os::apps::notification_path(a), os::apps::notification_path(b)) {
+            (Some(x), Some(y)) => x.eq_ignore_ascii_case(&y),
+            (Some(path), None) => self.notification_app(&path).is_some_and(|app| app.id.eq_ignore_ascii_case(b)),
+            (None, Some(path)) => self.notification_app(&path).is_some_and(|app| app.id.eq_ignore_ascii_case(a)),
+            _ => false,
+        }
+    }
+    pub fn sender_muted(&self, id: &str) -> bool {
+        !id.is_empty() && self.cfg.alerts.muted.iter().any(|m| self.same_sender(m, id))
+    }
+    pub fn toggle_mute(&self, id: &str) -> Act {
+        let aliases: Vec<_> = self.cfg.alerts.muted.iter().filter(|m| self.same_sender(m, id)).cloned().collect();
+        let id = id.to_owned();
+        Act::Set(Rc::new(move |c| {
+            if !aliases.is_empty() {
+                c.alerts.muted.retain(|m| !aliases.contains(m));
+            } else if !id.is_empty() && !c.alerts.muted.contains(&id) {
+                c.alerts.muted.push(id.clone());
+            }
+        }))
+    }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, n.app.trim());
+        if !id.is_empty() && self.app(id).is_some() {
+            return id.clone();
+        }
+        if let Some(path) = os::apps::notification_path(id) {
+            return self.notification_app(&path).map_or_else(|| id.clone(), |a| a.id.clone());
+        }
         let apps = self.apps.iter().filter(|a| !a.id.is_empty());
         let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
-        if let Some(a) = apps.clone().find(|a| a.id == *id).or_else(|| apps.clone().filter(|a| under(&a.id)).max_by_key(|a| a.id.len())) {
+        if let Some(a) = apps.clone().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()) {
             return a.id.clone();
         }
         if !name.is_empty() {
@@ -1778,7 +1816,7 @@ impl State {
         w.monitor == monitor || monitor == self.main && !self.bars.contains(&w.monitor)
     }
     fn can_alert(&self, w: &os::wins::Win, monitor: isize) -> bool {
-        self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.cfg.alerts.muted.contains(id))
+        self.belongs(w, monitor) && !self.away.contains(&w.hwnd) && self.owner.get(&w.hwnd).is_some_and(|id| !self.sender_muted(id))
     }
     /// Windows may send many flashes for one message. Reset the gap on every pulse.
     pub fn flash_started(&mut self, h: isize, now: Instant) -> bool {
@@ -1788,7 +1826,7 @@ impl State {
         self.cfg.bar.edge_glow_apps && self.wins.iter().any(|w| windows.contains(&w.hwnd) && self.can_alert(w, monitor))
     }
     pub fn alert_on(&self, monitor: isize) -> bool {
-        if self.cfg.bar.reveal_alerts && monitor == self.main && self.tray_blink.as_ref().is_some_and(|id| !self.cfg.alerts.muted.contains(id) && self.owner.get(&self.active) != Some(id)) {
+        if self.cfg.bar.reveal_alerts && monitor == self.main && self.tray_blink.as_ref().is_some_and(|id| !self.sender_muted(id) && self.owner.get(&self.active) != Some(id)) {
             return true;
         }
         self.cfg.bar.reveal_alerts && !self.attention.is_empty() && self.wins.iter().any(|w| self.attention.contains_key(&w.hwnd) && self.can_alert(w, monitor))
@@ -2196,7 +2234,7 @@ impl State {
         }
         let t = self.toast.as_ref().filter(|t| t.to == To::Sender && t.until > Instant::now() && self.tells(monitor))?;
         let id = self.sender(&t.note);
-        (!id.is_empty() && !alerts.muted.contains(&id) && !alerts.muted.contains(&t.note.aumid)).then_some(id)
+        (!id.is_empty() && !self.sender_muted(&id) && !self.sender_muted(&t.note.aumid)).then_some(id)
     }
     pub fn session_target(&self, e: &smooth_core::agents::SessionEvent) -> Option<isize> {
         let pid = e.window_pid?;
@@ -2483,11 +2521,12 @@ impl State {
         let alerts = &self.cfg.alerts;
         let focus = self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none());
         let enabled = !self.notes_denied && alerts.in_pill && !alerts.do_not_disturb && !focus;
-        let keep = |id| enabled && !replaced.contains(&id) && self.notes.iter().any(|n| n.id == id && !alerts.muted.contains(&n.aumid));
-        self.pending_notes.retain(|(id, _)| keep(*id));
-        if self.toast.as_ref().is_some_and(|t| t.note.windows_id().is_some() && !keep(t.note.id)) {
+        let keep = |id| enabled && !replaced.contains(&id) && self.notes.iter().any(|n| n.id == id && !self.sender_muted(&n.aumid));
+        let pending = self.pending_notes.iter().copied().filter(|(id, _)| keep(*id)).collect();
+        if self.toast.as_ref().is_some_and(|t| t.note.windows_id().is_some() && !keep(t.note.id) || t.to == To::Sender && self.sender_muted(&t.note.aumid)) {
             self.toast = None;
         }
+        self.pending_notes = pending;
     }
     pub fn end_preview(&mut self) {
         self.toast.take_if(|t| t.to == To::Preview);
@@ -2506,7 +2545,7 @@ impl State {
         if end <= now {
             return None;
         }
-        let n = self.notes.iter().find(|n| n.id == id && !self.cfg.alerts.muted.contains(&n.aumid))?;
+        let n = self.notes.iter().find(|n| n.id == id && !self.sender_muted(&n.aumid))?;
         // An update may have acquired sensitive text in place.
         if self.cfg.alerts.codes && smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)).is_some() {
             return None;
@@ -2822,6 +2861,48 @@ pub mod tests {
         for (exe, id) in [("", ""), (r"C:\Game\Bin\Game.exe", "Maker.Game"), (r"C:\Other\o.exe", r"C:\Other\o.exe")] {
             assert_eq!(st.app_of(exe.into()), id);
         }
+    }
+    #[test]
+    fn notification_mutes_follow_only_unique_executables_after_indexing() {
+        let exe = r"C:\Tools\One\agent.exe";
+        let other = r"C:\Tools\Two\agent.exe";
+        let app = |id: &str, path: &str| os::apps::App { id: id.into(), name: "Agent".into(), target: path.into(), ..Default::default() };
+        let mut st = with(vec![]);
+        let toggle = |st: &mut State, id| {
+            let Act::Set(change) = st.toggle_mute(id) else { panic!() };
+            change(&mut st.cfg);
+        };
+        toggle(&mut st, exe);
+        assert!(!st.sender_muted("One"));
+        st.apps = vec![app("One", exe), app("Two", other)];
+        assert!(st.sender_muted("One"));
+        assert!(!st.sender_muted(other) && !st.sender_muted("Two"));
+        st.cfg.alerts.muted.push("One".into());
+        toggle(&mut st, "One");
+        assert!(st.cfg.alerts.muted.is_empty());
+        toggle(&mut st, "One");
+        assert!(st.sender_muted(&exe.to_lowercase()));
+        st.apps[0].shared = true;
+        assert!(!st.sender_muted(exe));
+        st.apps[0].shared = false;
+        st.apps.push(app("Profile", exe));
+        assert!(!st.sender_muted(exe) && !st.sender_muted("Profile"));
+    }
+    #[test]
+    fn notification_mutes_clear_current_and_waiting_aliases_but_keep_history() {
+        let exe = r"C:\Tools\Chat.exe";
+        let mut st = with(vec![os::apps::App { id: "Chat".into(), target: exe.into(), ..Default::default() }]);
+        let now = Instant::now();
+        let mut note =
+            os::notify::Note { id: 1, app: "Chat".into(), aumid: "Chat".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        st.notes.push(note.clone());
+        st.wait_for_notice(1, now);
+        note.aumid = exe.into();
+        note.id = 0;
+        st.toast = Some(Toast { note, until: now + Duration::from_secs(10), to: To::Sender });
+        st.cfg.alerts.muted.push("Chat".into());
+        st.prune_notices(&[]);
+        assert!(!st.waiting() && st.toast.is_none() && st.notes.len() == 1);
     }
     #[test]
     fn sender_prefers_an_id_to_a_unique_display_name() {

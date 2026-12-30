@@ -2463,6 +2463,10 @@ impl App {
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                if !st.cfg.alerts.muted.is_empty() {
+                    st.prune_notices(&[]);
+                    self.dirty |= topic::NOTES;
+                }
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -4215,7 +4219,7 @@ impl App {
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
-                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
+                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -4243,6 +4247,9 @@ impl App {
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
+        if self.st.sender_muted(&n.aumid) {
+            return;
+        }
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let notice = RecentNotice::new(&self.st, &n, Instant::now());
@@ -4292,7 +4299,7 @@ impl App {
     /// Whoever only flashes says nothing, but can be named.
     fn flashes(&mut self, id: String) {
         let told = self.st.toast.as_ref().is_some_and(|t| self.st.sender(&t.note) == id);
-        if self.st.cfg.alerts.flashing && !told && !self.st.cfg.alerts.muted.contains(&id) {
+        if self.st.cfg.alerts.flashing && !told && !self.st.sender_muted(&id) {
             let app = self.st.app_name(&id);
             let body = tr("Wants your attention").into();
             self.toast(notify::Note { id: 0, app: app.clone(), aumid: id, title: app, body, at: util::now(), face: None, link: None, source: None, tray: None, asks: false });
@@ -4442,7 +4449,7 @@ impl App {
                     for icon in v.iter().filter(|i| i.blank && i.available() && !self.st.cfg.bar.tray_hidden.contains(&i.pin_key)) {
                         if self.st.tray.iter().any(|old| old.hwnd == icon.hwnd && old.uid == icon.uid && !old.blank && old.available()) {
                             let id = self.st.app_of(util::process_path(tray::owner_pid(icon)).unwrap_or_default());
-                            if !self.st.cfg.alerts.muted.contains(&id) {
+                            if !self.st.sender_muted(&id) {
                                 self.st.tray_blink = Some(id);
                                 self.after(Tick::TrayBlink, 3200);
                                 break;
@@ -4472,11 +4479,9 @@ impl App {
             }
             tray::Event::Balloon { hwnd, title, body, icon } => {
                 // Its icon may be one from before we started, which nobody told us about.
-                let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
-                if !self.st.cfg.alerts.muted.contains(&id) {
-                    let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, source: None, tray: icon, asks: false });
-                }
+                let aumid = util::process_path(tray::window_pid(hwnd)).unwrap_or_default();
+                let app = self.st.app_name(&self.st.app_of(aumid.clone()));
+                self.toast(notify::Note { id: 0, app, aumid, title, body, at: util::now(), face: None, link: None, source: None, tray: icon, asks: false });
             }
         }
     }
@@ -4727,7 +4732,7 @@ impl App {
         }
         // Nothing was said of them while they came.
         let since = util::now() - t.total;
-        let missed = self.st.notes.iter().filter(|n| t.focus && n.at >= since && !self.st.cfg.alerts.muted.contains(&n.aumid));
+        let missed = self.st.notes.iter().filter(|n| t.focus && n.at >= since && !self.st.sender_muted(&n.aumid));
         let missed = smooth_core::toast::callers(&missed.map(|n| n.app.as_str()).collect::<Vec<_>>());
         if !missed.is_empty() {
             body = tr("Meanwhile: {}").replace("{}", &missed);

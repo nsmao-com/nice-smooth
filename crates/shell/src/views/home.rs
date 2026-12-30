@@ -663,10 +663,15 @@ pub fn ago(st: &State, utc: i64) -> String {
 }
 
 fn reader(ui: &mut Ui, mut list: Rect, n: &smooth_platform::notify::Note) {
-    let cols = list.cut_bottom(32.0).columns(2, 8.0);
+    let has_sender = !n.aumid.is_empty();
+    let cols = list.cut_bottom(32.0).columns(if has_sender { 3 } else { 2 }, 8.0);
     list.cut_bottom(6.0);
     ui.button(cols[0], Some(g::BACK), tr("Back"), Kind::Normal, Act::ReadNote(None));
     ui.button(cols[1], Some(g::COPY), tr("Copy"), Kind::Normal, Act::CopyNote(n.id));
+    if has_sender {
+        let muted = ui.st.sender_muted(&n.aumid);
+        ui.button(cols[2], muted.then_some(g::CHECK), if muted { tr("Unmute") } else { tr("Mute") }, Kind::Normal, ui.st.toggle_mute(&n.aumid));
+    }
     ui.out.body = Some((list, reader_layout(ui, n, list.w, false)));
 }
 
@@ -787,7 +792,10 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
                 let n = &st.notes[row.i];
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.whole_sender(), n.title, n.body), 12.0, Act::NoteOpen(n.id));
+                let spot = ui.spot(hit, &format!("{}: {}. {}", n.whole_sender(), n.title, n.body), 12.0, Act::NoteOpen(n.id));
+                if !n.aumid.is_empty() {
+                    spot.alt = Act::Open(What::Menu(Menu::Notice(n.aumid.clone())));
+                }
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);

@@ -104,6 +104,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.alt = Act::Open(What::Menu(match i {
             Island::RecycleBin => Menu::RecycleBin,
             Island::TaskView => Menu::Desktops,
+            Island::Pill if st.pill(ctx.monitor) == Pill::Toast => st.toast.as_ref().and_then(super::note::sender_menu).unwrap_or(Menu::BarIsland(i)),
             _ => Menu::BarIsland(i),
         }));
         s.detail = detail(st, i, ctx.monitor);

@@ -651,6 +651,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Weather
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-notice" => What::Menu(Menu::Notice("Notes".into())),
         "menu-engine" => What::Menu(Menu::Engine),
         "menu-file-order" => What::Menu(Menu::FileOrder),
         "menu-start-at" => What::Menu(Menu::StartAt),
