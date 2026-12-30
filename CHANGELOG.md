@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.50
+
+### Nice Smooth
+
+- After minimizing a full-screen game, pointing at the edge brings back an auto-hidden taskbar again (#2269).
+- Use shuffle and repeat in the player when the current app supports them (#2265).
+- Pick a wallpaper folder, browse its pictures and import more without overwriting files of the same name (#2254).
+- A wallpaper meant for one monitor no longer goes to all screens if that monitor cannot be identified.
+- Turn on **Show CPU only on alert** under Islands to see the processor after 10 seconds above 85%. It hides after 30 seconds below 75% once you finish reading it (#1780).
+- Enable **OpenCode Quota** under AI limits to see custom local estimates, such as a daily DeepSeek allowance. Refresh the plugin first: its settings alone contain no readings (#2134).
+- The VPN panel now finds active Windows connections missing from the saved lists. It won't disconnect a connection it can't identify unambiguously (#2161).
+- Quick Add understands spoken Chinese times in both scripts. Try “明晚八点半看电影” for a movie tomorrow at 8:30 pm.
+- Portuguese reminders now understand dates and expressions such as “amanhã de manhã às 9” and “ao meio-dia e meia” (#2268).
+- If MyDockFinder is already running, Smooth asks before taking over the taskbar. Neither program has to close the other (#2191).
+
 ## 0.6.49
 
 ### Nice Smooth
