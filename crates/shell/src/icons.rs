@@ -2,6 +2,69 @@
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, image, wins};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+/// A failed icon is cached like a pending load. Only invalidate that negative
+/// entry at the deadline: painting decides whether the icon is still wanted.
+#[derive(Default)]
+pub struct Missing(std::collections::HashMap<String, (usize, Option<Instant>)>);
+
+impl Missing {
+    pub fn result(&mut self, key: &str, retry: bool, now: Instant) {
+        if !retry {
+            self.0.remove(key);
+            return;
+        }
+        let (attempt, due) = self.0.entry(key.to_owned()).or_default();
+        if due.is_none() {
+            *due = [2, 8, 30, 120].get(*attempt).map(|&s| now + Duration::from_secs(s));
+        }
+    }
+
+    pub fn next(&self) -> Option<Instant> {
+        self.0.values().filter_map(|&(_, due)| due).min()
+    }
+
+    pub fn retain(&mut self, wanted: impl Fn(&str) -> bool) {
+        self.0.retain(|key, _| wanted(key));
+    }
+
+    pub fn due(&mut self, now: Instant, mut invalidate: impl FnMut(&str)) {
+        for (key, (attempt, due)) in &mut self.0 {
+            if due.is_some_and(|t| t <= now) {
+                *due = None;
+                *attempt += 1;
+                invalidate(key);
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_icons_stop_after_success_removal_or_four_retries() {
+    let mut m = Missing::default();
+    let mut now = Instant::now();
+    for key in ["loading", "closed", "gone"] {
+        m.result(key, true, now);
+    }
+    m.result("loading", false, now);
+    m.retain(|key| key != "closed");
+    for delay in [2, 8, 30, 120] {
+        let next = now + Duration::from_secs(delay);
+        assert_eq!(m.next(), Some(next));
+        m.due(next - Duration::from_millis(1), |_| panic!("early"));
+        let mut expired = vec![];
+        m.due(next, |key| expired.push(key.to_owned()));
+        assert_eq!(expired, ["gone"]);
+        assert_eq!(m.next(), None);
+        now = next;
+        m.result("gone", true, now);
+    }
+    assert_eq!(m.next(), None);
+    m.result("gone", false, now);
+    m.result("gone", true, now);
+    assert_eq!(m.next(), Some(now + Duration::from_secs(2)));
+}
 
 /// Pixels of an app icon; depends on how fine the screens are.
 pub static SIZE: AtomicI32 = AtomicI32::new(64);

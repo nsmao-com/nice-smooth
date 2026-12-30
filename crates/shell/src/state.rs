@@ -1592,6 +1592,18 @@ impl State {
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
         self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
     }
+    /// Retry only sources used by bar tasks, never old search or clipboard pictures.
+    pub fn task_icon_source(&self, key: &str) -> bool {
+        if let Some((pid, h, id)) = crate::icons::window_source(key) {
+            return self.tasks.iter().any(|t| t.id == id && t.windows.contains(&h)) && self.wins.iter().any(|w| w.hwnd == h && w.pid == pid);
+        }
+        self.tasks.iter().any(|t| {
+            t.id == key
+                || self.cfg.bar.icons.get(&t.id).is_some_and(|k| k == key)
+                || self.pin_file(&t.id) == Some(key)
+                || self.profile(&t.id).is_some_and(|p| if p.icon.is_empty() { p.app == key } else { p.icon == key })
+        })
+    }
     /// The bar may have a more specific source than Start: a parameterized
     /// shortcut, or a window owned by an executable that hosts other apps.
     pub fn task_icon(&self, task: &Task) -> Option<Rc<Bitmap>> {
@@ -2623,6 +2635,27 @@ pub mod tests {
         assert_eq!(st.tray_icons(), [2, 1, 0]);
         st.tray_drag.take().unwrap().pins(&mut st.cfg.bar);
         assert_eq!(st.cfg.bar.tray_pins, ["c"]);
+    }
+    #[test]
+    fn missing_bar_icons_are_requested_again_only_after_the_deadline() {
+        let mut st = with(vec![]);
+        st.tasks.push(Task { id: "notes".into(), windows: vec![], pinned: true });
+        let mut missing = crate::icons::Missing::default();
+        let now = Instant::now();
+        for key in ["notes", "preview:old", "face:user"] {
+            st.icons.borrow_mut().insert(key.into(), None);
+            missing.result(key, st.task_icon_source(key), now);
+        }
+        assert!(st.task_icon(&st.tasks[0]).is_none());
+        assert!(st.wanted.borrow().is_empty());
+        missing.due(now + Duration::from_secs(2), |k| {
+            st.icons.borrow_mut().remove(k);
+        });
+        assert!(st.task_icon(&st.tasks[0]).is_none());
+        assert!(st.wanted.borrow().contains("notes"));
+        assert_eq!(st.icons.borrow().len(), 2);
+        st.icons.borrow_mut().insert("notes".into(), Some(Bitmap::new(1, 1, vec![255; 4])));
+        assert!(st.task_icon(&st.tasks[0]).is_some());
     }
     #[test]
     fn tray_reuses_only_unchanged_bitmaps_and_invalidates_on_theme_change() {

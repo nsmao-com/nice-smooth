@@ -222,6 +222,7 @@ pub enum Tick {
     Switcher,
     CheckChoice,
     Apps,
+    RetryIcons,
     Files,
     Towns,
     Rescan,
@@ -575,6 +576,7 @@ pub struct App {
     /// One of our own events that was just written down, to scroll to.
     pub written: Option<usize>,
     apps_at: Option<Instant>,
+    missing_icons: crate::icons::Missing,
     bin_busy: bool,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -768,6 +770,7 @@ impl App {
             reveal: false,
             written: None,
             apps_at: None,
+            missing_icons: Default::default(),
             bin_busy: false,
             apps_again: vec![],
             config_at,
@@ -1023,6 +1026,13 @@ impl App {
         crate::uia::publish(self);
     }
 
+    fn schedule_icons(&mut self) {
+        self.cancel(Tick::RetryIcons);
+        if let Some(when) = self.missing_icons.next() {
+            self.at(Tick::RetryIcons, when);
+        }
+    }
+
     /// Load the pictures that were missing while painting.
     fn fetch(&mut self) {
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
@@ -1031,7 +1041,8 @@ impl App {
         }
         for k in wanted {
             // Remember that it is on its way, or it would be asked for with every repaint.
-            if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.st.icons.borrow_mut().entry(k.clone()) {
+                slot.insert(None);
                 let window = if let Some((pid, hwnd, id)) = crate::icons::window_source(&k) {
                     let live = self.st.owner.get(&hwnd).is_some_and(|owner| owner == id) && self.st.wins.iter().any(|w| w.hwnd == hwnd && w.pid == pid);
                     live.then_some(hwnd)
@@ -1465,6 +1476,18 @@ impl App {
                 if let Some(choice) = self.choice.take().filter(|_| self.switch_all.is_empty()) {
                     choice.check();
                 }
+            }
+            Tick::RetryIcons => {
+                let st = &self.st;
+                self.missing_icons.retain(|key| st.task_icon_source(key));
+                self.missing_icons.due(Instant::now(), |key| {
+                    let mut cache = st.icons.borrow_mut();
+                    if matches!(cache.get(key), Some(None)) {
+                        cache.remove(key);
+                        self.dirty |= topic::ICONS;
+                    }
+                });
+                self.schedule_icons();
             }
             Tick::Apps => {
                 self.apps_at = None;
@@ -2370,12 +2393,18 @@ impl App {
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
+                if p.is_none() && st.icons.borrow().get(&k).is_some_and(Option::is_some) {
+                    // A slower failed load must not replace a good picture.
+                    return;
+                }
+                self.missing_icons.result(&k, p.is_none() && st.task_icon_source(&k), Instant::now());
                 // Whatever is still in use will be asked for again.
                 if st.icons.borrow().len() > 500 {
                     st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
                 }
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
+                self.schedule_icons();
             }
             Msg::StartPins(v) => {
                 let v = v.unwrap_or_default();
@@ -3243,13 +3272,16 @@ impl App {
                 // Remapping a known window to a better app ID is not a launch.
                 glow.extend(t.windows.iter().copied().filter(|h| !st.owner.contains_key(h)));
             }
-            if !t.id.contains(":\\") || !st.icons.borrow().contains_key(&t.id) {
+            let cache = st.icons.borrow();
+            let Some(icon) = cache.get(&t.id) else { continue };
+            if icon.is_some() && !t.id.contains(":\\") {
                 continue;
             }
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
-        if tasks != st.tasks || list != st.wins {
+        let changed = tasks != st.tasks || list != st.wins;
+        if changed {
             let stacked: Vec<_> = list.iter().map(|w| (w.hwnd, w.pid)).collect();
             st.icons.borrow_mut().retain(|key, _| crate::icons::window_source(key).is_none_or(|(pid, hwnd, id)| stacked.contains(&(hwnd, pid)) && owner.get(&hwnd).is_some_and(|app| app == id)));
             smooth_core::tasks::track_opening(&mut st.opening_order, &stacked);
@@ -3266,6 +3298,10 @@ impl App {
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if changed {
+            self.missing_icons.retain(|key| st.task_icon_source(key));
+            self.schedule_icons();
+        }
         self.glow_edge(&glow);
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
