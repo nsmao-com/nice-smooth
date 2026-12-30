@@ -171,7 +171,7 @@ fn sing(st: &mut State) {
 /// What a timer says at its end.
 fn over(st: &State) -> Toast {
     let note = os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: smooth_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
-    Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false, None) }
+    Toast::new(note, Instant::now() + Duration::from_secs(60), To::Timer(false, None))
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
@@ -191,7 +191,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "bar-sender" => {
             let note = os::notify::Note { app: "Notes".into(), aumid: "Notes".into(), ..st.notes.first()?.clone() };
             st.cfg.alerts.highlight_sender = true;
-            st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
             return Some(vec![]);
         }
         "bar-switcher" => {
@@ -780,7 +780,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Note
         }
         "note" | "note-short" | "note-no-app" => {
-            st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            st.toast = st.notes.first().map(|n| Toast::new(n.clone(), Instant::now() + Duration::from_secs(60), To::Sender));
             let n = &mut st.toast.as_mut()?.note;
             if name == "note-short" {
                 n.title.clone_from(&n.app);
@@ -822,12 +822,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "over" => st.toast = Some(over(st)),
                     "soon" => {
                         let note = os::notify::Note { title: "Design review".into(), body: format!("{}  Small room", st.clock(990)), ..over(st).note };
-                        st.toast = Some(Toast { note, until: soon, to: To::Event(Some("https://meet.jit.si/a".into())) });
+                        st.toast = Some(Toast::new(note, soon, To::Event(Some("https://meet.jit.si/a".into()))));
                     }
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" => st.toast = st.notes.first().map(|n| Toast::new(n.clone(), soon, To::Sender)),
                     "download" => {
                         let note = os::notify::Note { title: "win.ini".into(), body: format!("{} · 2.4 MB", tr("Downloaded")), aumid: String::new(), face: None, source: None, ..st.notes[0].clone() };
-                        st.toast = Some(Toast { note, until: soon, to: To::File(r"C:\Windows\win.ini".into()) })
+                        st.toast = Some(Toast::new(note, soon, To::File(r"C:\Windows\win.ini".into())))
                     }
                     "magpie" => st.live = Some("Magpie · 32 t/s".into()),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),

@@ -619,6 +619,7 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        self.notice_hover();
         if self.st.cfg.bar.desktop_on_hover {
             self.desktop_buttons();
         }

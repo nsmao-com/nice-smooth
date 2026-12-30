@@ -112,7 +112,7 @@ fn stack(st: &State, ctx: Ctx) -> impl Iterator<Item = Toast> + '_ {
     let now = std::time::Instant::now();
     let room = (ctx.h - crate::layout::strip(st) - 24.).max(0.);
     let extra = ((room / ISLAND_H) as usize).saturating_sub(1);
-    st.stacked_notes(now).take(extra).map(move |n| Toast { note: n.clone(), until: now, to: To::Sender })
+    st.stacked_notes(now).take(extra).map(move |n| Toast::new(n.clone(), now, To::Sender))
 }
 
 struct Card {
@@ -280,7 +280,7 @@ fn corner_card_keeps_text_clear_of_actions() {
         tray: None,
         asks: false,
     };
-    let mut t = Toast { note, to: To::Sender, until: std::time::Instant::now() };
+    let mut t = Toast::new(note, std::time::Instant::now(), To::Sender);
     assert!(!Summary::new(&t, true, true).first);
     t.note.body = "First\nsecond".into();
     let summary = Summary::new(&t, true, true);

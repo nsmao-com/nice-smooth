@@ -1032,6 +1032,8 @@ impl App {
             }
         }
         self.check_focus(preview);
+        // A replacement can arrive under a stationary pointer.
+        self.notice_hover();
         self.desktop_buttons();
         self.demand();
         self.aim();
@@ -1211,7 +1213,7 @@ impl App {
             st.light.map(|l| l.1),
             st.hint.as_ref().map(|h| h.until),
             st.battery_news.and_then(|n| n.shown.map(|(_, end)| end)),
-            st.toast.as_ref().map(|t| t.until),
+            st.toast.as_ref().and_then(Toast::deadline),
             st.code.as_ref().map(|c| c.until),
             st.shot.map(|s| s.until),
             st.copy_notice.map(|(until, _)| until),
@@ -1219,7 +1221,7 @@ impl App {
         ];
         // A slow repaint can cross a deadline. Run expiry once instead of
         // stranding the queue behind a toast that is no longer visible.
-        if st.waiting() && (st.toast.as_ref().is_some_and(|t| t.until <= now) || st.code.as_ref().is_some_and(|c| c.until <= now)) {
+        if st.waiting() && (st.toast.as_ref().is_some_and(|t| !t.active(now)) || st.code.as_ref().is_some_and(|c| c.until <= now)) {
             self.at(Tick::Pill, now);
         } else if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
@@ -1241,6 +1243,21 @@ impl App {
                     s.levels(&[0.0; 5], time);
                 }
             }
+        }
+    }
+
+    pub fn notice_hover(&mut self) {
+        let Some(toast) = self.st.toast.as_mut() else { return };
+        let held = self.hover.and_then(|(win, slot, _)| {
+            let screen = self.screens.iter().find(|s| s.input == win)?;
+            if !self.visible || matches!(slot, Slot::Bar(i) if !screen.side.shows(i)) {
+                return None;
+            }
+            let surface = screen.surface(slot)?;
+            Some((&surface.what, &surface.page.out))
+        });
+        if let Some(until) = toast.hold(points_at_notice(toast, held), Instant::now()) {
+            self.at(Tick::Pill, until);
         }
     }
 
@@ -1360,16 +1377,7 @@ impl App {
                 if self.shown.level.as_ref().is_some_and(|v| v.until <= now) {
                     self.shown.level = None;
                 }
-                // At the deadline State::pill already sees the next item. Check the
-                // actual surface under the pointer, not a different screen's pill.
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
-                    let held = self.hover.and_then(|(win, slot, _)| {
-                        let screen = self.screens.iter().find(|s| s.input == win)?;
-                        let surface = screen.surface(slot)?;
-                        Some((&surface.what, &surface.page.out))
-                    });
-                    expire_notice(&mut self.st.toast, held, now);
-                }
+                self.st.toast.take_if(|t| !t.active(now));
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
                     if self.soft && self.panel() == Some(&What::Code) {
@@ -3540,7 +3548,7 @@ impl App {
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.notice_corner() == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
+        let toast = st.notice_corner() == Corner::Off && st.toast.as_ref().is_some_and(|t| t.active(now));
         let told = st.tells(monitor) && (code || toast);
         level || st.battery_change(monitor, true).is_some() || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing || copied)
     }
@@ -4319,7 +4327,7 @@ impl App {
     }
     fn present_notice(&mut self, n: notify::Note) {
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+        self.st.toast = Some(Toast::new(n, Instant::now() + secs, To::Sender));
         self.st.told_on = self.teller();
         self.dirty |= topic::NOTES;
     }
@@ -4372,7 +4380,7 @@ impl App {
             tray: None,
             asks: false,
         };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        self.st.toast = Some(Toast::new(n, Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), To::Sender));
         self.st.told_on = self.teller();
         if !self.st.private_previews(self.st.monitor) {
             crate::uia::announce(self, &format!("{title} {body}"));
@@ -5313,7 +5321,7 @@ fn weaker_phone_mirror(active: &Toast, next: &notify::Note, now: Instant) -> boo
         && next.body.trim().is_empty()
         && !next.asks
         && active.to == To::Sender
-        && active.until > now
+        && active.active(now)
         && !first.phone_link()
         && !first.body.trim().is_empty()
         && first.source == next.source
@@ -5352,17 +5360,11 @@ impl RecentNotice {
     }
 }
 
-fn expire_notice(toast: &mut Option<Toast>, held: Option<(&What, &crate::ui::Out)>, now: Instant) {
-    let Some(t) = toast.as_mut() else { return };
-    let pointing = match held {
+fn points_at_notice(t: &Toast, held: Option<(&What, &crate::ui::Out)>) -> bool {
+    match held {
         Some((What::Note, _)) => true,
         Some((What::Island(Island::Pill), out)) => out.spots.iter().any(|spot| matches!(spot.act, Act::NoteDismiss(id) if id == t.note.id)),
         _ => false,
-    };
-    if pointing {
-        t.until = now + Duration::from_secs(1);
-    } else {
-        *toast = None;
     }
 }
 
@@ -5512,7 +5514,7 @@ mod tests {
         let now = Instant::now();
         let note =
             notify::Note { id: 8, app: "Mail".into(), aumid: "Desktop".into(), title: "News".into(), body: "Hello".into(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
-        let t = Toast { note, until: now + Duration::from_secs(1), to: To::Sender };
+        let t = Toast::new(note, now + Duration::from_secs(1), To::Sender);
         let mut n = notify::Note { aumid: "Microsoft.YourPhone_8wekyb3d8bbwe!App".into(), body: String::new(), ..t.note.clone() };
         assert!(weaker_phone_mirror(&t, &n, now));
         assert!(!weaker_phone_mirror(&t, &n, t.until));
@@ -5537,15 +5539,24 @@ mod tests {
         let idle = draw(&st);
         let note = notify::Note { id: 8, app: "Mail".into(), aumid: String::new(), title: "News".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
         let end = Instant::now() + Duration::from_secs(60);
-        st.toast = Some(Toast { note, until: end, to: To::Sender });
+        st.toast = Some(Toast::new(note, end, To::Sender));
         let visible = draw(&st);
-        let mut toast = st.toast.clone();
-        expire_notice(&mut toast, Some((&pill, &visible)), end);
-        assert_eq!(toast.as_ref().unwrap().until, end + Duration::from_secs(1));
-        expire_notice(&mut toast, None, end + Duration::from_secs(1));
-        assert!(toast.is_none());
-        expire_notice(&mut st.toast, Some((&pill, &idle)), end);
-        assert!(st.toast.is_none());
+        let t = st.toast.as_mut().unwrap();
+        assert!(!points_at_notice(t, Some((&pill, &idle))));
+        assert!(points_at_notice(t, Some((&pill, &visible))));
+        let remaining = Duration::from_secs(4);
+        let leave = end + Duration::from_secs(30);
+        t.hold(true, end - remaining);
+        t.hold(true, end);
+        assert!(t.active(leave) && t.deadline().is_none());
+        assert_eq!(t.hold(false, leave), Some(leave + remaining));
+        assert_eq!(t.hold(false, leave), None);
+        assert_eq!(t.deadline(), Some(leave + remaining));
+        assert!(!t.active(leave + remaining));
+        t.hold(true, leave + remaining);
+        assert!(!t.active(leave + remaining), "a late hover cannot resurrect a toast");
+        t.note.id += 1;
+        assert!(!points_at_notice(t, Some((&pill, &visible))));
     }
     #[test]
     fn hiding_waits_once_and_a_return_cancels_the_deadline() {

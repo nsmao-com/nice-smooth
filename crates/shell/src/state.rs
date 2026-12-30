@@ -623,10 +623,33 @@ impl Timer {
 pub struct Toast {
     pub note: os::notify::Note,
     pub until: Instant,
+    held_since: Option<Instant>,
     /// Where a click leads.
     pub to: To,
 }
 impl Toast {
+    pub fn new(note: os::notify::Note, until: Instant, to: To) -> Self {
+        Self { note, until, to, held_since: None }
+    }
+    pub fn deadline(&self) -> Option<Instant> {
+        self.held_since.is_none().then_some(self.until)
+    }
+    pub fn active(&self, now: Instant) -> bool {
+        self.held_since.is_some() || self.until > now
+    }
+    /// Only leaving a held notification needs a new appointment.
+    pub fn hold(&mut self, pointing: bool, now: Instant) -> Option<Instant> {
+        match (pointing, self.held_since) {
+            (true, None) if self.until > now => self.held_since = Some(now),
+            (false, Some(start)) => {
+                self.held_since = None;
+                self.until += now.saturating_duration_since(start);
+                return Some(self.until);
+            }
+            _ => {}
+        }
+        None
+    }
     pub fn local(e: &smooth_core::agents::SessionEvent, seconds: u32, now: i64) -> Self {
         let note = os::notify::Note {
             id: 0,
@@ -641,7 +664,7 @@ impl Toast {
             tray: None,
             asks: false,
         };
-        Self { note, until: Instant::now() + Duration::from_secs(seconds.into()), to: To::LocalSession(e.key()) }
+        Self::new(note, Instant::now() + Duration::from_secs(seconds.into()), To::LocalSession(e.key()))
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -2321,7 +2344,7 @@ impl State {
         if !alerts.highlight_sender || !alerts.in_pill || alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
             return None;
         }
-        let t = self.toast.as_ref().filter(|t| t.to == To::Sender && t.until > Instant::now() && self.tells(monitor))?;
+        let t = self.toast.as_ref().filter(|t| t.to == To::Sender && t.active(Instant::now()) && self.tells(monitor))?;
         let id = self.sender(&t.note);
         (!id.is_empty() && !self.sender_muted(&id) && !self.sender_muted(&t.note.aumid)).then_some(id)
     }
@@ -2340,7 +2363,7 @@ impl State {
     }
     /// Where this screen shows a separate notification while it is active.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
-        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
+        let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.active(Instant::now()));
         let corner = match self.notice_corner() {
             Corner::Off if !self.cfg.pill.visible => Corner::BottomRight,
             c => c,
@@ -2391,7 +2414,7 @@ impl State {
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
         let music = self.music().filter(|t| !self.cfg.pill.brief || (t.playing && self.song_until.is_some_and(|end| end > now)));
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.notice_corner() == Corner::Off);
+        let toast = self.toast.as_ref().filter(|t| t.active(now) && self.tells(monitor) && self.notice_corner() == Corner::Off).map(|t| t.until);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now && !self.private_previews(monitor));
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
@@ -3050,7 +3073,7 @@ pub mod tests {
         st.wait_for_notice(1, now);
         note.aumid = exe.into();
         note.id = 0;
-        st.toast = Some(Toast { note, until: now + Duration::from_secs(10), to: To::Sender });
+        st.toast = Some(Toast::new(note, now + Duration::from_secs(10), To::Sender));
         st.cfg.alerts.muted.push("Chat".into());
         st.prune_notices(&[]);
         assert!(!st.waiting() && st.toast.is_none() && st.notes.len() == 1);
@@ -3346,7 +3369,7 @@ pub mod tests {
         let note =
             |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
         st.notes.push(note(1));
-        st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
+        st.toast = Some(Toast::new(note(2), Instant::now(), To::Sender));
         assert_eq!(st.note(1), Some(&note(1)));
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
@@ -3357,7 +3380,7 @@ pub mod tests {
         let mut st = crate::ui::tests::state();
         let note =
             os::notify::Note { id: 5, app: "Mail".into(), aumid: "mail".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
-        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
         st.told_on = Some(1);
         assert_eq!(st.highlighted_sender(1), None);
         st.cfg.alerts.highlight_sender = true;
@@ -3388,7 +3411,7 @@ pub mod tests {
         st.code = None;
         let note =
             os::notify::Note { id: 4, app: "Mail".into(), aumid: "mail".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
-        st.toast = Some(Toast { note, until, to: To::Sender });
+        st.toast = Some(Toast::new(note, until, To::Sender));
         st.cfg.alerts.card = Corner::TopIsland;
         assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopIsland)]);
         st.displays.pop();
@@ -3561,7 +3584,7 @@ pub mod tests {
         assert_eq!(st.card(1), None);
         let note =
             os::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "Preview".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
-        let preview = Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Preview };
+        let preview = Toast::new(note, Instant::now() + Duration::from_secs(60), To::Preview);
         st.toast = Some(preview.clone());
         assert_eq!(st.card(1), Some(Corner::TopIsland));
         assert!(st.pill(1) == Pill::Idle);
@@ -3583,7 +3606,7 @@ pub mod tests {
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
-        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.pill.visible = false;
         assert!(st.pill_away(1) && st.card(1) == Some(Corner::BottomRight));

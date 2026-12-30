@@ -2085,7 +2085,7 @@ mod tests {
             asks: false,
         };
         st.notes.push(note.clone());
-        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
         // The simulated screen starts covered by a full-screen game.
         assert_eq!(s.card(&st), None);
         st.cfg.alerts.over_full = true;
@@ -2130,7 +2130,15 @@ mod tests {
         st.set_windows_notes(vec![st.notes[0].clone()]);
         refresh(&mut s, &st)?;
         assert_eq!(s.surface(Slot::Note).unwrap().page.out.spots.len(), 3);
-        st.toast.as_mut().unwrap().until = Instant::now();
+        let now = Instant::now();
+        let t = st.toast.as_mut().unwrap();
+        t.until = now;
+        t.hold(true, now - Duration::from_secs(4));
+        refresh(&mut s, &st)?;
+        assert_eq!(s.hit(&st, x, y).unwrap().0, Slot::Note);
+        let t = st.toast.as_mut().unwrap();
+        assert_eq!(t.hold(false, now), Some(now + Duration::from_secs(4)));
+        t.until = now;
         refresh(&mut s, &st)?;
         assert!(s.note.is_none() && s.hit(&st, x, y).is_none());
         assert_eq!(s.region, resting);

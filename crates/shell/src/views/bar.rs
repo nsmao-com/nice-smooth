@@ -2549,7 +2549,7 @@ mod tests {
             asks: false,
         };
         st.notes.push(note.clone());
-        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let paint = |st: &State| e.draw(st, ctx, size(st, &sh, ctx, Island::Pill), |ui| draw(ui, Island::Pill)).spots;
         for first in [false, true] {
