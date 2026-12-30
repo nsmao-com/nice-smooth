@@ -224,7 +224,8 @@ const WAS_LAYERED: isize = 2;
 /// Out of sight: a window that is entirely see-through also lets the mouse through. To Windows it stays a window that is shown, and it has to.
 /// Programs that change the keyboard layout stop working without a taskbar, and Explorer has nothing to show again.
 /// Waits for Explorer.
-fn clear(h: HWND) {
+/// Only a newly transparent taskbar needs showing once for keyboard layouts.
+fn clear(h: HWND) -> bool {
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
         let layered = style & WS_EX_LAYERED.0 as isize != 0;
@@ -232,17 +233,19 @@ fn clear(h: HWND) {
             let was = if layered { WAS_LAYERED } else { WAS_PLAIN };
             // Without the note nobody would make it solid again.
             if SetPropW(h, CLEAR, Some(HANDLE(was as _))).is_err() {
-                return;
+                return false;
             }
         } else if layered && alpha(h) == Some(0) {
-            return;
+            return false;
         }
         if !layered {
             SetWindowLongPtrW(h, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
         }
         if SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA).is_err() {
             solid(h);
+            return false;
         }
+        is_clear(h)
     }
 }
 pub(crate) fn is_clear(h: HWND) -> bool {
@@ -252,8 +255,8 @@ pub(crate) fn is_clear(h: HWND) -> bool {
 fn clear_all() {
     for h in explorer_bars() {
         cover_one(h);
-        clear(h);
-        if is_clear(h) && !unsafe { IsWindowVisible(h) }.as_bool() {
+        // Reopening an auto-hidden bar on every pass makes other appbars renegotiate the work area.
+        if clear(h) && !unsafe { IsWindowVisible(h) }.as_bool() {
             let _ = unsafe { ShowWindowAsync(h, SW_SHOWNA) };
         }
     }
@@ -509,8 +512,8 @@ mod tests {
                 let h = CreateWindowExW(ex, w!("STATIC"), None, WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
                 let before = GetWindowLongPtrW(h, GWL_EXSTYLE);
                 // Twice changes nothing, and does not forget what it was like.
-                for _ in 0..2 {
-                    clear(h);
+                for first in [true, false] {
+                    assert_eq!(clear(h), first);
                     assert_eq!(alpha(h), Some(0));
                 }
                 solid(h);

@@ -3,7 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
 use smooth_core::config::Profile;
-use smooth_core::layout::land;
+use smooth_core::layout::{half_at, land};
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -441,7 +441,7 @@ fn from(r: RECT) -> Rect {
 }
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
-/// Others keep their size.
+/// Others keep their size unless dropped at the left or right edge to take half the work area.
 pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
     unsafe {
         let w = hwnd(h);
@@ -480,7 +480,11 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
         }
         let k = dpi(to) / dpi(was);
         let [l, t, r, b] = edges;
-        let seen = land(((place.w - l - r) * k, (place.h - t - b) * k), (x as f32, y as f32), from(new.rcWork));
+        let work = from(new.rcWork);
+        let (x, y) = (x as f32, y as f32);
+        let seen = half_at(from(new.rcMonitor), work, x, y)
+            .filter(|_| !maximized && GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0)
+            .unwrap_or_else(|| land(((place.w - l - r) * k, (place.h - t - b) * k), (x, y), work));
         let place = rect(seen.x - l * k, seen.y - t * k, seen.w + (l + r) * k, seen.h + (t + b) * k);
         Some(Landing { monitor: id_of(to), seen: if maximized { from(new.rcWork) } else { seen }, place, maximized })
     }

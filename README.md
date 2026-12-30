@@ -104,6 +104,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 |---|---|
 | <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search; <kbd>→</kbd> at the end of what you typed reaches the buttons of the chosen result |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
+| <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | the menu of that app on the main screen, including its jump list when enabled |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
 | <kbd>Win</kbd>+<kbd>X</kbd>, or a right click on Start | the tools of Windows, a terminal, and shutting down |
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
@@ -117,7 +118,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Shift</kbd>+click on an app | new window |
 | wheel over an app | goes through its windows or changes its volume, once *Settings → Apps and windows → Scrolling over an app* says so |
 | click on an app with several windows | the next one. *Settings → Apps and windows → Several windows of an app* can show all of them instead, or give each an icon |
-| drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
+| drag a window's preview | move it to this or another screen. Drop a resizable window at the left or right edge for half the work area; <kbd>Esc</kbd> cancels |
 | drop a file on an app | the app opens it. Wait instead, and its window comes forward, or its windows to choose from; over *Show desktop* the desktop does |
 | drop a program or a shortcut between the apps | it is pinned there |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |

@@ -2263,6 +2263,21 @@ impl App {
                 self.desk_key = Some((n, Instant::now()));
                 self.later(Tick::DeskKey, 40);
             }
+            Key::AppMenu(n) => {
+                let monitor = self.st.main;
+                let Some(id) = self.st.apps_on(monitor).get(n).map(|t| t.id.clone()) else { return };
+                self.park_settings();
+                let slot = Slot::Bar(Island::Apps);
+                let Some(s) = self.screen(monitor) else { return };
+                let from = s.surface(slot).map_or_else(
+                    || s.anchor(&self.st),
+                    |bar| {
+                        let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::App(app) | Act::One(app, _) if app == &id));
+                        button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y))
+                    },
+                );
+                self.act(Act::Open(What::Menu(Menu::App(id))), At { monitor, slot, from, x: from.cx(), y: from.cy() });
+            }
             Key::App(n, new) => {
                 self.park_settings();
                 // Counted along the bar of the main screen, whatever the others show.

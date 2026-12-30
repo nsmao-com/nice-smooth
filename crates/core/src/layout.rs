@@ -177,6 +177,21 @@ pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     }
 }
 
+/// Hit the physical screen edge, but leave room for bars on either side.
+pub fn half_at(screen: Rect, work: Rect, x: f32, y: f32) -> Option<Rect> {
+    if !screen.contains(x, y) || work.w < 2.0 || work.h < 1.0 {
+        return None;
+    }
+    let left = (work.w / 2.0).floor();
+    if x < screen.x + 4.0 {
+        Some(rect(work.x, work.y, left, work.h))
+    } else if x >= screen.right() - 4.0 {
+        Some(rect(work.x + left, work.y, work.w - left, work.h))
+    } else {
+        None
+    }
+}
+
 /// Where a window of that size goes when it is dropped at a point: around it, but never over the
 /// edges of `work`, and no larger than that.
 pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
@@ -262,6 +277,15 @@ mod tests {
         // A notification makes the pill taller.
         assert_eq!(show_height(94, Some(110), 1080, false), 110);
         assert_eq!(show_height(94, Some(2000), 1080, true), 1080);
+    }
+    #[test]
+    fn edge_drops_split_an_odd_work_area_without_gaps() {
+        let screen = rect(-1920.0, 360.0, 1920.0, 1080.0);
+        let work = rect(-1879.0, 388.0, 1879.0, 1012.0);
+        assert_eq!(half_at(screen, work, -1917.0, 800.0), Some(rect(-1879.0, 388.0, 939.0, 1012.0)));
+        assert_eq!(half_at(screen, work, -1.0, 800.0), Some(rect(-940.0, 388.0, 940.0, 1012.0)));
+        assert_eq!(half_at(screen, work, -5.0, 800.0), None);
+        assert_eq!(half_at(screen, work, -1.0, 359.0), None);
     }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {

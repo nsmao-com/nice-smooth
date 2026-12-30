@@ -15,6 +15,8 @@ pub enum Key {
     Win,
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
+    /// Alt+Win+1…9: the same menu as a right click.
+    AppMenu(usize),
     /// Ctrl+Win+1…9, counted from 0.
     Desktop(usize),
     Quick,
@@ -109,8 +111,8 @@ struct Machine {
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
-    /// Only desktop jumps suppress digit repeats after Win is released.
-    desk_digits: [bool; 9],
+    /// Keep a repeated number out of the desktop or menu it just opened.
+    held_digits: [bool; 9],
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -132,7 +134,7 @@ impl Default for Machine {
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
-            desk_digits: [false; 9],
+            held_digits: [false; 9],
         }
     }
 }
@@ -230,9 +232,9 @@ impl Machine {
             }
         }
         let was = std::mem::replace(&mut self.down[i], down);
-        // Releasing the modifiers before the digit must not type the repeated digit into the new desktop.
+        // The modifiers can be released before the digit.
         if (0x31..=0x39).contains(&vk) {
-            let digit = &mut self.desk_digits[i - 0x31];
+            let digit = &mut self.held_digits[i - 0x31];
             if !down {
                 *digit = false;
             } else if was && *digit {
@@ -240,8 +242,8 @@ impl Machine {
             }
         }
         let mut out = self.decide(vk, down, was, injected, on, now);
-        if let Some(Key::Desktop(n)) = out.key {
-            self.desk_digits[n] = true;
+        if let Some(Key::Desktop(n) | Key::AppMenu(n)) = out.key {
+            self.held_digits[n] = true;
         }
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
@@ -355,6 +357,11 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if self.alt && !ctrl && !self.shift && on.win && (0x31..=0x39).contains(&vk) {
+                self.kept = true;
+                self.alt_kept = true;
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppMenu((vk - 0x31) as usize)) };
+            }
             if ctrl && !self.alt && !self.shift && on.desk_keys && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Desktop((vk - 0x31) as usize)) };
@@ -815,6 +822,20 @@ mod tests {
             assert!(next[0].swallow);
             assert_eq!(next[2].key, Some(Key::Switch(true)));
             assert_eq!(next[5].key, Some(Key::SwitchDone));
+        }
+    }
+    #[test]
+    fn app_menu_uses_either_modifier_order_but_leaves_altgr_alone() {
+        for (a, b) in [(LWIN, ALT), (ALT, LWIN)] {
+            let chord = [(a, true), (b, true), (0x39, true), (b, false), (a, false), (0x39, true), (0x39, false)];
+            let v = run(&mut Machine::default(), &ALL, &chord);
+            assert_eq!(v.iter().filter_map(|v| v.key).collect::<Vec<_>>(), [Key::AppMenu(8)]);
+            assert!(v[2].mask && v[2].swallow && v[5].swallow && v[6].swallow);
+            assert!(!run(&mut Machine::default(), &On { win: false, ..ALL }, &chord)[2].swallow);
+        }
+        for extra in [VK_LCONTROL, VK_LSHIFT] {
+            let v = run(&mut Machine::default(), &ALL, &[(extra.0, true), (VK_RMENU.0, true), (LWIN, true), (0x31, true)]);
+            assert_eq!(v[3], Verdict::default());
         }
     }
     #[test]

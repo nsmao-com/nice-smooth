@@ -3769,7 +3769,7 @@ impl App {
             self.close_menu();
         }
         self.clear_tray_menu();
-        if let What::Menu(Menu::App(id)) = &what {
+        if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(id) } else { vec![] };
         }
         self.shown.tip = None;
