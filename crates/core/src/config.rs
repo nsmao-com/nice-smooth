@@ -612,6 +612,8 @@ pub struct Bar {
     pub peek: bool,
     pub meters: Meters,
     pub disk: DiskShows,
+    /// Offer the Windows storage settings shortcut beneath the drives.
+    pub storage_button: bool,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
@@ -1528,6 +1530,7 @@ impl Default for Bar {
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
+            storage_button: true,
             drive: String::new(),
             adapter: String::new(),
             data_usage: false,

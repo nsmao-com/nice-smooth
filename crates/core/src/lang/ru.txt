@@ -929,6 +929,7 @@ Download = Загрузка
 Upload = Отправка
 Disk = Диск
 Free up space = Освободить место
+Show the “Free up space” button = Показывать кнопку «Освободить место»
 Personalisation = Персонализация
 Takes the most memory = Больше всего памяти
 Works the hardest = Наибольшая нагрузка

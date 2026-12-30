@@ -16,6 +16,9 @@ const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const PROCESS_ROW: f32 = 38.0;
 const PROCESS_PAD: f32 = 8.0;
+const DISK_ROW: f32 = 72.0;
+const STORAGE_BUTTON: f32 = 34.0;
+const STORAGE_GAP: f32 = 6.0;
 const TRANSPORT: f32 = 44.0;
 const PAGER: f32 = 36.0;
 /// One window among those of an app.
@@ -67,6 +70,10 @@ fn meter_grid(st: &State, ctx: Ctx) -> (usize, f32) {
     (cols, rows * row_h)
 }
 
+fn disk_list_height(st: &State) -> f32 {
+    st.stats.disks.len().max(1) as f32 * DISK_ROW
+}
+
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
@@ -88,7 +95,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0 + if st.cfg.bar.data_usage { 108.0 } else { 0.0 }),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => {
+                let footer = if st.cfg.bar.storage_button { STORAGE_BUTTON + STORAGE_GAP } else { 0. };
+                (330.0, (PAD * 2.0 + 34.0 + disk_list_height(st) + footer).min(max))
+            }
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + if st.cfg.bar.screen_session { 0. } else { 126. } + 6.0 * 38.0),
@@ -290,20 +300,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Disk => {
             meter_title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
-            for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = d.name();
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                level(ui, b, 1.0 - part(d.free, d.total));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            if st.cfg.bar.storage_button {
+                let button = a.cut_bottom(STORAGE_BUTTON);
+                a.cut_bottom(STORAGE_GAP);
+                ui.button(button, None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
             }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            if a.h > 0. && !st.stats.disks.is_empty() {
+                ui.out.body = Some((a, disk_list_height(st)));
+            }
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -1112,6 +1116,23 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Disk) {
+        let (st, c) = (ui.st, ui.c);
+        let mut a = ui.p.area();
+        for d in &st.stats.disks {
+            let r = a.cut_top(DISK_ROW).inset(0.0, 4.0);
+            ui.card(r);
+            let mut q = r.inset(14.0, 11.0);
+            let name = d.name();
+            let mut t = q.cut_top(20.0);
+            ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
+            ui.text(&name, t, 13.0, 600, c.text);
+            let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+            level(ui, b, 1.0 - part(d.free, d.total));
+            ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+        }
+        return;
+    }
     if *w == What::Widget(Island::Memory) {
         let a = ui.p.area().inset(PROCESS_PAD, 0.);
         return process_rows(ui, a, By::Memory, ui.st.top.len());
@@ -1165,6 +1186,42 @@ mod tests {
     use crate::ui::tests::Easel;
     use smooth_core::feeds::{Day, Sky, Weather};
 
+    #[test]
+    fn disk_shortcut_resets_and_drives_scroll_without_moving_the_header_or_footer() {
+        let easel = Easel::new();
+        let mut st = example();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1280., h: 720. };
+        let panel = What::Widget(Island::Disk);
+        let draw_panel = |st: &State| easel.draw(st, ctx, size(st, ctx, &panel), |ui| draw(ui, &panel));
+        st.stats.disks = ('C'..='D').map(|letter| smooth_platform::stats::Disk { letter, ..Default::default() }).collect();
+        let full = size(&st, ctx, &panel);
+        let with = draw_panel(&st);
+        assert!(with.spots.iter().any(|s| matches!(&s.act,Act::Url(url) if url=="ms-settings:storagesense")));
+        st.cfg = st.cfg.with("bar.storage_button=false").unwrap();
+        assert_eq!(size(&st, ctx, &panel), (full.0, full.1 - 40.));
+        let without = draw_panel(&st);
+        assert_eq!(without.spots.len(), 1);
+        assert_eq!(without.spots[0].r, with.spots[0].r);
+        assert_eq!(without.body, with.body);
+        st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
+        assert!(st.cfg.bar.storage_button);
+        st.stats.disks = ('C'..='Z').map(|letter| smooth_platform::stats::Disk { letter, ..Default::default() }).collect();
+        for button in [true, false] {
+            st.cfg.bar.storage_button = button;
+            let panel_out = draw_panel(&st);
+            let (view, height) = panel_out.body.unwrap();
+            assert!(size(&st, ctx, &panel).1 <= ctx.h - 90. && height > view.h);
+            assert_eq!(panel_out.spots.len(), 1 + usize::from(button));
+            if button {
+                assert!(view.bottom() < panel_out.spots[1].r.y);
+            }
+            let rows = easel.draw(&st, ctx, (view.w, height), |ui| body(ui, &panel));
+            assert_eq!(rows.spots.len(), 24);
+            let last = rows.spots.last().unwrap();
+            assert!(matches!(&last.act,Act::Url(url) if url==r"Z:\"));
+            assert!(last.r.bottom() <= height && last.r.bottom() > height - view.h);
+        }
+    }
     #[test]
     fn memory_scrolls_to_the_last_program_and_keeps_both_menu_actions() {
         let easel = Easel::new();

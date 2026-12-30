@@ -930,6 +930,7 @@ Download = Letöltés
 Upload = Feltöltés
 Disk = Lemez
 Free up space = Hely felszabadítása
+Show the “Free up space” button = A „Hely felszabadítása” gomb megjelenítése
 Personalisation = Személyre szabás
 Takes the most memory = Ezek használják a legtöbb memóriát
 Works the hardest = Ezek terhelik leginkább a processzort

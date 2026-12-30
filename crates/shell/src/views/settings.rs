@@ -407,6 +407,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.hide_screen_icons",
             "bar.styles",
             "bar.disk",
+            "bar.storage_button",
             "bar.drive",
             "bar.adapter",
             "bar.data_usage",
@@ -934,6 +935,7 @@ fn islands(l: &mut List) {
         }
         if i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            l.toggle(tr("Show the “Free up space” button"), "", cfg.bar.storage_button, |c| c.bar.storage_button ^= true);
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {
                 let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
