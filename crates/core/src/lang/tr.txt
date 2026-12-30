@@ -714,6 +714,7 @@ Window previews = Pencere önizlemeleri
 While pointing at an app = Bir uygulamanın üzerine gelince
 Several windows = Birkaç pencere
 Show badges on apps = Uygulamalarda rozetleri göster
+Follow Windows badge settings = Windows rozet ayarını kullan
 Such as unread messages, or how far a copy is = Okunmamış iletiler veya kopyalamanın ilerlemesi gibi
 Peek at windows = Pencerelere göz at
 What apps offer in their menu = Uygulamaların menüde sundukları

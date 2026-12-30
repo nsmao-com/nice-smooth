@@ -716,6 +716,7 @@ Window previews = Vistas previas de ventanas
 While pointing at an app = Al señalar una aplicación
 Several windows = Varias ventanas
 Show badges on apps = Mostrar globos en las aplicaciones
+Follow Windows badge settings = Usar la configuración de distintivos de Windows
 Such as unread messages, or how far a copy is = Como mensajes sin leer o el progreso de una copia
 Peek at windows = Echar un vistazo a las ventanas
 What apps offer in their menu = Lo que ofrecen las apps en su menú

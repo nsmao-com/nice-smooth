@@ -708,6 +708,7 @@ Window previews = Anteprime delle finestre
 While pointing at an app = Puntando un'app
 Several windows = Più finestre
 Show badges on apps = Mostra i badge sulle app
+Follow Windows badge settings = Segui le impostazioni dei badge di Windows
 Such as unread messages, or how far a copy is = Ad esempio messaggi non letti o l’avanzamento di una copia
 Peek at windows = Sbircia le finestre
 What apps offer in their menu = Cosa offrono le app nel loro menu

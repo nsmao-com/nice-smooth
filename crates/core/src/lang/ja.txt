@@ -712,6 +712,7 @@ Window previews = ウィンドウのプレビュー
 While pointing at an app = アプリをポイントしたとき
 Several windows = 複数ウィンドウ
 Show badges on apps = アプリにバッジを表示
+Follow Windows badge settings = Windows のバッジ設定に従う
 Such as unread messages, or how far a copy is = 未読メッセージの数やコピーの進み具合など
 Peek at windows = ウィンドウのプレビュー
 What apps offer in their menu = アプリが用意した項目をメニューに表示

@@ -628,6 +628,8 @@ pub struct Bar {
     pub jumps: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
+    /// Preserve the system preference unless explicitly overridden here.
+    pub follow_badges: bool,
     pub window_counts: bool,
     pub screen_session: bool,
     pub hide_screen_icons: bool,
@@ -1620,6 +1622,7 @@ impl Default for Bar {
             labels: true,
             jumps: true,
             badges: true,
+            follow_badges: true,
             window_counts: false,
             screen_session: false,
             hide_screen_icons: false,

@@ -41,7 +41,8 @@ pub fn start(post: Post<Numbers>) -> Sender<Cmd> {
             if !looks.due(stamp()) {
                 continue;
             }
-            let now = if crate::tray::badges_wanted() { database().and_then(|p| read(&Db::open(&p)?, crate::util::now())) } else { Some(Numbers::new()) };
+            // The shell only runs this watcher while the effective policy permits it.
+            let now = database().and_then(|p| read(&Db::open(&p)?, crate::util::now()));
             // When it cannot be read just now, what was there stays.
             if let Some(now) = now.filter(|n| *n != last) {
                 last.clone_from(&now);

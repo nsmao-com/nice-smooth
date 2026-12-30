@@ -652,6 +652,7 @@ impl App {
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
+        st.windows_badges = tray::badges_wanted();
         st.installed = crate::install::installed();
         media::filter(&st.cfg.pill);
         let to = Services {
@@ -659,7 +660,7 @@ impl App {
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
-            badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
+            badges: st.show_badges().then(|| badges::start(link.post(Msg::Numbers))),
             keyboard: None,
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
@@ -1675,6 +1676,7 @@ impl App {
                 }
             }
             Ev::Settings(what) => {
+                self.sync_badges();
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
                     self.wallpaper();
@@ -2300,8 +2302,10 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Numbers(n) => {
-                st.numbers = n;
-                self.dirty |= topic::APPS;
+                if st.show_badges() {
+                    st.numbers = n;
+                    self.dirty |= topic::APPS;
+                }
             }
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
@@ -4734,6 +4738,23 @@ impl App {
 
     // Settings and files.
 
+    fn sync_badges(&mut self) {
+        let system = tray::badges_wanted();
+        if self.st.windows_badges != system {
+            self.st.windows_badges = system;
+            self.dirty |= topic::VIEW;
+        }
+        let on = self.st.show_badges();
+        if self.to.badges.is_some() != on {
+            if let Some(old) = self.to.badges.take() {
+                let _ = old.send(notify::Cmd::Stop);
+            }
+            self.st.numbers.clear();
+            self.to.badges = on.then(|| badges::start(self.link.post(Msg::Numbers)));
+            self.dirty |= topic::APPS;
+        }
+    }
+
     /// Mirroring can change privacy even when the logical monitor has not moved.
     fn sync_preview_privacy(&mut self, was_private: bool) {
         if self.shown.tip.as_ref().is_some_and(|p| self.st.private_previews(p.monitor)) {
@@ -4906,12 +4927,8 @@ impl App {
             self.st.notes_denied = false;
         }
         self.banners();
-        if was.bar.badges != now.bar.badges {
-            if let Some(old) = self.to.badges.take() {
-                let _ = old.send(notify::Cmd::Stop);
-            }
-            self.to.badges = now.bar.badges.then(|| badges::start(self.link.post(Msg::Numbers)));
-            self.st.numbers.clear();
+        if was.bar.badges != now.bar.badges || was.bar.follow_badges != now.bar.follow_badges {
+            self.sync_badges();
         }
         if !now.status.keyboard_pill || now.status.keyboard == Shows::Never {
             self.st.keyboard_until = None;

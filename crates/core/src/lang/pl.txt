@@ -708,6 +708,7 @@ Window previews = Podgląd okien
 While pointing at an app = Po wskazaniu aplikacji
 Several windows = Kilka okien
 Show badges on apps = Pokazuj plakietki na aplikacjach
+Follow Windows badge settings = Użyj ustawień znaczków systemu Windows
 Such as unread messages, or how far a copy is = Na przykład nieprzeczytane wiadomości albo postęp kopiowania
 Peek at windows = Podgląd okien
 What apps offer in their menu = Co aplikacje mają w swoim menu

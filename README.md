@@ -192,8 +192,12 @@ Click it to show the desktop and click again to bring your windows back. Drag it
 
 *Settings → Islands → Virtual desktops* shows them as dots or numbers. Click one to go there, or the one you are on for Task View. The wheel
 goes to the next, and a right click opens a menu to add or close one.
-Jump lists in that menu show the shortcut's icon when available. Point at a file to see its full
+
+Right-click an app on the bar to see its jump list with shortcut icons when available. Point at a file to see its full
 path, including folders that distinguish two files with the same name. Private screens omit these lists.
+
+To see unread badges only in Smooth, turn on *Show badges on apps* in *Apps and windows* and
+turn off *Follow Windows badge settings*. This does not change the Windows taskbar or the separate window counts.
 
 If an open window is missing from the bar and Alt+Tab, look under *Settings → Apps and windows → Always show*. Apps that ask to be left out are listed
 there, and so are overlays that let clicks through. Switch one on to see its windows.

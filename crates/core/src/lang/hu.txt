@@ -711,6 +711,7 @@ Window previews = Ablakok előnézete
 While pointing at an app = Egy alkalmazásra mutatva
 Several windows = Több ablak
 Show badges on apps = Jelvények megjelenítése az alkalmazásokon
+Follow Windows badge settings = A Windows jelvénybeállításának követése
 Such as unread messages, or how far a copy is = Például olvasatlan üzenetek vagy egy másolás állapota
 Peek at windows = Betekintés az ablakokba
 What apps offer in their menu = Az appok saját menüpontjai

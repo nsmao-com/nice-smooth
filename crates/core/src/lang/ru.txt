@@ -710,6 +710,7 @@ Window previews = Миниатюры окон
 While pointing at an app = При наведении на приложение
 Several windows = Несколько окон
 Show badges on apps = Показывать значки уведомлений на приложениях
+Follow Windows badge settings = Следовать настройкам значков Windows
 Such as unread messages, or how far a copy is = Например, непрочитанные сообщения или ход копирования
 Peek at windows = Просмотр окон
 What apps offer in their menu = Что приложения предлагают в меню

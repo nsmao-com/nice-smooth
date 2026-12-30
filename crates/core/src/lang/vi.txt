@@ -714,6 +714,7 @@ Window previews = Xem trước cửa sổ
 While pointing at an app = Khi trỏ vào ứng dụng
 Several windows = Nhiều cửa sổ
 Show badges on apps = Hiển thị huy hiệu trên ứng dụng
+Follow Windows badge settings = Theo cài đặt huy hiệu của Windows
 Such as unread messages, or how far a copy is = Chẳng hạn tin nhắn chưa đọc hoặc tiến độ sao chép
 Peek at windows = Xem nhanh cửa sổ
 What apps offer in their menu = Mục do ứng dụng đưa vào menu

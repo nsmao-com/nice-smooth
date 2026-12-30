@@ -970,6 +970,7 @@ pub struct State {
     pub opened: Vec<isize>,
     /// What programs put on their taskbar buttons, by window.
     pub badges: HashMap<isize, Rc<Bitmap>>,
+    pub windows_badges: bool,
     /// How far programs are with something, by window.
     pub progress: HashMap<isize, os::tray::Progress>,
     /// The numbers of apps from the Store.
@@ -1283,6 +1284,7 @@ impl State {
             closed: vec![],
             opened: vec![],
             badges: Default::default(),
+            windows_badges: true,
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
@@ -2321,10 +2323,13 @@ impl State {
             waiting
         }
     }
+    pub fn show_badges(&self) -> bool {
+        self.cfg.bar.badges && (!self.cfg.bar.follow_badges || self.windows_badges)
+    }
     /// What an app wears on its icon: the picture of its first window that has one, or else its number.
     pub fn badge(&self, t: &Task) -> Option<Badge> {
         let count = || (self.cfg.bar.window_counts && t.windows.len() > 1).then(|| Badge::Number(t.windows.len().to_string()));
-        if !self.cfg.bar.badges {
+        if !self.show_badges() {
             return count();
         }
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
@@ -3487,6 +3492,16 @@ pub mod tests {
         // An app from the Store has a number instead, also without a window.
         st.numbers.insert("shop.chat_x!app".into(), "3".into());
         assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
+        st.windows_badges = false;
+        assert!(st.badge(&task("Shop.Chat_x!App", &[])).is_none() && st.badge(&task("a", &[11])).is_none());
+        st.cfg = st.cfg.with("bar.follow_badges=false").unwrap();
+        assert!(matches!(st.badge(&task("a", &[11])), Some(Badge::Picture(_))));
+        assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
+        st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Apps).1);
+        assert!(!st.show_badges());
+        st.windows_badges = true;
+        assert!(st.show_badges());
+        st.cfg.bar.follow_badges = false;
         st.cfg.bar.badges = false;
         assert!(st.badge(&task("Shop.Chat_x!App", &[])).is_none() && st.badge(&task("a", &[11])).is_none(), "switched off");
         st.cfg.bar.window_counts = true;

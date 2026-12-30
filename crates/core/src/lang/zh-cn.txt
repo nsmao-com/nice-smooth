@@ -712,6 +712,7 @@ Window previews = 窗口预览
 While pointing at an app = 指向应用时
 Several windows = 多个窗口
 Show badges on apps = 在应用上显示角标
+Follow Windows badge settings = 角标跟随 Windows 设置
 Such as unread messages, or how far a copy is = 例如未读消息数或复制进度
 Peek at windows = 速览窗口
 What apps offer in their menu = 应用在菜单中提供的内容

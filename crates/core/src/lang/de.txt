@@ -709,6 +709,7 @@ Window previews = Fenstervorschau
 While pointing at an app = Beim Zeigen auf eine App
 Several windows = Mehrere Fenster
 Show badges on apps = Badges auf Apps anzeigen
+Follow Windows badge settings = Badge-Einstellung von Windows übernehmen
 Such as unread messages, or how far a copy is = Etwa ungelesene Nachrichten oder wie weit ein Kopiervorgang ist
 Peek at windows = Fenster kurz ansehen
 What apps offer in their menu = Was Apps in ihrem Menü anbieten
