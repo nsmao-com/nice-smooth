@@ -572,6 +572,22 @@ pub struct SavedPlace {
     before: Vec<Island>,
 }
 
+/// Only the inactive profile is stored separately. Existing config keys
+/// always describe the live bar, including when edited outside Smooth.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BarProfile {
+    rows: [Vec<Island>; 3],
+    middle_align: Zone,
+    center_pill: bool,
+    wide: bool,
+    alternate: Option<SavedLayout>,
+    taken_off: BTreeMap<Island, SavedPlace>,
+    desktop_by_apps: bool,
+    recycle_bin: bool,
+    start_button: StartButton,
+    without: BTreeMap<String, Vec<Island>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -589,6 +605,10 @@ pub struct Bar {
     /// Stretch the apps island into available row space, without stretching buttons.
     pub wide: bool,
     pub alternate: Option<SavedLayout>,
+    pub focus_layout: bool,
+    pub auto_focus_layout: bool,
+    pub restore_layout: bool,
+    pub other_layout: Option<Box<BarProfile>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub taken_off: BTreeMap<Island, SavedPlace>,
     /// Keep Show desktop immediately after the apps, including when the layout changes.
@@ -1036,6 +1056,58 @@ impl Bar {
         }
         let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
         (at == [Some(Zone::Left), Some(Zone::Middle), Some(Zone::Right)]).then_some(Layout::Windows)
+    }
+    pub fn select_layout(&mut self, focus: bool) {
+        self.restore_layout = false;
+        if self.focus_layout == focus {
+            return;
+        }
+        self.focus_layout = focus;
+        let current = BarProfile {
+            rows: Self::ZONES.map(|z| self.row(z).clone()),
+            middle_align: self.middle_align,
+            center_pill: self.center_pill,
+            wide: self.wide,
+            alternate: self.alternate.clone(),
+            taken_off: self.taken_off.clone(),
+            desktop_by_apps: self.desktop_by_apps,
+            recycle_bin: self.recycle_bin,
+            start_button: self.start_button,
+            without: self.screens.iter().filter(|(_, s)| !s.without.is_empty()).map(|(k, s)| (k.clone(), s.without.clone())).collect(),
+        };
+        // On first use, edit a copy rather than starting with empty rows.
+        if let Some(other) = self.other_layout.replace(Box::new(current)) {
+            for (z, row) in Self::ZONES.into_iter().zip(other.rows) {
+                *self.row_mut(z) = row;
+            }
+            self.middle_align = other.middle_align;
+            self.center_pill = other.center_pill;
+            self.wide = other.wide;
+            self.alternate = other.alternate;
+            self.taken_off = other.taken_off;
+            self.desktop_by_apps = other.desktop_by_apps;
+            self.recycle_bin = other.recycle_bin;
+            self.start_button = other.start_button;
+            for screen in self.screens.values_mut() {
+                screen.without.clear();
+            }
+            for (key, hidden) in other.without {
+                self.screens.entry(key).or_default().without = hidden;
+            }
+            self.place_tray();
+            self.repair();
+        }
+    }
+    pub fn start_focus_layout(&mut self) {
+        if self.auto_focus_layout && !self.focus_layout {
+            self.select_layout(true);
+            self.restore_layout = true;
+        }
+    }
+    pub fn finish_focus_layout(&mut self) {
+        if self.restore_layout {
+            self.select_layout(false);
+        }
     }
     /// Put the islands that are there into the places of a ready-made layout. Nothing changes if it is this one already.
     pub fn arrange(&mut self, to: Layout) {
@@ -1686,6 +1758,10 @@ impl Default for Bar {
             center_pill: false,
             wide: false,
             alternate: None,
+            focus_layout: false,
+            auto_focus_layout: false,
+            restore_layout: false,
+            other_layout: None,
             taken_off: BTreeMap::new(),
             desktop_by_apps: false,
             desktop_on_hover: false,
@@ -2653,6 +2729,33 @@ resized = ["hotspot","unknown","hotspot"]"#,
             let cfg = Config::parse(&format!("[bar]\npreview_size = {v}\npreview_delay = 150"));
             assert_eq!((cfg.bar.preview_size, cfg.bar.preview_delay), (size, 150));
         }
+    }
+    #[test]
+    fn focus_layout_round_trip_keeps_shared_settings_and_manual_choices() {
+        use Island::*;
+        let mut c = Config::parse("[bar]\ndesktop_by_apps = true\nauto_focus_layout = true\n[bar.screens.tv]\nwithout = ['cpu']");
+        let original = c.bar.order.clone();
+        c.bar.start_focus_layout();
+        assert!(c.bar.focus_layout && c.bar.restore_layout);
+        assert_eq!(c.bar.order, original);
+        c.bar.put(Cpu, None);
+        c.bar.arrange(Layout::Windows);
+        c.bar.on_screen("tv", |s| {
+            s.without = vec![Disk];
+            s.size = 80;
+        });
+        c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        c.bar.finish_focus_layout();
+        assert_eq!(c.bar.order, original);
+        assert_eq!(c.bar.screens["tv"].without, [Cpu]);
+        assert_eq!(c.bar.screens["tv"].size, 80);
+        c.bar.start_focus_layout();
+        assert!(c.bar.zone(Cpu).is_none());
+        assert_eq!(c.bar.screens["tv"].without, [Disk]);
+        c.bar.select_layout(false);
+        c.bar.select_layout(true);
+        c.bar.finish_focus_layout();
+        assert!(c.bar.focus_layout && !c.bar.restore_layout);
     }
     #[test]
     fn desktop_follows_apps_until_placed_by_hand() {

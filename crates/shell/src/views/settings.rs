@@ -403,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.distance",
             "bar.strip_distance",
             "bar.middle_align",
+            "bar.auto_focus_layout",
             "bar.center_pill",
             "bar.wide",
             "bar.backing",
@@ -918,6 +919,12 @@ fn bar(l: &mut List) {
         l.toggle(tr("Thin line while hidden"), tr("Shows where the bar comes out, and turns amber when a program wants you"), cfg.bar.line, |c| c.bar.line ^= true);
     }
     l.section(tr("Layout"));
+    l.pick(
+        tr("Bar profile"),
+        tr("Focus starts as a copy. Edit each layout separately."),
+        &[(tr("Standard"), false), (tr("Focus"), true)].map(|(name, to)| (name, cfg.bar.focus_layout == to, Rc::new(move |c: &mut Config| c.bar.select_layout(to)) as Change)),
+    );
+    l.toggle(tr("Switch layout for focus sessions"), tr("Restore afterwards unless you switch manually"), cfg.bar.auto_focus_layout, |c| c.bar.auto_focus_layout ^= true);
     let layout = |to: Layout| -> Change { Rc::new(move |c: &mut Config| c.bar.arrange(to)) };
     let now = cfg.bar.layout();
     l.pick(tr("Islands"), "", &[(tr("Middle"), Layout::Middle), (tr("As in Windows"), Layout::Windows)].map(|(name, to)| (name, now == Some(to), layout(to))));
@@ -2269,6 +2276,10 @@ mod tests {
             "bar.always_show",
             "bar.icons",
             "bar.profiles",
+            // Reset edits the live profile without discarding the other arrangement or its return path.
+            "bar.focus_layout",
+            "bar.restore_layout",
+            "bar.other_layout",
             "bar.tray_pins",
             "bar.tray_text",
             "bar.tray_order",

@@ -329,6 +329,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(if st.cfg.bar.focus_layout { g::CHECK } else { NONE }, tr("Focus layout"), Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.select_layout(!c.bar.focus_layout)))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

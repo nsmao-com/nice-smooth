@@ -4660,6 +4660,7 @@ impl App {
                 let _ = std::fs::remove_file(kept);
             }
         }
+        self.restore_bar_after_focus();
         let was = self.memory.clone();
         let own = Version::own();
         let news = self.memory.begin(own);
@@ -4727,7 +4728,14 @@ impl App {
         }
     }
     /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
+    fn restore_bar_after_focus(&mut self) {
+        // Keep the layout during pauses and breaks between work rounds.
+        if self.st.cfg.bar.restore_layout && !self.st.timer.as_ref().is_some_and(|t| t.focus || t.rounds.is_some()) {
+            self.set(|c| c.bar.finish_focus_layout());
+        }
+    }
     pub fn timer_changed(&mut self) {
+        self.restore_bar_after_focus();
         if self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
             self.st.prune_notices(&[]);
         }

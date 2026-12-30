@@ -1297,6 +1297,9 @@ impl App {
         if self.st.field == Some(Field::Timer) {
             self.set_field(None);
         }
+        if t.focus && self.st.cfg.bar.auto_focus_layout {
+            self.set(|c| c.bar.start_focus_layout());
+        }
         self.st.timer = Some(t);
         self.timer_changed();
         if self.panel() == Some(&What::Start) {
