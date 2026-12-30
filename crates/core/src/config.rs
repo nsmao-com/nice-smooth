@@ -164,6 +164,17 @@ choice!(
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
+choice!(WeatherModel { Auto, Cma, Ecmwf, Gfs });
+impl WeatherModel {
+    pub fn forecast_id(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Cma => Some("cma_grapes_global"),
+            Self::Ecmwf => Some("ecmwf_ifs025"),
+            Self::Gfs => Some("gfs_global"),
+        }
+    }
+}
 choice!(
     /// How Start shows all apps: as tiles, or as a list under letters.
     AppsAs { Grid, List }
@@ -1318,6 +1329,7 @@ pub struct Home {
 pub struct WeatherCfg {
     pub town: Option<Town>,
     pub units: Units,
+    pub model: WeatherModel,
     /// How clean the air is, too.
     pub air: bool,
 }
@@ -1659,7 +1671,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius, air: false }
+        Self { town: None, units: Units::Celsius, model: WeatherModel::Auto, air: false }
     }
 }
 impl Default for SearchCfg {

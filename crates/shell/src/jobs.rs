@@ -464,7 +464,7 @@ pub fn files(link: &Link, query: String, everything: Option<smooth_core::config:
     });
 }
 
-pub fn weather(link: &Link, t: &Town, air: bool) {
+pub fn weather(link: &Link, t: &Town, air: bool, model: smooth_core::config::WeatherModel) {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=7",
         t.lat, t.lon
@@ -472,7 +472,13 @@ pub fn weather(link: &Link, t: &Town, air: bool) {
     let air = air.then(|| format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={:.3}&longitude={:.3}&current=european_aqi,us_aqi", t.lat, t.lon));
     let (link, turn) = (link.clone(), WEATHER.next());
     thread("weather", move || {
-        let mut w = os::web::get(&url).ok().and_then(|j| feeds::weather(&j));
+        let mut w = match model.forecast_id() {
+            None => os::web::get(&url).ok().and_then(|j| feeds::weather(&j)),
+            Some(id) => os::web::get(&format!("{url}&models={id},best_match")).ok().and_then(|json| {
+                // A model can also have no current observation. Only then retry with the automatic forecast.
+                feeds::model_weather(&json, id).or_else(|| os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))
+            }),
+        };
         if let (Some(w), Some(air)) = (&mut w, air) {
             w.air = os::web::get(&air).ok().and_then(|j| feeds::air(&j));
         }

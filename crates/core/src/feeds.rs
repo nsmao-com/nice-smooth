@@ -134,7 +134,34 @@ fn moment(v: &Value) -> Option<(Date, i64)> {
 }
 
 pub fn weather(json: &str) -> Option<Weather> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    forecast(serde_json::from_str(json).ok()?)
+}
+
+/// With two models Open-Meteo returns current conditions for the first one,
+/// and paired series on one shared local time axis for the forecast.
+pub fn model_weather(json: &str, model: &str) -> Option<Weather> {
+    let mut data: Value = serde_json::from_str(json).ok()?;
+    for group in ["hourly", "daily"] {
+        let fields = data.get_mut(group)?.as_object_mut()?;
+        let times = fields.get("time")?.as_array()?.len();
+        let names: Vec<_> = fields.keys().filter_map(|key| key.strip_suffix("_best_match").map(str::to_owned)).collect();
+        for name in names {
+            let Some(Value::Array(mut values)) = fields.remove(&format!("{name}_best_match")) else { continue };
+            if let Some(Value::Array(chosen)) = fields.remove(&format!("{name}_{model}")) {
+                values.resize(times, Value::Null);
+                for (value, reading) in values.iter_mut().zip(chosen) {
+                    if !reading.is_null() {
+                        *value = reading;
+                    }
+                }
+            }
+            fields.insert(name, Value::Array(values));
+        }
+    }
+    forecast(data)
+}
+
+fn forecast(v: Value) -> Option<Weather> {
     let c = v.get("current")?;
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     let (h, d) = (&v["hourly"], &v["daily"]);
@@ -329,6 +356,25 @@ mod tests {
         assert_eq!(town_names("Boston New Hampshire"), ["Boston New Hampshire", "Boston New, Hampshire", "Boston, New Hampshire"]);
         assert_eq!(town_names("Auburn, WA"), ["Auburn, WA"]);
         assert_eq!(town_names("London"), ["London"]);
+    }
+    #[test]
+    fn a_model_keeps_zeroes_and_fills_gaps_on_the_same_time_axis() {
+        let json = serde_json::json!({
+            "current": {"time":"2026-12-24T11:15","temperature_2m":14,"apparent_temperature":11.1,"wind_speed_10m":17.9,"relative_humidity_2m":72,"weather_code":0},
+            "hourly": {"time":["2026-12-24T11:00","2026-12-24T12:00","2026-12-24T13:00"],
+                "temperature_2m_cma_grapes_global":[0,null,14], "temperature_2m_best_match":[2,3,4],
+                "weather_code_cma_grapes_global":[0,61], "weather_code_best_match":[3,3,3],
+                "precipitation_probability_cma_grapes_global":[null,null,null], "precipitation_probability_best_match":[10,25,40]},
+            "daily":{"time":["2026-12-24"],"weather_code_best_match":[61],"uv_index_max_best_match":[3.5],
+                "temperature_2m_min_best_match":[-3],"temperature_2m_max_best_match":[9],"temperature_2m_max_cma_grapes_global":[14],
+                "precipitation_probability_max_best_match":[55],"precipitation_probability_max_cma_grapes_global":[null],
+                "sunrise_best_match":["2026-12-24T07:40"],"sunset_best_match":["2026-12-24T15:29"]}
+        });
+        let w = model_weather(&json.to_string(), crate::config::WeatherModel::Cma.forecast_id().unwrap()).unwrap();
+        assert_eq!(w.temp, 14.0);
+        assert_eq!(w.hours.iter().map(|h| (h.temp, h.rain, h.sky)).collect::<Vec<_>>(), [(0., 10., Sky::Clear), (3., 25., Sky::Rain), (14., 40., Sky::Cloudy)]);
+        let d = &w.days[0];
+        assert_eq!((d.low, d.high, d.uv, d.rain, d.sun), (-3., 14., Some(3.5), 55., Some((460, 929))));
     }
     #[test]
     fn reads_weather() {
