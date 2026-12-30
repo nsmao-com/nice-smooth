@@ -509,9 +509,28 @@ fn media(ui: &mut Ui, r: Rect, standalone: bool) {
             s.value = v;
         }
     }
-    use smooth_platform::media::Cmd;
+    use smooth_platform::media::{Cmd, Repeat};
+    let toggle = |ui: &mut Ui, keys: &mut Rect, icon: char, label, on: bool, cmd: Cmd| {
+        let btn = keys.cut_left(28.0).center(28.0, 28.0);
+        if on {
+            let bg = if ui.c.edge.is_some() { ui.c.track } else { tint.alpha(0.3) };
+            ui.p.fill(btn, 14.0, bg);
+        }
+        ui.icon_button(btn, icon, label, Act::Media(cmd)).role = Role::Toggle(on);
+    };
+    if let Some(on) = t.shuffle {
+        toggle(ui, &mut keys, g::SHUFFLE, tr("Shuffle"), on, Cmd::Shuffle(t.revision));
+    }
     transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-    keys.cut_left(18.0);
+    if let Some(repeat) = t.repeat {
+        let (icon, label, on) = match repeat {
+            Repeat::Off => (g::REPEAT, tr("Repeat"), false),
+            Repeat::All => (g::REPEAT, tr("Repeat"), true),
+            Repeat::One => (g::REPEAT_ONE, tr("Repeat one song"), true),
+        };
+        toggle(ui, &mut keys, icon, label, on, Cmd::Repeat(t.revision));
+    }
+    keys.cut_left(if t.shuffle.is_some() || t.repeat.is_some() { 10.0 } else { 18.0 });
     loudness(ui, keys, &t.app);
 }
 
@@ -1029,6 +1048,27 @@ mod tests {
         }
     }
     #[test]
+    fn playback_modes_follow_the_current_players_capabilities() {
+        use smooth_platform::media::{Cmd, Repeat};
+        let mut st = state();
+        let e = Easel::new();
+        let mut track = crate::state::tests::track("Player.exe", true);
+        track.revision = 42;
+        for shuffle in [None, Some(false), Some(true)] {
+            for repeat in [None, Some(Repeat::Off), Some(Repeat::All), Some(Repeat::One)] {
+                let old = track.clone();
+                (track.shuffle, track.repeat) = (shuffle, repeat);
+                assert_eq!(track == old, (shuffle, repeat) == (old.shuffle, old.repeat));
+                st.track = Some(track.clone());
+                let out = e.draw(&st, screen(1080.), player_size(&st), draw_player);
+                let mode = |cmd| out.spots.iter().find(|s| matches!(s.act, Act::Media(c) if c == cmd)).map(|s| matches!(s.role, Role::Toggle(true)));
+                assert_eq!(mode(Cmd::Shuffle(42)), shuffle);
+                assert_eq!(mode(Cmd::Repeat(42)), repeat.map(|m| m != Repeat::Off));
+                assert!(mode(Cmd::Toggle).is_some());
+            }
+        }
+    }
+    #[test]
     fn pinning_a_player_keeps_the_source_buttons_and_can_be_undone() {
         let easel = Easel::new();
         let mut st = state();
@@ -1299,6 +1339,8 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: false,
+            shuffle: None,
+            repeat: None,
             source: Some(0),
             sources: 1,
         });

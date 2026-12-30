@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackAutoRepeatMode as Mode;
 use windows::Storage::Streams::*;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
@@ -66,6 +67,32 @@ impl LyricDisplay {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+impl Repeat {
+    fn read(mode: Mode) -> Option<Self> {
+        match mode {
+            Mode::None => Some(Self::Off),
+            Mode::List => Some(Self::All),
+            Mode::Track => Some(Self::One),
+            _ => None,
+        }
+    }
+
+    fn next(self) -> Mode {
+        match self {
+            Self::Off => Mode::List,
+            Self::All => Mode::Track,
+            Self::One => Mode::None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Track {
     /// Changes when the watched session or recording changes, not on timeline ticks.
@@ -82,6 +109,9 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// Only present when the player both reports and accepts the mode.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
     /// Its place among all that offer something to play, and how many these are.
     pub source: Option<usize>,
     pub sources: usize,
@@ -142,6 +172,7 @@ impl PartialEq for Track {
         };
         same_cover
             && self.revision == o.revision
+            && (self.shuffle, self.repeat) == (o.shuffle, o.repeat)
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
             && (self.source, self.sources) == (o.source, o.sources)
@@ -161,6 +192,8 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(u64, f64),
+    Shuffle(u64),
+    Repeat(u64),
     /// Follow the one in this place.
     Source(usize),
     Players,
@@ -430,6 +463,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        shuffle: if c.IsShuffleEnabled().unwrap_or(false) { i.IsShuffleActive().and_then(|v| v.Value()).ok() } else { None },
+        repeat: if c.IsRepeatEnabled().unwrap_or(false) { i.AutoRepeatMode().and_then(|v| v.Value()).ok().and_then(Repeat::read) } else { None },
         source: place(all, s, &name(s), name),
         sources: all.len(),
     })
@@ -568,16 +603,21 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             let current = || watch.as_ref().and_then(|w| read(&w.session, &song, &all, revision).ok()).filter(|t| !t.title.is_empty());
             let mut now = current();
             // Session and metadata notifications can be ahead of the release
-            // in this same batch. Never seek their replacement. Wait for the
-            // player's answer off the UI thread before reconciling the thumb.
-            if let (Some(Cmd::Seek(key, seconds)), Some(w), Some(track)) = (wish, &watch, &now) {
-                if track.seekable(key) {
-                    let s = &w.session;
-                    let requested = seconds.clamp(0.0, track.duration);
-                    let result = answer(s.GetTimelineProperties().and_then(|p| s.TryChangePlaybackPositionAsync(seek_ticks(p.StartTime()?.Duration, requested))));
-                    if result.is_ok_and(|ok| ok) {
-                        now = current().or(now);
+            // in this same batch. Use the latest mode, but never act on a
+            // replacement session. Reconcile with the player off the UI thread.
+            if let (Some(cmd), Some(w), Some(track)) = (wish, &watch, &now) {
+                let s = &w.session;
+                let request = match cmd {
+                    Cmd::Seek(key, seconds) if track.seekable(key) => {
+                        let requested = seconds.clamp(0.0, track.duration);
+                        Some(s.GetTimelineProperties().and_then(|p| s.TryChangePlaybackPositionAsync(seek_ticks(p.StartTime()?.Duration, requested))))
                     }
+                    Cmd::Shuffle(key) if key == track.revision => track.shuffle.map(|on| s.TryChangeShuffleActiveAsync(!on)),
+                    Cmd::Repeat(key) if key == track.revision => track.repeat.map(|mode| s.TryChangeAutoRepeatModeAsync(mode.next())),
+                    _ => None,
+                };
+                if request.is_some_and(|op| answer(op).is_ok_and(|ok| ok)) {
+                    now = current().or(now);
                 }
             }
             if let Some(clip) = now.as_ref().filter(|t| paused_clip(t, manual.is_some())) {
@@ -677,6 +717,15 @@ mod tests {
         assert_eq!(follow(Some(1), None, &paused, &[], &quiet, false), None);
     }
     #[test]
+    fn repeat_cycles_through_list_and_track_before_turning_off() {
+        let mut mode = Mode::None;
+        for expected in [Repeat::Off, Repeat::All, Repeat::One] {
+            assert_eq!(Repeat::read(mode), Some(expected));
+            mode = expected.next();
+        }
+        assert_eq!(mode, Mode::None);
+    }
+    #[test]
     fn paused_previews_do_not_displace_music_or_a_manual_choice() {
         let mut t = Track {
             revision: 1,
@@ -691,6 +740,8 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: true,
+            shuffle: None,
+            repeat: None,
             source: Some(0),
             sources: 3,
         };
