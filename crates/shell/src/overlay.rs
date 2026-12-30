@@ -1157,9 +1157,21 @@ impl Overlay {
         }
     }
     /// After the screen was off: nothing may be left halfway.
-    pub fn settle(&self) {
+    pub fn settle(&self, waking: bool) {
         for s in self.bar.iter().map(|b| &b.1).chain([&self.pop, &self.sheet, &self.settings, &self.menu, &self.flyout, &self.note, &self.tip, &self.cargo].into_iter().flatten()) {
             let _ = s.glass.settle();
+        }
+        if waking {
+            for (i, c) in &self.carriers {
+                if self.side.shows(*i) {
+                    let _ = c.settle();
+                }
+            }
+            for (i, s) in &self.bar {
+                if self.side.shows(*i) && matches!(s.what, What::Island(_)) {
+                    let _ = s.page.settle_sprites(self.scale);
+                }
+            }
         }
     }
     /// A display change or completed resize may change the crop without moving any cards.

@@ -1613,7 +1613,7 @@ impl App {
                 self.reserve();
                 self.look_around();
             }
-            Tick::Display | Tick::WakeDisplay => self.rebuild(),
+            Tick::Display | Tick::WakeDisplay => self.rebuild(t == Tick::WakeDisplay || self.waiting(Tick::WakeDisplay)),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -2904,7 +2904,7 @@ impl App {
         self.restyle();
     }
     /// Screens came, went or changed size.
-    fn rebuild(&mut self) {
+    fn rebuild(&mut self, waking: bool) {
         let same = {
             let now = self.monitors();
             !now.is_empty() && now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
@@ -2927,7 +2927,7 @@ impl App {
             }
             for s in &mut self.screens {
                 s.check_strip(&self.st);
-                s.settle();
+                s.settle(waking && matches!(self.grab, crate::input::Grab::None));
             }
             return;
         }

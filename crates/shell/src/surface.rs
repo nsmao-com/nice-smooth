@@ -934,6 +934,25 @@ impl Page {
             Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
         }
     }
+    /// The holder owns magnification; only its inner picture lands after a hop.
+    pub fn settle_sprites(&self, k: f32) -> Result<()> {
+        for live in self.sprites.values() {
+            if let Some(dot) = &live.dot {
+                dot.settle()?;
+            }
+            if let Some((holder, layer)) = &live.pic {
+                if self.held.as_ref() == Some(&live.sprite.key) {
+                    continue;
+                }
+                let r = px(live.sprite.r, k);
+                glide(holder, r.x, r.y, None)?;
+                if live.sprite.magnify {
+                    play::land(&layer.visual.cast()?)?;
+                }
+            }
+        }
+        Ok(())
+    }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
         let down = if cx.st.cfg.bar.edge_for(Island::Apps) == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
@@ -1484,6 +1503,48 @@ mod tests {
                 assert!(!s.glass.leaving());
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn wake_restores_island_and_icons_without_revealing_stowed_islands() -> Result<()> {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.tasks = vec![smooth_core::tasks::Task { id: "first".into(), pinned: true, windows: vec![1] }];
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = Ctx { apps: 1, monitor: 1, ..screen(768.) };
+        let what = What::Island(Island::Apps);
+        let k = 1.5;
+        let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, k, (0., 0.), false)?;
+        let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: k, lens: &lens };
+        let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+        let s = Surface::new(&cx, &style, (ctx.w * k, ctx.h * k), &what, rect(0., 0., w, h), (0.5, 0.5))?;
+        let carrier = play::Carrier::new(gfx, &s.glass)?;
+        let live = &s.page.sprites["first"];
+        let (holder, layer) = live.pic.as_ref().unwrap();
+        let views: [Visual; 2] = [carrier.visual.cast()?, layer.visual.cast()?];
+        for v in &views {
+            v.SetScale(Vector3 { X: 0.4, Y: 0.8, Z: 1. })?;
+            v.SetOffset(Vector3 { X: 22., Y: 40., Z: 0. })?;
+        }
+        let dot = s.page.sprites.values().find_map(|l| l.dot.as_ref()).unwrap();
+        let target = dot.at().unwrap();
+        dot.go(target.offset(18., 0.), 2., None, Duration::ZERO)?;
+        dot.go(target, 2., cx.motion.follow(), Duration::ZERO)?;
+        assert!(smooth_compose::glass::settle_springs(Instant::now()).is_some());
+        carrier.settle()?;
+        s.page.settle_sprites(k)?;
+        assert!(smooth_compose::glass::settle_springs(Instant::now()).is_none());
+        for v in &views {
+            let (scale, pos) = (v.Scale()?, v.Offset()?);
+            assert_eq!((scale.X, scale.Y, pos.X, pos.Y), (1., 1., 0., 0.));
+        }
+        let r = px(live.sprite.r, k);
+        assert_eq!((holder.Offset()?.X, holder.Offset()?.Y), (r.x, r.y));
+        carrier.stow()?;
+        carrier.settle()?;
+        assert_eq!(carrier.visual.Opacity()?, 0.);
         Ok(())
     }
 

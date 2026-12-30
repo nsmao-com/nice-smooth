@@ -50,6 +50,14 @@ impl Carrier {
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
+    /// Never bring back a hidden island, even if its exit animation stalled.
+    pub fn settle(&self) -> Result<()> {
+        if self.gone.get().is_none() {
+            land(&self.visual.cast()?)?;
+            fade(&self.visual, None, 1., Duration::ZERO, Duration::ZERO)?;
+        }
+        Ok(())
+    }
     /// Go there and disappear.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
@@ -58,6 +66,13 @@ impl Carrier {
         scale(&self.visual, None, to.scale, on, after)?;
         fade_late(&self.visual, 0.0, time, after)
     }
+}
+
+/// Reset both the base transform and any animation still overriding it after sleep.
+pub fn land(v: &Visual) -> Result<()> {
+    crate::parts::glide(v, 0., 0., None)?;
+    v.SetScale(Vector3 { X: 1., Y: 1., Z: 1. })?;
+    scale(v, None, 1., None, Duration::ZERO)
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.

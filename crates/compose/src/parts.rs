@@ -104,11 +104,20 @@ impl Frame {
         self.geo.SetCornerRadius(v2(q, q))?;
         match on.filter(|_| was.is_some()) {
             Some(k) => self.shape_to(from.map(|p| p.inset(i, i)), a, k)?,
-            None => {
-                self.geo.SetOffset(v2(a.x, a.y))?;
-                self.geo.SetSize(v2(a.w, a.h))?;
-                Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
-            }
+            None => self.place(a)?,
+        }
+        Ok(())
+    }
+    fn place(&self, a: Rect) -> Result<()> {
+        self.geo.SetOffset(v2(a.x, a.y))?;
+        self.geo.SetSize(v2(a.w, a.h))?;
+        Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))
+    }
+    /// A normal go to the same rectangle skips the write even if the compositor stalled.
+    pub fn settle(&self) -> Result<()> {
+        if let Some(r) = self.at() {
+            let i = self.line / 2.;
+            self.place(r.inset(i, i))?;
         }
         Ok(())
     }
