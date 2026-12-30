@@ -433,6 +433,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.visible",
             "pill.playful",
             "pill.equal",
+            "pill.reserve_width",
             "pill.compact",
             "pill.cover_only",
             "pill.brief",
@@ -500,6 +501,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.files",
             "search.windows_settings",
             "search.everything",
+            "search.file_order",
             "search.windows_start",
             "search.start_at",
             "search.start_size",
@@ -1085,6 +1087,9 @@ fn pill(l: &mut List) {
     l.toggle(tr("Show the pill"), tr("When hidden, notifications appear in a corner"), cfg.pill.visible, |c| c.pill.visible ^= true);
     l.toggle(tr("Playful pill"), "", cfg.pill.playful, |c| c.pill.playful ^= true);
     l.toggle(tr("Match island height"), tr("Use the same height for the pill and other islands"), cfg.pill.equal, |c| c.pill.equal ^= true);
+    if cfg.pill.visible {
+        l.toggle(tr("Reserve room for the pill"), tr("Keep nearby islands steady when space allows"), cfg.pill.reserve_width, |c| c.pill.reserve_width ^= true);
+    }
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
@@ -1331,6 +1336,18 @@ pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, 
     places.into_iter().skip(skip).map(move |(name, to)| (name, to, to == now))
 }
 
+pub(super) fn file_order_label(order: FileOrder) -> &'static str {
+    match order {
+        FileOrder::Modified => tr("Date modified"),
+        FileOrder::Runs => tr("Run count"),
+        FileOrder::Name => tr("By name"),
+        FileOrder::Path => tr("File path"),
+        FileOrder::Size => tr("Size"),
+        FileOrder::Created => tr("Date created"),
+        FileOrder::Accessed => tr("Date accessed"),
+        FileOrder::LastRun => tr("Last run"),
+    }
+}
 fn search(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1346,6 +1363,11 @@ fn search(l: &mut List) {
     l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
     if cfg.search.files {
         l.toggle("Everything", tr("While that program is running, it finds the files, on all disks"), cfg.search.everything, |c| c.search.everything ^= true);
+        if cfg.search.everything {
+            let name = file_order_label(cfg.search.file_order);
+            let widest = FileOrder::ALL.iter().copied().map(file_order_label).map(|n| l.ui.p.measure(n, 13., 600)).fold(0.0, f32::max);
+            l.select(tr("Everything results"), "ext:pdf  ·  *.png | *.jpg", name, widest, Menu::FileOrder);
+        }
     }
     l.section(tr("Start"));
     let look = |to: StartButton| Act::Set(Rc::new(move |c: &mut Config| c.bar.start_button = to));

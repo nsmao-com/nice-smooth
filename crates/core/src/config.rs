@@ -178,6 +178,7 @@ choice!(
 );
 choice!(StartSize { Small, Normal, Large });
 choice!(HomeHeight { Compact, Normal, Tall });
+choice!(FileOrder { Modified, Runs, Name, Path, Size, Created, Accessed, LastRun });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave, Qwant, Startpage, Ecosia, Kagi, Baidu, Sogou, So, Own });
 
 impl Engine {
@@ -1178,6 +1179,7 @@ impl Status {
 pub struct PillCfg {
     pub visible: bool,
     pub equal: bool,
+    pub reserve_width: bool,
     pub compact: bool,
     pub cover_only: bool,
     pub brief: bool,
@@ -1326,6 +1328,7 @@ pub struct SearchCfg {
     pub windows_settings: bool,
     /// Ask the program Everything for them while it is running.
     pub everything: bool,
+    pub file_order: FileOrder,
     /// The Windows key and the button open the Start menu of Windows.
     pub windows_start: bool,
     pub start_at: StartAt,
@@ -1604,6 +1607,7 @@ impl Default for PillCfg {
             visible: true,
             playful: false,
             equal: false,
+            reserve_width: false,
             compact: false,
             cover_only: false,
             brief: false,
@@ -1660,6 +1664,7 @@ impl Default for SearchCfg {
             files: true,
             windows_settings: false,
             everything: false,
+            file_order: FileOrder::Modified,
             windows_start: false,
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,

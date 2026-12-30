@@ -559,6 +559,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-engine" => What::Menu(Menu::Engine),
+        "menu-file-order" => What::Menu(Menu::FileOrder),
         "menu-start-at" => What::Menu(Menu::StartAt),
         "menu-output-rule" => What::Menu(Menu::OutputRule),
         "menu-style" => What::Menu(Menu::StyleIsland),

@@ -71,6 +71,25 @@ pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island,
     places
 }
 
+/// Spend only space left after fitting the apps. The hit target stays the size of the visible pill.
+pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mut Item<Island>>) -> Option<f32> {
+    if !st.cfg.pill.reserve_width {
+        return None;
+    }
+    let mut slack = ctx.w - 2.0 * st.cfg.bar.distance + GAP;
+    let mut pill = None;
+    for item in items {
+        slack -= item.w + GAP;
+        if item.kind == Island::Pill {
+            pill = Some(item);
+        }
+    }
+    let pill = pill?;
+    let original = pill.w;
+    pill.w += slack.floor().max(0.).min((340. - original).max(0.));
+    Some(original)
+}
+
 fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, whole: bool, edge: Edge) -> Vec<(Island, Rect)> {
     let bar = &st.cfg.bar;
     let margin = bar.distance;
@@ -114,8 +133,15 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = bar::size(st, sh, *ctx, Island::Apps).0;
     }
+    let natural = reserve_pill(st, *ctx, items.iter_mut());
     let [left, middle, right] = Bar::ZONES.map(|z| items.iter().filter(|i| st.zone_on(ctx.monitor, i.kind) == Some(z)).copied().collect::<Vec<_>>());
     let mut placed = row_layout(st, *ctx).place_around([&left, &middle, &right], |i| bar.center_pill && i == Island::Pill);
+    if let Some(w) = natural {
+        if let Some(p) = placed.iter_mut().find(|p| p.kind == Island::Pill) {
+            p.x += (p.w - w) * 0.5;
+            p.w = w;
+        }
+    }
     if let Some((i, s)) = grown {
         // A panel stays over its island. At an end of the bar it opens towards the middle, and next to the pill away from that.
         let hold = match anchor_zone(st, *ctx, i) {
@@ -395,6 +421,38 @@ mod tests {
         assert!(!shown(&st, None));
         assert!(shown(&st, Some((bell, (440., 330.)))));
         assert!(!no_room(&st, &sh, ctx).contains(&bell));
+    }
+    #[test]
+    fn a_pill_slot_holds_neighbours_without_hiding_any_apps_or_enlarging_the_dot() {
+        use smooth_core::config::AtRest;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.pill.at_rest = AtRest::Dot;
+        st.cfg.bar.order = vec![Island::Status, Island::Pill, Island::Apps];
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
+        assert!(!st.cfg.pill.reserve_width);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            st.cfg.pill.reserve_width = true;
+            let dot = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(dot[1].1.w, bar::H);
+            st.track = Some(crate::state::tests::track("player", true));
+            let playing = islands(&st, &sh, &mut ctx, None);
+            assert!(playing[1].1.w > bar::H);
+            assert_eq!(playing[1].1.cx(), dot[1].1.cx());
+            assert_eq!((playing[0], playing[2]), (dot[0], dot[2]));
+            st.track = None;
+        }
+        ctx.w = 480.;
+        st.tasks = (0..15).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![], pinned: true }).collect();
+        st.cfg.pill.reserve_width = false;
+        let row = islands(&st, &sh, &mut ctx, None);
+        let count = ctx.apps;
+        st.cfg.pill.reserve_width = true;
+        let reserved = islands(&st, &sh, &mut ctx, None);
+        assert_eq!((row.len(), count), (reserved.len(), ctx.apps));
+        assert!(reserved.windows(2).all(|p| p[0].1.right() + GAP <= p[1].1.x));
     }
     #[test]
     fn the_pill_can_rest_in_other_ways() {

@@ -1271,10 +1271,11 @@ impl App {
         self.shown.held = Some((self.screens[n].m.id, i, x));
         self.dirty |= topic::VIEW;
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
-        let Some(held) = s.island(i).map(|r| Item { kind: i, w: r.w }) else { return };
         // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.edge_for(b.0) == bar.edge_for(i) && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
+        let mut rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.edge_for(b.0) == bar.edge_for(i) && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
+        crate::layout::reserve_pill(&self.st, s.ctx, rows.iter_mut().flatten());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
+        let held = rows[now.0][now.1];
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let to = row_layout(&self.st, s.ctx).drop_around([&others[0], &others[1], &others[2]], held, x, now, |k| bar.center_pill && k == Island::Pill);
         if to != now {

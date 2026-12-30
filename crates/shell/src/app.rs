@@ -1344,7 +1344,8 @@ impl App {
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q, self.st.cfg.search.everything);
+                    let search = &self.st.cfg.search;
+                    jobs::files(&self.link, q, search.everything.then_some(search.file_order));
                 }
             }
             Tick::Towns => {
@@ -2273,7 +2274,7 @@ impl App {
                     let prior = st.results.get(st.selected).cloned();
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
-                    crate::search::sort(&mut st.results);
+                    crate::search::sort(&mut st.results, st.cfg.search.everything);
                     let selected = crate::search::reselect(&st.results, st.selected, prior.as_ref());
                     self.reveal |= selected != st.selected;
                     st.selected = selected;

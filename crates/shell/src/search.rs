@@ -373,7 +373,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     let (name, url) = st.cfg.search.web(q);
     v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
-    sort(&mut v);
+    sort(&mut v, st.cfg.search.everything);
     v
 }
 /// The name a result is remembered by when it is chosen: apps, tools and pages of the settings. What is typed to find
@@ -385,8 +385,9 @@ pub fn habit(h: &Hit) -> Option<&str> {
         _ => None,
     }
 }
-pub fn sort(v: &mut [Hit]) {
-    v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
+pub fn sort(v: &mut [Hit], keep_file_order: bool) {
+    // Stable ties keep the provider's order even after the app index refreshes.
+    v.sort_by_key(|h| (std::cmp::Reverse(h.score), if keep_file_order && matches!(h.icon, IconRef::File(_)) { usize::MAX } else { h.title.len() }));
 }
 /// Files can arrive after the user has moved down the list. Keep Enter on the
 /// same target, but let the default first result follow the ranking.
@@ -404,7 +405,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
     if !v.is_empty() {
         v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
-        sort(&mut v);
+        sort(&mut v, st.cfg.search.everything);
     }
     v
 }
@@ -714,6 +715,17 @@ mod tests {
     #[test]
     fn the_web_is_always_an_option() {
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
+    }
+    #[test]
+    fn everything_order_survives_app_refresh_and_different_name_lengths() {
+        let mut st = state();
+        st.cfg.search.everything = true;
+        let files = ["quarterly report.txt", "a.txt"].map(|name| file_hit(&smooth_platform::files::Hit { name: name.into(), path: format!(r"C:\{name}"), folder: false }));
+        let mut hits = refresh(&st, "notep", &files);
+        let names = |v: &[Hit]| v.iter().filter(|h| matches!(h.icon, IconRef::File(_))).map(|h| h.title.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&hits), ["quarterly report.txt", "a.txt"]);
+        sort(&mut hits, false);
+        assert_eq!(names(&hits), ["a.txt", "quarterly report.txt"]);
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

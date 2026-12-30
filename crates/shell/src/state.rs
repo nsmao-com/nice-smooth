@@ -111,6 +111,7 @@ pub enum Menu {
     AtRest,
     /// What the web is searched with.
     Engine,
+    FileOrder,
     StartAt,
     OutputRule,
     /// The drives the disk island can be about.

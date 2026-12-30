@@ -1,5 +1,6 @@
 //! Asks the program Everything, from version 1.4.1 on, for files, the way its makers describe in `everything_ipc.h`.
-use super::{of_use, words, Hit, OF_NO_USE};
+use super::{of_use, Hit, OF_NO_USE};
+use smooth_core::config::FileOrder;
 use std::cell::Cell;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -12,7 +13,19 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const IS_DB_LOADED: usize = 401;
 const QUERY2W: usize = 18;
 const FULL_PATH_AND_NAME: u32 = 4;
-const DATE_MODIFIED_DESCENDING: u32 = 14;
+// QUERY2 uses the same values as Everything_SetSort.
+fn sort_code(order: FileOrder) -> u32 {
+    match order {
+        FileOrder::Modified => 14,
+        FileOrder::Runs => 20,
+        FileOrder::Name => 1,
+        FileOrder::Path => 3,
+        FileOrder::Size => 6,
+        FileOrder::Created => 12,
+        FileOrder::Accessed => 24,
+        FileOrder::LastRun => 26,
+    }
+}
 const TIMEOUT_MS: u32 = 500;
 
 // Each search has a thread and a window of its own.
@@ -40,6 +53,10 @@ fn send(h: HWND, msg: u32, w: usize, l: isize) -> bool {
 
 /// `None`: it does not run or does not answer, so the index of Windows has to do. That nothing was found is an answer too.
 pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
+    ordered(query, max, FileOrder::Modified)
+}
+
+pub fn ordered(query: &str, max: usize, order: FileOrder) -> Option<Vec<Hit>> {
     unsafe {
         let server = [w!("EVERYTHING_TASKBAR_NOTIFICATION"), w!("EVERYTHING_TASKBAR_NOTIFICATION_(1.5a)")]
             .into_iter()
@@ -52,31 +69,34 @@ pub fn search(query: &str, max: usize) -> Option<Vec<Hit>> {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(receive), hInstance: instance, lpszClassName: class, ..Default::default() });
         });
         let h = CreateWindowExW(Default::default(), class, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(instance), None).ok()?;
-        let hits = request(server, h, query, max);
+        let hits = request(server, h, query, max, order);
         let _ = DestroyWindow(h);
         hits
     }
 }
 
 fn terms(query: &str) -> String {
-    // Even in quotes, Everything treats separators and wildcards as search syntax.
-    if query.contains(['\\', '/', '?', '*']) {
+    let query = query.trim();
+    if query.is_empty() || query.contains('\0') {
         return String::new();
     }
-    words(query).map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" ")
-}
-
-fn request(server: HWND, h: HWND, query: &str, max: usize) -> Option<Vec<Hit>> {
-    let mut filter = terms(query);
-    if filter.is_empty() || max == 0 {
-        return Some(vec![]);
-    }
+    // Group the whole expression so exclusions also cover the first branch of an OR.
+    // parse() checks every returned path independently of Everything's expression parser.
+    let mut filter = format!("<{query}>");
     for path in OF_NO_USE {
         filter.push_str(&format!(" !\"{path}\""));
     }
+    filter
+}
+
+fn request(server: HWND, h: HWND, query: &str, max: usize, order: FileOrder) -> Option<Vec<Hit>> {
+    let filter = terms(query);
+    if filter.is_empty() || max == 0 {
+        return Some(vec![]);
+    }
     // QUERY2W uses 32-bit handles even on Win64. Echo the reply window as the query ID.
     let id = h.0 as u32;
-    let header = [id, id, 0, 0, u32::try_from(max).ok()?, FULL_PATH_AND_NAME, DATE_MODIFIED_DESCENDING];
+    let header = [id, id, 0, 0, u32::try_from(max).ok()?, FULL_PATH_AND_NAME, sort_code(order)];
     let mut bytes: Vec<u8> = header.into_iter().flat_map(u32::to_le_bytes).collect();
     bytes.extend(filter.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
     let data = COPYDATASTRUCT { dwData: QUERY2W, cbData: bytes.len().try_into().ok()?, lpData: bytes.as_mut_ptr().cast() };
@@ -141,11 +161,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn path_separators_and_wildcards_cannot_match_a_filename() {
-        assert_eq!(terms("report 2026"), r#""report" "2026""#);
-        for query in [r"report 2026\", "report/", "report 202?", "report*"] {
-            assert!(terms(query).is_empty(), "{query}");
+    fn native_search_keeps_operators_and_excludes_unwanted_paths_across_branches() {
+        for query in [r#""C:\my files\" ext:pdf"#, "report 202?", "*.png | *.jpg", r"regex:^file\d+\.txt$", "中文 <a | b>"] {
+            let filter = terms(query);
+            let exclusions = filter.strip_prefix(&format!("<{query}>")).unwrap();
+            for path in OF_NO_USE {
+                assert!(exclusions.contains(&format!(" !\"{path}\"")));
+            }
         }
+        assert!(terms(" \t").is_empty() && terms("a\0b").is_empty());
+        assert_eq!(FileOrder::ALL.iter().copied().map(sort_code).collect::<Vec<_>>(), [14, 20, 1, 3, 6, 12, 24, 26]);
     }
 
     #[test]

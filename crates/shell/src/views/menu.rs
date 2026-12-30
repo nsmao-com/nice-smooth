@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine, HotAction, Island};
+use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine, FileOrder, HotAction, Island};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -354,6 +354,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 .collect()
         }
         Menu::StyleIsland => smooth_core::config::Island::ALL.iter().map(|&k| i(if k == st.style_island { g::CHECK } else { NONE }, super::settings::island_name(k), Act::StyleIsland(k))).collect(),
+        Menu::FileOrder => FileOrder::ALL
+            .iter()
+            .copied()
+            .map(|e| i(if st.cfg.search.file_order == e { g::CHECK } else { NONE }, super::settings::file_order_label(e), Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.file_order = e))))
+            .collect(),
         Menu::Engine => {
             let now = st.cfg.search.engine;
             let line = |e: Engine, label: &str| i(if now == e { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.engine = e)));

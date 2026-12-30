@@ -24,6 +24,11 @@ and it comes out from under the pointer, spreading to both sides.
 
 Under *Settings → Apps*, adjust *App icon spacing* (38–62 px, normally 42) without resizing icons or the bar.
 If the row fills up, open *More apps* to reach the rest.
+Under *Settings → Islands*, turn on *Reserve room for the pill* to keep its neighbours steady when music starts.
+Smooth uses spare space only, up to a 340 px slot. A wider notification can still move its neighbours.
+
+Under *Appearance*, *Cycle accent colour* changes the accent every minute. Turn it off to return to your previous colour.
+*Colour from the album cover* tints the music pill independently of that choice.
 
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
@@ -70,6 +75,10 @@ the programs you just used first. Smooth keeps the order of up to 256 app IDs lo
 Choosing **By name** clears that order. Private screens always show the grid by name.
 Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
+
+If you use Everything, enable it under *Settings → Start and search → Find files*. Try `ext:pdf report` or
+`*.png | *.jpg`. Choose **Everything results** to sort files by name or path (A–Z), size (largest first),
+run count (most first), or a date (newest first). Smooth asks the Windows index instead if Everything is unavailable.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
 Click a gap between windows or press Esc to cancel without switching. For a close button on each tile,

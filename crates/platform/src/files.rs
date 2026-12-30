@@ -1,6 +1,6 @@
 //! Finding files through an index that is there already. Nothing is indexed here.
 mod everything;
-pub use everything::search as everything;
+pub use everything::{ordered as everything_ordered, search as everything};
 
 use windows::core::*;
 use windows::Storage::Search::*;
