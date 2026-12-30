@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.33
+
+### Nice Smooth
+
+- Under Islands, turn on Compact language code to put the current language in the accent colour next to the clock. The keyboard menu still distinguishes layouts such as UK and US (upstream #2091).
+- Single-line dates and times now share a baseline, size and weight. The date stays dimmer, even when it comes last (upstream #2091).
+- Start groups Chinese app names by Pinyin, Japanese kana by row and Korean names by initial consonant. The jump list uses the same order (upstream #2090).
+- Find Chinese apps in Start by typing Pinyin or initials. Both weixin and wx find 微信 (upstream #2090).
+- Under Notifications, turn on Highlight the sending app to outline its button while the notification is visible. If the button is tucked away, look for the outline on More (upstream #2083).
+- Appearance → Always show scrollbars keeps the handle visible when there is more to scroll. The calendar agenda has its own draggable handle (upstream #913).
+- Drag the playback position and release to seek. If the player or track changes mid-drag, the new track keeps its place (upstream #2075).
+- Apple Music track matching now ignores album names appended to the artist, without changing the text on screen (upstream #2077).
+- Bluetooth devices paired through multiple adapters no longer keep showing a stale connection or battery level. Different devices with the same name stay separate (upstream #2081).
+- When the Bluetooth tray icon misses startup, Smooth asks its window again even if the volume icon has already appeared (upstream #2072).
+- On Windows 10 the desktop indicator follows the current sign-in session instead of staying on the first desktop (upstream #2073).
+
 ## 0.6.32
 
 ### Nice Smooth
