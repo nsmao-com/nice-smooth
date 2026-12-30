@@ -1446,7 +1446,7 @@ impl App {
             if steps != 0 {
                 self.turned -= steps * 120;
                 if let Some(y) = self.st.year.filter(|_| self.panel() == Some(&What::Calendar)) {
-                    return self.act(Act::Year(y - i32::from(steps)), self.keyboard());
+                    return self.act(Act::Year(y - steps), self.keyboard());
                 }
                 self.st.day = self.st.leaf(-steps as i64, whole);
                 self.dirty |= topic::VIEW;

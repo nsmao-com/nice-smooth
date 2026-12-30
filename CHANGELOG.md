@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.26
+
+### Nice Smooth
+
+- Drop a resizable window's preview at the left or right edge of a screen to take half the work area. The outline shows where it will land (upstream #1893).
+- Press Win+Alt+1 through 9 to open an app's menu and jump list in main bar order (upstream #1897).
+- Choosing a window with Alt+Tab or the bar skips unavailable popups and helps keep the chosen window in front (upstream #1994).
+- Maximized windows no longer jitter when Smooth repeatedly reopens an auto-hidden Windows taskbar alongside another desktop bar (upstream #2000).
+- Drop an overflow tray icon on the centre of a visible icon to swap them. Drop between icons to insert instead (upstream #2005).
+- Tray icons can now appear when an app sends its picture and click handling in separate updates (upstream #1996).
+- Use Refresh in Settings → Islands → Tray icons to retry missing icons without restarting Smooth (upstream #1996).
+- Click the month heading in the clock calendar for a year overview. Page Up and Page Down change years, and Esc returns to the original date (upstream #1999).
+- When location permissions block Wi-Fi scans, quick settings still offer saved networks and a shortcut to the Windows network list (upstream #1869).
+- Start finds shortcuts in nested menu folders faster while keeping their localized names (upstream #1991).
+
 ## 0.6.25
 
 ### Nice Smooth
