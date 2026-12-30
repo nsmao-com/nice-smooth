@@ -683,10 +683,6 @@ impl App {
         self.tray_hover.to(icon, x, y, place);
     }
 
-    fn can_preview(&self) -> bool {
-        self.shown.menu.is_none() && (self.shown.panel.is_none() || matches!(self.panel(), Some(What::Settings(_))) && self.st.field.is_none() && self.focus.is_none())
-    }
-
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
@@ -716,10 +712,12 @@ impl App {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (windows, self.panel()) {
                 (Some(((a, h), monitor)), Some(What::Windows(b))) if a == b && h == self.st.preview_one && self.is_open(&What::Windows(b.clone()), monitor) => self.cancel(Tick::Unhover),
-                // From one app to the next without waiting.
-                (Some(_), Some(What::Windows(_))) => {
+                // Crossing from another hover panel (e.g. a screenshot) must also arm
+                // the preview: closing it won't generate another pointer movement.
+                (Some(_), panel) => {
+                    let wait = if matches!(panel, Some(What::Windows(_))) { delay.min(60) } else { rest };
                     self.cancel(Tick::Unhover);
-                    self.after(Tick::Tip, delay.min(60));
+                    self.after(Tick::Tip, wait);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
@@ -730,7 +728,7 @@ impl App {
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.can_preview() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+        } else if windows.is_some() && self.shown.menu.is_none() && can_preview(self.panel(), self.st.field) || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
@@ -783,7 +781,7 @@ impl App {
                 self.refresh_bin();
             }
             if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
-                if self.soft || self.can_preview() {
+                if self.soft || can_preview(self.panel(), self.st.field) {
                     self.open_soft(What::Windows(id.into()), mon, r);
                     self.st.preview_one = one;
                     self.dirty |= topic::APPS;
@@ -2871,6 +2869,12 @@ fn preview_destination(key: VIRTUAL_KEY, page: usize, pages: usize) -> Option<us
     }
 }
 
+// A focused settings button or slider isn't an edit. Parking settings while a
+// field is active, on the other hand, would interrupt typing or IME composition.
+fn can_preview(panel: Option<&What>, field: Option<Field>) -> bool {
+    panel.is_none() || matches!(panel, Some(What::Settings(_))) && field.is_none()
+}
+
 /// What moving the pointer means for the window that is shown whole.
 #[derive(Debug, PartialEq)]
 enum Peek {
@@ -3008,6 +3012,16 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_can_park_settings_but_not_an_edit_or_an_open_panel() {
+        let settings = What::Settings(Page::Apps);
+        assert!(can_preview(None, None));
+        assert!(can_preview(Some(&settings), None));
+        assert!(!can_preview(Some(&settings), Some(Field::Find)));
+        assert!(!can_preview(Some(&settings), Some(Field::Font)));
+        assert!(!can_preview(Some(&What::Start), None));
+    }
 
     #[test]
     fn slider_handles_follow_the_pointer_regardless_of_touch_height() {
