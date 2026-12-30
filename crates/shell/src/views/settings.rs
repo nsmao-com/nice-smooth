@@ -2002,6 +2002,7 @@ mod tests {
             "bar.icons",
             "bar.profiles",
             "bar.tray_pins",
+            "bar.tray_text",
             "bar.tray_order",
             "bar.tray_hidden",
             "pill.words",

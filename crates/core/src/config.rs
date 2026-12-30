@@ -663,6 +663,8 @@ pub struct Bar {
     pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Icon identities only. Live tooltip contents stay in memory.
+    pub tray_text: Vec<String>,
     /// The others the way somebody has put them. New ones come last.
     pub tray_order: Vec<String>,
     /// Those that nobody wants to see.
@@ -1029,6 +1031,13 @@ impl Bar {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.drop_tray(key, &TrayDrop::Pin(None));
+        }
+    }
+    pub fn toggle_tray_text(&mut self, key: &str) {
+        if self.tray_text.iter().any(|k| k == key) {
+            self.tray_text.retain(|k| k != key);
+        } else if !key.is_empty() && self.tray_pins.iter().any(|k| k == key) {
+            self.tray_text.push(key.to_owned());
         }
     }
     pub fn toggle_tray_hidden(&mut self, key: &str) {
@@ -1615,6 +1624,7 @@ impl Default for Bar {
             profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            tray_text: vec![],
             tray_order: vec![],
             tray_hidden: vec![],
             tray_arrow: false,

@@ -604,8 +604,25 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
             ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
         });
     }
+    // Labels share only the spare space in the tray budget. Never evict an icon for text.
+    let private = st.private_previews(ctx.monitor);
+    let labelled = |i: usize| !private && st.cfg.bar.tray_text.contains(&st.tray[i].pin_key) && !st.tray[i].tip.trim().is_empty();
+    let count = pins[..visible].iter().filter(|i| labelled(**i)).count();
+    let spare = ctx.w * 0.18
+        - visible as f32 * 32.0
+        - if others {
+            28.0
+        } else if visible < pins.len() {
+            36.0
+        } else {
+            0.0
+        };
+    let cap = (spare / count.max(1) as f32).floor().min(144.0);
     for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        let show = cap >= 36.0 && labelled(i);
+        let extra = if show { (f.wide(&super::quick::tray_label(st, i), 12.0, 500).ceil() + 9.0).min(cap) } else { 0.0 };
+        let width = 32.0 + extra;
+        f.add(width, |ui, r| super::quick::tray_icon(ui, i, r.center(width, 32.0), show));
     }
     if visible < pins.len() && !arrow {
         f.add(36.0, |ui, r| {
@@ -2189,6 +2206,38 @@ mod tests {
         st.now += 86400;
         assert_eq!(detail(&st, Island::ScreenTime, 0), span(600));
         assert_eq!(st.screen.total(st.today().add(-1)), 7200);
+    }
+    #[test]
+    fn tray_text_shares_one_click_target_and_yields_to_icons_and_privacy() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        icon.pin_key = "calendar".into();
+        icon.tip = "Next event\r\nDesign review in 10 minutes".into();
+        st.tray.push(icon);
+        st.cfg.bar.toggle_tray_pin("calendar");
+        let ctx = Ctx { monitor: 1, w: 1440., ..screen(768.) };
+        let dims = |st: &State, ctx| size(st, &e.gfx.shared, ctx, Island::Tray);
+        let plain = dims(&st, ctx);
+        st.cfg.bar.toggle_tray_text("calendar");
+        let expanded = dims(&st, ctx);
+        assert!(expanded.0 > plain.0 && expanded.0 <= plain.0 + 144.);
+        let out = e.draw(&st, ctx, expanded, |ui| draw(ui, Island::Tray));
+        assert_eq!(out.spots.len(), 1);
+        let s = &out.spots[0];
+        assert!(matches!(s.act, Act::Tray(0)) && matches!(s.alt, Act::TrayMenu(0)));
+        assert_eq!(s.drag.as_deref(), Some("calendar"));
+        assert_eq!(s.tip.as_deref(), Some("Next event Design review in 10 minutes"));
+        assert_eq!(s.r.w, expanded.0 - 10.);
+        assert_eq!(dims(&st, Ctx { w: 320., ..ctx }), plain);
+        st.displays.push(Display { monitor: 1, key: "desk".into(), name: "desk".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("desk", |s| s.private_previews = true);
+        assert_eq!(dims(&st, ctx), plain);
+        st.cfg.bar.toggle_tray_text("calendar");
+        assert!(st.cfg.bar.tray_text.is_empty());
     }
     #[test]
     fn task_view_button_opens_the_desktop_menu_on_right_click() {

@@ -31,12 +31,12 @@ fn every_tray(st: &State) -> Vec<usize> {
     st.tray_icons().into_iter().chain((0..st.tray.len()).filter(hidden)).collect()
 }
 
-fn tray_label(st: &State, i: usize) -> String {
+pub(super) fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
     if tip.is_empty() {
         tr("App in the background").to_string()
     } else {
-        tip.replace(['\r', '\n'], " ")
+        tip.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -48,13 +48,31 @@ pub(super) fn toggle_hidden(key: String) -> Act {
     Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_hidden(&key)))
 }
 
-pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+pub(super) fn toggle_text(key: String) -> Act {
+    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_text(&key)))
+}
+
+pub(super) fn text_action(show: bool) -> &'static str {
+    if show {
+        tr("Hide text on the bar")
+    } else {
+        tr("Show text on the bar")
+    }
+}
+
+pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, show_text: bool) {
     let (tip, key) = (tray_label(ui.st, i), ui.st.tray[i].pin_key.clone());
+    let mut r = q;
+    let icon = if show_text { r.cut_left(32.0) } else { r };
     if ui.st.tray_drag.as_ref().is_some_and(|d| d.key == key) {
         // It hangs on the pointer, and this is where it would go.
-        ui.p.fill(q.center(26.0, 26.0), 9.0, ui.c.track);
+        ui.p.fill(q.center(q.w - 6.0, 26.0), 9.0, ui.c.track);
     } else {
-        ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+        ui.picture(&IconRef::File(format!("tray:{i}")), icon.center(16.0, 16.0));
+        if show_text {
+            r.cut_right(8.0);
+            ui.text(&tip, r, 12.0, 500, ui.c.text);
+        }
     }
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
@@ -64,7 +82,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
 fn tray_rows(ui: &mut Ui, a: &mut Rect, icons: &[usize], cols: usize) {
     for row in icons.chunks(cols) {
         for (i, r) in row.iter().zip(a.cut_top(42.0).columns(cols, 0.0)) {
-            tray_icon(ui, *i, r.center(38.0, 38.0));
+            tray_icon(ui, *i, r.center(38.0, 38.0), false);
         }
     }
 }
@@ -1056,6 +1074,15 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 } else {
                     ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key.clone()));
                     row.cut_right(50.0);
+                    if on {
+                        let show = st.cfg.bar.tray_text.contains(&key);
+                        let btn = row.cut_right(28.0).center(28.0, 28.0);
+                        if show {
+                            ui.plate(btn, 14.0, c.track);
+                        }
+                        ui.icon_button(btn, g::TEXT, text_action(show), toggle_text(key.clone())).role = Role::Toggle(show);
+                        row.cut_right(4.0);
+                    }
                     ui.icon_button(row.cut_right(28.0).center(28.0, 28.0), g::HIDE, tr("Hide this icon"), toggle_hidden(key)).tip = Some(tr("Hide this icon").into());
                     row.cut_right(6.0);
                 }
