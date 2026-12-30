@@ -1,14 +1,14 @@
 //! The virtual desktops. Windows writes down for everybody which there are and which one is shown. To change something there
 //! are only its shortcuts.
 use crate::keys::shortcut;
+use crate::util::{Event, WatchKey};
 use crate::{util, Post};
 use std::sync::Arc;
 use std::time::Duration;
-use windows::core::HSTRING;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
-use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE};
+use windows::Win32::System::Threading::{SetEvent, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_D, VK_F4, VK_LCONTROL, VK_LEFT, VK_LWIN, VK_RIGHT, VK_TAB};
 
 const PLACE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
@@ -64,44 +64,19 @@ fn read(session: Option<&str>) -> Desks {
     sort_out(&bytes("VirtualDesktopIDs"), &selected, &bytes("CurrentVirtualDesktop"), name)
 }
 
-struct Event(HANDLE);
-unsafe impl Send for Event {}
-unsafe impl Sync for Event {}
-impl Event {
-    fn new() -> Option<Event> {
-        unsafe { CreateEventW(None, false, false, None) }.ok().map(Event)
-    }
-}
-impl Drop for Event {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
 struct Changes {
-    key: HKEY,
+    key: WatchKey,
     event: Event,
 }
 impl Changes {
     fn start(path: &str) -> Option<Self> {
         let event = Event::new()?;
-        let mut key = HKEY::default();
-        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, KEY_NOTIFY, &mut key) }.is_err() {
-            return None;
-        }
+        let key = WatchKey::open(path, KEY_NOTIFY)?;
         let changes = Self { key, event };
         changes.arm().then_some(changes)
     }
     fn arm(&self) -> bool {
-        unsafe { RegNotifyChangeKeyValue(self.key, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.event.0), true).is_ok() }
-    }
-}
-impl Drop for Changes {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = RegCloseKey(self.key);
-        }
+        unsafe { RegNotifyChangeKeyValue(self.key.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.event.0), true).is_ok() }
     }
 }
 /// Reports the desktops as long as it is kept.

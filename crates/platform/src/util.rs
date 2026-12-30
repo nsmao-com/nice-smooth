@@ -22,6 +22,40 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// An auto-reset event. Threads can signal it while the owner waits; the last
+/// reference closes the handle, including when setup fails partway through.
+pub(crate) struct Event(pub(crate) HANDLE);
+unsafe impl Send for Event {}
+unsafe impl Sync for Event {}
+impl Event {
+    pub(crate) fn new() -> Option<Event> {
+        unsafe { CreateEventW(None, false, false, None) }.ok().map(Event)
+    }
+}
+impl Drop for Event {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+pub(crate) struct WatchKey(pub(crate) HKEY);
+impl WatchKey {
+    pub(crate) fn open(path: &str, access: REG_SAM_FLAGS) -> Option<Self> {
+        let mut key = HKEY::default();
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, access, &mut key) }.ok().ok()?;
+        Some(Self(key))
+    }
+}
+impl Drop for WatchKey {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
+    }
+}
+
 pub fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }
@@ -833,6 +867,17 @@ mod tests {
         assert_eq!((super::read_up_to(&p, 5).as_deref(), super::read_up_to(&p, 4)), (Some("12345"), None));
         std::fs::remove_file(&p).unwrap();
         assert_eq!(super::read(&p), None);
+    }
+    #[test]
+    fn closing_a_watched_key_wakes_its_event_without_a_registry_write() {
+        use super::*;
+        let event = Event::new().unwrap();
+        let key = WatchKey::open(r"Control Panel\Desktop", KEY_NOTIFY).unwrap();
+        unsafe {
+            RegNotifyChangeKeyValue(key.0, false, REG_NOTIFY_CHANGE_LAST_SET, Some(event.0), true).ok().unwrap();
+            drop(key);
+            assert_eq!(WaitForSingleObject(event.0, 1000), WAIT_OBJECT_0);
+        }
     }
     #[test]
     fn the_number_of_the_account_is_the_one_in_the_registry() {

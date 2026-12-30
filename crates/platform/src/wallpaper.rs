@@ -1,12 +1,12 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
 use crate::image::{self, Pixels};
-use crate::util::{take, thread};
+use crate::util::{take, thread, Event, WatchKey};
 use crate::Post;
 use windows::core::*;
-use windows::Win32::Foundation::{RECT, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{RECT, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 use windows::Win32::UI::Shell::*;
 
 fn desktop() -> Result<IDesktopWallpaper> {
@@ -86,23 +86,22 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
 /// them to this registry key.
 pub fn watch(post: Post<()>) {
     thread("desktop", move || unsafe {
-        let mut k = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, w!(r"Control Panel\Desktop"), None, KEY_NOTIFY, &mut k).is_err() {
-            return;
-        }
-        let Ok(e) = CreateEventW(None, false, false, None) else { return };
-        let arm = || RegNotifyChangeKeyValue(k, false, REG_NOTIFY_CHANGE_LAST_SET, Some(e), true).is_ok();
+        let Some(e) = Event::new() else { return };
+        let Some(k) = WatchKey::open(r"Control Panel\Desktop", KEY_NOTIFY) else { return };
+        let arm = || RegNotifyChangeKeyValue(k.0, false, REG_NOTIFY_CHANGE_LAST_SET, Some(e.0), true).is_ok();
         if !arm() {
             return;
         }
-        while WaitForSingleObject(e, INFINITE) == WAIT_OBJECT_0 {
+        while WaitForSingleObject(e.0, INFINITE) == WAIT_OBJECT_0 {
             // One change is written in several steps, so wait for it to settle.
             loop {
                 if !arm() {
                     return;
                 }
-                if WaitForSingleObject(e, 500) != WAIT_OBJECT_0 {
-                    break;
+                match WaitForSingleObject(e.0, 500) {
+                    WAIT_OBJECT_0 => continue,
+                    WAIT_TIMEOUT => break,
+                    _ => return,
                 }
             }
             post(());
