@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -28,6 +29,8 @@ pub struct Icon {
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
     pub blank: bool,
+    /// Restore a blink whose second half never arrived.
+    blink: Option<(Instant, Arc<Pixels>)>,
     /// A real HICON was supplied, but its first picture could not be copied.
     missing_picture: bool,
     callback: u32,
@@ -41,6 +44,15 @@ pub enum IconId {
 }
 
 impl Icon {
+    fn finish_blink(&mut self, now: Instant) -> bool {
+        if self.blink.as_ref().is_some_and(|(end, _)| *end <= now) {
+            self.image = self.blink.take().map(|(_, p)| p);
+            self.blank = false;
+            return true;
+        }
+        false
+    }
+
     pub fn id(&self) -> IconId {
         if self.guid != 0 {
             IconId::Guid(self.guid)
@@ -244,11 +256,16 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_ICON.0 != 0 {
                 // No picture is one half of blinking. The icon keeps its place until the other half comes.
-                if let (0, Some(p)) = (r.hicon, &mut o.image) {
-                    o.blank = true;
-                    std::sync::Arc::make_mut(p).bgra.fill(0);
-                } else if let Some(p) = image(r.hicon) {
+                let pixels = (r.hicon != 0).then(|| image(r.hicon)).flatten();
+                if r.hicon == 0 || pixels.as_ref().is_some_and(|p| p.bgra.chunks_exact(4).all(|px| px[3] == 0)) {
+                    if let Some(p) = o.image.as_mut().filter(|_| !o.blank) {
+                        o.blink = Some((Instant::now() + Duration::from_secs(2), p.clone()));
+                        o.blank = true;
+                        Arc::make_mut(p).bgra.fill(0);
+                    }
+                } else if let Some(p) = pixels {
                     o.blank = false;
+                    o.blink = None;
                     if o.image.as_deref() != Some(&p) {
                         o.image = Some(p.into());
                     }
@@ -261,6 +278,41 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             Some(before != list[i] || at.is_none())
         }
         _ => Some(false),
+    }
+}
+
+/// Some clients remove and add the same icon around a message. Only the
+/// picture can carry over, never the old callback, version or tooltip.
+#[derive(Default)]
+struct RecentPictures(Vec<(Instant, u32, IconId, Arc<Pixels>)>);
+
+impl RecentPictures {
+    fn prune(&mut self, now: Instant) {
+        self.0.retain(|(until, ..)| *until > now);
+    }
+
+    fn remember(&mut self, icon: Icon, pid: u32, now: Instant) {
+        if pid == 0 || icon.of_windows() {
+            return;
+        }
+        let key = icon.id();
+        let Some(p) = icon.blink.map(|(_, p)| p).or(icon.image) else { return };
+        if p.bgra.len() > 256 * 256 * 4 {
+            return;
+        }
+        self.0.retain(|(_, owner, id, _)| (*owner, *id) != (pid, key));
+        if self.0.len() == 32 {
+            self.0.remove(0);
+        }
+        self.0.push((now + Duration::from_secs(5), pid, key, p));
+    }
+
+    fn restore(&mut self, icon: &mut Icon, pid: u32, now: Instant) {
+        self.prune(now);
+        if let Some(at) = self.0.iter().position(|(_, owner, id, _)| (*owner, *id) == (pid, icon.id())) {
+            let (_, _, _, p) = self.0.remove(at);
+            icon.image.get_or_insert(p);
+        }
     }
 }
 
@@ -447,6 +499,7 @@ fn put_progress(all: &mut HashMap<isize, Progress>, window: isize, m: u32, l: is
 
 struct Host {
     icons: Vec<Icon>,
+    pictures: RecentPictures,
     fragments: Fragments,
     badges: Badges,
     progress: HashMap<isize, Progress>,
@@ -772,10 +825,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if matches!(r.what, ADD | DELETE) {
                         host.fragments.remove(&r);
                     }
-                    match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
+                    match apply(&mut host.icons, &r, image, |i| {
+                        host.restart.remember(&i, window_pid);
+                        let pid = window_pid(i.hwnd);
+                        host.pictures.remember(i, pid, Instant::now());
+                    }) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
+                                if r.what == ADD && !host.pictures.0.is_empty() {
+                                    if let Some(icon) = host.icons.iter_mut().find(|i| i.matches(r.named(), r.hwnd, r.uid)) {
+                                        host.pictures.restore(icon, window_pid(icon.hwnd), Instant::now());
+                                    }
+                                }
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
@@ -859,7 +921,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         let more = host.asked.unanswered(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    let now = Instant::now();
+                    host.pictures.prune(now);
+                    let mut changed = n != host.icons.len();
+                    for icon in &mut host.icons {
+                        changed |= icon.finish_blink(now);
+                    }
+                    changed.then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -893,7 +961,17 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], fragments: Fragments::default(), badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host {
+            icons: vec![],
+            pictures: RecentPictures::default(),
+            fragments: Fragments::default(),
+            badges: Badges::new(),
+            progress: HashMap::new(),
+            post,
+            restart: Restart::default(),
+            asked: Asked::default(),
+            calls: 0,
+        }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -1354,6 +1432,41 @@ mod tests {
         assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
         assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
         assert_eq!(whereabouts(&[], &i), None);
+    }
+    #[test]
+    fn a_missing_second_blink_and_a_brief_readd_recover_only_the_picture() {
+        let mut icons = vec![];
+        let mut r = parse(&wire(ADD, 7, NIF_ICON.0 | NIF_MESSAGE.0, "")).unwrap();
+        let image = |n| Some(Pixels { w: 1, h: 1, bgra: vec![n as u8; 4] });
+        r.hicon = 255;
+        apply(&mut icons, &r, image, drop);
+        r.what = MODIFY;
+        r.hicon = 0;
+        apply(&mut icons, &r, image, drop);
+        let now = Instant::now();
+        assert!(!icons[0].finish_blink(now));
+        assert!(icons[0].finish_blink(now + Duration::from_secs(3)));
+        assert!(!icons[0].blank);
+        assert_eq!(icons[0].image.as_ref().unwrap().bgra[3], 255);
+        r.hicon = 256; // A transparent bitmap rather than a null HICON.
+        apply(&mut icons, &r, image, drop);
+        assert!(icons[0].blank);
+        let mut pictures = RecentPictures::default();
+        r.what = DELETE;
+        apply(&mut icons, &r, image, |i| pictures.remember(i, 3, now));
+        assert!(icons.is_empty());
+        r.what = ADD;
+        r.flags = NIF_TIP.0;
+        apply(&mut icons, &r, image, drop);
+        pictures.restore(&mut icons[0], 4, now);
+        assert!(!icons[0].available());
+        pictures.restore(&mut icons[0], 3, now);
+        assert_eq!(icons[0].image.as_ref().unwrap().bgra[3], 255);
+        assert_eq!(icons[0].callback, 0);
+        pictures.remember(icons[0].clone(), 3, now);
+        icons[0].image = None;
+        pictures.restore(&mut icons[0], 3, now + Duration::from_secs(6));
+        assert!(!icons[0].available());
     }
     #[test]
     fn a_blinking_icon_keeps_its_place() {
