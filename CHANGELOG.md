@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.31
+
+### Nice Smooth
+
+- Choose Settings → Notifications → Show new ones → Top island to show messages at the top centre without moving the bar. Try Preview, point to keep a message open or use the down arrow to read a saved message in full. Nothing stays at the top between messages.
+- Single-character input indicators such as 中 and 英 sit in the centre of their space. Switching scripts keeps the clock in place (upstream #1739).
+- The input indicator responds sooner to Ctrl and Shift on keyboards that use them to switch scripts, without more background polling (upstream #1739).
+- A notification in the bar's pill now waits while you point at it, just like a separate notification card (upstream #1705).
+- Panels opened by hovering stay open while you use a menu or drag a slider outside the panel (upstream #1675).
+- AI limits from multiple readings use the latest value for each period. A weekly update no longer drops a session with a known reset still ahead. Custom sources can give each window its own reading time (upstream #1662).
+- The mixer, mute button and volume wheel recognise the same program even if Windows changes the capitalisation of its path (upstream #1674).
+- If an external monitor rejects a brightness change, Smooth keeps the brightness it read instead of reporting the requested value (upstream #1700).
+- Repeated app visibility, muted sender and tray icon entries in settings are removed without changing the order of the remaining entries (upstream #1708).
+- Search understands percentages such as 80 的 15%, 15% de 80, 15% von 80 and 15% di 80 (upstream #1678).
+
 ## 0.6.30
 
 ### Nice Smooth
