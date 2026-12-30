@@ -221,24 +221,23 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
     let mut best: Option<i32> = None;
     for i in 0..=low.len() - n {
         if low[i..i + n] == *q {
-            let s = if i == 0 && n == low.len() {
-                1000
-            } else if i == 0 {
-                800
-            } else if start(i) {
-                600
-            } else {
-                300 - i.min(40) as i32
-            };
-            best = best.max(Some(s + n as i32 * 4));
+            // Later matches can improve a substring, but never a word boundary.
+            let bonus = n as i32 * 4;
+            if i == 0 {
+                return Some(if n == low.len() { 1000 } else { 800 } + bonus);
+            }
+            if start(i) {
+                return Some(600 + bonus);
+            }
+            best.get_or_insert(300 - i.min(40) as i32 + bonus);
         }
     }
     if best.is_some() {
         return best;
     }
     // Initials: "vsc" finds Visual Studio Code.
-    let initials: Vec<char> = (0..low.len()).filter(|&i| low[i].is_alphanumeric() && start(i)).map(|i| low[i]).collect();
-    if n >= 2 && initials.starts_with(q) {
+    let initials = (0..low.len()).filter(|&i| low[i].is_alphanumeric() && start(i)).map(|i| low[i]);
+    if n >= 2 && initials.take(n).eq(q.iter().copied()) {
         return Some(500 + n as i32 * 4);
     }
     // Letters in order, starting at a word, without big holes.
@@ -451,6 +450,26 @@ mod tests {
         assert_eq!(best("qqq", &apps), None);
         assert_eq!(best("", &apps), None);
         assert!(score("steam", "Steam") > score("steam", "Steam Support Center"));
+    }
+    #[test]
+    fn initial_search_stops_at_the_query_but_keeps_ranking_word_boundaries() {
+        use std::cell::Cell;
+        let calls = Cell::new(0);
+        let name: Vec<_> = "v s c extra words".chars().collect();
+        let start = |i| {
+            calls.set(calls.get() + 1);
+            i == 0 || name[i - 1] == ' '
+        };
+        assert_eq!(word_score(&['v', 's'], &name, &start), Some(508));
+        assert_eq!(calls.replace(0), 2);
+        assert_eq!(word_score(&['z', 's'], &name, &start), None);
+        assert_eq!(calls.replace(0), 1);
+        assert_eq!(word_score(&['z'], &name, &start), None);
+        assert_eq!(calls.get(), 0);
+        assert_eq!(score_exact("go", "Logo Go"), Some(607));
+        assert_eq!(score_exact("go", "Go"), Some(1008));
+        assert_eq!(score_exact("go", "Go Go"), Some(807));
+        assert_eq!(score_exact("po2", "PowerOffice 2026"), Some(508));
     }
     #[test]
     fn accents_need_not_be_typed() {
