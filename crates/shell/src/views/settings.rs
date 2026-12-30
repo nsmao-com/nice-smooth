@@ -1597,10 +1597,10 @@ fn search(l: &mut List) {
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {
-        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List, tr("Categories") => AppsAs::Categories));
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
-        } else {
+        } else if cfg.search.apps_as == AppsAs::Grid {
             l.pick(tr("All apps"), "", picks!(cfg.search.recent_first, search.recent_first; tr("By name") => false, tr("Recent") => true));
         }
         for id in &cfg.search.hidden {

@@ -63,6 +63,32 @@ fn grid_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
     }
     apps
 }
+fn categories(st: &State, monitor: isize) -> Vec<(&'static str, Vec<&smooth_platform::apps::App>)> {
+    use applist::Category::*;
+    let mut groups = std::collections::BTreeMap::new();
+    for a in grid_apps(st, monitor) {
+        // A browser used to launch a web app is not the web app's identity.
+        let exe = if a.shared { String::new() } else { smooth_platform::util::file_stem(&a.target) };
+        let category = applist::category(&a.name, &a.english, &exe, &a.id);
+        groups.entry(category).or_insert_with(Vec::new).push(a);
+    }
+    groups
+        .into_iter()
+        .map(|(group, apps)| {
+            let name = match group {
+                Productivity => tr("Productivity"),
+                Communication => tr("Communication"),
+                Browsers => tr("Web browsers"),
+                Creativity => tr("Creativity"),
+                Development => tr("Developer tools"),
+                Entertainment => tr("Entertainment"),
+                Tools => tr("System tools"),
+                Other => tr("Other apps"),
+            };
+            (name, apps)
+        })
+        .collect()
+}
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
     let apps: Vec<(&str, &str)> = listed(st).iter().map(|a| (st.cfg.search.name_for(&a.id, &a.name), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
@@ -79,6 +105,7 @@ fn row_height(r: &Row) -> f32 {
 pub fn letters(st: &State, monitor: isize) -> Vec<(char, f32)> {
     let mut y = pins_height(st, usize::MAX) + recent_height(st, monitor) + HEADING;
     match st.cfg.search.apps_as {
+        AppsAs::Categories => vec![],
         AppsAs::Grid if recent_grid(st, monitor) => vec![],
         AppsAs::Grid => {
             applist::letters(grid_apps(st, monitor).iter().map(|a| st.cfg.search.name_for(&a.id, &a.name))).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect()
@@ -142,6 +169,7 @@ fn list_height(st: &State, monitor: isize) -> f32 {
         _ if listed(st).is_empty() => hidden_header(st),
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
+        AppsAs::Categories => HEADING + categories(st, monitor).iter().map(|(_, apps)| HEADING + apps.len().div_ceil(cols(st, false)) as f32 * TILE).sum::<f32>(),
     };
     pins_height(st, usize::MAX) + recent_height(st, monitor) + apps
 }
@@ -671,14 +699,15 @@ pub fn body(ui: &mut Ui) {
     let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
     let recent_order = recent_grid(st, ui.ctx.monitor);
     let show_order = has_apps && st.cfg.search.apps_as == AppsAs::Grid && !st.private_previews(ui.ctx.monitor);
-    if has_apps && !recent_order {
+    let show_letters = has_apps && !recent_order && st.cfg.search.apps_as != AppsAs::Categories;
+    if show_letters {
         let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
         let az = top.cut_right(w).center(w, 24.0);
         ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
         ui.center(AZ, az, 12.0, 600, c.dim);
     }
     if !st.cfg.search.hidden.is_empty() {
-        if has_apps && !recent_order {
+        if show_letters {
             top.cut_right(4.0);
         }
         let label = format!("{} {}", tr("Hidden apps"), st.cfg.search.hidden.len());
@@ -703,6 +732,18 @@ pub fn body(ui: &mut Ui) {
     ui.text(title, top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
+    }
+    if st.cfg.search.apps_as == AppsAs::Categories {
+        for (name, apps) in categories(st, ui.ctx.monitor) {
+            let mut heading = a.cut_top(HEADING).inset(8., 0.);
+            heading.cut_top(6.);
+            ui.right(&apps.len().to_string(), heading.cut_right(40.), 12., 400, c.dim);
+            ui.text(name, heading, 13., 600, c.text);
+            for row in apps.chunks(cols(st, false)) {
+                app_row(ui, a.cut_top(TILE), row);
+            }
+        }
+        return;
     }
     for row in grid_apps(st, ui.ctx.monitor).chunks(cols(st, false)) {
         app_row(ui, a.cut_top(TILE), row);
@@ -1049,6 +1090,36 @@ mod tests {
         st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
         assert!(visible(&st, 2));
         assert_eq!(list_height(&st, 2), list_height(&st, 1));
+    }
+    #[test]
+    fn category_view_keeps_visible_apps_launchable_and_covers_the_last_row() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::parse("[search]\napps_as='categories'\nrecent_first=true\npinned=false\nrecent=false\nhidden=['steam']"));
+        assert_eq!(st.cfg.search.apps_as, AppsAs::Categories);
+        assert!(!st.cfg.search.recent_grid());
+        st.apps = ["Paint", "CapCut", "Steam", "Visual Studio", "Unknown", "Chat"]
+            .map(|name| smooth_platform::apps::App {
+                id: name.to_lowercase(),
+                name: name.into(),
+                shared: name == "Chat",
+                target: if name == "Chat" { "chrome.exe".into() } else { String::new() },
+                ..Default::default()
+            })
+            .into();
+        st.cfg.search.rename("paint", "Paint", "Art");
+        let groups = categories(&st, 1);
+        assert_eq!(groups.iter().map(|(name, apps)| (*name, apps.len())).collect::<Vec<_>>(), [(tr("Creativity"), 2), (tr("Developer tools"), 1), (tr("Other apps"), 2)]);
+        assert_eq!(groups[0].1[0].id, "paint");
+        assert!(letters(&st, 1).is_empty());
+        let h = list_height(&st, 1);
+        assert_eq!(h, HEADING + 3. * (HEADING + TILE));
+        let out = Easel::new().draw(&st, screen(900.), (604., h), body);
+        let targets = out.spots.iter().filter(|s| matches!(s.act, Act::Launch(_))).collect::<Vec<_>>();
+        assert_eq!(targets.len(), 5);
+        assert!(!out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Letters)))));
+        assert!(targets.iter().any(|s| s.label == "Art" && matches!(&s.act, Act::Launch(id) if id=="paint")));
+        assert!(targets.iter().all(|s| matches!(&s.act,Act::Launch(id) if id!="steam") && matches!(s.alt, Act::Open(What::Menu(Menu::StartApp(_))))));
+        assert_eq!(targets.last().unwrap().r.bottom(), h - 3.);
     }
     #[test]
     fn start_alias_is_searchable_and_reorders_only_the_selected_shortcut() {

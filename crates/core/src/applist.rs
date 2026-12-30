@@ -2,6 +2,71 @@
 use crate::search::{fold, plain, romanized, syllable};
 use std::collections::{BTreeSet, HashMap};
 
+/// Stable display order independent of the current language and recent usage.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Category {
+    Productivity,
+    Communication,
+    Browsers,
+    Creativity,
+    Development,
+    Entertainment,
+    Tools,
+    Other,
+}
+
+/// Match product names, not substrings of unrelated shortcuts (e.g. Word in
+/// Password). Use the original shortcut name even when the user renamed it.
+pub fn category(name: &str, english: &str, executable: &str, id: &str) -> Category {
+    use Category::*;
+    if id.starts_with("steam:") {
+        return Entertainment;
+    }
+    for label in [name, english, executable] {
+        let lower = label.to_ascii_lowercase();
+        if lower.contains("visual studio") || lower.contains("android studio") || lower.contains("sublime text") || lower.contains("vs code") {
+            return Development;
+        }
+        for word in lower.split(|c: char| !c.is_alphanumeric()) {
+            let group = match word {
+                "word" | "winword" | "excel" | "powerpoint" | "powerpnt" | "onenote" | "notion" | "obsidian" | "office" | "wps" | "libreoffice" | "acrobat" | "outlook" | "calendar" | "日历"
+                | "日曆" | "便笺" | "便箋" => Productivity,
+                "wechat" | "weixin" | "微信" | "企业微信" | "企業微信" | "qq" | "tim" | "telegram" | "discord" | "teams" | "slack" | "zoom" | "whatsapp" | "signal" | "skype" | "钉钉" | "飛書"
+                | "飞书" | "腾讯会议" => Communication,
+                "chrome" | "firefox" | "edge" | "msedge" | "brave" | "chromium" | "opera" | "vivaldi" | "librewolf" | "browser" | "浏览器" | "瀏覽器" => Browsers,
+                "photoshop" | "illustrator" | "lightroom" | "premiere" | "figma" | "blender" | "inkscape" | "paint" | "mspaint" | "gimp" | "krita" | "capcut" | "clipchamp" | "canva" | "剪映"
+                | "剪映专业版" | "画图" | "小畫家" => Creativity,
+                "devenv" | "vscode" | "vscodium" | "cursor" | "windsurf" | "pycharm" | "webstorm" | "intellij" | "jetbrains" | "rider" | "rustrover" | "docker" | "postman" | "git" | "github"
+                | "nodejs" | "python" | "powershell" | "terminal" | "终端" | "終端機" => Development,
+                "spotify" | "steam" | "xbox" | "epicgameslauncher" | "games" | "music" | "vlc" | "netflix" | "youtube" | "bilibili" | "foobar2000" | "网易云音乐" | "酷狗音乐" | "哔哩哔哩"
+                | "qq音乐" | "音乐" | "音樂" => Entertainment,
+                "settings"
+                | "calculator"
+                | "notepad"
+                | "explorer"
+                | "snippingtool"
+                | "taskmgr"
+                | "powertoys"
+                | "winrar"
+                | "7zfm"
+                | "everything"
+                | "设置"
+                | "設定"
+                | "计算器"
+                | "計算機"
+                | "记事本"
+                | "記事本"
+                | "文件资源管理器"
+                | "檔案總管"
+                | "截图工具" => Tools,
+                _ => continue,
+            };
+            return group;
+        }
+    }
+    Other
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     Letter(char),
@@ -118,6 +183,25 @@ pub fn homes(shortcuts: Vec<(String, Option<String>)>) -> HashMap<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_categories_use_local_names_and_fall_back_to_other() {
+        use Category::*;
+        for (name, expected) in [
+            ("Adobe Photoshop 2026", Creativity),
+            ("剪映专业版", Creativity),
+            ("Visual Studio Code", Development),
+            ("Epic Games Launcher", Entertainment),
+            ("微信", Communication),
+            ("Password Manager", Other),
+            ("Edgewood", Other),
+        ] {
+            assert_eq!(category(name, "", "", ""), expected);
+        }
+        assert_eq!(category("Spiel", "", "", "steam:123"), Entertainment);
+        assert_eq!(category("Rechner", "Calculator", "", ""), Tools);
+        assert_eq!(category("Navigator", "", "MSEdge", ""), Browsers);
+    }
 
     fn show(apps: &[(&str, &str)], open: &[&str]) -> Vec<String> {
         let open = open.iter().map(|s| s.to_string()).collect();

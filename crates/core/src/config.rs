@@ -178,8 +178,8 @@ impl WeatherModel {
     }
 }
 choice!(
-    /// How Start shows all apps: as tiles, or as a list under letters.
-    AppsAs { Grid, List }
+    /// How Start shows all apps: tiles, a list under letters, or grouped tiles.
+    AppsAs { Grid, List, Categories }
 );
 choice!(
     /// Pill and Apps expand in place. Middle and Button leave the bar available.
