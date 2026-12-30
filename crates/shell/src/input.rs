@@ -58,6 +58,8 @@ pub enum Grab {
     Tray,
     /// Pressed on an island where it has no button.
     Rim(Island, f32, f32),
+    /// A click in the standalone player's background. A drag cancels it.
+    Player(isize, Slot, f32, f32),
     /// An island being moved, and how far from its middle it is held.
     Island(Island, f32),
     /// A window hanging on the pointer by its picture.
@@ -381,6 +383,11 @@ impl App {
                 self.scroll_to(n, *slot, *list, y - *d);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Player(_, _, px, py) => {
+                if (x - px).hypot(y - py) > APP_DRAG {
+                    self.grab = Grab::Beside;
+                }
+            }
             Grab::Start { .. } => self.drag_pin(n, x, y),
             Grab::Rim(i, px, py) => {
                 if (x - px).hypot(y - py) > ISLAND_DRAG && self.can_drag(n, *i) {
@@ -993,7 +1000,7 @@ impl App {
         }
         let opened = self.opened.take().filter(|_| button == Button::Left && !self.soft && self.panel().is_some());
         let spot = hit.and_then(|(slot, place)| self.screens[n].spot(slot, place?));
-        if opened.is_some_and(|(from, when)| clicked_again(from, self.pointer(), when.elapsed(), spot.is_none())) {
+        if self.panel() != Some(&What::Player) && opened.is_some_and(|(from, when)| clicked_again(from, self.pointer(), when.elapsed(), spot.is_none())) {
             return self.close(true);
         }
         // Dismiss only the top layer. The click must not launch an app behind the folder.
@@ -1024,6 +1031,11 @@ impl App {
             return self.scroll_to(n, slot, list, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
+            if button == Button::Left && self.player_background(n, slot, x, y) {
+                win::capture(Some(h));
+                self.grab = Grab::Player(h, slot, x, y);
+                return;
+            }
             if let Some(r) = self.screens[n].surface(slot).filter(|_| slot == Slot::Settings && button == Button::Left).map(|s| s.rect) {
                 self.resume_tray_input(h);
                 self.set_field(None);
@@ -1098,6 +1110,10 @@ impl App {
                 None => Ok(()),
             }
         });
+    }
+    fn player_background(&self, n: usize, slot: Slot, x: f32, y: f32) -> bool {
+        let Some(f) = self.screens[n].surface(slot) else { return false };
+        self.panel() == Some(&What::Player) && f.what == What::Player && f.local(x, y).is_some_and(|(x, y)| player_gap(&f.page.out, x, y))
     }
     /// A panel that has grown out of an island takes its place, but is not the bar.
     fn is_island(&self, n: usize, slot: Slot) -> bool {
@@ -1211,6 +1227,11 @@ impl App {
                 }
             }
             Grab::Tray => self.drop_tray(false),
+            Grab::Player(win, slot, px, py) if win == h && button == Button::Left => {
+                if (x - px).hypot(y - py) <= APP_DRAG && self.screens[n].hit(&self.st, x, y) == Some((slot, None)) && self.player_background(n, slot, x, y) {
+                    self.close(true);
+                }
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -1251,7 +1272,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Player(..) | Grab::Beside => {}
         }
     }
 
@@ -3111,6 +3132,12 @@ fn power_delay(open: bool, on_row: bool, in_child: bool) -> Option<u64> {
     }
 }
 
+/// A near miss on a control or the scrolling lyrics is not a request to close.
+fn player_gap(out: &crate::ui::Out, x: f32, y: f32) -> bool {
+    let near = |r: Rect| r.inset(-9., -9.).contains(x, y);
+    !out.body.is_some_and(|(r, _)| near(r)) && !out.spots.iter().any(|s| near(s.r))
+}
+
 /// Consume clicks outside or between the tiles before releasing Alt can activate the selection.
 fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, Some(_))))
@@ -3398,6 +3425,22 @@ mod tests {
         assert!(opens_result(&Act::Result(1), Role::Button, 1));
     }
 
+    #[test]
+    fn standalone_player_leaves_room_to_miss_controls_and_scroll_lyrics() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(1440.));
+        st.track = Some(crate::state::tests::track("player", true));
+        let dims = crate::views::size(&st, &e.gfx.shared, ctx, &What::Player);
+        let mut out = e.draw(&st, ctx, dims, |ui| crate::views::draw(ui, &What::Player));
+        assert!(player_gap(&out, 1., 1.));
+        assert!(!out.spots.is_empty());
+        for s in &out.spots {
+            assert!(!player_gap(&out, s.r.x - 8., s.r.cy()));
+            assert!(!player_gap(&out, s.r.cx(), s.r.bottom() + 8.));
+        }
+        out.body = Some((rect(0., dims.1, 100., 80.), 300.));
+        assert!(!player_gap(&out, 30., dims.1 + 40.));
+    }
     #[test]
     fn a_second_click_closes_what_has_grown_over_the_button() {
         let (at, soon, later) = ((500, 300), Duration::from_millis(200), Duration::from_secs(3));
