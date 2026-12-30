@@ -548,7 +548,7 @@ pub struct App {
     sings: bool,
     used: (String, i64),
     /// The last notification shown, and when.
-    said: (String, Instant, Option<String>),
+    said: Option<RecentNotice>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
@@ -759,7 +759,7 @@ impl App {
             wish: String::new(),
             sings: false,
             used: (String::new(), util::now()),
-            said: (String::new(), Instant::now(), None),
+            said: None,
             failed: 0,
             unpainted: 0,
             tray_click: None,
@@ -4244,15 +4244,13 @@ impl App {
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
-        let text = format!("{}\n{}", n.title, n.body);
-        let phone = n.phone_link().then(|| format!("{}\n{}", n.aumid, n.app));
-        let same_sender = self.said.2.is_none() || phone.is_none() || self.said.2 == phone;
-        let again = same_sender && self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
+        let notice = RecentNotice::new(&self.st, &n, Instant::now());
+        let again = self.said.as_ref().is_some_and(|last| last.repeated(&notice));
         if again && n.tray.is_some() && self.st.toast.as_ref().is_some_and(|t| self.st.same_message(&n, &t.note)) {
             // Windows was faster, but only the program itself says who wants to know about a click.
             self.st.toast.as_mut().unwrap().note.tray = n.tray.clone();
         }
-        self.said = (text, Instant::now(), phone);
+        self.said = Some(notice);
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
@@ -5242,6 +5240,36 @@ fn keep_hover(menu: bool, grab: &crate::input::Grab) -> bool {
     menu || !matches!(grab, crate::input::Grab::None)
 }
 
+struct RecentNotice {
+    at: Instant,
+    title: String,
+    body: String,
+    sender: String,
+    source: Option<String>,
+    phone: bool,
+}
+impl RecentNotice {
+    fn new(st: &State, n: &notify::Note, at: Instant) -> Self {
+        let phone = n.phone_link();
+        let sender = if phone {
+            format!("{}\n{}", n.aumid, n.app)
+        } else if n.aumid.is_empty() {
+            n.app.clone()
+        } else {
+            st.sender(n)
+        };
+        Self { at, title: n.title.clone(), body: n.body.clone(), sender, source: n.source.clone(), phone }
+    }
+    fn repeated(&self, next: &Self) -> bool {
+        // Phone Link can mirror a local notification. Two local apps or two
+        // sites in the same browser may legitimately send identical words.
+        next.at.duration_since(self.at) < Duration::from_secs(4)
+            && self.title == next.title
+            && self.body == next.body
+            && (self.phone != next.phone || self.sender == next.sender && self.source == next.source)
+    }
+}
+
 fn expire_notice(toast: &mut Option<Toast>, held: Option<(&What, &crate::ui::Out)>, now: Instant) {
     let Some(t) = toast.as_mut() else { return };
     let pointing = match held {
@@ -5339,6 +5367,36 @@ mod tests {
         assert!(keep_hover(true, &Grab::None));
         assert!(keep_hover(false, &Grab::Slide(Slide::Volume, rect(0., 0., 100., 10.))));
         assert!(!keep_hover(false, &Grab::None));
+    }
+    #[test]
+    fn identical_notices_from_different_apps_or_sites_are_not_duplicates() {
+        let st = crate::ui::tests::state();
+        let now = Instant::now();
+        let sent = |id: &str, app: &str, site: Option<&str>, delay| {
+            let note = notify::Note {
+                id: 0,
+                app: app.into(),
+                aumid: id.into(),
+                title: "Done".into(),
+                body: "100%".into(),
+                at: 0,
+                face: None,
+                link: None,
+                source: site.map(str::to_owned),
+                tray: None,
+                asks: false,
+            };
+            RecentNotice::new(&st, &note, now + Duration::from_secs(delay))
+        };
+        let first = sent("a", "Browser", Some("example.org"), 0);
+        assert!(first.repeated(&sent("a", "Browser", Some("example.org"), 3)));
+        assert!(!first.repeated(&sent("a", "Browser", Some("example.org"), 4)));
+        assert!(!first.repeated(&sent("b", "Chat", Some("example.org"), 1)));
+        assert!(!first.repeated(&sent("a", "Browser", Some("example.net"), 1)));
+        let phone = "Microsoft.YourPhone_8wekyb3d8bbwe!App";
+        let mirror = sent(phone, "Browser", None, 1);
+        assert!(first.repeated(&mirror));
+        assert!(!mirror.repeated(&sent(phone, "Mail", None, 2)));
     }
     #[test]
     fn only_the_pill_showing_this_notification_can_hold_it_open() {
