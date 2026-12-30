@@ -855,6 +855,7 @@ What stays here = Co zůstává tady
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = Žádný účet ani sledování. Poznámky, schránka a čas u obrazovky leží v jedné složce na tomto počítači a nikam se neposílají.
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Přihlašovací kódy se zapomenou, když se Smooth zavře, pokud si některý nepřipneš. Oznámení se čtou jen tehdy, když je potřebuje domovský panel, pilulka nebo přihlašovací kódy.
 Remember what I copy = Pamatovat si, co kopíruji
+Show “Copied” in the pill = Zobrazit „Zkopírováno“ v pilulce
 Passwords from password managers are always skipped = Hesla ze správců hesel jsou vždy přeskočena
 Leave out keys and tokens = Vynechat klíče a tokeny
 Text that looks like an access key or a private key is not remembered = Text, který vypadá jako přístupový nebo soukromý klíč, se neuloží

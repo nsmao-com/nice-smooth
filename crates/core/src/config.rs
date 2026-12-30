@@ -1383,6 +1383,8 @@ pub struct Feeds {
     pub calendars: Vec<String>,
     pub calendar_colours: BTreeMap<String, String>,
     pub clipboard: bool,
+    /// Acknowledgement only. Never put the contents of a copy in the pill.
+    pub copy_hint: bool,
     /// Leave out what looks like a key, a token or a private key.
     pub skip_secrets: bool,
     /// Days after which it is forgotten, except for what is kept; 0 for never.
@@ -1692,7 +1694,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], calendar_colours: BTreeMap::new(), clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), calendars: vec![], calendar_colours: BTreeMap::new(), clipboard: true, copy_hint: false, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 

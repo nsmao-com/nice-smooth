@@ -858,6 +858,7 @@ What stays here = 本地保存的内容
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = 没有账户，也没有跟踪。便笺、剪贴板和屏幕使用时间都保存在此电脑的一个文件夹中，绝不会发送到任何地方。
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = 关闭 Smooth 后会忘记登录验证码，除非你将其固定。仅当主页面板、胶囊或登录验证码需要时才会读取通知。
 Remember what I copy = 记住我复制的内容
+Show “Copied” in the pill = 在胶囊中显示“已复制”
 Passwords from password managers are always skipped = 自动跳过密码管理器标记的密码
 Leave out keys and tokens = 跳过密钥和令牌
 Text that looks like an access key or a private key is not remembered = 看起来像访问密钥或私钥的文本不会被记住

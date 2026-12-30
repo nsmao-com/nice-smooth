@@ -800,6 +800,7 @@ pub enum Pill {
     Battery,
     Toast,
     Shot,
+    Copied,
     Code,
     Timer,
     Media,
@@ -1000,6 +1001,8 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    /// Expiry and destination, independent of any pending notification.
+    pub copy_notice: Option<(Instant, Option<isize>)>,
     pub volume_until: Option<Instant>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
@@ -1276,6 +1279,7 @@ impl State {
             pending_notes: VecDeque::new(),
             code: None,
             shot: None,
+            copy_notice: None,
             volume_until: None,
             song_until: None,
             lyrics: None,
@@ -1900,6 +1904,7 @@ impl State {
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
+        self.copy_notice = None;
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
     }
 
@@ -2019,7 +2024,18 @@ impl State {
         } else if self.battery_change(monitor, true).is_some() {
             Pill::Battery
         } else {
-            self.pill_below(monitor)
+            let below = self.pill_below(monitor);
+            if self.copy_notice.is_some_and(|(until, screen)| until > now && screen.is_none_or(|m| m == monitor))
+                && self.cfg.feeds.copy_hint
+                && self.cfg.feeds.clipboard
+                && !self.private_previews(monitor)
+                && self.keys.is_none()
+                && !matches!(below, Pill::Shot | Pill::Toast | Pill::Code)
+            {
+                Pill::Copied
+            } else {
+                below
+            }
         }
     }
     pub fn folded_cover(&self, monitor: isize) -> bool {

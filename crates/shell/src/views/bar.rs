@@ -262,6 +262,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
                 (format!("{} {}", h.what, h.how).trim().into(), act)
             }
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Copied => (tr("Copied").into(), Act::Toggle(What::Clips)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => {
                 let t = st.music()?;
@@ -1476,7 +1477,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Battery) {
+    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Battery | Pill::Copied) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
@@ -1752,6 +1753,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 hint(f, battery_glyph(b), change.label(), &smooth_core::i18n::percent(b.percent), wide);
             }
         }
+        Pill::Copied => hint(f, g::COPY, tr("Copied"), "", wide),
         Pill::Hint => {
             let Some(Hint { glyph, what, how, restore, .. }) = &st.hint else { return };
             if restore.is_some() {
@@ -2459,6 +2461,36 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn copy_confirmation_opens_history_only_on_the_chosen_non_private_screen() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, ctx, e) = (state(), screen(1080.), Easel::new());
+        let now = std::time::Instant::now();
+        let until = now + std::time::Duration::from_secs(20);
+        st.copy_notice = Some((until, Some(ctx.monitor)));
+        assert_ne!(st.pill(ctx.monitor), Pill::Copied);
+        st.cfg.feeds.copy_hint = true;
+        assert_eq!(st.pill(ctx.monitor), Pill::Copied);
+        assert_ne!(st.pill(ctx.monitor + 1), Pill::Copied);
+        let out = e.draw(&st, ctx, size(&st, &e.gfx.shared, ctx, Island::Pill), |ui| draw(ui, Island::Pill));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Clips)) && s.label == tr("Copied") && s.take.is_none()));
+        st.displays.push(Display { monitor: ctx.monitor, key: "tv".into(), name: "tv".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        assert_ne!(st.pill(ctx.monitor), Pill::Copied);
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
+        st.shot = Some(Shot { id: 3, until, away: false });
+        assert_eq!(st.pill(ctx.monitor), Pill::Shot);
+        st.shot = None;
+        st.cfg.feeds.clipboard = false;
+        assert_ne!(st.pill(ctx.monitor), Pill::Copied);
+        st.cfg.feeds.clipboard = true;
+        st.copy_notice = Some((now, None));
+        assert_ne!(st.pill(ctx.monitor), Pill::Copied);
+        st.copy_notice = Some((until, None));
+        st.hush();
+        assert_ne!(st.pill(ctx.monitor), Pill::Copied);
     }
     #[test]
     fn battery_news_uses_one_surface_and_opens_the_power_panel() {

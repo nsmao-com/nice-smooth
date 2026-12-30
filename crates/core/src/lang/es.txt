@@ -862,6 +862,7 @@ What stays here = Lo que se queda aquí
 There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere. = No hay cuenta ni rastreo. Las notas, el portapapeles y el tiempo de pantalla se guardan en una carpeta de este PC y nunca se envían a ninguna parte.
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Los códigos de acceso se olvidan al cerrar Smooth, salvo que fijes alguno. Las notificaciones solo se leen mientras las necesiten el panel de inicio, la píldora o los códigos de acceso.
 Remember what I copy = Recordar lo que copio
+Show “Copied” in the pill = Mostrar «Copiado» en la píldora
 Passwords from password managers are always skipped = Las contraseñas de los gestores siempre se omiten
 Leave out keys and tokens = Omitir claves y tokens
 Text that looks like an access key or a private key is not remembered = El texto que parece una clave de acceso o una clave privada no se recuerda

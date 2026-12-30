@@ -1090,6 +1090,7 @@ impl App {
             st.toast.as_ref().map(|t| t.until),
             st.code.as_ref().map(|c| c.until),
             st.shot.map(|s| s.until),
+            st.copy_notice.map(|(until, _)| until),
             st.gives_way(),
         ];
         // A slow repaint can cross a deadline. Run expiry once instead of
@@ -3166,12 +3167,13 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now && !st.private_previews(monitor)) || st.hint.as_ref().is_some_and(|h| h.until > now);
+        let copied = st.copy_notice.is_some_and(|(until, _)| until > now) && st.pill(monitor) == Pill::Copied;
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
-        level || st.battery_change(monitor, true).is_some() || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
+        level || st.battery_change(monitor, true).is_some() || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing || copied)
     }
     // Observe instead of adding a hit region over the player's controls.
     fn watch_fullscreen_edge(&mut self) {
@@ -3936,6 +3938,12 @@ impl App {
         };
         self.screens.iter().any(|s| s.m.id == on).then_some(on)
     }
+    pub(crate) fn confirm_copy(&mut self) {
+        if self.st.cfg.feeds.copy_hint && self.st.cfg.pill.visible && self.visible && !self.game && !self.quiet() {
+            self.st.copy_notice = Some((Instant::now() + Duration::from_millis(1800), self.teller()));
+            self.dirty |= topic::PILL;
+        }
+    }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note {
@@ -4436,6 +4444,9 @@ impl App {
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if !now.feeds.clipboard || !now.feeds.copy_hint || !now.pill.visible || now.alerts.do_not_disturb {
+            self.st.copy_notice = None;
         }
         if was.pill.return_from != now.pill.return_from {
             self.st.cancel_restore();

@@ -663,6 +663,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                     "louder" => return Some(vec![views::bar::volume_tip(0.4)]),
                     "keyboard" => st.keyboard_until = Some(soon),
+                    "copied" => {
+                        quiet(st);
+                        st.cfg.feeds.copy_hint = true;
+                        st.copy_notice = Some((soon, None));
+                    }
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon, restore: None }),
                     "output" if !st.cfg.pill.return_from.is_empty() => st.output_changed("b", Instant::now()),
                     "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon, restore: None }),

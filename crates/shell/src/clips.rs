@@ -113,6 +113,9 @@ impl App {
             self.sketch = Some(id);
         } else if let Some(p) = c.small.filter(|_| shot) {
             self.offer(id, p);
+        } else if !shot {
+            // Only after the clipboard filters accepted it. No text, path or thumbnail.
+            self.confirm_copy();
         }
     }
     /// A download is complete: offer it, to be opened or dragged away.
