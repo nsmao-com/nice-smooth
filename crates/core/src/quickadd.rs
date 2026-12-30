@@ -514,7 +514,7 @@ fn pointed(word: &str, today: Date) -> Option<Date> {
 }
 /// A word without the signs around it: `tomorrow.`, `3pm!`, `@3pm`. The points of `p.m.` and of `3.` belong to them.
 fn bare(word: &str) -> &str {
-    let word = word.trim_matches([',', ';']);
+    let word = word.trim_start_matches([',', ';']).trim_end_matches([',', ';', '!', '?']);
     let word = word.strip_prefix('@').filter(|w| w.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(word);
     let end = word.trim_end_matches(['.', '!', '?']);
     if word.ends_with('.') && (end.contains('.') || end.bytes().all(|b| b.is_ascii_digit())) {
@@ -821,6 +821,9 @@ mod tests {
         assert_eq!(p("Dentist 3 p.m."), ("Dentist".into(), 0, Some(900)));
         assert_eq!(p("Dentist @3pm"), ("Dentist".into(), 0, Some(900)));
         assert_eq!(p("Dentist 9 a.m. tomorrow"), ("Dentist".into(), 1, Some(540)));
+        assert_eq!(p("Dentist tomorrow at 5 a.m.!"), ("Dentist".into(), 1, Some(300)));
+        assert_eq!(p("Dentist 3p.m.?"), ("Dentist".into(), 0, Some(900)));
+        assert_eq!(p("Dentist tomorrow at 5 A.M.?!,"), ("Dentist".into(), 1, Some(300)));
         assert_eq!(p("Dentist tomorrow."), ("Dentist".into(), 1, None));
         assert_eq!(p("Dentist day after tomorrow"), ("Dentist".into(), 2, None));
         assert_eq!(p("Dentist the day after tomorrow at 3 p.m."), ("Dentist".into(), 2, Some(900)));

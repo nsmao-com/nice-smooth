@@ -82,8 +82,15 @@ fn phase(r: &Row) -> Phase {
 
 /// The threads the user has started. When a helper of one of them waits, the thread does.
 pub fn agents(rows: &[Row]) -> Vec<Agent> {
-    let mut out: Vec<Agent> =
-        rows.iter().filter(|r| r.parent.is_empty()).map(|r| Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r) }).collect();
+    let mut out: Vec<Agent> = rows
+        .iter()
+        .filter(|r| r.parent.is_empty())
+        .map(|r| {
+            // Pending requests belong to the thread, not necessarily to its latest (cancelled) run.
+            let run = if r.status == "cancelled" { String::new() } else { r.run.clone() };
+            Agent { id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run, phase: phase(r) }
+        })
+        .collect();
     for r in rows.iter().filter(|r| !r.parent.is_empty()) {
         let asks = phase(r);
         if !asks.waits() {
@@ -127,7 +134,7 @@ pub fn news<'a>(was: &[Agent], now: &'a [Agent]) -> Vec<&'a Agent> {
             let before = was.iter().find(|b| b.id == a.id);
             match a.phase {
                 Phase::Idle | Phase::Working => false,
-                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase),
+                Phase::Question | Phase::Approval => before.is_none_or(|b| b.phase != a.phase || !b.run.is_empty() && !a.run.is_empty() && b.run != a.run),
                 Phase::Done | Phase::Failed => before.is_some_and(|b| b.run != a.run || b.phase == Phase::Working || b.phase.waits()),
             }
         })
@@ -179,6 +186,19 @@ mod tests {
         // T3 Code stays on Windows unless the first of the two is on as well.
         for off in [r#"{"wslBackendEnabled":false,"wslDistro":"Ubuntu","wslOnly":true}"#, r#"{"wslOnly":true}"#, "{}", "[]", "", r#"{"wslBackendEnabled":"true"}"#] {
             assert_eq!(wsl(off), None, "{off}");
+        }
+    }
+    #[test]
+    fn a_new_wait_can_be_of_the_same_kind_as_the_last_one() {
+        for request in ["command", "user_input"] {
+            let asks = |run: &str, status: &str| agents(&[Row { run: run.into(), request: request.into(), ..row("a", status) }]);
+            let was = asks("1", "running");
+            let now = asks("2", "waiting");
+            assert_eq!(news(&was, &now), [&now[0]]);
+            assert!(news(&now, &now).is_empty());
+            assert!(news(&was, &asks("", "waiting")).is_empty());
+            assert!(news(&asks("", "waiting"), &now).is_empty());
+            assert!(news(&was, &asks("2", "cancelled")).is_empty());
         }
     }
     #[test]

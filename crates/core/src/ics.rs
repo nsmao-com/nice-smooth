@@ -62,7 +62,7 @@ struct Raw<'a> {
     /// By the clocks of its zone, as is everything with one. The other times are local seconds.
     start: Option<(i64, bool, Option<&'a Zone>)>,
     end: Option<(i64, Option<&'a Zone>)>,
-    length: Option<i64>,
+    length: Option<Length>,
     rule: String,
     skip: Vec<i64>,
     /// Further days besides those of the rule.
@@ -76,7 +76,7 @@ impl Raw<'_> {
     /// It was over before `t` and does not come again. Not so one that says something about a day of another.
     fn over(&self, t: i64) -> bool {
         let once = self.rule.is_empty() && self.more.is_empty() && self.recurrence_id.is_none();
-        let end = |start: i64| self.end.map_or(start + self.length.unwrap_or(DAY), |e| e.0.max(start));
+        let end = |start: i64| self.end.map_or(start + self.length.map_or(DAY, |l| l.seconds), |e| e.0.max(start));
         once && self.start.is_none_or(|s| end(s.0) < t)
     }
 }
@@ -204,8 +204,14 @@ fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
     Some((if v.ends_with(['Z', 'z']) { to_local(t) } else { t }, false))
 }
 
-/// `PT1H30M`, `P2D`, `P1W` → seconds. Negative lengths and months are not lengths an event can have.
-fn length(v: &str) -> Option<i64> {
+/// PT24H is elapsed time even when its second count coincides with a calendar day.
+#[derive(Clone, Copy)]
+struct Length {
+    seconds: i64,
+    elapsed: bool,
+}
+
+fn length(v: &str) -> Option<Length> {
     let v = v.trim();
     let v = v.strip_prefix('+').unwrap_or(v).strip_prefix('P')?;
     let (mut total, mut num, mut time, mut any) = (0i64, String::new(), false, false);
@@ -229,7 +235,8 @@ fn length(v: &str) -> Option<i64> {
         num.clear();
         any = true;
     }
-    (any && num.is_empty()).then_some(total.min(LONGEST))
+    let seconds = total.min(LONGEST);
+    (any && num.is_empty()).then_some(Length { seconds, elapsed: v.starts_with('T') || seconds % DAY != 0 })
 }
 
 /// Whether this is a calendar with nothing missing at its end, as there is after a connection that broke off. Some servers
@@ -318,12 +325,12 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
             continue;
         }
         let start = here(first, zone);
-        let len = (r.end.map(|(t, zone)| here(t, zone)).or(r.length.map(|l| start + l)).unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
+        let len = (r.end.map(|(t, zone)| here(t, zone)).or(r.length.map(|l| start + l.seconds)).unwrap_or(start + if all_day { DAY } else { 0 }) - start).max(0);
         // The clocks here may change while it lasts, on one of its days and not on the others. So where the zone is known, each
         // one takes as long as the first really does. A length in days ends at the same time of the day.
         let real = match (r.end, r.length) {
             (Some((end, there)), _) => zone.zip(there).map(|(a, b)| (b.utc(end) - a.utc(first)).max(0)),
-            (None, length) => length.filter(|l| l % DAY != 0),
+            (None, length) => length.filter(|l| l.elapsed).map(|l| l.seconds),
         };
         let span = |t: i64, zone: Option<&Zone>| {
             let start = here(t, zone);
@@ -676,6 +683,13 @@ mod tests {
         assert_eq!(r, ["2:00 – 5:00", "2:00 – 4:00", "1:00 – 4:00"]);
         let r = ends("DTSTART:20260328T100000Z\nDURATION:P1D", spring, spring.at(60), (1, 2));
         assert_eq!(r, ["11:00 – 11:00"], "a day later at the same time");
+        for duration in ["PT24H", "PT1440M", "PT86400S", "+PT24H"] {
+            let r = ends(&format!("DTSTART:20260328T100000Z\nDURATION:{duration}\nRRULE:FREQ=DAILY;COUNT=2"), spring, spring.at(60), (1, 2));
+            assert_eq!(r, ["11:00 – 12:00", "12:00 – 12:00"], "{duration}");
+            let r = ends(&format!("DTSTART:20261024T100000Z\nDURATION:{duration}"), autumn, autumn.at(60), (2, 1));
+            assert_eq!(r, ["12:00 – 11:00"], "{duration}");
+        }
+        assert_eq!(ends("DTSTART:20261024T100000Z\nDURATION:P1D", autumn, autumn.at(60), (2, 1)), ["12:00 – 12:00"]);
     }
     #[test]
     fn rules_that_name_months_and_days() {

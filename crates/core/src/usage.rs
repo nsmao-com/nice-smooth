@@ -290,9 +290,10 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
         let mut windows = vec![];
         for k in ["primary", "secondary"] {
             let Some(w) = limits.get(k).filter(|w| w.is_object()) else { continue };
+            let Some(used) = percentage(w, &["used_percent", "usedPercent"]) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used: percentage(w, &["used_percent", "usedPercent"])?, resets_at, length: long });
+            windows.push(Window { label: String::new(), used, resets_at, length: long });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, ..Default::default() })
     })
@@ -449,6 +450,16 @@ mod tests {
         }
         assert_eq!(merge(vec![line(100_500, 95_000), app()])[0].windows[0].resets_at, 0, "that one was over before");
         assert_eq!(merge(vec![app(), line(120_000, 102_000)])[0].windows, [win(5.0, 120_000, 18000)], "a newer one counts whole");
+    }
+    #[test]
+    fn codex_keeps_valid_siblings_in_the_latest_reading() {
+        let old = r#"{"rate_limits":{"primary":{"used_percent":1}}}"#;
+        for bad in ["null", r#""NaN""#, "{}", "1e100"] {
+            let latest = |a: &str, b: &str| format!(r#"{{"rate_limits":{{"primary":{{"used_percent":{a},"resets_at":900}},"secondary":{{"usedPercent":{b},"resets_at":1000}}}}}}"#);
+            assert_eq!(codex(&latest("23", bad), 10).unwrap().windows, [win(23., 900, 18000)]);
+            assert_eq!(codex(&format!("{old}\n{}", latest(bad, "34")), 10).unwrap().windows, [win(34., 1000, 7 * DAY)]);
+            assert!(codex(&latest(bad, bad), 10).is_none());
+        }
     }
     #[test]
     fn reads_the_last_codex_line() {
