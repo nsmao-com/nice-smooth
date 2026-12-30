@@ -806,7 +806,7 @@ pub fn preview_aspect(window: &Win) -> Option<f32> {
     let frame = seen(hwnd(window.hwnd))?;
     let w = frame.right.checked_sub(frame.left)?;
     let h = frame.bottom.checked_sub(frame.top)?;
-    (w > 0 && h > 0).then(|| w as f32 / h as f32)
+    (w > 0 && h > 0).then_some(w as f32 / h as f32)
 }
 
 fn covers(r: RECT, q: RECT) -> bool {

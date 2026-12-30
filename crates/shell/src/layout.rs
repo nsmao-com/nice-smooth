@@ -330,6 +330,16 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let y = if from_bottom(st, ctx, from.cy()) { from.y.min(ctx.h - inside) - gap - s.1 } else { from.bottom().max(inside) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+pub const MORE_GAP: f32 = 6.;
+
+/// Keep the grid between the preview and the bar, including on split bars.
+pub fn above_more(st: &State, ctx: Ctx, bar_button: Rect, grid: Rect, x: f32, size: (f32, f32)) -> Rect {
+    let (w, h) = size;
+    let px = (x - w * 0.5).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
+    let py = if from_bottom(st, ctx, bar_button.cy()) { grid.y - MORE_GAP - h } else { grid.bottom() + MORE_GAP };
+    rect(px, py.clamp(MARGIN, (ctx.h - h - MARGIN).max(MARGIN)), w, h)
+}
+
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let (bottom, strip) = (from_bottom(st, ctx, y), strip(st));

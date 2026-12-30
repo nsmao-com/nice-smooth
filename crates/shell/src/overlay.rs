@@ -190,9 +190,13 @@ pub struct Shown {
 }
 
 impl Shown {
-    pub fn window_preview(&self) -> Option<(&str, isize)> {
-        let Panel { what: What::Windows(id), monitor, .. } = self.panel.as_ref()? else { return None };
-        Some((id, *monitor))
+    pub fn window_preview<'a>(&'a self, st: &'a State) -> Option<(&'a str, isize, Slot)> {
+        let p = self.panel.as_ref()?;
+        match &p.what {
+            What::Windows(id) => Some((id, p.monitor, Slot::Pop)),
+            What::Widget(Island::Apps) => Some((&st.more_preview.as_ref()?.app, p.monitor, Slot::Sheet)),
+            _ => None,
+        }
     }
 
     pub fn settings(&self) -> Option<&Panel> {
@@ -843,6 +847,7 @@ impl Overlay {
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let is_centred = |w: &What| *w == What::Start && st.cfg.search.start_at == StartAt::Middle;
+        let more = panel.as_ref().filter(|p| p.what == What::Widget(Island::Apps)).zip(st.more_preview.as_ref());
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
@@ -852,6 +857,10 @@ impl Overlay {
                 w if is_centred(w) => views::start::middle(st, cx.ctx, s),
                 What::StartFolder(_) => p.from.center(s.0, s.1),
                 What::Note => p.from,
+                What::Windows(_) if more.is_some() => {
+                    let (parent, preview) = more.unwrap();
+                    layout::above_more(st, cx.ctx, parent.from, p.from, preview.x, s)
+                }
                 // The search box stays put when a shorter list would otherwise flip below the pointer.
                 What::Menu(Menu::Fonts) => {
                     let mut r = layout::at(st, cx.ctx, p.from.x, p.from.y, (s.0, views::menu::font_height(cx.ctx)));
@@ -883,6 +892,11 @@ impl Overlay {
             }
         }
         let popover = floating(&panel, false);
+        // More apps is always a popover. Reuse the sheet above it so DWM,
+        // accessibility and hit-testing all see the same second surface.
+        if let Some((parent, preview)) = more {
+            sheet = Some(Panel { what: What::Windows(preview.app.clone()), monitor, from: rect_of(parent) });
+        }
         let tip = mine(&shown.picker).or_else(|| {
             if self.side.shows(Island::Apps) && menu.is_none() && panel.as_ref().is_none_or(|p| matches!(p.what, What::Windows(_))) {
                 if let Some(tip) = shown.level.as_ref().and_then(|v| v.tip(self.m.id, Instant::now(), popover.as_ref().map(rect_of))) {
@@ -898,7 +912,7 @@ impl Overlay {
         let slots = [
             (&mut self.settings, settings, (0.5, 0.5)),
             (&mut self.pop, popover, grows),
-            (&mut self.sheet, sheet, if at_bar { edge } else { (0.5, 0.5) }),
+            (&mut self.sheet, sheet, more.map_or(if at_bar { edge } else { (0.5, 0.5) }, |(p, _)| pivot(p))),
             (&mut self.menu, menu, (0.0, 0.0)),
             (&mut self.flyout, flyout, (0.0, 0.0)),
             (&mut self.note, card, note_anchor),
@@ -1102,7 +1116,7 @@ impl Overlay {
     }
     /// The open popover and what is between it and the edge, on the desktop.
     pub fn nest(&self, st: &State) -> Option<Rect> {
-        let r = self.pop.as_ref()?.rect;
+        let r = self.sheet.as_ref().filter(|s| matches!(s.what, What::Windows(_))).or(self.pop.as_ref())?.rect;
         let r = if st.cfg.bar.edge_for(Island::Apps) == Edge::Bottom { rect(r.x, r.y, r.w, self.ctx.h - r.y) } else { rect(r.x, 0.0, r.w, r.bottom()) };
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
@@ -1799,6 +1813,61 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn more_apps_and_window_cards_have_independent_hit_targets() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        use smooth_core::tasks::Task;
+        use smooth_platform::wins::Win;
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.order = vec![Island::Apps];
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
+        for i in 1..=36 {
+            let id = format!("App {i}");
+            st.tasks.push(Task { id: id.clone(), windows: vec![i], pinned: true });
+            st.owner.insert(i, id.clone());
+            st.wins.push(Win { hwnd: i, title: id, exe: String::new(), aumid: String::new(), topmost: false, minimized: false, pid: 2, monitor: 1 });
+        }
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1200, h: 720, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let motion = Motion { reduced: true, ..Default::default() };
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let mut shown = Shown::default();
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            let apps = s.surface(Slot::Bar(Island::Apps)).unwrap();
+            let button = apps.page.out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::Widget(Island::Apps)))).unwrap();
+            shown.panel = Some(Panel { what: What::Widget(Island::Apps), monitor: 1, from: button.r.offset(apps.rect.x, apps.rect.y) });
+            s.refresh(&st, motion, &shown, views::topic::VIEW)?;
+            let grid = s.surface(Slot::Pop).unwrap().rect;
+            let (x, y) = (grid.x + 33., grid.y + 32.);
+            let (Slot::Pop, Some(place)) = s.hit(&st, x, y).unwrap() else { panic!("missing overflow button") };
+            let Act::App(id) = &s.spot(Slot::Pop, place).unwrap().0.act else { panic!("wrong target") };
+            let h = st.windows_on(id, 1)[0].hwnd;
+            st.more_preview = Some(MorePreview { app: id.clone(), x });
+            st.preview_aspects.insert(h, 0.6);
+            s.refresh(&st, motion, &shown, views::topic::VIEW | views::topic::APPS)?;
+            assert_eq!(s.hit(&st, x, y), Some((Slot::Pop, Some(place))));
+            assert_eq!(s.surface(Slot::Pop).unwrap().rect, grid);
+            let sheet = s.surface(Slot::Sheet).unwrap();
+            let card = sheet.rect;
+            assert!(card.y >= 0. && card.bottom() <= s.ctx.h && card.right() <= s.ctx.w);
+            assert!(if edge == Edge::Bottom { card.bottom() < grid.y } else { card.y > grid.bottom() });
+            let (Slot::Sheet, Some(target)) = s.hit(&st, card.cx(), card.cy()).unwrap() else { panic!("missing window card") };
+            assert!(matches!(s.spot(Slot::Sheet, target).unwrap().0.act, Act::Window(w) if w == h));
+            assert!(s.wanted_pictures().iter().any(|p| p.0 == h));
+            st.more_preview = None;
+            s.refresh(&st, motion, &shown, views::topic::VIEW)?;
+            assert!(s.surface(Slot::Sheet).is_none() && s.wanted_pictures().is_empty());
+            assert_eq!(s.hit(&st, x, y), Some((Slot::Pop, Some(place))));
+        }
+        Ok(())
+    }
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
     fn app_glass_grows_around_the_same_click_targets() -> Result<()> {

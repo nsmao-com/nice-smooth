@@ -918,6 +918,12 @@ impl MemoryAlert {
     }
 }
 
+/// A preview above the open More apps grid. The grid, not the preview, owns the panel.
+pub struct MorePreview {
+    pub app: String,
+    pub x: f32,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -940,6 +946,7 @@ pub struct State {
     pub opening_order: Vec<(isize, u32)>,
     pub preview_one: Option<isize>,
     pub preview_page: usize,
+    pub more_preview: Option<MorePreview>,
     /// Only the windows on the current preview page, measured outside paint.
     pub preview_aspects: HashMap<isize, f32>,
     pub style_island: Island,
@@ -1256,6 +1263,7 @@ impl State {
             opening_order: vec![],
             preview_one: None,
             preview_page: 0,
+            more_preview: None,
             preview_aspects: HashMap::new(),
             style_island: Island::Apps,
             away: vec![],
@@ -1920,6 +1928,13 @@ impl State {
             return self.tasks.clone();
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && self.belongs(w, monitor)))
+    }
+    pub fn more_target(&self, act: &Act) -> bool {
+        self.more_preview.as_ref().is_some_and(|p| match act {
+            Act::App(id) => *id == p.app && self.preview_one.is_none(),
+            Act::One(id, h) => *id == p.app && self.preview_one == Some(*h),
+            _ => false,
+        })
     }
     pub fn preview_target<'a>(&self, act: &'a Act, monitor: isize) -> Option<(&'a str, Option<isize>)> {
         match act {

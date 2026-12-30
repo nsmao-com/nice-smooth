@@ -200,6 +200,8 @@ pub enum Tick {
     StartGroup,
     /// The pointer left a preview.
     Unhover,
+    /// Cross the gap from a More apps button to its window cards.
+    LeaveMorePreview,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -936,12 +938,16 @@ impl App {
     }
 
     fn measure_previews(&mut self) -> bool {
-        let Some((id, monitor)) = self.shown.window_preview() else {
+        let Some((id, monitor, _)) = self.shown.window_preview(&self.st) else {
             self.st.preview_aspects.clear();
             return false;
         };
         let Some(screen) = self.screen(monitor) else { return false };
         let list = self.st.previews_on(id, monitor);
+        if self.st.more_preview.is_some() && (list.is_empty() || !self.st.previewed(id, monitor)) {
+            self.close_more_preview();
+            return true;
+        }
         let (page, _, count) = views::widgets::preview_range_for(&self.st, screen.ctx, id, list.len());
         let mut aspects = HashMap::new();
         if !self.st.private_previews(monitor) {
@@ -1399,6 +1405,13 @@ impl App {
                 taskbar::check_cover();
             }
             Tick::Tip => self.show_tip(),
+            Tick::LeaveMorePreview => {
+                if !matches!(self.grab, crate::input::Grab::None) {
+                    self.after(Tick::LeaveMorePreview, 260);
+                } else if !self.pointer_in_more_preview() {
+                    self.close_more_preview();
+                }
+            }
             Tick::PowerMenu => self.power_menu_due(),
             Tick::Peek => self.peek_now(),
             Tick::TrayBlink => {
@@ -3627,6 +3640,19 @@ impl App {
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
+    pub(crate) fn close_more_preview(&mut self) {
+        if self.st.more_preview.take().is_some() {
+            self.cancel(Tick::LeaveMorePreview);
+            self.end_peek();
+            self.st.preview_one = None;
+            self.st.preview_page = 0;
+            self.st.preview_aspects.clear();
+            if matches!(self.focus, Some((_, Slot::Sheet, _))) {
+                self.show_focus(None);
+            }
+            self.dirty |= topic::VIEW;
+        }
+    }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
@@ -3688,6 +3714,7 @@ impl App {
     }
 
     fn open_panel(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>, focus: bool) {
+        self.close_more_preview();
         if matches!(what, What::Settings(_) | What::Welcome(_)) {
             self.shown.parked = None;
             self.st.settings_scroll = None;
@@ -3783,6 +3810,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.close_more_preview();
         self.cancel(Tick::Unhover);
         if what == What::Quick(Quick::Main) {
             // Use the same refresh and device watches as a click, without focus.
@@ -3923,6 +3951,7 @@ impl App {
 
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.close_more_preview();
         self.st.qr = None;
         self.st.preview_one = None;
         self.st.preview_page = 0;
@@ -4033,6 +4062,7 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
+        self.close_more_preview();
         self.close_flyout();
         self.panel_turn += 1;
         if self.font_menu() {

@@ -59,7 +59,10 @@ fn page_grid(st: &State, ctx: Ctx, n: usize, keys: f32) -> (usize, usize, usize)
 }
 
 fn preview_room(st: &State, ctx: Ctx) -> f32 {
-    if st.cfg.bar.split {
+    if st.more_preview.is_some() {
+        let grid = size(st, ctx, &What::Widget(Island::Apps));
+        (crate::layout::popover_room(st, ctx) - grid.1 - crate::layout::MORE_GAP - 12.).max(1.)
+    } else if st.cfg.bar.split {
         crate::layout::popover_room(st, ctx).max(1.0)
     } else {
         ctx.h - 90.0
@@ -128,7 +131,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Tray => super::quick::tray_size(st, ctx),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(APP_COLS) as f32 * APP_W + 24.0, (n.div_ceil(APP_COLS) as f32 * APP_H + 24.0).min(max))
+                // Leave room for at least one row of previews. The grid scrolls
+                // rather than moving away from the pointer when a preview opens.
+                let cap = (crate::layout::popover_room(st, ctx) - 230.).max(APP_H + 24.).min(max);
+                (n.min(APP_COLS) as f32 * APP_W + 24.0, (n.div_ceil(APP_COLS) as f32 * APP_H + 24.0).min(cap))
             }
             _ => (300.0, 200.0),
         },

@@ -111,7 +111,7 @@ fn reach(st: &State, monitor: isize, slot: Slot, act: &Act) -> Option<Reach> {
         },
         (Slot::Bar(_), Act::Toggle(w @ What::Widget(Island::Apps))) => Some(Reach::Panel(w.clone())),
         (Slot::Bar(_), Act::ShowDesktop) => Some(Reach::Desktop),
-        (Slot::Pop, Act::Window(w)) | (Slot::Bar(_) | Slot::Pop, Act::One(_, w)) => Some(Reach::Window(*w)),
+        (Slot::Pop | Slot::Sheet, Act::Window(w)) | (Slot::Bar(_) | Slot::Pop, Act::One(_, w)) => Some(Reach::Window(*w)),
         _ => None,
     }
 }
@@ -350,14 +350,14 @@ impl App {
                         self.feel(n, Slot::Bar(i), place, None);
                         self.take_island(n, i, px, x);
                     }
-                    (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
-                        let (place, px, py) = (*place, *px, *py);
-                        let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
+                    (Slot::Pop | Slot::Sheet, None) if far > WINDOW_DRAG && self.shown.window_preview(&self.st).is_some_and(|(_, _, at)| at == *slot) => {
+                        let (slot, place, px, py) = (*slot, *place, *px, *py);
+                        let Some((Act::Window(win), r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         if *target != press_target(&self.st, &Act::Window(win), "") {
                             return;
                         }
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
-                        self.feel(n, Slot::Pop, place, None);
+                        self.feel(n, slot, place, None);
                         self.close(false);
                         self.point(n, None);
                         // An earlier press does not count.
@@ -654,10 +654,10 @@ impl App {
         self.st.cfg.bar.peek && !self.run.hands_off && self.shown.menu.is_none() && matches!(self.grab, Grab::None)
     }
     fn peek_panel_hovered(&self) -> bool {
-        let Some((input, Slot::Pop, _)) = self.hover else { return false };
+        let Some((input, slot, _)) = self.hover else { return false };
         let Some(n) = self.index(input) else { return false };
         let monitor = self.screens[n].m.id;
-        self.may_peek() && self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Windows(_)) && p.monitor == monitor) && !self.st.private_previews(monitor)
+        self.may_peek() && self.shown.window_preview(&self.st).is_some_and(|(_, m, at)| m == monitor && at == slot) && !self.st.private_previews(monitor)
     }
     // DWM reveals the original window on its own display, not inside the hovered card.
     fn may_peek_window(&self, h: isize) -> bool {
@@ -680,7 +680,9 @@ impl App {
         let screen = &self.screens[self.index(input)?];
         match (slot, &screen.spot(slot, place)?.0.act) {
             (Slot::Bar(_), Act::ShowDesktop) if !self.is_hot_corner(screen) => Some((0, screen.show)),
-            (Slot::Pop, Act::Window(h) | Act::CloseWindow(h) | Act::Minimize(h, _) | Act::Topmost(h, _, _)) if self.may_peek_window(*h) && !wins::elsewhere(*h) => Some((*h, screen.show)),
+            (Slot::Pop | Slot::Sheet, Act::Window(h) | Act::CloseWindow(h) | Act::Minimize(h, _) | Act::Topmost(h, _, _)) if self.may_peek_window(*h) && !wins::elsewhere(*h) => {
+                Some((*h, screen.show))
+            }
             _ => None,
         }
     }
@@ -715,7 +717,26 @@ impl App {
 
     fn in_hover_panel(&self, n: usize, slot: Slot) -> bool {
         let screen = &self.screens[n];
+        if slot == Slot::Sheet && self.st.more_preview.is_some() {
+            return self.is_open(&What::Widget(Island::Apps), screen.m.id);
+        }
         self.shown.panel.as_ref().is_some_and(|p| screen.surface(slot).is_some_and(|s| hover_content(p, screen.m.id, &s.what)))
+    }
+
+    fn more_button(&self, slot: Slot, monitor: isize) -> bool {
+        slot == Slot::Pop && self.is_open(&What::Widget(Island::Apps), monitor)
+    }
+
+    pub(crate) fn pointer_in_more_preview(&self) -> bool {
+        let Some(p) = self.shown.panel.as_ref() else { return false };
+        let Some(screen) = self.screen(p.monitor) else { return false };
+        let (sx, sy) = self.pointer();
+        let (x, y) = screen.desktop_point(sx, sy);
+        match screen.hit(&self.st, x, y) {
+            Some((Slot::Sheet, _)) => true,
+            Some((Slot::Pop, Some(place))) => screen.spot(Slot::Pop, place).is_some_and(|(s, _)| self.st.more_target(&s.act)),
+            _ => false,
+        }
     }
 
     /// A resize can send a leave event without another move. Check the live
@@ -739,6 +760,15 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        let more = hit.is_some_and(|(win, slot, _)| self.index(win).is_some_and(|n| self.more_button(slot, self.screens[n].m.id)));
+        if self.st.more_preview.is_some() {
+            let retained = hit.is_some_and(|(_, slot, _)| slot == Slot::Sheet) || more && spot.as_ref().is_some_and(|(act, _)| self.st.more_target(act));
+            if retained {
+                self.cancel(Tick::LeaveMorePreview);
+            } else {
+                self.after(Tick::LeaveMorePreview, 260);
+            }
+        }
         if self.dropping {
             let to = hit.zip(spot).and_then(|((w, slot, _), s)| reach(&self.st, self.screens[self.index(w)?].m.id, slot, &s.0));
             if to.is_some() {
@@ -748,13 +778,30 @@ impl App {
         }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
+        if more && self.shown.menu.is_none() && self.finger.is_none() {
+            self.cancel(Tick::Unhover);
+            if let Some((act, _)) = &spot {
+                if self.st.more_target(act) {
+                    return;
+                }
+                if let Some(monitor) = self.shown.panel.as_ref().map(|p| p.monitor) {
+                    if self.st.preview_target(act, monitor).is_some() {
+                        self.after(Tick::Tip, u64::from(self.st.cfg.bar.preview_delay));
+                        return;
+                    }
+                    self.deferred_preview = matches!(act, Act::App(_) | Act::One(..));
+                }
+            }
+        }
         let windows = match &spot {
             Some((act, _)) => {
                 hit.filter(|h| matches!(h.1, Slot::Bar(_))).and_then(|h| self.index(h.0)).and_then(|n| self.st.preview_target(act, self.screens[n].m.id).map(|t| (t, self.screens[n].m.id)))
             }
             _ => None,
         };
-        self.deferred_preview = matches!(hit, Some((_, Slot::Bar(Island::Apps), _))) && matches!(&spot, Some((Act::App(_) | Act::One(..), _))) && (windows.is_none() || !self.allows_preview());
+        if !more {
+            self.deferred_preview = matches!(hit, Some((_, Slot::Bar(Island::Apps), _))) && matches!(&spot, Some((Act::App(_) | Act::One(..), _))) && (windows.is_none() || !self.allows_preview());
+        }
         // The pictures of its windows are what one points at an app for.
         let delay = u64::from(self.st.cfg.bar.preview_delay);
         let rest = match (calling, windows) {
@@ -842,6 +889,18 @@ impl App {
                 None => {}
             }
             return;
+        }
+        if self.more_button(slot, mon) && self.finger.is_none() {
+            if let Some((id, one)) = self.st.preview_target(&s.act, mon) {
+                self.cancel(Tick::LeaveMorePreview);
+                self.end_peek();
+                self.st.more_preview = Some(MorePreview { app: id.into(), x: r.cx() });
+                self.st.preview_one = one;
+                self.st.preview_page = 0;
+                self.dirty |= topic::APPS | topic::VIEW;
+                return;
+            }
+            self.deferred_preview = matches!(s.act, Act::App(_) | Act::One(..));
         }
         if matches!(slot, Slot::Bar(_)) {
             if matches!(&s.act, Act::Url(to) if to == crate::views::bar::BIN) {
@@ -1379,8 +1438,8 @@ impl App {
         self.dirty |= topic::APPS;
     }
     fn preview_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        let Some(What::Windows(id)) = self.panel() else { return false };
-        let Some((n, Slot::Pop)) = self.front() else { return false };
+        let Some((id, _, slot)) = self.shown.window_preview(&self.st) else { return false };
+        let Some((n, at)) = self.front().filter(|(_, at)| *at == slot) else { return false };
         let ctx = self.screens[n].ctx;
         let windows = self.st.previews_on(id, ctx.monitor);
         let (page, pages, count) = crate::views::widgets::preview_range_for(&self.st, ctx, id, windows.len());
@@ -1412,14 +1471,14 @@ impl App {
             self.turn_preview(to);
             self.focus_preview = Some(h);
         } else {
-            self.focus_card(n, h);
+            self.focus_card(n, at, h);
         }
         true
     }
-    fn focus_card(&mut self, n: usize, h: isize) {
-        let Some(s) = self.screens[n].surface(Slot::Pop) else { return };
+    fn focus_card(&mut self, n: usize, slot: Slot, h: isize) {
+        let Some(s) = self.screens[n].surface(slot) else { return };
         if let Some(place) = preview_place(s.page.out.spots.iter().map(|spot| &spot.act), PreviewControl::Window(h)) {
-            self.focus_on(n, Slot::Pop, place);
+            self.focus_on(n, slot, place);
         }
     }
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
@@ -1432,8 +1491,8 @@ impl App {
         // Not those in a list, which has to scroll on when one of them comes along.
         let over = place.filter(|p| matches!(p, Place::Chrome(_))).and_then(|p| Some(self.screens[n].spot(slot, p)?.0.act.clone()));
         if matches!(self.grab, Grab::None) && !self.dropping {
-            if slot == Slot::Pop {
-                if let Some(What::Windows(id)) = self.panel() {
+            if let Some((id, _, at)) = self.shown.window_preview(&self.st) {
+                if slot == at {
                     let (page, pages, _) = crate::views::widgets::preview_range(&self.st, self.screens[n].ctx, id);
                     if pages > 1 {
                         let steps = self.window_steps(turn.delta);
@@ -1867,6 +1926,10 @@ impl App {
         }
         let searching = self.panel() == Some(&What::Start) && self.st.edit_app.is_none() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
+            VK_ESCAPE if !menu && self.st.more_preview.is_some() => {
+                self.close_more_preview();
+                return;
+            }
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !menu && !self.soft && !ctrl && !shift && self.st.field.is_none() && self.preview_key(k) => return,
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if fonts && !self.st.draft(Field::Font).is_empty() => {
@@ -2215,7 +2278,7 @@ impl App {
         true
     }
     fn preview_control(&self, w: isize, slot: Slot, p: Place) -> Option<PreviewControl> {
-        if slot != Slot::Pop {
+        if !matches!(slot, Slot::Pop | Slot::Sheet) {
             return None;
         }
         let s = self.screens[self.index(w)?].surface(slot)?;
@@ -2227,7 +2290,7 @@ impl App {
     pub(crate) fn preview_controls(&self) -> PreviewControls {
         // A neighbouring icon can slide into the same spot while the pointer is still.
         let app = self.hover.and_then(|(w, slot, p)| {
-            if slot != Slot::Bar(Island::Apps) {
+            if slot != Slot::Bar(Island::Apps) && !self.more_button(slot, self.screens[self.index(w)?].m.id) {
                 return None;
             }
             preview_owner(&self.screens[self.index(w)?].spot(slot, p?)?.0.act)
@@ -2265,9 +2328,9 @@ impl App {
             }
         }
         let target = self.focus_preview.take();
-        if let Some(h) = target.filter(|_| !self.soft && matches!(self.panel(), Some(What::Windows(_)))) {
-            if let Some((n, Slot::Pop)) = self.front() {
-                self.focus_card(n, h);
+        if let Some(h) = target.filter(|_| !self.soft && self.shown.window_preview(&self.st).is_some()) {
+            if let Some((n, slot @ (Slot::Pop | Slot::Sheet))) = self.front() {
+                self.focus_card(n, slot, h);
             }
         } else if std::mem::take(&mut self.focus_tray) && matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Widget(Island::Tray))) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
@@ -2295,7 +2358,8 @@ impl App {
                         if self.deferred_preview && !self.dropping {
                             let screen = &self.screens[n];
                             let act = place.and_then(|p| screen.spot(slot, p)).map(|(s, _)| &s.act);
-                            if let Some(act) = act.filter(|act| preview_ready(&self.st, screen.m.id, act, self.allows_preview())) {
+                            let allowed = self.allows_preview() || self.more_button(slot, screen.m.id) && self.shown.menu.is_none();
+                            if let Some(act) = act.filter(|act| preview_ready(&self.st, screen.m.id, act, allowed)) {
                                 self.previews(hit, Some((act.clone(), None)));
                             }
                         }
@@ -2537,7 +2601,7 @@ impl App {
     pub fn close_window(&mut self, h: isize) {
         wins::close(h);
         self.after(Tick::Windows, 200);
-        if matches!(self.panel(), Some(What::Windows(_))) {
+        if self.shown.window_preview(&self.st).is_some() {
             // It may ask whether to save first, so its picture stays until it is really gone.
             return;
         }
