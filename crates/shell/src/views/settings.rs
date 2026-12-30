@@ -422,6 +422,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
+            "status.battery_news",
             "status.devices",
             "status.keyboard",
             "status.keyboard_case",
@@ -1046,6 +1047,7 @@ fn islands(l: &mut List) {
                 &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
                 picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
             );
+            l.toggle(tr("Show battery changes"), tr("Power connection, charge level and battery saver"), cfg.status.battery_news, |c| c.status.battery_news ^= true);
         }
     }
     if st.net.bluetooth.is_some() {

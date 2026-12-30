@@ -466,6 +466,8 @@ pub struct App {
     corner: Option<CornerVisit>,
     pub desk_key: Option<(usize, Instant)>,
     pub game: bool,
+    /// A full-screen game, even if the user wants the bar shortcuts to stay active.
+    fullscreen_game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
     visible: bool,
@@ -665,6 +667,7 @@ impl App {
             corner: None,
             desk_key: None,
             game: false,
+            fullscreen_game: false,
             xbox: false,
             visible: true,
             looks: 0,
@@ -1056,6 +1059,7 @@ impl App {
             st.song_until,
             st.light.map(|l| l.1),
             st.hint.as_ref().map(|h| h.until),
+            st.battery_news.and_then(|n| n.shown.map(|(_, end)| end)),
             st.toast.as_ref().map(|t| t.until),
             st.code.as_ref().map(|c| c.until),
             st.shot.map(|s| s.until),
@@ -1501,6 +1505,8 @@ impl App {
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
+                    // Do not replay a queued warning if AC was restored while asleep.
+                    self.power();
                     self.after(Tick::Display, 1500);
                     self.later(Tick::WakeDisplay, 5000);
                     self.after(Tick::Look, 0);
@@ -1516,9 +1522,14 @@ impl App {
             }
             Ev::Saver(bit, on) => {
                 let was = self.st.saving();
+                let initial = self.st.saver_sources & bit == 0;
                 self.st.saver_sources |= bit;
                 self.st.saver = self.st.saver & !bit | if on { bit } else { 0 };
                 self.power();
+                // Registering a power signal reports its initial value, not a change.
+                if initial && self.st.battery_news.is_some_and(|n| matches!(n.change, BatteryChange::Saver(_)) && n.shown.is_none()) {
+                    self.st.battery_news = None;
+                }
                 self.dirty |= topic::POWER | topic::VIEW;
                 if self.st.saving() != was {
                     self.look();
@@ -2962,6 +2973,7 @@ impl App {
             }
         }
         let front_is_game = !covered.is_empty() && (self.xbox || self.known_game(front) && wins::fullscreen(front).is_some() || wins::game_running());
+        self.fullscreen_game = front_is_game;
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         let changed = game != self.game;
@@ -3021,6 +3033,7 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        self.present_battery();
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = if self.game { taken(&self.covered, id) } else { self.covered.contains(&id) };
@@ -3080,7 +3093,7 @@ impl App {
         let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until > now);
         let told = st.tells(monitor) && (code || toast);
-        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
+        level || st.battery_change(monitor, true).is_some() || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
     }
     // Observe instead of adding a hit region over the player's controls.
     fn watch_fullscreen_edge(&mut self) {
@@ -3206,6 +3219,39 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.clearance()) * s.scale)
     }
 
+    fn present_battery(&mut self) {
+        let Some(news) = self.st.battery_news else { return };
+        let status = &self.st.cfg.status;
+        let next = if !status.battery_news || !status.shows(Symbol::Battery) || self.st.battery.is_none() {
+            None
+        } else {
+            let spot = self.battery_spot(news);
+            news.present(Instant::now(), spot)
+        };
+        if next != Some(news) {
+            self.st.battery_news = next;
+            self.dirty |= topic::POWER | topic::PILL;
+        }
+    }
+    fn battery_spot(&self, news: BatteryNews) -> Option<BatterySpot> {
+        if !self.visible || self.game || self.fullscreen_game || self.xbox || self.shown.panel.is_some() || self.shown.menu.is_some() {
+            return None;
+        }
+        let st = &self.st;
+        let screen = self.screen(st.main).or_else(|| self.screens.first())?;
+        let id = screen.m.id;
+        let full = self.covered.contains(&id);
+        if !news.change.low() && (full || news.shown.is_none() && self.quiet()) {
+            return None;
+        }
+        let away = full || (st.hide_on(id) == Hide::Always || self.reached.contains(&id)) && self.revealed != Some(id);
+        if !away && screen.island(Island::Status).is_some() {
+            return Some(BatterySpot::Status(id));
+        }
+        // Leave volume, brightness and other direct input feedback in place.
+        let busy = matches!(st.pill(id), Pill::Volume | Pill::Light | Pill::Hint | Pill::Keyboard);
+        (st.cfg.pill.visible && st.cfg.bar.is_on(Island::Pill, st.key(id)) && !busy).then_some(BatterySpot::Pill(id))
+    }
     fn power(&mut self) -> bool {
         let before = self.st.battery;
         let mut b = power::battery();
@@ -3215,8 +3261,9 @@ impl App {
             }
         }
         if b != before {
+            self.st.battery_news = BatteryNews::updated(self.st.battery_news, before, b);
             self.st.battery = b;
-            self.dirty |= topic::POWER;
+            self.dirty |= topic::POWER | topic::PILL;
         }
         power_source_changed(before, b)
     }
@@ -4757,6 +4804,50 @@ mod tests {
     }
     fn bat(percent: u8, charging: bool, plugged: bool, saver: bool, minutes: Option<u32>) -> power::Battery {
         power::Battery { percent, charging, plugged, saver, minutes }
+    }
+
+    #[test]
+    fn battery_news_tracks_crossings_not_every_percentage_point() {
+        use BatteryChange::*;
+        let dc = |n| Some(bat(n, false, false, false, None));
+        let ac = |n| Some(bat(n, n < 100, true, false, None));
+        let saver = Some(bat(70, false, false, true, None));
+        let change = |a, b| BatteryNews::updated(None, a, b).map(|n| n.change);
+        assert_eq!(change(None, dc(6)), None);
+        assert_eq!(change(dc(55), None), None);
+        assert_eq!(change(dc(71), dc(70)), None);
+        assert_eq!(change(dc(70), ac(70)), Some(Plugged));
+        assert_eq!(change(ac(70), dc(70)), Some(Unplugged));
+        assert_eq!(change(dc(70), saver), Some(Saver(true)));
+        assert_eq!(change(saver, dc(70)), Some(Saver(false)));
+        assert_eq!(change(ac(99), ac(100)), Some(Full));
+        assert_eq!(change(dc(21), dc(20)), Some(Low));
+        assert_eq!(change(dc(18), dc(17)), None);
+        assert_eq!(change(dc(11), dc(10)), Some(Critical));
+        assert_eq!(change(dc(9), dc(11)), None);
+        assert_eq!(change(ac(8), dc(8)), Some(Critical));
+    }
+    #[test]
+    fn only_low_battery_waits_and_only_while_it_still_matters() {
+        let t = Instant::now();
+        let ac = Some(bat(19, true, true, false, None));
+        let low = Some(bat(19, false, false, false, None));
+        let saver = Some(bat(19, false, false, true, None));
+        let plug = BatteryNews::updated(None, low, ac).unwrap();
+        assert_eq!(plug.present(t, None), None);
+        let bar = Some(BatterySpot::Status(1));
+        let pill = Some(BatterySpot::Pill(1));
+        let quick = plug.present(t, bar).unwrap();
+        assert_eq!(quick.present(t + Duration::from_millis(2500), bar), None);
+        let pending = BatteryNews::updated(None, ac, low).unwrap();
+        assert_eq!(pending.present(t, None), Some(pending));
+        assert_eq!(BatteryNews::updated(Some(pending), low, ac), Some(plug));
+        assert_eq!(BatteryNews::updated(Some(pending), low, saver), Some(pending));
+        assert_eq!(BatteryNews::updated(Some(pending), low, None), None);
+        let wake = t + Duration::from_secs(45);
+        let shown = pending.present(wake, pill).unwrap();
+        assert_eq!(shown.present(wake + Duration::from_secs(5), bar).unwrap().shown, Some((BatterySpot::Status(1), wake + Duration::from_secs(6))));
+        assert_eq!(shown.present(wake + Duration::from_secs(6), pill), None);
     }
 
     #[test]

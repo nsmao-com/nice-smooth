@@ -685,6 +685,97 @@ pub struct Hint {
     pub restore: Option<os::audio::Restore>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatteryChange {
+    Plugged,
+    Unplugged,
+    Full,
+    Low,
+    Critical,
+    Saver(bool),
+}
+
+impl BatteryChange {
+    pub fn low(self) -> bool {
+        matches!(self, Self::Low | Self::Critical)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Plugged => tr("Plugged in"),
+            Self::Unplugged => tr("On battery"),
+            Self::Full => tr("Battery full"),
+            Self::Low => tr("Low battery"),
+            Self::Critical => tr("Very low battery"),
+            Self::Saver(true) => tr("Battery saver on"),
+            Self::Saver(false) => tr("Battery saver off"),
+        }
+    }
+    fn warning(b: os::power::Battery) -> Option<Self> {
+        if b.plugged {
+            None
+        } else if b.percent <= 10 {
+            Some(Self::Critical)
+        } else if b.percent <= smooth_core::config::Status::LOW {
+            Some(Self::Low)
+        } else {
+            None
+        }
+    }
+    fn between(before: os::power::Battery, after: os::power::Battery) -> Option<Self> {
+        if let Some(next) = Self::warning(after) {
+            let previous = Self::warning(before);
+            if previous.is_none() || next == Self::Critical && previous != Some(next) {
+                return Some(next);
+            }
+        }
+        if before.plugged != after.plugged {
+            Some(if after.plugged { Self::Plugged } else { Self::Unplugged })
+        } else if after.plugged && before.percent < 100 && after.percent == 100 {
+            Some(Self::Full)
+        } else if before.saver != after.saver {
+            Some(Self::Saver(after.saver))
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatterySpot {
+    Status(isize),
+    Pill(isize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatteryNews {
+    pub change: BatteryChange,
+    /// The deadline starts when the message can actually appear.
+    pub shown: Option<(BatterySpot, Instant)>,
+}
+impl BatteryNews {
+    pub fn updated(previous: Option<Self>, before: Option<os::power::Battery>, after: Option<os::power::Battery>) -> Option<Self> {
+        let (before, after) = (before?, after?);
+        // Windows can enable the saver immediately after a low reading.
+        if previous.is_some_and(|n| n.change.low() && Some(n.change) == BatteryChange::warning(after)) {
+            return previous;
+        }
+        if let Some(change) = BatteryChange::between(before, after) {
+            return Some(Self { change, shown: None });
+        }
+        previous.filter(|n| !n.change.low() && (n.change != BatteryChange::Full || after.percent == 100))
+    }
+    pub fn present(self, now: Instant, spot: Option<BatterySpot>) -> Option<Self> {
+        if self.shown.is_some_and(|(_, end)| end <= now) {
+            return None;
+        }
+        let Some(spot) = spot else {
+            return (self.change.low() && self.shown.is_none()).then_some(self);
+        };
+        let until = self.shown.map_or_else(|| now + Duration::from_millis(if self.change.low() { 6000 } else { 2500 }), |(_, end)| end);
+        Some(Self { change: self.change, shown: Some((spot, until)) })
+    }
+}
+
 /// How long paused music stays in the pill, where one can go on with it.
 const SILENCE: Duration = Duration::from_secs(300);
 
@@ -700,6 +791,7 @@ pub enum Pill {
     Light,
     /// Something small that has just changed.
     Hint,
+    Battery,
     Toast,
     Shot,
     Code,
@@ -830,6 +922,7 @@ pub struct State {
     pub net: os::net::Net,
     pub device_request: u32,
     pub battery: Option<os::power::Battery>,
+    pub battery_news: Option<BatteryNews>,
     /// Not 0 while Windows saves energy, see `Ev::Saver`.
     pub saver: u8,
     pub saver_sources: u8,
@@ -1110,6 +1203,7 @@ impl State {
             net: Default::default(),
             device_request: 0,
             battery: None,
+            battery_news: None,
             saver: 0,
             saver_sources: 0,
             can_hibernate: false,
@@ -1834,6 +1928,12 @@ impl State {
         };
         Some(corner).filter(|c| there && *c != Corner::Off)
     }
+    pub fn battery_change(&self, monitor: isize, pill: bool) -> Option<BatteryChange> {
+        let news = self.battery_news?;
+        let (spot, until) = news.shown?;
+        let here = if pill { BatterySpot::Pill(monitor) } else { BatterySpot::Status(monitor) };
+        (spot == here && until > Instant::now()).then_some(news.change)
+    }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         if !self.cfg.pill.visible {
@@ -1848,6 +1948,8 @@ impl State {
             Pill::Keyboard
         } else if self.hint.as_ref().is_some_and(|h| h.until > now) {
             Pill::Hint
+        } else if self.battery_change(monitor, true).is_some() {
+            Pill::Battery
         } else {
             self.pill_below(monitor)
         }

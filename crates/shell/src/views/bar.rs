@@ -248,6 +248,10 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Pill => Some(match st.pill(monitor) {
             Pill::Live => (st.live.clone()?, Act::Toggle(What::Widget(Island::Ai))),
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
+            Pill::Battery => {
+                let (b, change) = (st.battery.as_ref()?, st.battery_change(monitor, true)?);
+                (format!("{} {}", change.label(), smooth_core::i18n::percent(b.percent)), Act::Toggle(What::Quick(Quick::Power)))
+            }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
@@ -878,6 +882,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                         f.gap(3.0);
                                         f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), 12.5, 400, c.dim);
                                     }
+                                    if let Some(change) = st.battery_change(ctx.monitor, false) {
+                                        let color = match change {
+                                            BatteryChange::Critical => c.bad,
+                                            BatteryChange::Low => c.warn,
+                                            _ => c.dim,
+                                        };
+                                        f.gap(5.0);
+                                        f.text(change.label(), 12.5, 600, color);
+                                    }
                                 }
                                 _ => {}
                             }
@@ -1462,7 +1475,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
+    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Battery) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
@@ -1732,6 +1745,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(l) = st.keyboard.layout() else { return };
             let mode = st.keyboard.sign.unwrap_or("");
             hint(f, g::KEYBOARD, &l.name, mode, wide);
+        }
+        Pill::Battery => {
+            if let (Some(b), Some(change)) = (st.battery.as_ref(), st.battery_change(ctx.monitor, true)) {
+                hint(f, battery_glyph(b), change.label(), &smooth_core::i18n::percent(b.percent), wide);
+            }
         }
         Pill::Hint => {
             let Some(Hint { glyph, what, how, restore, .. }) = &st.hint else { return };
@@ -2414,6 +2432,26 @@ mod tests {
         st.cfg.status.hidden = Symbol::ALL.to_vec();
         let time = size(&st, &sh, ctx, Island::Status).0;
         assert!(time > 40.0 && time < whole, "{time} {whole}");
+    }
+    #[test]
+    fn battery_news_uses_one_surface_and_opens_the_power_panel() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, ctx, e) = (state(), screen(900.), Easel::new());
+        let fonts = smooth_compose::Gfx::fonts().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        st.battery = Some(smooth_platform::power::Battery { percent: 8, charging: false, plugged: false, saver: false, minutes: None });
+        let width = |st: &State| size(st, &fonts, ctx, Island::Status).0;
+        let base = width(&st);
+        st.battery_news = Some(BatteryNews { change: BatteryChange::Critical, shown: Some((BatterySpot::Status(ctx.monitor), until)) });
+        assert!(width(&st) > base);
+        assert_ne!(st.pill(ctx.monitor), Pill::Battery);
+        st.battery_news.as_mut().unwrap().shown = Some((BatterySpot::Pill(ctx.monitor), until));
+        assert_eq!(width(&st), base);
+        assert_eq!(st.pill(ctx.monitor), Pill::Battery);
+        assert_ne!(st.pill(ctx.monitor + 1), Pill::Battery);
+        let out = e.draw(&st, ctx, size(&st, &fonts, ctx, Island::Pill), |ui| draw(ui, Island::Pill));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Power))) && s.label.contains('8')));
     }
     #[test]
     fn a_battery_stands_out_when_something_is_up() {

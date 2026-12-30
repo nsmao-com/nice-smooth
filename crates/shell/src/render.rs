@@ -200,6 +200,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.sound.quiet = (name != "bar-mic-missing").then_some(name == "bar-mic-muted");
             return Some(vec![]);
         }
+        "bar-battery-news" => {
+            st.battery.as_mut()?.percent = 18;
+            st.battery_news = Some(BatteryNews { change: BatteryChange::Low, shown: Some((BatterySpot::Status(1), Instant::now() + Duration::from_secs(60))) });
+            return Some(vec![]);
+        }
         "bar-airplane" | "bar-charging" | "bar-saver" | "bar-low" => {
             let b = st.battery.as_mut()?;
             match name {
@@ -646,6 +651,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
+                    "battery" => {
+                        st.battery.as_mut()?.percent = 8;
+                        st.battery_news = Some(BatteryNews { change: BatteryChange::Critical, shown: Some((BatterySpot::Pill(1), soon)) });
+                    }
                     "louder" => return Some(vec![views::bar::volume_tip(0.4)]),
                     "keyboard" => st.keyboard_until = Some(soon),
                     "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon, restore: None }),
