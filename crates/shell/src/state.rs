@@ -1082,7 +1082,8 @@ pub struct State {
     pub found: crate::jobs::Found,
     pub magpie_total: Option<usize>,
     pub last_provider: Option<String>,
-    pub refreshing_limits: bool,
+    pub refreshing_magpie: bool,
+    pub reading_limits: bool,
     pub routes: Option<Vec<smooth_core::usage::magpie::Route>>,
     pub live: Option<String>,
     pub live_loading: bool,
@@ -1223,6 +1224,10 @@ pub struct NoteRow {
     pub open: bool,
 }
 impl State {
+    pub fn limits_busy(&self) -> bool {
+        self.reading_limits || self.refreshing_magpie
+    }
+
     pub fn palette(&self) -> Palette {
         use smooth_core::color::{readable, rgb};
         use smooth_core::config::Theme;
@@ -1363,7 +1368,8 @@ impl State {
             found: Default::default(),
             magpie_total: None,
             last_provider: None,
-            refreshing_limits: false,
+            refreshing_magpie: false,
+            reading_limits: false,
             routes: None,
             live: None,
             live_loading: false,

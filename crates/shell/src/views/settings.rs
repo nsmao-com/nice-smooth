@@ -1563,7 +1563,7 @@ fn magpie_status(st: &State) -> String {
             let n = st.accounts.iter().filter(|p| p.id.starts_with("magpie:")).count();
             format!("{}: {n}/{total}", tr("Cached limits"))
         }
-        None if st.refreshing_limits => tr("Refreshing…").into(),
+        None if st.refreshing_magpie => tr("Refreshing…").into(),
         None => tr("Magpie unavailable").into(),
     }
 }

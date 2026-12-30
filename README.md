@@ -278,6 +278,7 @@ is only read while the home panel, the pill or login codes need it.
 ## Limits from anywhere
 
 Open **AI limits** on the bar and click a session or week to see the percentage readings Smooth has received.
+Use **Refresh** to reread enabled sources, including Magpie, and bypass the five-minute cache for custom HTTPS sources.
 Point at the graph for a value and its local time. The line stops at the latest reading; the clock marks the next known reset.
 For longer limits, **Last 5h** zooms in on the same limit. It does not switch accounts or fetch more data.
 

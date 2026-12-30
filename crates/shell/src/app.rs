@@ -1529,8 +1529,7 @@ impl App {
                 jobs::live(&self.link);
             }
             Tick::Limits => {
-                self.refresh_magpie();
-                jobs::limits(&self.link, &self.st.cfg.ai);
+                self.refresh_limits(false);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
             }
             Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
@@ -2574,7 +2573,7 @@ impl App {
             Msg::PanelFailed => self.say("Magpie", tr("Magpie unavailable")),
             Msg::Magpie(turn, reading) => {
                 if jobs::MAGPIE.counts(turn) && st.cfg.ai.magpie {
-                    st.refreshing_limits = false;
+                    st.refreshing_magpie = false;
                     st.accounts.retain(|p| !p.id.starts_with("magpie:"));
                     st.magpie_total = reading.as_ref().map(|r| r.total);
                     st.last_provider = reading.and_then(|r| {
@@ -2585,16 +2584,19 @@ impl App {
                     self.limits();
                 }
             }
-            Msg::Limits(mut accounts, found) => {
+            Msg::Limits(turn, result) => {
+                st.reading_limits = false;
+                self.dirty |= topic::LIMITS;
+                let Some((mut accounts, found)) = result.filter(|_| jobs::LIMITS.counts(turn)) else {
+                    self.after(Tick::Limits, 0);
+                    return;
+                };
                 accounts.extend(st.accounts.iter().filter(|p| p.id.starts_with("magpie:")).cloned());
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
-                if st.accounts != accounts || st.found != found {
-                    (st.accounts, st.found) = (accounts, found);
-                    self.dirty |= topic::LIMITS;
-                }
+                (st.accounts, st.found) = (accounts, found);
                 self.limits();
             }
             Msg::Release(a) => self.newest(a),
@@ -4400,12 +4402,17 @@ impl App {
             }
         }
     }
-    pub fn refresh_magpie(&mut self) {
-        if self.st.cfg.ai.magpie && !self.st.refreshing_limits {
-            self.st.refreshing_limits = true;
-            self.dirty |= topic::LIMITS;
-            jobs::magpie(&self.link);
+    pub fn refresh_limits(&mut self, manual: bool) {
+        if manual && self.st.limits_busy() {
+            return;
         }
+        if !self.st.reading_limits {
+            self.st.reading_limits = jobs::limits(&self.link, &self.st.cfg.ai, manual);
+        }
+        if self.st.cfg.ai.magpie && !self.st.refreshing_magpie {
+            self.st.refreshing_magpie = jobs::magpie(&self.link);
+        }
+        self.dirty |= topic::LIMITS;
     }
 
     /// Say when a limit is nearly used up, and when it is back.
@@ -4856,6 +4863,7 @@ impl App {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {
+            jobs::LIMITS.next();
             if was.ai.history != now.ai.history {
                 if !now.ai.history {
                     self.st.limit_history = Default::default();
@@ -4873,7 +4881,7 @@ impl App {
                 self.st.report_failed = false;
                 self.st.routes = None;
                 self.st.routing = false;
-                self.st.refreshing_limits = false;
+                self.st.refreshing_magpie = false;
                 self.st.last_provider = None;
                 self.st.magpie_total = None;
                 self.st.accounts.retain(|p| !p.id.starts_with("magpie:"));

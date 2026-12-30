@@ -680,15 +680,25 @@ fn limits(ui: &mut Ui, mut a: Rect) {
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
     let refresh = rect(gear.x - 30.0, gear.y, 30.0, 30.0);
     let link = rect(refresh.x - 30.0, gear.y, 30.0, 30.0);
-    let edge = if st.cfg.ai.magpie { link.x } else { gear.x };
-    let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
+    let busy = st.limits_busy();
+    let edge = if st.cfg.ai.magpie { link.x } else { refresh.x };
+    let what = if busy {
+        tr("Refreshing…")
+    } else if st.cfg.ai.count == Count::Left {
+        tr("what is left")
+    } else {
+        tr("what is used")
+    };
     let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
     ui.text(what, rect(a.x + w, a.y + 1.0, (edge - a.x - w - 4.0).max(0.0), 24.0), 12.5, 400, ui.c.faint);
     title(ui, &mut a, tr("AI limits"), "");
     if st.cfg.ai.magpie {
         ui.icon_button(link, g::LINK, tr("Magpie panel"), Act::MagpiePanel);
-        let tip = if st.refreshing_limits { tr("Refreshing…") } else { tr("Refresh") };
-        ui.icon_button(refresh, g::REFRESH, &format!("Magpie · {tip}"), Act::RefreshLimits);
+    }
+    if busy {
+        ui.icon_button(refresh, g::CLOCK, tr("Refreshing…"), Act::None);
+    } else {
+        ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshLimits);
     }
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
@@ -1425,6 +1435,25 @@ mod tests {
         assert!((zoom.points[0].0 - 0.8).abs() < 0.001);
         assert_eq!(zoom.values, [0.25]);
         assert!(paint(&st).iter().any(|s| matches!(s.act,Act::Trend(k,false) if k==key)));
+    }
+
+    #[test]
+    fn empty_limits_can_refresh_without_magpie_and_busy_limits_cannot_repeat() {
+        let easel = Easel::new();
+        let mut st = example();
+        st.cfg.ai.magpie = false;
+        st.accounts.clear();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1440., h: 540. };
+        let refresh = |st: &State| easel.draw(st, ctx, (340., 280.), |ui| limits(ui, rect(12., 12., 316., 256.))).spots.iter().any(|s| matches!(s.act, Act::RefreshLimits));
+        assert!(refresh(&st));
+        st.reading_limits = true;
+        assert!(!refresh(&st));
+        st.reading_limits = false;
+        st.cfg.ai.magpie = true;
+        st.refreshing_magpie = true;
+        assert!(!refresh(&st));
+        st.refreshing_magpie = false;
+        assert!(refresh(&st));
     }
 
     #[test]

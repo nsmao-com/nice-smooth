@@ -39,6 +39,7 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static MAGPIE: Turn = Turn(AtomicU64::new(0));
+pub static LIMITS: Turn = Turn(AtomicU64::new(0));
 pub static ROUTES: Turn = Turn(AtomicU64::new(0));
 pub static LIVE: Turn = Turn(AtomicU64::new(0));
 pub static REPORT: Turn = Turn(AtomicU64::new(0));
@@ -118,7 +119,7 @@ pub enum Msg {
     Towns(u64, Vec<Town>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
+    Limits(u64, Option<(Vec<Plan>, Found)>),
     Magpie(u64, Option<usage::magpie::Reading>),
     Routes(u64, Vec<usage::magpie::Route>),
     Applied(u64, bool),
@@ -604,9 +605,9 @@ pub fn unpair(link: &Link, device: u128) {
     thread("unpair", move || link.send(Msg::Unpaired(device, os::net::unpair(device).unwrap_or(false))));
 }
 
-pub fn magpie(link: &Link) {
+pub fn magpie(link: &Link) -> bool {
     let (link, turn) = (link.clone(), MAGPIE.next());
-    thread("magpie", move || link.send(Msg::Magpie(turn, os::agents::magpie_limits())));
+    os::util::try_thread("magpie", move || link.send(Msg::Magpie(turn, os::agents::magpie_limits())))
 }
 
 pub fn routes(link: &Link) {
@@ -636,9 +637,9 @@ pub fn magpie_panel(link: &Link) {
 }
 
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
-pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
-    let (link, cfg) = (link.clone(), cfg.clone());
-    thread("limits", move || {
+pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
+    let (link, cfg, turn) = (link.clone(), cfg.clone(), LIMITS.next());
+    os::util::try_thread("limits", move || {
         let f = claude_file();
         let app = claude_app_file();
         let claude = app.is_some();
@@ -662,8 +663,12 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(t3);
         }
         for s in &cfg.sources {
+            if !LIMITS.counts(turn) {
+                link.send(Msg::Limits(turn, None));
+                return;
+            }
             let own = match s.starts_with("https://") {
-                true => usage::own(&fetched(s), s, os::util::now()),
+                true => usage::own(&fetched(s, force), s, os::util::now()),
                 false => os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
             };
             found.own.push(own.len());
@@ -678,10 +683,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
-        if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
-            link.send(Msg::Limits(all, found));
-        }
-    });
+        let current = home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since;
+        link.send(Msg::Limits(turn, current.then_some((all, found))));
+    })
 }
 /// A page that was asked for before.
 struct Page {
@@ -691,16 +695,16 @@ struct Page {
     at: Option<Instant>,
 }
 /// Cache successful responses for about five minutes. A failed request can retry on the next refresh.
-fn fetched(url: &str) -> String {
+fn fetched(url: &str, force: bool) -> String {
     static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
-    kept(&KEPT, url, || os::web::get(url).ok())
+    kept(&KEPT, url, force, || os::web::get(url).ok())
 }
 /// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.
-fn kept(pages: &Mutex<Vec<Page>>, url: &str, get: impl FnOnce() -> Option<String>) -> String {
+fn kept(pages: &Mutex<Vec<Page>>, url: &str, force: bool, get: impl FnOnce() -> Option<String>) -> String {
     {
         let mut pages = pages.lock().unwrap();
         match pages.iter_mut().find(|p| p.url == url) {
-            Some(p) if p.at.is_none_or(|t| t.elapsed().as_secs() < 290) => return p.text.clone(),
+            Some(p) if p.at.is_none_or(|t| !force && t.elapsed().as_secs() < 290) => return p.text.clone(),
             Some(p) => p.at = None,
             None => pages.push(Page { url: url.into(), text: String::new(), at: None }),
         }
@@ -915,29 +919,40 @@ mod tests {
     #[test]
     fn failed_limit_fetches_do_not_start_the_cache_timer() {
         let pages = Mutex::new(vec![]);
-        assert_eq!(kept(&pages, "failed", || None), "");
-        assert_eq!(kept(&pages, "failed", || Some("fresh".into())), "fresh");
-        assert_eq!(kept(&pages, "failed", || unreachable!()), "fresh");
+        assert_eq!(kept(&pages, "failed", false, || None), "");
+        assert_eq!(kept(&pages, "failed", false, || Some("fresh".into())), "fresh");
+        assert_eq!(kept(&pages, "failed", false, || unreachable!()), "fresh");
         pages.lock().unwrap()[0].at = Instant::now().checked_sub(Duration::from_secs(300));
-        assert_eq!(kept(&pages, "failed", || None), "");
-        assert_eq!(kept(&pages, "failed", || Some("recovered".into())), "recovered");
+        assert_eq!(kept(&pages, "failed", false, || None), "");
+        assert_eq!(kept(&pages, "failed", false, || Some("recovered".into())), "recovered");
+    }
+    #[test]
+    fn manual_limits_refresh_bypasses_only_completed_responses() {
+        let pages = Mutex::new(vec![]);
+        kept(&pages, "source", false, || Some("old".into()));
+        let fresh = kept(&pages, "source", true, || {
+            assert_eq!(kept(&pages, "source", true, || unreachable!()), "old");
+            Some("new".into())
+        });
+        assert_eq!(fresh, "new");
+        assert_eq!(kept(&pages, "source", false, || unreachable!()), "new");
     }
     #[test]
     fn a_slow_server_holds_up_nobody_else() {
         let pages = Mutex::new(vec![]);
-        kept(&pages, "slow", || {
+        kept(&pages, "slow", false, || {
             // While this one is still on its way.
-            assert_eq!(kept(&pages, "quick", || Some("b".into())), "b");
-            assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "");
+            assert_eq!(kept(&pages, "quick", false, || Some("b".into())), "b");
+            assert_eq!(kept(&pages, "slow", false, || unreachable!("asked for twice")), "");
             Some("a".into())
         });
         for (url, text) in [("slow", "a"), ("quick", "b")] {
-            assert_eq!(kept(&pages, url, || unreachable!("asked for again too soon")), text);
+            assert_eq!(kept(&pages, url, false, || unreachable!("asked for again too soon")), text);
         }
         // Once it is old it is fetched again, and until then the last answer counts.
         pages.lock().unwrap()[0].at = Instant::now().checked_sub(std::time::Duration::from_secs(300));
-        let text = kept(&pages, "slow", || {
-            assert_eq!(kept(&pages, "slow", || unreachable!("asked for twice")), "a");
+        let text = kept(&pages, "slow", false, || {
+            assert_eq!(kept(&pages, "slow", false, || unreachable!("asked for twice")), "a");
             Some("c".into())
         });
         assert_eq!(text, "c");

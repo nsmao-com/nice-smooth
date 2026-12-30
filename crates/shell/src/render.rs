@@ -652,6 +652,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "limits-ready" | "limits-busy" => {
+            st.reading_limits = name == "limits-busy";
+            st.cfg.ai.magpie = st.reading_limits;
+            What::Widget(Island::Ai)
+        }
         "sessions" | "session-alert" => {
             let now = os::util::now();
             st.cfg.alerts.local_agents = Agents::All;
