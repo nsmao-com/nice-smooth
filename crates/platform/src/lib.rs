@@ -36,6 +36,7 @@ pub mod vpn;
 pub mod wallpaper;
 pub mod web;
 pub mod wins;
+pub mod world;
 
 use std::sync::Arc;
 

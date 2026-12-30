@@ -457,7 +457,10 @@ pub fn windows_settings(link: &Link) {
     static LOAD: std::sync::Once = std::sync::Once::new();
     LOAD.call_once(|| {
         let link = link.clone();
-        thread("Windows settings", move || link.send(Msg::WindowsSettings(os::settings::all())));
+        thread("Windows settings", move || {
+            link.send(Msg::WindowsSettings(os::settings::all()));
+            os::world::prepare();
+        });
     });
 }
 pub fn recent(link: &Link) {

@@ -285,6 +285,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
         };
         v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));
+    } else if let Some((wall, offset)) = smooth_platform::world::lookup(q, smooth_platform::util::now()) {
+        let time = st.clock(smooth_core::date::minutes(wall));
+        let sign = if offset < 0 { '-' } else { '+' };
+        let sub = format!("{} · UTC{sign}{:02}:{:02}", smooth_core::date::Date::of(wall).key(), offset.abs() / 60, offset.abs() % 60);
+        v.push(hit(&time, &sub, IconRef::Glyph(g::CLOCK), tr("Result"), Act::Copy(time.clone()), 1000));
     } else if let Some(x) = calc::eval(q, comma, smooth_platform::util::thousand_points()) {
         let s = calc::show(x, comma);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
@@ -445,6 +450,17 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn enter_copies_the_world_clock_in_the_selected_format() {
+        let mut st = state();
+        for (format, expected) in [(smooth_core::config::Clock::H24, "15:30"), (smooth_core::config::Clock::H12, "3:30 PM")] {
+            st.cfg.general.clock = format;
+            let hits = results(&st, "07:30 utc 转 北京");
+            assert_eq!(hits[0].title, expected);
+            assert!(hits[0].sub.ends_with("UTC+08:00"));
+            assert!(matches!(&hits[0].act, Act::Copy(s) if s == expected));
+        }
     }
     #[test]
     fn start_accepts_pinyin_for_aliases_but_prefers_a_literal_match() {
