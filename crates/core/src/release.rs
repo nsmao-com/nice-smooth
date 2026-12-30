@@ -58,15 +58,17 @@ pub fn read(json: &str) -> Option<Release> {
     }
     let file = v.get("assets")?.as_array()?.iter().find(|a| text(a, "name") == FILE)?;
     let digest = text(file, "digest").to_lowercase();
+    let tag = text(&v, "tag_name");
     let r = Release {
-        version: Version::parse(&text(&v, "tag_name"))?,
+        version: Version::parse(&tag)?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let base = format!("https://github.com/{REPO}/releases");
+    let ours = r.url == format!("{base}/download/{tag}/{FILE}") && r.page == format!("{base}/tag/{tag}");
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -165,8 +167,7 @@ mod tests {
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": FILE, "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/nsmao-com/nice-smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/nsmao-com/nice-smooth/releases/download/v0.3.0/smooth.exe",
+                "browser_download_url": format!("https://github.com/{REPO}/releases/download/v0.3.0/{FILE}"),
             }],
         });
         change(&mut v);
@@ -207,6 +208,9 @@ mod tests {
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
         assert_eq!(answer(|v| v["assets"][0]["name"] = OTHER.into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = format!("https://github.com/{REPO}/releases/download/v0.3.0/{OTHER}").into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = format!("https://github.com/{REPO}/releases/download/v0.2.0/{FILE}").into()), None);
+        assert_eq!(answer(|v| v["html_url"] = format!("https://github.com/{REPO}/releases/tag/v0.2.0").into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
