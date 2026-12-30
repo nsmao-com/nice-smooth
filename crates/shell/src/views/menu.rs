@@ -173,7 +173,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
-                v.push(i(g::WINDOW, tr("Open"), Act::Launch(id.clone())));
+                v.push(i(g::WINDOW, tr("Open"), Act::NewWindow(id.clone())));
             }
             if !game {
                 v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));

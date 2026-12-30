@@ -346,6 +346,40 @@ pub struct Shortcut {
     pub program: String,
     /// The file of the shortcut.
     pub file: String,
+    /// Windows supplied arguments. An empty program alone can also mean a Store app.
+    pub with_args: bool,
+}
+
+impl Shortcut {
+    fn parameterized(&self) -> bool {
+        self.with_args && self.file.as_bytes().get(1..3) == Some(b":\\") && self.file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"))
+    }
+}
+
+/// A taskbar app keeps its id for grouping, but the shortcut knows which
+/// console or browser profile to open. Don't guess between two different ones.
+fn unique_shortcut<'a>(id: &str, shortcuts: &'a [Shortcut]) -> Option<&'a Shortcut> {
+    let mut links = shortcuts.iter().filter(|s| !id.is_empty() && s.id.eq_ignore_ascii_case(id));
+    let link = links.next()?;
+    links.all(|other| other == link).then_some(link)
+}
+
+pub fn pin_file<'a>(id: &str, shortcuts: &'a [Shortcut]) -> Option<&'a str> {
+    unique_shortcut(id, shortcuts).filter(|s| s.parameterized()).map(|s| s.file.as_str())
+}
+
+/// When the shell only provides the host's path, or multiple pins share one
+/// identity, keep the links themselves instead of collapsing them to one id.
+pub fn taskbar_ids(shortcuts: &[Shortcut]) -> Vec<String> {
+    let mut ids = Vec::new();
+    for s in shortcuts {
+        let by_file = s.parameterized() && (s.id.contains(":\\") || pin_file(&s.id, shortcuts).is_none());
+        let id = if by_file { &s.file } else { &s.id };
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ids
 }
 
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
@@ -399,6 +433,10 @@ pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: 
 /// The app that a shortcut or a program stands for when somebody puts it on the bar. One in no list of apps goes by its
 /// program, which outlives the shortcut, or by the shortcut when there is more to it. `shared` as in `match_window`.
 pub fn stands_for(s: &Shortcut, apps: &[(&str, &str)], shared: &[&str]) -> String {
+    // A dropped link isn't necessarily in the Windows taskbar catalogue.
+    if s.parameterized() {
+        return s.file.clone();
+    }
     let known = |id: &str| apps.iter().position(|a| !id.is_empty() && a.0.eq_ignore_ascii_case(id));
     let app = known(&s.id).or_else(|| known(&s.file)).or_else(|| match_window("", &s.program, "", "", apps, shared));
     let fallback = if !s.program.is_empty() {
@@ -414,7 +452,7 @@ pub fn stands_for(s: &Shortcut, apps: &[(&str, &str)], shared: &[&str]) -> Strin
 /// A window that names itself like a shortcut on the taskbar belongs to that one: it is how the profiles of a browser
 /// stay apart. Apps in the list keep their own names.
 pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &str)]) -> Option<&'a str> {
-    let s = shortcuts.iter().find(|s| !aumid.is_empty() && s.id.eq_ignore_ascii_case(aumid))?;
+    let s = unique_shortcut(aumid, shortcuts)?;
     (s.program.is_empty() && !s.file.is_empty() && !apps.iter().any(|a| a.0.eq_ignore_ascii_case(aumid))).then_some(&s.file)
 }
 
@@ -564,10 +602,31 @@ mod tests {
     #[test]
     fn a_shortcut_stands_for_an_app_or_else_for_itself() {
         let apps = [("Notes", r"C:\Notes\notes.exe"), ("Web", r"C:\Web\web.exe")];
-        let of = |id: &str, program: &str| stands_for(&Shortcut { id: id.into(), program: program.into(), file: r"C:\Desk\x.lnk".into() }, &apps, &["", ""]);
+        let of = |id: &str, program: &str| stands_for(&Shortcut { id: id.into(), program: program.into(), file: r"C:\Desk\x.lnk".into(), ..Default::default() }, &apps, &["", ""]);
         assert_eq!([of("notes", ""), of("", r"c:\web\WEB.exe")], ["Notes", "Web"]);
         assert_eq!(of(r"C:\Tool\t.exe", r"C:\Tool\t.exe"), r"C:\Tool\t.exe", "the program stays when the shortcut is thrown away");
         assert_eq!(of("Web.Profile2", ""), r"C:\Desk\x.lnk", "with arguments only the shortcut knows them");
+    }
+    #[test]
+    fn console_pins_keep_their_launch_files_without_stealing_other_apps() {
+        let link = Shortcut { id: "HyperV".into(), file: r"C:\Pinned\Hyper-V.LNK".into(), with_args: true, ..Default::default() };
+        let apps = [("HyperV", r"C:\Windows\System32\mmc.exe")];
+        let links = std::slice::from_ref(&link);
+        assert_eq!(taskbar_ids(links), ["HyperV"]);
+        assert_eq!(pin_file("hyperv", links), Some(link.file.as_str()));
+        assert_eq!(pin_file("Other", links), None);
+        assert_eq!(stands_for(&link, &apps, &[]), link.file);
+        let host = Shortcut { id: apps[0].1.into(), ..link.clone() };
+        assert_eq!(taskbar_ids(&[host]), std::slice::from_ref(&link.file));
+        let other = Shortcut { file: r"C:\Pinned\Other.lnk".into(), ..link.clone() };
+        let both = [link.clone(), other.clone()];
+        assert_eq!(taskbar_ids(&both), [link.file.clone(), other.file]);
+        assert_eq!(pin_file("HyperV", &both), None);
+        assert_eq!(own_shortcut("HyperV", &both, &[]), None);
+        assert_eq!(pin_file("HyperV", &[Shortcut { with_args: false, ..link.clone() }]), None);
+        for file in ["", "relative.lnk", r"C:\Unexpected.exe"] {
+            assert_eq!(pin_file("HyperV", &[Shortcut { file: file.into(), ..link.clone() }]), None);
+        }
     }
     #[test]
     fn apps_used_lately_come_once_and_not_next_to_themselves() {
@@ -680,7 +739,7 @@ mod tests {
     fn pins_that_cannot_be_started_are_exchanged() {
         let apps = [("Edge", r"C:\Edge\msedge.exe"), ("Steam", r"C:\Steam\steam.exe"), ("Vpn", r"C:\P\Vpn\Vpn.Launcher.exe")];
         let shortcuts = [("Vpn.Taskbar", r"C:\P\Vpn\Vpn.Launcher.exe"), ("Only.Pinned", r"D:\only.exe"), ("Edge", r"C:\old.exe")];
-        let shortcuts = shortcuts.map(|(id, exe)| Shortcut { id: id.into(), program: exe.into(), file: format!(r"C:\Pins\{id}.lnk") });
+        let shortcuts = shortcuts.map(|(id, exe)| Shortcut { id: id.into(), program: exe.into(), file: format!(r"C:\Pins\{id}.lnk"), ..Default::default() });
         let pins = s(&["Edge", r"C:\Steam\bin\cef\steamwebhelper.exe", "Vpn.Taskbar", "Gone", r"C:\other.exe", "Steam", "Only.Pinned"]);
         let good = mend(&pins, &shortcuts, &apps, &[]);
         assert_eq!(good, s(&["Edge", "Steam", "Vpn", "Gone", r"C:\other.exe", r"D:\only.exe"]));
@@ -711,8 +770,8 @@ mod tests {
     #[test]
     fn profiles_of_a_browser_stay_apart() {
         let apps = [("Browser", r"C:\B\browser.exe")];
-        let own = |n: u8| Shortcut { id: format!("Browser.UserData.Profile{n}"), program: String::new(), file: format!(r"C:\Pins\{n}\Browser.lnk") };
-        let shortcuts = [own(1), own(2), Shortcut { id: "Browser".into(), program: String::new(), file: r"C:\Pins\Browser.lnk".into() }];
+        let own = |n: u8| Shortcut { id: format!("Browser.UserData.Profile{n}"), file: format!(r"C:\Pins\{n}\Browser.lnk"), ..Default::default() };
+        let shortcuts = [own(1), own(2), Shortcut { id: "Browser".into(), file: r"C:\Pins\Browser.lnk".into(), ..Default::default() }];
         let pins = s(&["Browser.UserData.Profile1", "Browser", "Browser.UserData.Profile2"]);
         assert_eq!(mend(&pins, &shortcuts, &apps, &[]), s(&[r"C:\Pins\1\Browser.lnk", "Browser", r"C:\Pins\2\Browser.lnk"]));
         assert_eq!(own_shortcut("Browser.UserData.Profile2", &shortcuts, &apps), Some(r"C:\Pins\2\Browser.lnk"));
@@ -722,7 +781,7 @@ mod tests {
     }
     #[test]
     fn windows_go_to_the_shortcut_their_app_is_pinned_as() {
-        let of = |id: &str, file: &str| Shortcut { id: id.into(), program: String::new(), file: file.into() };
+        let of = |id: &str, file: &str| Shortcut { id: id.into(), file: file.into(), ..Default::default() };
         let shortcuts = [of("Browser", r"C:\Pins\Browser.lnk"), of("Browser.Page", r"C:\Pins\Page.lnk"), of("Mail", r"C:\Pins\1.lnk"), of("Mail", r"C:\Pins\2.lnk")];
         let pinned = |app: &str, pins: &[&str]| pinned_as(app, &s(pins), &shortcuts).to_string();
         assert_eq!(pinned("browser", &[r"C:\Pins\Browser.lnk"]), r"C:\Pins\Browser.lnk");

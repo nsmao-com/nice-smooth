@@ -18,6 +18,13 @@ use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, 
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
+#[derive(PartialEq)]
+enum Launch {
+    App,
+    Bar,
+    Admin,
+}
+
 fn desk_target(now: isize, by: isize, count: isize, wrap: bool) -> isize {
     if count <= 1 {
         return now;
@@ -237,8 +244,8 @@ impl App {
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, false),
-            Act::Admin(id) => self.launch(id, true),
+            Act::Launch(id) => self.launch(id, Launch::App),
+            Act::Admin(id) => self.launch(id, Launch::Admin),
             Act::Jump(exe, args) => {
                 self.expect();
                 self.close(false);
@@ -246,7 +253,7 @@ impl App {
                     util::run(&exe, &args, false);
                 });
             }
-            Act::NewWindow(id) => self.launch(id, false),
+            Act::NewWindow(id) => self.launch(id, Launch::Bar),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -267,7 +274,7 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
-            Act::StartTile(Tile::App(id)) => self.launch(id, false),
+            Act::StartTile(Tile::App(id)) => self.launch(id, Launch::App),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             Act::RenameApp(id) => {
                 self.show_folder(None);
@@ -1136,7 +1143,7 @@ impl App {
                     return self.tray_icon(index, at, tray::Click::Double);
                 }
             }
-            return self.launch(id.to_string(), false);
+            return self.launch(id.to_string(), Launch::Bar);
         }
         self.turn_to(id, &w);
     }
@@ -1176,24 +1183,26 @@ impl App {
     }
     fn bring(&mut self, id: &str, window: Option<isize>) {
         let Some(w) = window else {
-            return self.launch(id.to_string(), false);
+            return self.launch(id.to_string(), Launch::App);
         };
         self.activate_choice(w);
         self.close(false);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
     }
-    fn launch(&mut self, id: String, admin: bool) {
+    fn launch(&mut self, id: String, how: Launch) {
         self.expect();
         self.close(false);
         self.starts(&id);
+        let admin = how == Launch::Admin;
         let profile = self.st.profile(&id).cloned();
         let (link, name) = (self.link.clone(), self.st.app_name(&id));
+        let target = if how == Launch::Bar { self.st.pin_file(&id).unwrap_or(&id).to_string() } else { id };
         util::thread("launch", move || {
             let opened = if let Some(p) = profile {
                 let (program, args) = p.start();
                 util::run(&program, &args, admin)
             } else {
-                apps::launch(&id, admin)
+                apps::launch(&target, admin)
             };
             if !opened && !admin {
                 link.send(jobs::Msg::NotOpened(name));
@@ -1207,9 +1216,10 @@ impl App {
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
+        let target = self.st.pin_file(&id).unwrap_or(&id).to_string();
         util::thread("open", move || {
             let opened =
-                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&id, &exe, &files) };
+                if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&target, &exe, &files) };
             if !opened {
                 link.send(crate::jobs::Msg::NotOpened(name));
             }

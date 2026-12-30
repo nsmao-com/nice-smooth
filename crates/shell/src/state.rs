@@ -1641,6 +1641,14 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    /// Keep the app id for animation and window grouping. Only its bar
+    /// actions need the launch file, never a search hit or an admin request.
+    pub fn pin_file(&self, id: &str) -> Option<&str> {
+        if self.shortcuts.is_empty() || self.profile(id).is_some() || !self.pins().iter().any(|pin| pin == id) {
+            return None;
+        }
+        smooth_core::tasks::pin_file(id, &self.shortcuts)
+    }
     pub fn start_pins(&self) -> StartPins {
         self.cfg.bar.start_pins.clone().unwrap_or_else(|| StartPins::from_bar(self.pins()))
     }
@@ -2503,6 +2511,16 @@ pub mod tests {
         let old = std::mem::take(&mut st.tray);
         st.tray_pictures(&old);
         assert!(!st.icons.borrow().contains_key("tray:1"));
+    }
+    #[test]
+    fn only_a_pinned_app_uses_its_windows_shortcut() {
+        let mut st = with(vec![]);
+        let file = r"C:\Pinned\Hyper-V.lnk";
+        st.shortcuts.push(smooth_core::tasks::Shortcut { id: "Console".into(), file: file.into(), with_args: true, ..Default::default() });
+        st.taskbar_pins = smooth_core::tasks::taskbar_ids(&st.shortcuts);
+        assert_eq!(st.pin_file("Console"), Some(file));
+        st.cfg.bar.pins = Some(vec![]);
+        assert_eq!(st.pin_file("Console"), None);
     }
     #[test]
     fn an_app_keeps_its_own_icon_until_the_chosen_one_is_there() {

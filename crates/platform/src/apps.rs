@@ -685,7 +685,11 @@ pub fn starts_something(file: &str) -> bool {
 pub fn shortcut(file: &str) -> Shortcut {
     let program = file.to_lowercase().ends_with(".exe").then(|| file.to_string());
     let read = || shortcut_of(&item(file).ok()?.cast().ok()?);
-    program.map(|p| Shortcut { id: p.clone(), program: p, file: file.into() }).or_else(|| game_link(file)).or_else(read).unwrap_or_else(|| Shortcut { file: file.into(), ..Default::default() })
+    program
+        .map(|p| Shortcut { id: p.clone(), program: p, file: file.into(), ..Default::default() })
+        .or_else(|| game_link(file))
+        .or_else(read)
+        .unwrap_or_else(|| Shortcut { file: file.into(), ..Default::default() })
 }
 
 const TASKBAND: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
@@ -699,7 +703,7 @@ pub fn taskbar_pins() -> Vec<Shortcut> {
         let n = u32::from_le_bytes(blob[at + 1..at + 5].try_into().unwrap()) as usize;
         let Some(list) = blob.get(at + 5..at + 5 + n) else { break };
         if let Some(p) = pin(list) {
-            if !out.iter().any(|o| o.id == p.id) {
+            if !out.contains(&p) {
                 out.push(p);
             }
         }
@@ -733,8 +737,8 @@ fn shortcut_of(i: &IShellItem2) -> Option<Shortcut> {
     if id.is_empty() {
         id = file.clone();
     }
-    let plain = prop(i, &PKEY_Link_Arguments).is_empty();
-    (!id.is_empty()).then_some(Shortcut { id, program: if plain { target } else { String::new() }, file })
+    let with_args = !prop(i, &PKEY_Link_Arguments).trim().is_empty();
+    (!id.is_empty()).then_some(Shortcut { id, program: if with_args { String::new() } else { target }, file, with_args })
 }
 
 /// What is pinned in the Start menu of Windows 11, through the command Windows itself has for writing that down.

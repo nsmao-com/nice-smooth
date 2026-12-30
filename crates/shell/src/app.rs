@@ -2357,7 +2357,7 @@ impl App {
                 self.say(&tr("{} is uninstalled").replace("{}", &name), "");
             }
             Msg::Pins(v) => {
-                st.taskbar_pins = v.iter().map(|p| p.id.clone()).collect();
+                st.taskbar_pins = smooth_core::tasks::taskbar_ids(&v);
                 st.shortcuts = v;
                 self.mend_pins();
                 self.windows();
