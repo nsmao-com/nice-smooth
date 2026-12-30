@@ -1313,6 +1313,14 @@ impl App {
                 let ask = stats::Ask {
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
+                    disk_speed: disks || disk && self.st.cfg.bar.disk == DiskShows::Speed,
+                    remote_space: if disks {
+                        smooth_core::config::Bar::ALL_DRIVES.into()
+                    } else if disk && self.st.cfg.bar.disk == DiskShows::Free {
+                        self.st.cfg.bar.drive.clone()
+                    } else {
+                        String::new()
+                    },
                     adapter: self.st.cfg.bar.adapter.clone(),
                     graphics_card: self.st.cfg.bar.graphics_card.clone(),
                     gpu: card || gpu,

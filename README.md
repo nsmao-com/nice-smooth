@@ -32,6 +32,12 @@ Smooth uses spare space only, up to a 340 px slot. A wider notification can stil
 Enable *Task View* in the same section to open Windows Task View with a click. Right-click for the desktop menu.
 When Start or Search replaces the pill, the search box shows volume and brightness changes.
 
+Choose *Islands → On the disk island → Speed* for read (R) and write (W) rates in bytes per second.
+Open the disk panel to compare drives. A dash means there is no reading yet, not zero traffic.
+*All together* adds the available readings. Mapped drives are marked *Network*; Windows may not
+provide speed counters for them. Smooth checks their free space in the background only when
+the panel is open or their space is shown on the bar.
+
 Under *Appearance*, *Cycle accent colour* changes the accent every minute. Turn it off to return to your previous colour.
 *Colour from the album cover* tints the music pill independently of that choice.
 

@@ -968,7 +968,7 @@ fn islands(l: &mut List) {
             l.toggle(tr("Hide app icons on the bar"), "", cfg.bar.hide_screen_icons, |c| c.bar.hide_screen_icons ^= true);
         }
         if i == Island::Disk && now.is_some() {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity, tr("Speed") => DiskShows::Speed));
             l.toggle(tr("Show the “Free up space” button"), "", cfg.bar.storage_button, |c| c.bar.storage_button ^= true);
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {

@@ -7,6 +7,7 @@ use smooth_core::flow::{Count, Flow};
 use smooth_core::stats::{entries, Entry, Sample};
 pub use smooth_core::stats::{By, Instance, Process};
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -15,6 +16,7 @@ use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusNotPresent;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Ioctl::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
@@ -27,11 +29,20 @@ pub struct Disk {
     pub total: u64,
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
+    /// Read and write bytes/s, absent before two readings or without a counter.
+    pub io: Option<[f64; 2]>,
+    pub network: bool,
 }
 impl Disk {
     /// As Explorer calls it.
     pub fn name(&self) -> String {
-        let label = if self.label.is_empty() { smooth_core::i18n::tr("Disk") } else { &self.label };
+        let label = if self.network {
+            smooth_core::i18n::tr("Network")
+        } else if self.label.is_empty() {
+            smooth_core::i18n::tr("Disk")
+        } else {
+            &self.label
+        };
         format!("{label} ({}:)", self.letter)
     }
 }
@@ -58,6 +69,9 @@ pub struct Stats {
 pub struct Ask {
     pub disks: bool,
     pub disk_activity: bool,
+    pub disk_speed: bool,
+    /// Query remote space only for a selected drive or while looking at all disks.
+    pub remote_space: String,
     /// Which network adapter; empty for the one that leads to the internet.
     pub adapter: String,
     pub gpu: bool,
@@ -74,6 +88,8 @@ pub struct Sampler {
     net_at: Option<Instant>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
+    rates: Option<DiskRates>,
+    mapped: HashMap<char, RemoteSpace>,
     /// How long each process worked, and its path, for `top()`.
     per_process: HashMap<Instance, (u64, String)>,
     answer: Vec<u64>,
@@ -141,6 +157,26 @@ impl Sampler {
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
         let (down, up) = self.net.speed(traffic, secs);
         let mut list = if ask.disks { disks() } else { vec![] };
+        self.mapped.retain(|letter, cache| cache.pending.is_some() || list.iter().any(|d| d.network && d.letter == *letter));
+        for d in list.iter_mut().filter(|d| d.network) {
+            if ask.remote_space == smooth_core::config::Bar::ALL_DRIVES || ask.remote_space == d.letter.to_string() {
+                let cache = self.mapped.entry(d.letter).or_default();
+                let letter = d.letter;
+                if let Some((free, total)) = cache.poll(now, move || space(letter)) {
+                    (d.free, d.total) = (free, total);
+                }
+            }
+        }
+        if ask.disk_speed && !list.is_empty() {
+            if !self.rates.as_ref().is_some_and(|r| r.matches(&list)) {
+                self.rates = DiskRates::new(&list);
+            }
+            if let Some(rates) = &mut self.rates {
+                rates.collect(&mut list);
+            }
+        } else {
+            self.rates = None;
+        }
         if ask.disk_activity && !list.is_empty() {
             self.activity(&mut list);
         } else {
@@ -156,13 +192,15 @@ impl Sampler {
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
         (self.cards, self.utility) = (None, None);
+        self.rates = None;
+        self.drives.clear();
         self.clear_top();
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
     fn activity(&mut self, disks: &mut [Disk]) {
         let mut seen = std::collections::HashMap::new();
-        for d in disks {
+        for d in disks.iter_mut().filter(|d| !d.network) {
             let Some(n) = drive(d.letter) else { continue };
             let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
             seen.insert(n, now);
@@ -351,30 +389,169 @@ fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
 }
 
-/// The letters of the disks that are built in, or behave like it.
-pub(crate) fn fixed() -> Vec<char> {
-    const FIXED: u32 = 3;
+/// One PDH query per drive list, not per sample. Logical counters avoid
+/// double-counting a physical disk with several drive letters.
+struct DiskRates {
+    query: PDH_HQUERY,
+    drives: Vec<(char, bool, Option<[PDH_HCOUNTER; 2]>)>,
+    primed: bool,
+}
+
+impl Drop for DiskRates {
+    fn drop(&mut self) {
+        unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+impl DiskRates {
+    fn new(disks: &[Disk]) -> Option<Self> {
+        let mut query = PDH_HQUERY::default();
+        if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } != 0 {
+            return None;
+        }
+        let counter = |letter, direction| {
+            let path = HSTRING::from(format!(r"\LogicalDisk({letter}:)\Disk {direction} Bytes/sec"));
+            let mut handle = PDH_HCOUNTER::default();
+            (unsafe { PdhAddEnglishCounterW(query, &path, 0, &mut handle) } == 0).then_some(handle)
+        };
+        let drives = disks
+            .iter()
+            .map(|d| {
+                let pair = counter(d.letter, "Read").zip(counter(d.letter, "Write")).map(|(r, w)| [r, w]);
+                (d.letter, d.network, pair)
+            })
+            .collect();
+        Some(Self { query, drives, primed: false })
+    }
+
+    fn matches(&self, disks: &[Disk]) -> bool {
+        self.drives.iter().map(|d| (d.0, d.1)).eq(disks.iter().map(|d| (d.letter, d.network)))
+    }
+
+    fn collect(&mut self, disks: &mut [Disk]) {
+        let ok = unsafe { PdhCollectQueryData(self.query) } == 0;
+        let ready = std::mem::replace(&mut self.primed, ok) && ok;
+        for (d, (_, _, pair)) in disks.iter_mut().zip(&self.drives) {
+            d.io = pair.filter(|_| ready).and_then(|[read, write]| Some([rate(read)?, rate(write)?]));
+        }
+    }
+}
+
+fn rate(counter: PDH_HCOUNTER) -> Option<f64> {
+    let mut value = PDH_FMT_COUNTERVALUE::default();
+    if unsafe { PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, None, &mut value) } != 0 || !matches!(value.CStatus, PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA) {
+        return None;
+    }
+    let bytes = unsafe { value.Anonymous.doubleValue };
+    (bytes.is_finite() && bytes >= 0.).then_some(bytes)
+}
+
+/// A disconnected share can take seconds to answer. Never wait for it in the
+/// sampler, nor start another request for that drive while one is pending.
+#[derive(Default)]
+struct RemoteSpace {
+    pending: Option<Receiver<Option<(u64, u64)>>>,
+    checked: Option<Instant>,
+    value: Option<(u64, u64)>,
+}
+
+impl RemoteSpace {
+    fn poll(&mut self, now: Instant, read: impl FnOnce() -> Option<(u64, u64)> + Send + 'static) -> Option<(u64, u64)> {
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    if self.checked.is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_secs(60)) {
+                        self.value = None;
+                    }
+                    return self.value;
+                }
+                result => self.value = result.ok().flatten(),
+            }
+            self.pending = None;
+            self.checked = Some(now);
+        }
+        if self.checked.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(30)) {
+            let (tx, rx) = channel();
+            crate::util::thread("mapped disk space", move || {
+                let _ = tx.send(read());
+            });
+            self.pending = Some(rx);
+        }
+        self.value
+    }
+}
+
+const FIXED: u32 = 3;
+const REMOTE: u32 = 4;
+
+fn drive_types() -> impl Iterator<Item = (char, u32)> {
     let mask = unsafe { GetLogicalDrives() };
-    let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
-    letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
+    let letters = (0..26u32).filter(move |i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
+    letters.map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) }))
+}
+/// File search must not start traversing mapped shares.
+pub(crate) fn fixed() -> Vec<char> {
+    drive_types().filter_map(|(l, kind)| (kind == FIXED).then_some(l)).collect()
+}
+fn space(letter: char) -> Option<(u64, u64)> {
+    let root = HSTRING::from(format!("{letter}:\\"));
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None) }.ok()?;
+    (total > 0).then_some((free, total))
 }
 pub fn disks() -> Vec<Disk> {
-    fixed()
-        .into_iter()
-        .filter_map(|letter| unsafe {
-            let root = HSTRING::from(format!("{letter}:\\"));
-            let (mut free, mut total) = (0u64, 0u64);
-            GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
+    let mut list = Vec::new();
+    for (letter, kind) in drive_types() {
+        if kind == REMOTE {
+            list.push(Disk { letter, network: true, ..Default::default() });
+        } else if kind == FIXED {
+            let Some((free, total)) = space(letter) else { continue };
             let mut b = [0u16; 64];
-            let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
-            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
-        })
-        .collect()
+            let root = HSTRING::from(format!("{letter}:\\"));
+            let _ = unsafe { GetVolumeInformationW(&root, Some(&mut b), None, None, None, None) };
+            list.push(Disk { letter, label: text(&b), free, total, ..Default::default() });
+        }
+    }
+    // A mapped A: must not replace the default local drive.
+    list.sort_by_key(|d| d.network);
+    list
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires local Windows logical disk performance counters"]
+    fn logical_disk_rates_need_two_samples_and_reset_when_the_meter_closes() {
+        let mut disks = [Disk { letter: 'C', ..Default::default() }];
+        let mut rates = DiskRates::new(&disks).unwrap();
+        rates.collect(&mut disks);
+        assert_eq!(disks[0].io, None);
+        std::thread::sleep(Duration::from_millis(1100));
+        rates.collect(&mut disks);
+        assert!(disks[0].io.unwrap().into_iter().all(|n| n.is_finite() && n >= 0.));
+        disks[0].network = true;
+        assert!(!rates.matches(&disks));
+        let mut s = Sampler { rates: Some(rates), ..Default::default() };
+        s.rest();
+        assert!(s.rates.is_none());
+    }
+    #[test]
+    fn a_slow_share_does_not_block_or_start_another_read() {
+        let now = Instant::now();
+        let (tx, rx) = channel();
+        let mut cache = RemoteSpace { pending: Some(rx), ..Default::default() };
+        assert_eq!(cache.poll(now, || unreachable!()), None);
+        assert_eq!(cache.poll(now + Duration::from_secs(60), || unreachable!()), None);
+        tx.send(Some((5, 10))).unwrap();
+        assert_eq!(cache.poll(now, || unreachable!()), Some((5, 10)));
+        assert_eq!(cache.poll(now + Duration::from_secs(29), || unreachable!()), Some((5, 10)));
+        let (tx, rx) = channel();
+        cache.pending = Some(rx);
+        assert_eq!(cache.poll(now + Duration::from_secs(60), || unreachable!()), None);
+        tx.send(None).unwrap();
+        assert_eq!(cache.poll(now, || unreachable!()), None);
+    }
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);

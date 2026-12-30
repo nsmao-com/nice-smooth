@@ -150,13 +150,43 @@ const ALL: char = '*';
 fn disk(st: &State) -> Option<Disk> {
     let mut all = st.cfg.bar.drives(&st.stats.disks, |d| d.letter).iter().cloned();
     let one = all.next()?;
-    Some(all.fold(one, |a, d| Disk { letter: ALL, free: a.free + d.free, total: a.total + d.total, busy: a.busy.max(d.busy), ..a }))
+    Some(all.fold(one, |a, d| Disk {
+        letter: ALL,
+        free: a.free.saturating_add(d.free),
+        total: a.total.saturating_add(d.total),
+        busy: a.busy.max(d.busy),
+        network: a.network && d.network,
+        io: match (a.io, d.io) {
+            (Some([r, w]), Some([read, write])) => Some([r + read, w + write]),
+            (a, b) => a.or(b),
+        },
+        ..a
+    }))
 }
+
+pub(super) fn disk_rates(io: Option<[f64; 2]>) -> [String; 2] {
+    io.map_or_else(|| ["–".into(), "–".into()], |pair| pair.map(|n| rate_text(n, false)))
+}
+
+pub(super) fn disk_status(d: &Disk) -> String {
+    let free = if d.total > 0 { tr("{} free").replace("{}", &bytes(d.free)) } else { tr("Not available").to_owned() };
+    if d.network {
+        free
+    } else {
+        format!("{} · {free}", tr("{} active").replace("{}", &percent(d.busy)))
+    }
+}
+
 fn disk_reading(st: &State) -> (f32, String) {
     let Some(d) = disk(st) else { return (0., "–".into()) };
     match st.cfg.bar.disk {
-        DiskShows::Free => (if d.total > 0 { 1. - part(d.free, d.total) } else { 0. }, bytes(d.free)),
-        DiskShows::Activity => (d.busy, percent(d.busy)),
+        DiskShows::Free if d.total > 0 => (1. - part(d.free, d.total), bytes(d.free)),
+        DiskShows::Activity if !d.network => (d.busy, percent(d.busy)),
+        DiskShows::Speed => {
+            let [read, write] = disk_rates(d.io);
+            (0., format!("R {read}  W {write}"))
+        }
+        _ => (0., "–".into()),
     }
 }
 fn disk_width(st: &State) -> String {
@@ -164,6 +194,10 @@ fn disk_width(st: &State) -> String {
         // Leave room for the fractional digit even before the first scan.
         DiskShows::Free => bytes(88 * (1 << 30) + (1 << 29)),
         DiskShows::Activity => percent(1.),
+        DiskShows::Speed => {
+            let wide = rate_text(93.1e6, false);
+            format!("R {wide}  W {wide}")
+        }
     }
 }
 /// The graphics card, and what there is to tell about it. Not every one knows its temperature.
@@ -211,8 +245,13 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                 let which = if d.letter == ALL { String::new() } else { format!("{}: ", d.letter) };
                 which
                     + &match st.cfg.bar.disk {
-                        DiskShows::Free => tr("{} free").replace("{}", &bytes(d.free)),
-                        DiskShows::Activity => tr("{} active").replace("{}", &percent(d.busy)),
+                        DiskShows::Free if d.total > 0 => tr("{} free").replace("{}", &bytes(d.free)),
+                        DiskShows::Activity if !d.network => tr("{} active").replace("{}", &percent(d.busy)),
+                        DiskShows::Speed if d.io.is_some() => {
+                            let [read, write] = disk_rates(d.io);
+                            format!("{} {read}, {} {write}", tr("Read"), tr("Write"))
+                        }
+                        _ => tr("Not available").into(),
                     }
             },
         ),
@@ -349,9 +388,12 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 }
 /// Bytes in a second, told in bits if that is what is wanted.
 pub fn speed(bar: &Bar, v: f64) -> String {
+    rate_text(v, bar.bits)
+}
+fn rate_text(v: f64, bits: bool) -> String {
     // Small transfers in opposite directions should not both round to an idle connection.
     let small = |n: f64| if n < 1.0 { "<1".into() } else { format!("{n:.0}") };
-    if !bar.bits {
+    if !bits {
         if v > 0.0 && v < 1024.0 {
             return format!("{} {}{}", small(v), tr("B"), tr("/s"));
         }
@@ -756,7 +798,8 @@ pub(super) fn meter_gauge(st: &State, i: Island) -> (char, Option<f32>) {
             g::DISK,
             disk(st).and_then(|d| match st.cfg.bar.disk {
                 DiskShows::Free => (d.total > 0).then(|| 1. - part(d.free, d.total)),
-                DiskShows::Activity => Some(d.busy),
+                DiskShows::Activity => (!d.network).then_some(d.busy),
+                DiskShows::Speed => None,
             }),
         ),
         _ => (g::NETWORK, None),
@@ -765,6 +808,9 @@ pub(super) fn meter_gauge(st: &State, i: Island) -> (char, Option<f32>) {
 
 pub(super) fn meter_text(st: &State, i: Island) -> (String, String) {
     let s = &st.stats;
+    if i == Island::Disk && st.cfg.bar.disk == DiskShows::Speed {
+        return disk_rates(disk(st).and_then(|d| d.io)).into();
+    }
     if i == Island::Network {
         return (format!("↓ {}", speed(&st.cfg.bar, s.down)), format!("↑ {}", speed(&st.cfg.bar, s.up)));
     }
@@ -802,6 +848,20 @@ fn compact_network(f: &mut Flow, st: &State) {
     });
 }
 
+fn compact_disk(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let [rd, wr] = disk_rates(disk(st).and_then(|d| d.io));
+    let lines = [("R", rd, -14.5, c.accent), ("W", wr, 0.5, c.good)];
+    let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&rate_text(93.1e6, false), 11.5, 400), f32::max).ceil() + 1.;
+    f.add(14. + w, |ui, r| {
+        for (way, v, y, col) in &lines {
+            let l = rect(r.x, r.cy() + *y, r.w, 14.);
+            ui.text(way, l, 11.5, 600, *col);
+            ui.text(v, rect(l.x + 14., l.y, w, l.h), 11.5, 400, c.text);
+        }
+    });
+}
+
 fn rings_on_bar(f: &mut Flow, st: &State, ctx: Ctx) {
     let mut iter = st.visible_islands(ctx.monitor).filter(|m| m.meter()).peekable();
     let mut first = true;
@@ -813,6 +873,8 @@ fn rings_on_bar(f: &mut Flow, st: &State, ctx: Ctx) {
 
         if m == Island::Network {
             compact_network(f, st);
+        } else if m == Island::Disk && st.cfg.bar.disk == DiskShows::Speed {
+            compact_disk(f, st);
         } else {
             let (glyph, load) = meter_gauge(st, m);
             if let Some(v) = load {
@@ -1194,6 +1256,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             (g, _) => busy(f, form, CARD, g.map(|g| g.load), &st.gpu),
         },
+        Island::Disk if st.cfg.bar.disk == DiskShows::Speed => {
+            if form == Meters::Full {
+                f.icon(g::DISK, 15., c.dim);
+                f.gap(7.);
+            }
+            compact_disk(f, st);
+        }
         Island::Disk => {
             let (v, says) = disk_reading(st);
             let like = disk_width(st);
@@ -2468,9 +2537,33 @@ mod tests {
             st.cfg.bar.drive = drive.into();
             DiskShows::ALL.iter().map(|shows| (st.cfg.bar.disk = *shows, detail(&st, Island::Disk, 0)).1).collect::<Vec<_>>()
         };
-        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active"]);
-        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active"]);
-        assert_eq!(says("all"), ["64 GB free", "50% active"]);
+        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active", "A: Not available"]);
+        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active", "D: Not available"]);
+        assert_eq!(says("all"), ["64 GB free", "50% active", "Not available"]);
+    }
+
+    #[test]
+    fn disk_rates_sum_reporting_volumes_without_using_network_bit_units() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.disk = DiskShows::Speed;
+        st.cfg.bar.bits = true;
+        st.stats.disks = vec![
+            Disk { letter: 'C', io: Some([100., 0.]), ..Default::default() },
+            Disk { letter: 'D', io: Some([412., 2048.]), ..Default::default() },
+            Disk { letter: 'Z', network: true, ..Default::default() },
+        ];
+        st.cfg.bar.drive = "all".into();
+        assert_eq!(detail(&st, Island::Disk, 0), "Read 512 B/s, Write 2 KB/s");
+        st.cfg.bar.drive = "C".into();
+        assert_eq!(meter_text(&st, Island::Disk), ("100 B/s".into(), "0 KB/s".into()));
+        st.cfg.bar.drive = "Z".into();
+        assert_eq!(disk(&st).unwrap().name(), "Network (Z:)");
+        for mode in DiskShows::ALL {
+            st.cfg.bar.disk = *mode;
+            assert_eq!(detail(&st, Island::Disk, 0), "Z: Not available");
+            assert_eq!(meter_gauge(&st, Island::Disk).1, None);
+        }
     }
 
     #[test]

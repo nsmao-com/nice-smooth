@@ -655,6 +655,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-power-keys" => What::Menu(Menu::PowerKeys),
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-island" => What::Menu(Menu::BarIsland(Island::Memory)),
+        "disk-speeds" | "disk-settings" | "disk-bar" | "disk-meters" => {
+            st.cfg.bar.disk = smooth_core::config::DiskShows::Speed;
+            st.stats.disks[0].io = Some([2.6e7, 3.7e6]);
+            st.stats.disks[1].io = Some([600., 0.]);
+            st.stats.disks.push(os::stats::Disk { letter: 'Z', network: true, ..Default::default() });
+            match name {
+                "disk-settings" => {
+                    st.settings_island = Some(Island::Disk);
+                    What::Settings(Page::Islands)
+                }
+                "disk-bar" => What::Island(Island::Disk),
+                "disk-meters" => What::Meters,
+                _ => What::Widget(Island::Disk),
+            }
+        }
         "island-settings" => {
             st.settings_island = Some(Island::Memory);
             What::Settings(Page::Islands)
@@ -1335,7 +1350,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.night = Some(true);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
-    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
+    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy, ..Default::default() };
     let gpu = |name: &str, load, used, total, celsius| os::stats::Gpu { name: name.into(), load, used, total, celsius };
     st.stats = os::stats::Stats {
         cpu: 0.41,

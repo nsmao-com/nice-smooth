@@ -2,7 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat, Units};
+use smooth_core::config::{Count, DiskShows, Island, Seat, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -16,7 +16,7 @@ const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const PROCESS_ROW: f32 = 38.0;
 const PROCESS_PAD: f32 = 8.0;
-const DISK_ROW: f32 = 72.0;
+const DISK_ROW: f32 = 92.0;
 const STORAGE_BUTTON: f32 = 34.0;
 const STORAGE_GAP: f32 = 6.0;
 const TRANSPORT: f32 = 44.0;
@@ -121,7 +121,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0 + if st.cfg.bar.data_usage { 108.0 } else { 0.0 }),
             Island::Disk => {
                 let footer = if st.cfg.bar.storage_button { STORAGE_BUTTON + STORAGE_GAP } else { 0. };
-                (330.0, (PAD * 2.0 + 34.0 + disk_list_height(st) + footer).min(max))
+                (360.0_f32.min(ctx.w - 32.), (PAD * 2.0 + 34.0 + disk_list_height(st) + footer).min(max))
             }
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if limits_empty(st) { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
@@ -226,6 +226,22 @@ fn overview_body(ui: &mut Ui) {
             ui.text(label, head, 13., 500, c.dim);
             ui.p.icon(g::RIGHT, arrow, 12., c.dim);
 
+            if m == Island::Disk && ui.st.cfg.bar.disk == DiskShows::Speed {
+                inner.cut_top(4.);
+                let rd_lbl = inner.cut_top(15.);
+                ui.text(tr("Read"), rd_lbl, 11.5, 500, c.accent);
+                let rd_val = inner.cut_top(20.);
+                ui.text(&value, rd_val, 15.0, 600, c.text);
+
+                let gap = (inner.h - 35.).clamp(4., 8.);
+                inner.cut_top(gap);
+
+                let wr_lbl = inner.cut_top(15.);
+                ui.text(tr("Write"), wr_lbl, 11.5, 500, c.good);
+                let wr_val = inner.cut_top(20.);
+                ui.text(&note, wr_val, 15.0, 600, c.text);
+                continue;
+            }
             inner.cut_top(6.);
             let val_r = inner.cut_top(28.);
             ui.text(&value, val_r, 22., 600, c.text);
@@ -1239,12 +1255,28 @@ pub fn body(ui: &mut Ui, w: &What) {
             ui.card(r);
             let mut q = r.inset(14.0, 11.0);
             let name = d.name();
-            let mut t = q.cut_top(20.0);
-            ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-            ui.text(&name, t, 13.0, 600, c.text);
-            let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-            level(ui, b, 1.0 - part(d.free, d.total));
-            ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            let status = disk_status(d);
+            let mut t = q.cut_top(20.);
+            let sw = (ui.p.measure(&status, 12., 400).ceil() + 6.).min(t.w * 0.6);
+            let sr = t.cut_right(sw);
+            ui.right(&status, sr, 12., 400, c.dim);
+            ui.text(&name, t, 13., 600, c.text);
+
+            q.cut_top(4.);
+            let cols = q.cut_top(22.).columns(2, 8.);
+            let [rd, wr] = disk_rates(d.io);
+            for (mut cell, label, col, val) in [(cols[0], tr("Read"), c.accent, &rd), (cols[1], tr("Write"), c.good, &wr)] {
+                let lw = ui.p.measure(label, 12., 500).ceil() + 6.;
+                let lr = cell.cut_left(lw.min(cell.w));
+                ui.text(label, lr, 12., 500, col);
+                ui.right(val, cell, 12., 500, c.text);
+            }
+
+            if d.total > 0 {
+                level(ui, rect(q.x, q.bottom() - 8., q.w, 6.), 1. - part(d.free, d.total));
+            }
+            let detail = format!("{name}, {status}, {} {rd}, {} {wr}", tr("Read"), tr("Write"));
+            ui.spot(r, &detail, 16.0, Act::Url(format!("{}:\\", d.letter)));
         }
         return;
     }

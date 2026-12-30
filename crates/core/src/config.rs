@@ -106,8 +106,8 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(
-    /// What the disk island tells: the space that is left, or how busy the drive is.
-    DiskShows { Free, Activity }
+    /// Free space, active time or logical read and write rates.
+    DiskShows { Free, Activity, Speed }
 );
 choice!(
     /// What the island of the graphics card tells.
