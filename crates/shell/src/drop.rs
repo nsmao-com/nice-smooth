@@ -130,10 +130,14 @@ impl Target {
         }
     }
     fn say(&self, h: Option<Hint>) {
-        if let (Some(d), true) = (&*self.data.borrow(), *self.said.borrow() != h) {
-            describe(d, h.as_ref());
-            *self.said.borrow_mut() = h;
+        if *self.said.borrow() == h {
+            return;
         }
+        // Release both borrows before calling the source. SetData can re-enter
+        // the drop target, and the same description must already count as sent.
+        let Some(data) = self.data.borrow().clone() else { return };
+        self.said.replace(h.clone());
+        describe(&data, h.as_ref());
     }
     fn over(&self, pt: &POINTL) {
         push(Ev::Drag(self.win, self.load.get(), Some((pt.x, pt.y))));
@@ -206,5 +210,47 @@ pub fn accept(win: isize) {
 pub fn refuse(win: isize) {
     unsafe {
         let _ = RevokeDragDrop(hwnd(win));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_drag_can_change_clear_and_reenter_a_drop_target() {
+        unsafe {
+            OleInitialize(None).unwrap();
+            {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+                let data = crate::take::files(&[path.to_string_lossy().into_owned()]).unwrap();
+                let target: IDropTarget = Target { win: 0, load: Cell::new(Load::Other), helper: None, data: Default::default(), said: Default::default() }.into();
+                let pt = POINTL { x: 100, y: 50 };
+                let mut effect = DROPEFFECT_COPY;
+                for release in [false, true] {
+                    target.DragEnter(&data, Default::default(), pt, &mut effect).unwrap();
+                    assert_eq!(effect, DROPEFFECT_COPY);
+                    for action in [Some(Does::Copy), Some(Does::Copy), None, Some(Does::Move), Some(Does::Copy)] {
+                        hint(action.map(|does| Hint { does, text: "Open".into() }));
+                        target.DragOver(Default::default(), pt, &mut effect).unwrap();
+                    }
+                    if release {
+                        target.Drop(&data, Default::default(), pt, &mut effect).unwrap();
+                    } else {
+                        target.DragLeave().unwrap();
+                    }
+                    let mut last = None;
+                    while let Some(event) = crate::win::next() {
+                        last = Some(event);
+                    }
+                    if release {
+                        assert!(matches!(last, Some(Ev::Drop(_, Load::Files, _, files, None)) if files.len() == 1 && std::path::Path::new(&files[0]) == path));
+                    } else {
+                        assert!(matches!(last, Some(Ev::Drag(_, Load::Files, None))));
+                    }
+                }
+            }
+            OleUninitialize();
+        }
     }
 }
