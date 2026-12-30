@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.30
+
+### Nice Smooth
+
+- Add Task View beside your apps. Click to open Windows Task View, or right-click for the desktop menu. Existing layouts keep their order. Turn it on under Islands (upstream #2047).
+- When Start or Search takes the place of the pill, the search box shows volume, mute and brightness changes (upstream #2048).
+- Weather icons no longer depend on emoji fonts. Fog is visible on Windows 11, and partly cloudy nights show a moon (upstream #2049).
+- Pin a preferred music app in Home or the player. While it plays, it takes priority over other apps. The dots still let you switch temporarily (upstream #2050).
+- Select CMA, ECMWF or GFS under Weather and accounts. Open-Meteo fills gaps such as missing rain chances with its automatic forecast. Automatic remains the default (upstream #2051).
+- Under Bar, set how long to wait before hiding or showing at the screen edge. Each display can use its own delays. Dragging a file, tapping or clicking still calls the bar promptly (upstream #1905).
+- Show live text beside a pinned tray icon. Choose the letters button under Tray icons or use Shift + right-click. On a crowded or private display the icon can stand alone (upstream #1891).
+- Custom AI quota files can give each account an id. Renaming an account keeps its visibility setting, and accounts with the same name can stay separate (upstream #1703).
+- When a custom HTTPS quota request fails, Smooth can try again on the next refresh instead of caching the error for five minutes (upstream #1679).
+- On streams and podcasts with a non-zero start time, the playback position and seeking now use the same starting point (upstream #1676).
+- In Home and the music player, grab the progress bar anywhere between the track details and the playback controls (upstream #1717).
+- The Wi-Fi list no longer leaves a blank password row after a network disappears during a scan (upstream #1707).
+
 ## 0.6.29
 
 ### Nice Smooth
