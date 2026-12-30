@@ -107,11 +107,14 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
 }
 
 /// How a part of the day can begin that is also said beside a number of other things: "Abends 2 Tabletten".
-const ORDINARY: [&str; 32] = [
+const ORDINARY: &[&str] = &[
     "am",
     "in",
     "en",
     "por",
+    "de",
+    "à",
+    "pela",
     "ce",
     "cet",
     "matin",
@@ -195,19 +198,23 @@ fn plain_hour(say: Say, low: &[String], at: usize, beside_day: bool, today: Date
     let said = phrase(say, |w| &w.plain, low, at).unwrap_or(0);
     // The number may belong to it: "a la 1", as "a la 2" is something else.
     let i = at + said - (said > 1 && number(&low[at + said - 1])) as usize;
-    let word = without_ending(say, low.get(i)?);
-    let midday = has(say, |w| &w.midday, word);
-    let half = phrase(say, |w| &w.half, low, i + 1).filter(|_| !midday);
-    let mut end = i + 1 + half.unwrap_or(0);
+    // Noon can follow a preposition ("at noon") or include it ("ao meio-dia").
+    // Match the whole phrase before testing whether the next word is a day.
+    let noon = |start| phrase(say, |w| &w.midday, low, start).map(|n| start + n);
+    let midday = noon(i).or_else(|| if i == at { None } else { noon(at) });
+    let mut end = midday.unwrap_or(i + 1);
+    let half = phrase(say, |w| &w.half, low, end);
+    end += half.unwrap_or(0);
     // "a las 15 horas" counts to twenty-four.
-    let hours = !midday && low.get(end).is_some_and(|w| has(say, |w| &w.hours, w));
+    let hours = midday.is_none() && low.get(end).is_some_and(|w| has(say, |w| &w.hours, w));
     end += hours as usize;
     end += (said > 0 && low.get(end).is_some_and(|w| has(say, |w| &w.endings, w))) as usize;
     let next = end + phrase(say, |w| &w.joiners, low, end).unwrap_or(0);
     let before_day = || next < low.len() && day_at(say, low, next, today).is_some_and(|d| d.0.is_some());
-    if midday {
-        return (said > 0 || beside_day || before_day()).then_some((12 * 60, end - at));
+    if midday.is_some() {
+        return (said > 0 || beside_day || before_day()).then_some((12 * 60 + if half.is_some() { 30 } else { 0 }, end - at));
     }
+    let word = without_ending(say, low.get(i)?);
     // "at 5 pm" says it all, "de las 9 a las 11" and "a las 9 y diez" are not understood.
     let part = phrase(say, |w| &w.am, low, end).or_else(|| phrase(say, |w| &w.pm, low, end)).or_else(|| phrase(say, |w| &w.clock, low, end)).is_some();
     let more = |i: usize| low.get(i).is_some_and(|w| has(say, |w| &w.more, w));
@@ -1054,6 +1061,31 @@ mod tests {
         });
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
     }
+    #[test]
+    fn portuguese_noon_evening_and_short_months() {
+        let today = Date::new(2026, 12, 24);
+        let lang = say(&["en", "pt"]);
+        for (text, title, days, time) in [
+            ("Almoço ao meio-dia", "Almoço", 0, Some(720)),
+            ("Almoço amanhã ao meio-dia e meia", "Almoço", 1, Some(750)),
+            ("Almoço ao meio-dia no sábado", "Almoço", 2, Some(720)),
+            ("Jantar sábado à noite às 8:30", "Jantar", 2, Some(1230)),
+            ("Dentista amanhã de manhã às 9", "Dentista", 1, Some(540)),
+            ("Voo às 3 da madrugada", "Voo", 0, Some(180)),
+            ("Reunião 3h à tarde", "Reunião", 0, Some(900)),
+            ("Dentista 5 de fev às 15h", "Dentista", 43, Some(900)),
+            ("Festa 31 dez", "Festa", 7, None),
+            ("À noite 3 comprimidos", "À noite 3 comprimidos", 0, None),
+            ("De manhã 2 comprimidos", "De manhã 2 comprimidos", 0, None),
+            ("Ligar para o Meio-dia Bar", "Ligar para o Meio-dia Bar", 0, None),
+            ("Trocar 5 dez por 10", "Trocar 5 dez por 10", 0, None),
+            ("Lembrete às 8 e meia", "Lembrete", 0, Some(510)),
+        ] {
+            let e = read(&lang, text, today, today).unwrap();
+            assert_eq!((e.title.as_str(), e.day, e.minutes), (title, today.add(days), time), "{text}");
+        }
+    }
+
     #[test]
     fn this_day() {
         let t = Date::new(2026, 12, 23); // Wednesday
