@@ -2095,7 +2095,14 @@ impl State {
     }
     /// The number of the line that is being sung.
     pub fn line(&self) -> Option<usize> {
-        lyrics::line_at(self.lyrics.as_ref()?, self.music()?.now())
+        lyrics::line_at(self.lyrics.as_ref()?, self.music()?.lyric_time())
+    }
+    /// Wake just after the next displayed lyric boundary.
+    pub fn next_line(&self) -> Option<u64> {
+        let lines = self.lyrics.as_ref()?;
+        let now = self.music()?.lyric_time();
+        let next = lines.get(lines.partition_point(|l| l.at <= now))?;
+        Some(((next.at - now) * 1000.0) as u64 + 5)
     }
     pub fn notice_choices(&self) -> Vec<(String, bool, Act)> {
         use smooth_core::config::TellOn;
@@ -3232,6 +3239,21 @@ pub mod tests {
         assert!(!next.seekable(selected));
         playing.can_seek = false;
         assert!(!playing.seekable(selected));
+    }
+    #[test]
+    fn apple_music_highlight_and_timer_share_a_lead_without_moving_the_track() {
+        let mut st = crate::ui::tests::state();
+        st.lyrics = Some([2., 5.].map(|at| Line { at, text: String::new() }).into());
+        for (app, lead) in [("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", 1.), ("AppleMusic.exe", 1.), ("Other", 0.)] {
+            for (position, line, delay) in [(1.75, None, Some(255)), (2., Some(0), Some(3005)), (5., Some(1), None)] {
+                let mut t = track(app, false);
+                t.position = position - lead;
+                st.track = Some(t);
+                assert_eq!((st.line(), st.next_line()), (line, delay));
+                assert_eq!(st.music().unwrap().now(), position - lead);
+                assert_eq!(st.lyrics.as_ref().unwrap()[0].at, 2.);
+            }
+        }
     }
     #[test]
     fn only_apple_music_metadata_can_have_an_album_after_the_artist() {

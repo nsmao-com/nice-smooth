@@ -38,12 +38,22 @@ impl Track {
         self.revision == revision && self.can_seek
     }
 
+    fn apple_music(&self) -> bool {
+        let app = self.app.split('!').next().unwrap_or_default();
+        let package = app.split('_').next().unwrap_or_default();
+        package.eq_ignore_ascii_case("AppleInc.AppleMusicWin") || package.eq_ignore_ascii_case("AppleInc.AppleMusic") || app.eq_ignore_ascii_case("AppleMusic.exe")
+    }
+
+    // Apple Music reports whole seconds on Windows. Compensate only when
+    // displaying lyrics, never in the progress bar or a seek request.
+    pub fn lyric_time(&self) -> f64 {
+        self.now() + if self.apple_music() { 1. } else { 0. }
+    }
+
     // Apple Music for Windows can append the album to the artist field.
     // Keep the original for display; only use the artist for matching.
     pub fn matching_artist(&self) -> &str {
-        let app = self.app.split('!').next().unwrap_or_default();
-        let package = app.split('_').next().unwrap_or_default();
-        if package.eq_ignore_ascii_case("AppleInc.AppleMusicWin") || package.eq_ignore_ascii_case("AppleInc.AppleMusic") || app.eq_ignore_ascii_case("AppleMusic.exe") {
+        if self.apple_music() {
             if let Some((artist, _)) = self.artist.split_once(" — ").filter(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty()) {
                 return artist.trim();
             }

@@ -31,6 +31,8 @@ Under *Settings → Islands*, turn on *Reserve room for the pill* to keep its ne
 Smooth uses spare space only, up to a 340 px slot. A wider notification can still move its neighbours.
 Enable *Task View* in the same section to open Windows Task View with a click. Right-click for the desktop menu.
 When Start or Search replaces the pill, the search box shows volume and brightness changes.
+Turn on *Small changes* to see Scroll Lock and Insert alongside Caps Lock and Num Lock.
+Insert shows the Windows toggle state; individual editors may handle overtyping differently.
 
 Choose *Islands → On the disk island → Speed* for read (R) and write (W) rates in bytes per second.
 Open the disk panel to compare drives. A dash means there is no reading yet, not zero traffic.
@@ -47,6 +49,9 @@ to hide these controls.
 
 Choose *Pin player* on the music card to prefer that app while it plays. The dots still switch sessions temporarily.
 Smooth remembers the app ID, not the song or browser tab. Unpin on the card or in the pill settings.
+Click an empty area of the standalone player to collapse it. For Apple Music on Windows,
+lyrics highlight one second early to compensate for coarse position updates. Clicking a line
+still seeks to its original timestamp.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
