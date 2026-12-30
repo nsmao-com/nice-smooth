@@ -25,22 +25,27 @@ impl Pixels {
     }
     /// Shrink by averaging; used for colour extraction and blurring.
     pub fn shrink(&self, w: u32, h: u32) -> Pixels {
-        let (w, h) = (w.clamp(1, self.w.max(1)), h.clamp(1, self.h.max(1)));
+        let pixels = self.w as usize * self.h as usize;
+        if pixels == 0 || pixels > MOST_PIXELS || pixels > self.bgra.len() / 4 {
+            return Pixels { w: 0, h: 0, bgra: vec![] };
+        }
+        let (w, h) = (w.clamp(1, self.w), h.clamp(1, self.h));
+        let edge = |at: u32, src: u32, dst: u32| (at as usize * src as usize / dst as usize) as u32;
         let mut out = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
-            let (y0, y1) = (y * self.h / h, ((y + 1) * self.h / h).max(y * self.h / h + 1));
+            let (y0, y1) = (edge(y, self.h, h), edge(y + 1, self.h, h));
             for x in 0..w {
-                let (x0, x1) = (x * self.w / w, ((x + 1) * self.w / w).max(x * self.w / w + 1));
-                let mut s = [0u32; 4];
+                let (x0, x1) = (edge(x, self.w, w), edge(x + 1, self.w, w));
+                let mut s = [0u64; 4];
                 for yy in y0..y1 {
                     for p in self.bgra[((yy * self.w + x0) * 4) as usize..((yy * self.w + x1) * 4) as usize].as_chunks::<4>().0 {
                         for i in 0..4 {
-                            s[i] += p[i] as u32;
+                            s[i] += p[i] as u64;
                         }
                     }
                 }
                 let n = (y1 - y0) * (x1 - x0);
-                out.extend(s.map(|v| (v / n) as u8));
+                out.extend(s.map(|v| (v / n as u64) as u8));
             }
         }
         Pixels { w, h, bgra: out }
@@ -162,21 +167,24 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
 
 /// Pixels of a GDI bitmap. Frees nothing.
 pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
+    if b.is_invalid() {
+        return None;
+    }
     unsafe {
         let mut m = BITMAP::default();
         if GetObjectW(b.into(), size_of::<BITMAP>() as i32, Some(&mut m as *mut _ as _)) == 0 || m.bmWidth <= 0 || m.bmHeight == 0 {
             return None;
         }
-        let (w, h) = (m.bmWidth, m.bmHeight.abs());
+        let (w, h) = (m.bmWidth, m.bmHeight.checked_abs()?);
         let mut bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() },
             ..Default::default()
         };
-        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        let mut bgra = room(w as u32, h as u32).ok()?;
         let dc = GetDC(None);
         let n = GetDIBits(dc, b, 0, h as u32, Some(bgra.as_mut_ptr() as _), &mut bi, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
-        (n != 0).then_some(Pixels { w: w as u32, h: h as u32, bgra })
+        (n == h).then_some(Pixels { w: w as u32, h: h as u32, bgra })
     }
 }
 fn premultiply(p: &mut Pixels) {
@@ -187,16 +195,39 @@ fn premultiply(p: &mut Pixels) {
         }
     }
 }
+// A monochrome icon stacks AND above XOR. Inverting the background cannot
+// be stored in BGRA; use white for that ink, as on a black background.
+fn monochrome(mut mask: Pixels) -> Option<Pixels> {
+    if mask.w == 0 || mask.h == 0 || !mask.h.is_multiple_of(2) || mask.w as usize * mask.h as usize != mask.bgra.len() / 4 {
+        return None;
+    }
+    mask.h /= 2;
+    let half = mask.bgra.len() / 2;
+    let (and, xor) = mask.bgra.split_at_mut(half);
+    for (a, x) in and.chunks_exact_mut(4).zip(xor.chunks_exact(4)) {
+        let alpha = if a[0] != 0 && x[0] == 0 { 0 } else { 255 };
+        a.copy_from_slice(&[x[0], x[0], x[0], alpha]);
+    }
+    mask.bgra.truncate(half);
+    Some(mask)
+}
 pub fn from_hicon(icon: HICON) -> Option<Pixels> {
     unsafe {
         let mut i = ICONINFO::default();
         GetIconInfo(icon, &mut i).ok()?;
-        let color = (!i.hbmColor.is_invalid()).then(|| from_hbitmap(i.hbmColor)).flatten();
-        let mask = from_hbitmap(i.hbmMask);
-        let _ = DeleteObject(i.hbmColor.into());
-        let _ = DeleteObject(i.hbmMask.into());
+        let color = from_hbitmap(i.hbmColor);
+        let needs_mask = color.as_ref().is_none_or(|p| p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 0));
+        let mask = needs_mask.then(|| from_hbitmap(i.hbmMask)).flatten();
+        for bitmap in [i.hbmColor, i.hbmMask] {
+            if !bitmap.is_invalid() {
+                let _ = DeleteObject(bitmap.into());
+            }
+        }
+        if i.hbmColor.is_invalid() {
+            return monochrome(mask?);
+        }
         let mut p = color?;
-        if p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 0) {
+        if needs_mask {
             // An old icon without alpha: the mask says what is transparent.
             let m = mask?;
             for (q, m) in p.bgra.as_chunks_mut::<4>().0.iter_mut().zip(m.bgra.as_chunks::<4>().0) {
@@ -388,6 +419,18 @@ mod tests {
             }
         }
         assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+    }
+    #[test]
+    fn monochrome_icons_keep_their_ink_and_holes() {
+        let bits = [0, 0, 255, 255, 0, 255, 0, 255];
+        let icon = monochrome(Pixels { w: 4, h: 2, bgra: bits.map(|v| [v; 4]).concat() }).unwrap();
+        assert_eq!((icon.w, icon.h), (4, 1));
+        assert_eq!(icon.bgra.as_chunks::<4>().0, [[0, 0, 0, 255], [255; 4], [0; 4], [255; 4]]);
+        assert!(monochrome(icon).is_none());
+        assert!(from_hbitmap(HBITMAP::default()).is_none());
+        for w in [0, 2, u32::MAX] {
+            assert!(Pixels { w, h: 1, bgra: vec![0; 4] }.shrink(1, 1).bgra.is_empty());
+        }
     }
     #[test]
     fn blur_keeps_brightness() {
