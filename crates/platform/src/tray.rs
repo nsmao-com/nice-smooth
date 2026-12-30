@@ -81,6 +81,23 @@ impl Icon {
     }
 }
 
+// An icon number belongs to a callback window, not the entire executable.
+// Keep the original key for the first registration. Never renumber survivors
+// when another window changes its tooltip, disappears, or comes back.
+fn free_pin_key(base: String, others: &[Icon]) -> String {
+    let free = |key: &str| !others.iter().any(|i| i.pin_key == key);
+    if free(&base) {
+        return base;
+    }
+    let mut n = 2;
+    let mut key = format!("slot:{n}:{base}");
+    while !free(&key) {
+        n += 1;
+        key = format!("slot:{n}:{base}");
+    }
+    key
+}
+
 fn pin_key(r: &Request, by_guid: bool, path: &str) -> String {
     if by_guid {
         return format!("guid:{:032x}", r.guid);
@@ -244,7 +261,8 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 list.len() - 1
             });
             let before = list[i].clone();
-            let o = &mut list[i];
+            let (older, rest) = list.split_at_mut(i);
+            let o = &mut rest[0];
             // A program that names its icon by GUID may leave its window out of later requests.
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
@@ -253,7 +271,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             if r.what == ADD || before.hwnd != o.hwnd {
                 o.owner_exe = crate::util::process_path(owner_pid(o)).unwrap_or_default();
                 if at.is_none() {
-                    o.pin_key = pin_key(r, guid != 0, &o.owner_exe);
+                    o.pin_key = free_pin_key(pin_key(r, guid != 0, &o.owner_exe), older);
                 }
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
@@ -291,14 +309,22 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
     }
 }
 
-/// Some clients remove and add the same icon around a message. Only the
-/// picture can carry over, never the old callback, version or tooltip.
+/// Some clients remove and add the same icon around a message. Recover
+/// its picture and pin slot, never the old callback, version or tooltip.
 #[derive(Default)]
-struct RecentPictures(Vec<(Instant, u32, IconId, Arc<Pixels>)>);
+struct RecentPictures(Vec<RecentPicture>);
+
+struct RecentPicture {
+    until: Instant,
+    owner: u32,
+    id: IconId,
+    picture: Arc<Pixels>,
+    pin_key: String,
+}
 
 impl RecentPictures {
     fn prune(&mut self, now: Instant) {
-        self.0.retain(|(until, ..)| *until > now);
+        self.0.retain(|i| i.until > now);
     }
 
     fn remember(&mut self, icon: Icon, pid: u32, now: Instant) {
@@ -310,18 +336,21 @@ impl RecentPictures {
         if p.bgra.len() > 256 * 256 * 4 {
             return;
         }
-        self.0.retain(|(_, owner, id, _)| (*owner, *id) != (pid, key));
+        self.0.retain(|i| (i.owner, i.id) != (pid, key));
         if self.0.len() == 32 {
             self.0.remove(0);
         }
-        self.0.push((now + Duration::from_secs(5), pid, key, p));
+        self.0.push(RecentPicture { until: now + Duration::from_secs(5), owner: pid, id: key, picture: p, pin_key: icon.pin_key });
     }
 
-    fn restore(&mut self, icon: &mut Icon, pid: u32, now: Instant) {
+    fn restore(&mut self, icon: &mut Icon, others: &[Icon], pid: u32, now: Instant) {
         self.prune(now);
-        if let Some(at) = self.0.iter().position(|(_, owner, id, _)| (*owner, *id) == (pid, icon.id())) {
-            let (_, _, _, p) = self.0.remove(at);
-            icon.image.get_or_insert(p);
+        if let Some(at) = self.0.iter().position(|i| (i.owner, i.id) == (pid, icon.id())) {
+            let old = self.0.remove(at);
+            icon.image.get_or_insert(old.picture);
+            if !others.iter().any(|i| i.pin_key == old.pin_key) {
+                icon.pin_key = old.pin_key;
+            }
         }
     }
 }
@@ -873,6 +902,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     if matches!(r.what, ADD | DELETE) {
                         host.fragments.remove(&r);
                     }
+                    let previous_len = host.icons.len();
                     match apply(&mut host.icons, &r, image, |i| {
                         host.restart.remember(&i, window_pid);
                         let pid = window_pid(i.hwnd);
@@ -881,9 +911,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
-                                if r.what == ADD && !host.pictures.0.is_empty() {
-                                    if let Some(icon) = host.icons.iter_mut().find(|i| i.matches(r.named(), r.hwnd, r.uid)) {
-                                        host.pictures.restore(icon, window_pid(icon.hwnd), Instant::now());
+                                if host.icons.len() > previous_len && !host.pictures.0.is_empty() {
+                                    if let Some((icon, others)) = host.icons.split_last_mut() {
+                                        host.pictures.restore(icon, others, window_pid(icon.hwnd), Instant::now());
                                     }
                                 }
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
@@ -894,7 +924,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         None => {
                             let mut adopted = false;
                             if matches!(r.what, MODIFY | SETVERSION) && through.0 != 0 {
-                                if let Some(icon) = host.fragments.adopt(&r, window_pid(r.hwnd), image) {
+                                let pid = window_pid(r.hwnd);
+                                if let Some(mut icon) = host.fragments.adopt(&r, pid, image) {
+                                    icon.pin_key = free_pin_key(icon.pin_key, &host.icons);
+                                    host.pictures.restore(&mut icon, &host.icons, pid, Instant::now());
                                     adopted = icon.image.is_some() && icon.callback != 0;
                                     host.icons.push(icon);
                                     events.push((host.post.clone(), Event::Icons(host.icons.clone())));
@@ -1243,6 +1276,48 @@ mod tests {
         }
     }
     #[test]
+    fn tray_numbers_reused_by_different_windows_have_independent_pins() {
+        let mut icons = vec![];
+        let mut r = parse(&wire(ADD, 7, NIF_TIP.0 | NIF_ICON.0, "Temperature")).unwrap();
+        r.hicon = 1;
+        let picture = |_| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] });
+        for window in [-256, -257, -258] {
+            r.hwnd = window;
+            apply(&mut icons, &r, picture, drop);
+        }
+        let base = icons[0].pin_key.clone();
+        assert_eq!(icons[1].pin_key, format!("slot:2:{base}"));
+        assert_eq!(icons[2].pin_key, format!("slot:3:{base}"));
+        let saved = icons[1].pin_key.clone();
+        let mut bar = smooth_core::config::Bar::default();
+        bar.toggle_tray_pin(&saved);
+        let pinned = |icons: &[Icon]| icons.iter().filter(|i| bar.tray_pins.contains(&i.pin_key)).map(Icon::id).collect::<Vec<_>>();
+        let expected = [icons[1].id()];
+        assert_eq!(pinned(&icons), expected);
+        r.hwnd = -257;
+        r.what = MODIFY;
+        r.tip = "55 °C".into();
+        apply(&mut icons, &r, picture, drop);
+        assert_eq!(pinned(&icons), expected);
+        let now = Instant::now();
+        let mut recent = RecentPictures::default();
+        r.what = DELETE;
+        for window in [-256, -257] {
+            r.hwnd = window;
+            apply(&mut icons, &r, picture, |icon| recent.remember(icon, 42, now));
+        }
+        assert_eq!(icons[0].pin_key, format!("slot:3:{base}"));
+        r.what = ADD;
+        for window in [-257, -256] {
+            r.hwnd = window;
+            apply(&mut icons, &r, picture, drop);
+            let (icon, others) = icons.split_last_mut().unwrap();
+            recent.restore(icon, others, 42, now);
+        }
+        assert_eq!(pinned(&icons), expected);
+        assert_eq!(icons.last().unwrap().pin_key, base);
+    }
+    #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
         let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
@@ -1530,7 +1605,7 @@ mod tests {
         assert_eq!(whereabouts(&[], &i), None);
     }
     #[test]
-    fn a_missing_second_blink_and_a_brief_readd_recover_only_the_picture() {
+    fn a_missing_second_blink_and_a_brief_readd_recover_the_picture_not_the_callback() {
         let mut icons = vec![];
         let mut r = parse(&wire(ADD, 7, NIF_ICON.0 | NIF_MESSAGE.0, "")).unwrap();
         let image = |n| Some(Pixels { w: 1, h: 1, bgra: vec![n as u8; 4] });
@@ -1554,14 +1629,14 @@ mod tests {
         r.what = ADD;
         r.flags = NIF_TIP.0;
         apply(&mut icons, &r, image, drop);
-        pictures.restore(&mut icons[0], 4, now);
+        pictures.restore(&mut icons[0], &[], 4, now);
         assert!(!icons[0].available());
-        pictures.restore(&mut icons[0], 3, now);
+        pictures.restore(&mut icons[0], &[], 3, now);
         assert_eq!(icons[0].image.as_ref().unwrap().bgra[3], 255);
         assert_eq!(icons[0].callback, 0);
         pictures.remember(icons[0].clone(), 3, now);
         icons[0].image = None;
-        pictures.restore(&mut icons[0], 3, now + Duration::from_secs(6));
+        pictures.restore(&mut icons[0], &[], 3, now + Duration::from_secs(6));
         assert!(!icons[0].available());
     }
     #[test]
