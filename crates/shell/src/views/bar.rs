@@ -96,6 +96,7 @@ pub fn pill_height(st: &State, monitor: isize) -> f32 {
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
+    let spot_start = ui.out.spots.len();
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i, ctx.monitor) {
         let a = ui.p.area();
@@ -146,6 +147,17 @@ pub fn draw(ui: &mut Ui, i: Island) {
         0.0
     };
     island(&mut Flow { ui: Some(ui), sh, c, x, h, spacing: 1.0, text_scale: 1.0 }, st, ctx, i);
+    if i != Island::Pill {
+        // Inset highlights share the glass's corner centre, including when an
+        // island overrides the global shape. Leave the hit rectangles alone.
+        let outer = super::radius(st, &What::Island(i), h);
+        for spot in &mut ui.out.spots[spot_start..] {
+            if let Some(glow) = &mut spot.glow {
+                let inner = outer - (h - spot.r.h).max(0.) / 2.;
+                *glow = glow.min(inner).min(spot.r.w / 2.).min(spot.r.h / 2.).max(0.);
+            }
+        }
+    }
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -2697,6 +2709,27 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ReadNote(_))));
         assert!(!st.read_banner(7));
         assert!(st.read_banner(8));
+    }
+    #[test]
+    fn quick_settings_highlight_follows_the_status_corner_override() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel, ctx) = (state(), Easel::new(), screen(900.));
+        st.cfg.alerts.do_not_disturb = true;
+        let quick = |st: &State| {
+            let island = Island::Status;
+            let dims = size(st, &easel.gfx.shared, ctx, island);
+            let out = easel.draw(st, ctx, dims, |ui| draw(ui, island));
+            let spot = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main)))).unwrap();
+            (spot.r, spot.glow.unwrap())
+        };
+        st.cfg.look.corners = 100.;
+        let (bounds, round) = quick(&st);
+        assert_eq!(round, 16.);
+        st.cfg.look.corners = 0.;
+        assert_eq!(quick(&st), (bounds, 0.));
+        st.cfg.bar.styles.entry(Island::Status).or_default().corners = Some(60);
+        assert_eq!(quick(&st), (bounds, 8.));
     }
     #[test]
     fn taskbar_type_reflows_without_resizing_the_icons_or_pill() {

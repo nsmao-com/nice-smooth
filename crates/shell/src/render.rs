@@ -31,6 +31,7 @@ use windows::Win32::System::WinRT::*;
 /// `what out.png [light] [contrast] [12h] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 /// Use `qr=picture.png` with shot or clips-picture to render a real local scan.
+/// Use `hover-status` on a bar to include the Quick settings highlight.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -144,7 +145,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, screen, scale, scroll)?;
+            let (w, h, px) = paint(&gfx, &st, &list, screen, scale, scroll, has("hover-status"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -1238,7 +1239,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f32, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f32, scroll: f32, hover_status: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let apps = if list.first() == Some(&What::Widget(Island::Apps)) { 1 } else { 10 };
     let mut ctx = Ctx { apps, monitor: 1, w: screen.0, h: screen.1 };
@@ -1279,7 +1280,19 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     if !whole {
                         glass(p, st, ctx, r, views::radius(st, &what, r.h), &what);
                     }
-                    view(p, st, ctx, &what, r, 0.0);
+                    let out = view(p, st, ctx, &what, r, 0.0);
+                    if hover_status && i == Island::Status {
+                        if let Some(s) = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main)))) {
+                            if let Some(q) = s.glow {
+                                let hr = s.r.offset(r.x, r.y);
+                                if st.pal.edge.is_some() {
+                                    p.stroke(hr, q, 2., st.pal.accent);
+                                } else {
+                                    p.fill(hr, q, st.pal.glow);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Some(x) => {
