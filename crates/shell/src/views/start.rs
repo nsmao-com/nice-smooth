@@ -2,7 +2,6 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
-use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::{Section, Target, Tile, Zone};
@@ -374,49 +373,11 @@ pub fn folder_radius(r: Rect) -> f32 {
     (r.w / 40.0) * 11.5
 }
 
-fn miniature(r: Rect, count: usize, i: usize) -> Rect {
-    let scale = r.w / 40.0;
-    let s = if count <= 2 { 16.0 } else { 14.0 } * scale;
-    let d = 8.0 * scale;
-    let dx = if count == 1 || (count == 3 && i == 2) {
-        0.0
-    } else if i.is_multiple_of(2) {
-        -d
-    } else {
-        d
-    };
-    let dy = if count <= 2 {
-        0.0
-    } else if i < 2 {
-        -d
-    } else {
-        d
-    };
-    rect(r.cx() + dx - s * 0.5, r.cy() + dy - s * 0.5, s, s)
-}
-
 fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone) {
     if !ui.p.sees(r.inset(-4.0, -4.0)) {
         return;
     }
-    if ui.c.edge.is_some() {
-        ui.plate(r, folder_radius(r), ui.c.card);
-    }
-    let (shadow, top, bottom, rim) = if ui.c.edge.is_some() {
-        (0.0, Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0), 0.0)
-    } else if ui.c.dark {
-        (0.24, Color::WHITE.alpha(0.33), rgb(0xb9c9ec).alpha(0.18), 0.26)
-    } else {
-        (0.115, Color::WHITE.alpha(0.90), rgb(0xfafcff).alpha(0.46), 0.84)
-    };
-    for i in (0..5).rev() {
-        let spread = i as f32 * 0.42;
-        let shade = rgb(0x02091b).alpha(shadow * (5 - i) as f32 / 15.0);
-        ui.p.fill(r.inset(-spread, -spread).offset(0.0, 1.35), folder_radius(r) + spread, shade);
-    }
-    ui.p.fill_gradient(r, folder_radius(r), &[(0.0, top), (1.0, bottom)], false);
-    ui.p.stroke(r, folder_radius(r), 0.9, Color::WHITE.alpha(rim));
-    ui.p.stroke(r.inset(1.0, 1.0), folder_radius(r) - 1.0, 0.5, Color::WHITE.alpha(0.08));
+    folder_plate(ui.p, &ui.c, r, folder_radius(r));
     let preview = apps.take(4);
     let count = preview.clone().count();
     for (i, id) in preview.enumerate() {

@@ -225,6 +225,8 @@ pub enum Drawn {
     Mark,
     /// The same as four plain squares.
     Squares,
+    /// A folder with the pictures of the first apps in it.
+    Folder(Vec<Drawn>),
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
@@ -239,6 +241,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Title(a, ao, ac), Drawn::Title(b, bo, bc)) => a == b && ao == bo && ac == bc,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Folder(a), Drawn::Folder(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
         }
@@ -522,7 +525,12 @@ impl<'a, 'p> Ui<'a, 'p> {
         let (k, b) = match i {
             IconRef::Glyph(gl) => return self.p.icon(*gl, r, r.h * 0.56, self.c.text),
             IconRef::App(k) => (k, self.st.app_icon(k)),
-            IconRef::Task(t) => (&t.id, self.st.task_icon(t)),
+            IconRef::Task(t) => {
+                if let Some(folder) = crate::views::bar::folder_picture(self.st, t) {
+                    return draw_sprite(self.p, &self.c, &folder, r);
+                }
+                (&t.id, self.st.task_icon(t))
+            }
             IconRef::File(k) => (k, self.st.icon(k)),
         };
         match b {
@@ -599,12 +607,61 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// What the icons of a folder lie on.
+pub fn folder_plate(p: &Painter, c: &Palette, r: Rect, radius: f32) {
+    if c.edge.is_some() {
+        plate(p, c, r, radius, c.card);
+    }
+    let (shadow, top, bottom, rim) = if c.edge.is_some() {
+        (0.0, Color::WHITE.alpha(0.0), Color::WHITE.alpha(0.0), 0.0)
+    } else if c.dark {
+        (0.24, Color::WHITE.alpha(0.33), smooth_core::color::rgb(0xb9c9ec).alpha(0.18), 0.26)
+    } else {
+        (0.115, Color::WHITE.alpha(0.90), smooth_core::color::rgb(0xfafcff).alpha(0.46), 0.84)
+    };
+    for i in (0..5).rev() {
+        let spread = i as f32 * 0.42;
+        let shade = smooth_core::color::rgb(0x02091b).alpha(shadow * (5 - i) as f32 / 15.0);
+        p.fill(r.inset(-spread, -spread).offset(0.0, 1.35), radius + spread, shade);
+    }
+    p.fill_gradient(r, radius, &[(0.0, top), (1.0, bottom)], false);
+    p.stroke(r, radius, 0.9, Color::WHITE.alpha(rim));
+    p.stroke(r.inset(1.0, 1.0), radius - 1.0, 0.5, Color::WHITE.alpha(0.08));
+}
+
+pub fn miniature(r: Rect, count: usize, i: usize) -> Rect {
+    let scale = r.w / 40.0;
+    let s = if count <= 2 { 16.0 } else { 14.0 } * scale;
+    let d = 8.0 * scale;
+    let dx = if count == 1 || (count == 3 && i == 2) {
+        0.0
+    } else if i.is_multiple_of(2) {
+        -d
+    } else {
+        d
+    };
+    let dy = if count <= 2 {
+        0.0
+    } else if i < 2 {
+        -d
+    } else {
+        d
+    };
+    rect(r.cx() + dx - s * 0.5, r.cy() + dy - s * 0.5, s, s)
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Title(name, on, color) => p.text(name, r, Ui::style(12.5, if *on { 600 } else { 400 }, *color, Align::Left)),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Folder(apps) => {
+            folder_plate(p, c, r, r.h * 0.28);
+            for (i, a) in apps.iter().take(4).enumerate() {
+                draw_sprite(p, c, a, miniature(r, apps.len().min(4), i));
+            }
+        }
         // Four drops around a point, or four squares.
         Drawn::Mark | Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

@@ -2080,7 +2080,7 @@ impl App {
         let ours = self.st.cfg.general.replace_taskbar && !self.run.trial && self.visible && !self.game;
         let at = |w: &wins::Win| {
             let monitor = if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main };
-            let icon = self.screens.iter().find(|s| s.m.id == monitor)?.icon(self.st.owner.get(&w.hwnd)?)?;
+            let icon = self.screens.iter().find(|s| s.m.id == monitor)?.icon(&self.st.stands_in(self.st.owner.get(&w.hwnd)?))?;
             Some((w.hwnd, icon))
         };
         win::aim(self.st.wins.iter().filter(|_| ours).filter_map(at).collect());
@@ -2089,8 +2089,9 @@ impl App {
     pub fn poke(&mut self, id: &str, p: Poke) {
         // It was pressed, so at least it has to come back.
         let p = if self.st.cfg.bar.hop { p } else { Poke::Up };
+        let id = self.st.stands_in(id);
         for s in self.screens.iter_mut().filter(|s| s.side.shows(Island::Apps)) {
-            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
+            let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, &id, p));
         }
     }
     /// The icon hops until the app has a new window, or it takes too long.
@@ -3011,6 +3012,7 @@ impl App {
         self.st.held_music = None;
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
+        self.st.group_onto = None;
         self.st.start_folder = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
@@ -3270,11 +3272,15 @@ impl App {
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps, &shared);
         let bar = st.cfg.bar.pins.as_deref().map(mend);
         let mut start = st.cfg.bar.start_pins.clone();
+        let mut folders = st.cfg.bar.folders.clone();
+        for a in folders.iter_mut().flat_map(|f| &mut f.apps) {
+            *a = smooth_core::tasks::mend_pin(a, &st.shortcuts, &apps, &shared);
+        }
         if let Some(pins) = &mut start {
             pins.mend(|id| smooth_core::tasks::mend_pin(id, &st.shortcuts, &apps, &shared));
         }
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.folders) = (bar, start, folders));
     }
 
     /// A link dropped from the desktop may never be in Explorer's taskbar
@@ -3435,6 +3441,9 @@ impl App {
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if self.shown.panel.as_ref().is_some_and(|p| matches!(&p.what, What::Windows(id) if self.st.previews_on(id,p.monitor).is_empty())) {
+            self.close(!self.soft);
+        }
+        if matches!(self.panel(), Some(What::BarFolder(id)) if self.st.in_folder(*id, self.st.monitor).is_empty()) {
             self.close(!self.soft);
         }
         // Nor is there anything left when all apps have room on the bar again.
@@ -3979,10 +3988,11 @@ impl App {
             What::Clips if self.st.islands_on(monitor).any(|i| i == Island::Clipboard) => Island::Clipboard,
             What::Weather | What::Calendar | What::Quick(_) => Island::Status,
             What::Start => crate::overlay::grows_from(&self.st, &what, monitor).unwrap_or(if self.st.separate_start(monitor) { Island::Start } else { Island::Apps }),
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::BarFolder(_) => Island::Apps,
             _ => Island::Pill,
         };
-        let from = from.or_else(|| {
+        let button = if let What::BarFolder(id) = &what { self.folder_button(*id, monitor) } else { None };
+        let from = from.or(button).or_else(|| {
             let s = self.screen(monitor)?;
             if !floats(&self.st, &what) {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
@@ -4040,6 +4050,16 @@ impl App {
                 }
             }
         }
+    }
+    /// Where a folder of the bar is. One that was just made is not painted yet, but its apps are where it will be, and one
+    /// without room is behind the button for more.
+    fn folder_button(&self, id: u32, monitor: isize) -> Option<Rect> {
+        let bar = self.screen(monitor)?.surface(Slot::Bar(Island::Apps))?;
+        let apps = &self.st.bar_folder(id)?.apps;
+        let find = |which: &dyn Fn(&Act) -> bool| bar.page.out.spots.iter().find(|s| which(&s.act)).map(|s| s.r.offset(bar.rect.x, bar.rect.y));
+        find(&|a| matches!(a, Act::Toggle(What::BarFolder(f)) if *f == id))
+            .or_else(|| find(&|a| a.app().is_some_and(|a| apps.contains(a))))
+            .or_else(|| find(&|a| matches!(a, Act::Toggle(What::Widget(Island::Apps)))))
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
@@ -5203,7 +5223,11 @@ impl App {
         if was.bar.pins != now.bar.pins {
             self.refresh_pin_links();
         }
+        if was.bar.folders != now.bar.folders {
+            self.dirty |= topic::APPS;
+        }
         if was.bar.pins != now.bar.pins
+            || was.bar.folders != now.bar.folders
             || was.bar.hidden_apps != now.bar.hidden_apps
             || was.bar.always_show != now.bar.always_show
             || was.bar.recent != now.bar.recent

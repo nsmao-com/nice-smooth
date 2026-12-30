@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod folder;
 pub mod home;
 pub mod menu;
 pub mod note;
@@ -72,6 +73,7 @@ pub fn title(st: &State, w: &What, monitor: isize) -> String {
         What::Home => tr("Home").into(),
         What::Player => tr("Music").into(),
         What::StartFolder(_) => st.start_folder().map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
+        What::BarFolder(id) => st.bar_folder(*id).map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -117,6 +119,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Batteries) => NET | POWER,
         What::Island(I::Desktops | I::RecycleBin) => APPS,
         What::Island(I::Apps | I::Progress) | What::Widget(I::Apps | I::Progress) => APPS | ICONS,
+        What::BarFolder(_) => APPS | ICONS | EDIT | VIEW,
         What::Island(I::Memory) => MEMORY,
         What::Island(I::Cpu) => CPU,
         What::Island(I::Gpu) => GPU,
@@ -256,6 +259,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Calendar => home::month_size(st, ctx),
         What::Start => start::size(st, ctx),
         What::StartFolder(_) => start::folder_size(st, ctx),
+        What::BarFolder(id) => folder::size(st, ctx, *id),
         What::Code => bar::CODE_SIZE,
         What::Clips | What::Shot if st.qr.is_some() => (380., 264.),
         What::Clips => clips::size(ctx),
@@ -314,7 +318,7 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
                 28.
             }
         }
-        What::Widget(_) | What::Meters | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
+        What::Widget(_) | What::BarFolder(_) | What::Meters | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         _ => 28.0,
     };
     let percent = match w {
@@ -357,6 +361,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Calendar => home::month(ui),
         What::Start => start::draw(ui),
         What::StartFolder(_) => start::folder(ui),
+        What::BarFolder(id) => folder::draw(ui, *id),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
@@ -403,6 +408,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Widget(smooth_core::config::Island::Notifications) => home::list_body(ui, Tab::Notes),
         What::Start => start::body(ui),
         What::StartFolder(_) => start::folder_body(ui),
+        What::BarFolder(id) => folder::body(ui, *id),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),

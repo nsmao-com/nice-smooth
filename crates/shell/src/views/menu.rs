@@ -4,10 +4,11 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{AtRest, Bar, Config, DateShows, Engine, FileOrder, HotAction, Island};
+use smooth_core::folders;
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
-use smooth_core::start::Tile;
+use smooth_core::start::{Folder, Tile};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::stats::{may_end, Process};
@@ -154,6 +155,23 @@ fn mute(st: &State, id: &str) -> Option<Item> {
     i(if st.sender_muted(id) { g::CHECK } else { NONE }, tr("Mute notifications"), st.toggle_mute(id))
 }
 
+/// The same operations as a drag, also available with the keyboard.
+fn grouping(st: &State, id: &str, monitor: isize) -> Vec<(char, String, Act)> {
+    let all = &st.cfg.bar.folders;
+    if folders::holding(all, id).is_some() {
+        return vec![(g::BACK, tr("Move out of folder").into(), Act::BarOut(id.into()))];
+    }
+    let row = st.buttons_on(monitor);
+    let Some(at) = row.iter().position(|t| t.id == id) else { return vec![] };
+    let into = |f: &Folder| (g::FOLDER, tr("Move to {}").replacen("{}", &f.name, 1), Act::BarGroup(id.into(), Tile::Folder(f.id)));
+    let mut v: Vec<_> = all.iter().map(into).collect();
+    let next = row[at + 1..].iter().chain(row[..at].iter().rev()).find(|t| folders::of_key(&t.id).is_none());
+    if let Some(t) = next {
+        v.push((g::ADD, tr("New folder with {}").replacen("{}", &st.app_name(&t.id), 1), Act::BarGroup(id.into(), Tile::App(t.id.clone()))));
+    }
+    v
+}
+
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
     let bad = |glyph, label: &str, act| Some(Item { picture: None, key: None, glyph, label: label.into(), act, bad: true });
     let says = |glyph, label| Some(Item { picture: None, key: None, glyph, label, act: Act::None, bad: false });
@@ -166,7 +184,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let game = id.starts_with("steam:");
             let mut v = vec![];
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
-            let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
+            let groups = grouping(st, id, ctx.monitor);
+            let most = (((ctx.h - 480.0) / ROW) as usize).saturating_sub(groups.len()).clamp(3, 12);
             let jumps = if !st.cfg.bar.jumps || st.private_previews(ctx.monitor) { &[][..] } else { &st.jumps[..] };
             for group in jumps::fit(jumps, most, &["New window", tr("New window")]) {
                 let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
@@ -193,6 +212,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
+            v.extend(groups.into_iter().map(|(glyph, label, act)| i(glyph, &label, act)));
             icon_options(&mut v, st, id);
             if !id.is_empty() {
                 v.push(mute(st, id));
@@ -257,6 +277,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Letters => vec![],
         Menu::HiddenApps => st.cfg.search.hidden.iter().map(|id| i(g::APPS, &tr("Show {} again").replacen("{}", &st.start_name(id), 1), visibility(id, true))).collect(),
         Menu::StartSections(tile) => section_choices(tile, &st.start_pins().sections()),
+        Menu::BarFolder(id) => {
+            vec![i(g::FOLDER, tr("Open folder"), Act::Open(What::BarFolder(*id))), i(g::EDIT, tr("Rename"), Act::NameBarFolder(*id)), i(g::APPS, tr("Ungroup"), Act::BarUngroup(*id))]
+        }
         Menu::StartFolder(id) => {
             let mut v = vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id))];
             if st.start_pins().sections().len() > 1 {
@@ -647,6 +670,13 @@ pub fn font_height(ctx: Ctx) -> f32 {
 fn scrolls(m: &Menu) -> bool {
     *m == Menu::Fonts
 }
+fn scroll_rows(m: &Menu, ctx: Ctx, items: &[Option<Item>]) -> bool {
+    match m {
+        Menu::StartApp(_) => true,
+        Menu::App(_) | Menu::One(..) => height(items, row_height(ctx, items)) > ctx.h - 104.,
+        _ => false,
+    }
+}
 fn tall(i: &Option<Item>, row: f32) -> f32 {
     match i {
         None => GAP,
@@ -722,7 +752,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
         _ => sh.measure(&i.label, 13.0, 400, None).0,
     });
     let w = w.fold(120.0, f32::max).min(if matches!(m, Menu::App(_)) { 400.0 } else { 320.0 });
-    let h = if matches!(m, Menu::StartApp(_)) { height(&v, ROW).min(ctx.h - 104.) } else { height(&v, row_height(ctx, &v)) };
+    let h = if scroll_rows(m, ctx, &v) { height(&v, ROW).min(ctx.h - 104.) } else { height(&v, row_height(ctx, &v)) };
     (w.ceil() + 68.0, h + 14.0)
 }
 
@@ -732,7 +762,7 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     }
     let mut a = ui.p.area().inset(7.0, 7.0);
     let items = items(ui.st, ui.ctx, m);
-    if matches!(m, Menu::StyleIsland | Menu::StartSections(_) | Menu::HiddenApps | Menu::StartApp(_)) {
+    if matches!(m, Menu::StyleIsland | Menu::StartSections(_) | Menu::HiddenApps) || scroll_rows(m, ui.ctx, &items) {
         ui.out.body = Some((a, height(&items, ROW)));
         return;
     }
@@ -1021,6 +1051,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn bar_folder_menu_keeps_every_destination_on_short_screens() {
+        use smooth_core::tasks::Task;
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(480.);
+        st.tasks = ["a", "b"].map(|id| Task { id: id.into(), windows: vec![], pinned: true }).into();
+        let menu = Menu::App("a".into());
+        assert!(items(&st, ctx, &menu).iter().flatten().any(|i| matches!(&i.act,Act::BarGroup(a, Tile::App(b)) if a=="a" && b=="b")));
+        st.cfg.bar.folders = (1..=20).map(|id| Folder { id, name: id.to_string(), apps: vec![format!("x{id}"), format!("y{id}")] }).collect();
+        let rows = items(&st, ctx, &menu);
+        assert!(scroll_rows(&menu, ctx, &rows));
+        assert!(rows.iter().flatten().any(|i| matches!(i.act, Act::BarGroup(_, Tile::Folder(20)))));
+        st.cfg.bar.folders[0].apps.push("a".into());
+        let groups = grouping(&st, "a", 0);
+        assert!(matches!(&groups[..], [(_,_,Act::BarOut(id))] if id=="a"));
+        let actions: Vec<_> = items(&st, ctx, &Menu::BarFolder(1)).into_iter().flatten().map(|i| i.act).collect();
+        assert!(matches!(&actions[..], [Act::Open(What::BarFolder(1)), Act::NameBarFolder(1), Act::BarUngroup(1)]));
+    }
     #[test]
     fn app_and_window_menus_keep_the_original_tray_destination() {
         use crate::ui::tests::{screen, state, Easel};

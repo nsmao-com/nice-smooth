@@ -1912,6 +1912,50 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
+    fn bar_folder_members_and_rename_are_clickable_on_both_edges() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        (st.main, st.monitor, st.bars) = (1, 1, vec![1]);
+        let apps: Vec<String> = ["a", "b", "c"].map(String::from).into();
+        st.cfg.bar.pins = Some(apps.clone());
+        st.tasks = smooth_core::tasks::arrange(&mut st.order, &apps, &[], &[]);
+        st.cfg.bar.folders = vec![smooth_core::start::Folder { id: 1, name: "Work".into(), apps }];
+        st.cfg.bar.order = vec![Island::Apps];
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1200, h: 720, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let motion = Motion { reduced: true, ..Default::default() };
+        for edge in [Edge::Bottom, Edge::Top] {
+            st.cfg.bar.edge = edge;
+            let mut shown = Shown::default();
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            let bar = s.surface(Slot::Bar(Island::Apps)).unwrap();
+            let b = bar.page.out.spots.iter().find(|b| matches!(b.act, Act::Toggle(What::BarFolder(1)))).unwrap();
+            assert!(matches!(b.alt, Act::Open(What::Menu(Menu::BarFolder(1)))));
+            assert_eq!(b.drag.as_deref(), Some("folder:1"));
+            let from = b.r.offset(bar.rect.x, bar.rect.y);
+            shown.panel = Some(Panel { what: What::BarFolder(1), monitor: 1, from });
+            s.refresh(&st, motion, &shown, views::topic::VIEW)?;
+            let panel = s.surface(Slot::Pop).unwrap().rect;
+            assert!(if edge == Edge::Bottom { panel.bottom() < from.y } else { panel.y > from.bottom() });
+            let hit = |x, y| {
+                let (Slot::Pop, Some(p)) = s.hit(&st, x, y).unwrap() else { panic!("missing folder hit") };
+                s.spot(Slot::Pop, p).unwrap().0
+            };
+            assert!(matches!(hit(panel.cx(), panel.y + 30.).act, Act::NameBarFolder(1)));
+            for (i, name) in ["a", "b", "c"].iter().enumerate() {
+                let spot = hit(panel.cx() + (i as f32 - 1.) * 88., panel.cy() + 20.);
+                assert!(matches!(&spot.act,Act::App(id) if id == name));
+                assert!(matches!(&spot.alt,Act::Open(What::Menu(Menu::App(id))) if id == name));
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
     fn more_apps_and_window_cards_have_independent_hit_targets() -> Result<()> {
         use crate::ui::tests::{state, Easel};
         use smooth_core::tasks::Task;

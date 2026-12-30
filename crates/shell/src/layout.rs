@@ -1253,6 +1253,12 @@ mod tests {
         assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
         assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
         assert_eq!(wide(16, true), wide(16, false), "too many to read any");
+        st.cfg.bar.titles = true;
+        st.tasks.push(smooth_core::tasks::Task { id: "b".into(), windows: vec![17], pinned: true });
+        st.cfg.bar.folders = vec![smooth_core::start::Folder { id: 1, name: "Work".into(), apps: vec!["a".into(), "b".into()] }];
+        assert_eq!(bar::titles(&st, ctx).1, 0.);
+        st.tasks.push(smooth_core::tasks::Task { id: "c".into(), windows: vec![18], pinned: false });
+        assert_eq!(bar::titles(&st, ctx).1, 130.);
     }
     #[test]
     fn split_rows_have_independent_capacity_and_restore_the_single_bar() {

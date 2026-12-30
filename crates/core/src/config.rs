@@ -737,6 +737,8 @@ pub struct Bar {
     pub gpu: GpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
+    /// Which of the pins are behind one icon.
+    pub folders: Vec<crate::start::Folder>,
     pub hidden_apps: Vec<String>,
     /// Apps whose windows are shown even if they ask to be left out.
     pub always_show: Vec<String>,
@@ -1323,6 +1325,7 @@ impl Bar {
         self.preview_size = self.preview_size.clamp(50, 300);
         self.hide_delay = self.hide_delay.min(Self::HIDE_DELAY_MAX);
         self.show_delay = self.show_delay.min(Self::SHOW_DELAY_MAX);
+        crate::folders::repair(&mut self.folders, self.pins.as_deref().unwrap_or_default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
         self.profiles.retain(|id, _| pins.iter().flatten().chain(hidden).any(|p| p == id) || start.as_ref().is_some_and(|s| s.contains(id)));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
@@ -1892,6 +1895,7 @@ impl Default for Bar {
             corner_delay: 500,
             gpu: GpuShows::Load,
             pins: None,
+            folders: vec![],
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
@@ -2612,6 +2616,22 @@ resized = ["hotspot","unknown","hotspot"]"#,
         for ids in [&c.bar.hidden_apps, &c.bar.always_show, &c.alerts.muted, &c.bar.tray_order, &c.bar.tray_pins, &c.bar.tray_hidden, &c.bar.tray_text] {
             assert_eq!(ids.as_slice(), ["b", "a", "c"]);
         }
+    }
+    #[test]
+    fn bar_folders_round_trip_without_replacing_start_or_losing_pins() {
+        let mut c = Config::default();
+        let mut pins = vec!["a".to_string(), "b".into(), "c".into()];
+        let start = crate::start::StartPins::from_bar(&pins);
+        c.bar.start_pins = Some(start.clone());
+        crate::folders::group(&mut c.bar.folders, &mut pins, "c", &crate::start::Tile::App("a".into()), "工作");
+        c.bar.pins = Some(pins);
+        let mut saved = Config::parse(&c.text().unwrap());
+        assert_eq!(saved, c);
+        saved.bar.pins.as_mut().unwrap().retain(|a| a != "c");
+        saved.repair();
+        assert!(saved.bar.folders.is_empty());
+        assert_eq!(saved.bar.pins.unwrap(), ["a", "b"]);
+        assert_eq!(saved.bar.start_pins.unwrap(), start);
     }
     #[test]
     fn round_trip() {

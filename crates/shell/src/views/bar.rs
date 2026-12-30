@@ -9,6 +9,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
+use smooth_core::folders;
 use smooth_core::i18n::{plural, span, tr};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
@@ -1512,10 +1513,20 @@ pub struct AppButton {
 }
 pub fn button(st: &State, t: &smooth_core::tasks::Task, monitor: isize) -> AppButton {
     let id = t.id.clone();
+    if let Some(f) = folders::of_key(&id).and_then(|f| st.bar_folder(f)) {
+        return AppButton { name: f.name.clone(), act: Act::Toggle(What::BarFolder(f.id)), key: id, menu: Act::Open(What::Menu(Menu::BarFolder(f.id))) };
+    }
     match st.one(t) {
         Some(w) => AppButton { name: st.window_label(monitor, w).into_owned(), act: Act::One(id.clone(), w.hwnd), key: st.icon_of(&id, w.hwnd), menu: Act::Open(What::Menu(Menu::One(id, w.hwnd))) },
         None => AppButton { name: st.app_name(&id), act: Act::App(id.clone()), key: id.clone(), menu: Act::Open(What::Menu(Menu::App(id))) },
     }
+}
+
+pub fn folder_picture(st: &State, task: &smooth_core::tasks::Task) -> Option<Drawn> {
+    let folder = st.bar_folder(folders::of_key(&task.id)?)?;
+    let icons =
+        folder.apps.iter().filter_map(|id| st.tasks.iter().find(|t| t.id == *id)).take(4).map(|t| st.task_icon(t).map_or_else(|| Drawn::Letter(st.app_name(&t.id)), |b| Drawn::Icon(b, 1.0))).collect();
+    Some(Drawn::Folder(icons))
 }
 
 pub const PIN_GAP: f32 = 10.;
@@ -1527,6 +1538,10 @@ pub fn pin_split(st: &State, tasks: &[smooth_core::tasks::Task]) -> Option<usize
     tasks.iter().position(|t| !t.pinned && !t.windows.is_empty())
 }
 
+fn titled(t: &smooth_core::tasks::Task) -> bool {
+    !t.windows.is_empty() && folders::of_key(&t.id).is_none()
+}
+
 /// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
 /// screen, and go when that is too little to read.
 pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -1534,7 +1549,7 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| !t.windows.is_empty()).count() as f32;
+    let n = all.iter().filter(|t| titled(t)).count() as f32;
     let gap = if pin_split(st, &all).is_some() { PIN_GAP } else { 0. };
     let each = ((ctx.w * 0.42 - gap - all.len() as f32 * st.cfg.bar.icon_spacing) / n.max(1.0)).min(130.0).floor();
     if each < 44.0 {
@@ -1629,7 +1644,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
-    let sender = f.ui.as_ref().and_then(|_| st.highlighted_sender(ctx.monitor));
+    let sender = f.ui.as_ref().and_then(|_| st.highlighted_sender(ctx.monitor)).map(|id| st.stands_in(&id));
     let teams = f.ui.as_ref().and_then(|_| st.teams_button());
     // Without the button there has to be another way to Start, and something else on the island.
     if !st.separate_start(ctx.monitor) && (st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty()) {
@@ -1644,7 +1659,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(r.center(1., 20.), 0.5, sep);
             });
         }
-        let title = if t.windows.is_empty() { 0.0 } else { title };
+        let title = if titled(t) { title } else { 0.0 };
         f.add(slot + title, |ui, all| {
             let r = rect(all.x, all.y, slot, all.h);
             let AppButton { name, act, menu, key } = button(st, t, ctx.monitor);
@@ -1679,13 +1694,22 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.detail = match (far, &badge) {
                 (Some(p), _) => p,
                 (_, Some(Badge::Number(n))) => n.clone(),
+                _ if folders::of_key(&t.id).is_some() => tr("Folder").into(),
                 _ => String::new(),
             };
             let (icon, dot) = places(r, &st.cfg.bar, st.edge_for(ctx.monitor, Island::Apps));
-            let draw = match teams.and_then(|button| st.teams_picture(t, button)).or_else(|| st.task_icon(t)) {
+            let mut draw = folder_picture(st, t).unwrap_or_else(|| match teams.and_then(|button| st.teams_picture(t, button)).or_else(|| st.task_icon(t)) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
-            };
+            });
+            if st.group_onto.as_ref().is_some_and(|(id, ready)| *ready && *id == key) {
+                let group_box = r.inset(3.0, 3.0);
+                ui.chosen(group_box, 10.0, 0.16);
+                ui.p.stroke(group_box, 10.0, 1.5, c.accent.alpha(0.75));
+                if !matches!(draw, Drawn::Folder(_)) {
+                    draw = Drawn::Folder(vec![draw]);
+                }
+            }
             ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
             if sender.as_deref() == Some(&t.id) {
                 sender_frame(ui, r);
