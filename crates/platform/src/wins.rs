@@ -706,6 +706,11 @@ fn visible_bounds(w: HWND, frame: RECT, window: Option<RECT>, ex: WINDOW_EX_STYL
 
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    fullscreen_with(h, game_running)
+}
+/// A caller checking many windows can share a background answer to the
+/// shell's exclusive-game query. Frame and monitor checks stay live.
+pub fn fullscreen_with(h: isize, exclusive: impl FnOnce() -> bool) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
         // The property is how a window says itself that it is not one in full screen.
@@ -733,7 +738,7 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let visible = visible_bounds(w, r, Some(r), ex)?;
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), visible, i.rcMonitor, || GetForegroundWindow() == w && game_running()).then_some(m.0 as isize)
+        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), visible, i.rcMonitor, || GetForegroundWindow() == w && exclusive()).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?

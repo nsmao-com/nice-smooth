@@ -66,6 +66,7 @@ pub enum Msg {
     InUse(os::privacy::InUse),
     /// Windows is in Xbox mode, or no longer.
     Xbox(bool),
+    Exclusive(isize, bool),
     Keyboard(os::keyboard::Now),
     TouchKeyboardFailed,
     Desks(os::desks::Desks),
@@ -179,6 +180,19 @@ impl Link {
         let me = Mutex::new(self.clone());
         Arc::new(move |v| me.lock().unwrap().send(wrap(v)))
     }
+}
+
+/// The shell may take seconds to answer while video playback starts.
+pub fn exclusive(link: &Link) -> Sender<isize> {
+    let (tx, rx) = channel();
+    let link = link.clone();
+    thread("exclusive", move || {
+        while let Ok(front) = rx.recv() {
+            let on = os::wins::foreground() == front && os::wins::game_running() && os::wins::foreground() == front;
+            link.send(Msg::Exclusive(front, on));
+        }
+    });
+    tx
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.

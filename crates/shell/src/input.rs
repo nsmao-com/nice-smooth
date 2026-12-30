@@ -722,9 +722,7 @@ impl App {
             }
             _ => None,
         };
-        self.deferred_preview = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)))
-            && matches!(&spot, Some((Act::App(_) | Act::One(..), _)))
-            && (windows.is_none() || !self.allows_preview());
+        self.deferred_preview = matches!(hit, Some((_, Slot::Bar(Island::Apps), _))) && matches!(&spot, Some((Act::App(_) | Act::One(..), _))) && (windows.is_none() || !self.allows_preview());
         // The pictures of its windows are what one points at an app for.
         let delay = u64::from(self.st.cfg.bar.preview_delay);
         let rest = match (calling, windows) {

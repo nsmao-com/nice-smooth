@@ -343,6 +343,7 @@ pub struct Services {
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
+    exclusive: Sender<isize>,
     pub clips: Sender<()>,
     pub loader: Loader,
     picture_pending: bool,
@@ -388,6 +389,33 @@ impl SettingsPlace {
         } else {
             bars.iter().find(|m| !covered.contains(m)).copied()
         }
+    }
+}
+
+/// One shell query in flight at most, even across displays and move events.
+#[derive(Default)]
+struct Exclusive {
+    pending: bool,
+    answer: Option<(isize, bool, Instant)>,
+}
+
+impl Exclusive {
+    fn check(&mut self, front: isize, now: Instant, to: &Sender<isize>) -> bool {
+        let cached = self.answer.filter(|a| a.0 == front);
+        if !self.pending && cached.is_none_or(|a| now.duration_since(a.2) >= Duration::from_millis(500)) {
+            self.pending = to.send(front).is_ok();
+        }
+        cached.is_some_and(|a| a.1)
+    }
+    fn finish(&mut self, front: isize, on: bool, current: isize, now: Instant) -> bool {
+        self.pending = false;
+        if front != current {
+            self.answer = None;
+            return true;
+        }
+        let was = self.answer.is_some_and(|a| a.0 == front && a.1);
+        self.answer = Some((front, on, now));
+        was != on
     }
 }
 
@@ -492,6 +520,7 @@ pub struct App {
     pub(crate) fullscreen_game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
+    exclusive: Exclusive,
     visible: bool,
     /// Only the minute tick advances this, not a clock refresh or an open panel.
     minute_day: i64,
@@ -622,6 +651,7 @@ impl App {
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
+            exclusive: jobs::exclusive(&link),
             clips: jobs::clips(&link),
             loader: Loader::new(&link),
             picture_pending: false,
@@ -698,6 +728,7 @@ impl App {
             game: false,
             fullscreen_game: false,
             xbox: false,
+            exclusive: Exclusive::default(),
             visible: true,
             looks: 0,
             listening: None,
@@ -2098,6 +2129,11 @@ impl App {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
             }
+            Msg::Exclusive(front, on) => {
+                if self.exclusive.finish(front, on, wins::foreground(), Instant::now()) {
+                    self.after(Tick::Look, 0);
+                }
+            }
             Msg::Xbox(on) => {
                 if self.xbox != on {
                     self.xbox = on;
@@ -3103,6 +3139,9 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
+        let now = Instant::now();
+        let mut exclusive = || self.exclusive.check(foreground, now, &self.to.exclusive);
+        let front_full = wins::fullscreen_with(front, &mut exclusive);
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
@@ -3111,7 +3150,7 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
-            if self.xbox || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            if self.xbox || (!behind.contains(&front) && front_full == Some(s.m.id)) || top.filter(|h| *h != front).and_then(|h| wins::fullscreen_with(h, &mut exclusive)) == Some(s.m.id) {
                 covered.push(s.m.id);
             }
         }
@@ -3122,7 +3161,8 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
         }
-        let front_is_game = !covered.is_empty() && (self.xbox || self.known_game(front) && wins::fullscreen(front).is_some() || wins::game_running());
+        let system_game = !covered.is_empty() && (self.xbox || exclusive());
+        let front_is_game = system_game || !covered.is_empty() && front_full.is_some() && self.known_game(front);
         self.fullscreen_game = front_is_game;
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
@@ -3171,7 +3211,7 @@ impl App {
             self.leave_to_game();
         }
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.settings().is_some_and(|p| wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.settings().is_some_and(|p| front_full == Some(p.monitor)) {
             if self.shown.parked.take().is_some() {
                 self.st.only = None;
                 self.dirty |= topic::VIEW;
@@ -4872,6 +4912,27 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn exclusive_checks_coalesce_and_do_not_follow_a_new_foreground_window() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut check = Exclusive::default();
+        let now = Instant::now();
+        assert!(!check.check(1, now, &tx));
+        assert!(!check.check(1, now, &tx));
+        assert!(!check.check(2, now, &tx));
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [1]);
+        assert!(check.finish(1, true, 2, now));
+        assert!(!check.check(2, now, &tx));
+        assert_eq!(rx.try_recv(), Ok(2));
+        assert!(check.finish(2, true, 2, now));
+        assert!(check.check(2, now, &tx));
+        assert!(rx.try_recv().is_err());
+        let later = now + Duration::from_secs(1);
+        assert!(check.check(2, later, &tx));
+        assert_eq!(rx.try_recv(), Ok(2));
+        assert!(check.finish(2, false, 2, later));
+        assert!(!check.check(2, later, &tx));
+    }
     #[test]
     fn a_hover_panel_waits_for_menus_and_captured_sliders() {
         use crate::input::Grab;
