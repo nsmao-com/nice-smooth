@@ -303,13 +303,16 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 If limits update independently, set `seen` on each window to its reading time in Unix seconds or ISO 8601.
 Otherwise the window uses the account's reading time. A partial update keeps missing limits until their known reset.
 
+For a balance without a limit, use `{"name":"Budget","balance":3.3189,"unit":"USD"}` or a formatted
+balance such as `"$3.32"`. A three-letter `currency` takes precedence over `unit` for both balances and daily spending.
+
 Give each account a unique `id` within its source to keep its visibility and history when you rename it.
 Use 1–128 ASCII letters, digits, hyphens or underscores. A missing or invalid ID keeps the old name-based identity.
 Adding an ID to an existing account starts a new history and may require choosing where to show it again.
 
 To see daily spending, put the amount for each local calendar date in `days`. Use nonnegative numbers, not cumulative
 totals. The chart shows up to 14 days ending today. Point at a bar for the date and amount. A dot means no reading;
-a short line means zero. Omit `currency` for counts instead of money. The chart does not change the limit or the balance.
+a short line means zero. Omit both `currency` and `unit` for counts instead of money. The chart does not change the limit or the balance.
 
 For Magpie, open *Settings → AI limits → Usage and cost* and refresh. With two weeks of daily data, select *14 days*
 to compare spending by provider. These are gateway totals across accounts, not the charges of an individual account.

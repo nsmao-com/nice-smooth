@@ -47,10 +47,13 @@ pub struct Daily {
     unit: String,
 }
 
+fn currency(account: &Value) -> String {
+    ["currency", "unit"].into_iter().filter_map(|key| account[key].as_str()).find(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or_default().to_ascii_uppercase()
+}
+
 impl Daily {
     fn read(account: &Value) -> Self {
         let Some(days) = account["days"].as_object() else { return Self::default() };
-        let currency = account["currency"].as_str().filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphabetic()));
         let mut values = BTreeMap::new();
         for (key, value) in days {
             let Some(date) = Date::parse(key).filter(|d| key.len() == 10 && d.key() == *key) else { continue };
@@ -60,7 +63,7 @@ impl Daily {
                 values.pop_first();
             }
         }
-        Self { values, unit: currency.unwrap_or_default().to_ascii_uppercase() }
+        Self { values, unit: currency(account) }
     }
 
     /// Start at the first reading inside the fortnight, leaving missing days
@@ -406,15 +409,36 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
             })
         };
         let windows: Vec<_> = v["windows"].as_array().into_iter().flatten().filter_map(one).collect();
-        let balance = amount(&v["balance"]);
+        let balance = custom_balance(v);
         let maker = v["group"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 96 && !s.contains(char::is_control)).unwrap_or(&name).to_string();
         let seen = v.get("seen").and_then(moment).unwrap_or(seen);
         let key = v["id"].as_str().filter(|id| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')));
         // Keep named accounts and explicit IDs in different namespaces even if the name equals the ID.
         let id = key.map_or_else(|| format!("{from}#{name}"), |key| format!("custom:{from}#{key}"));
-        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id, maker, name, windows, balance: balance.into(), daily: Daily::read(v), seen, ..Default::default() })
+        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id, maker, name, windows, balance, daily: Daily::read(v), seen, ..Default::default() })
     };
     list.iter().filter_map(plan).collect()
+}
+
+fn custom_balance(account: &Value) -> String {
+    let v = &account["balance"];
+    let value = if let Some(n) = v.as_number() {
+        n.to_string()
+    } else {
+        let s = amount(v);
+        if !s.trim().parse::<f64>().is_ok_and(f64::is_finite) {
+            return s.into();
+        }
+        s.trim().to_owned()
+    };
+    let unit = currency(account);
+    if value.len() > 32 {
+        String::new()
+    } else if unit.is_empty() {
+        value
+    } else {
+        format!("{value} {unit}")
+    }
 }
 
 fn amount(v: &Value) -> &str {
@@ -441,6 +465,17 @@ mod tests {
             let json = serde_json::json!({"id":id,"name":"Budget","balance":"$10"});
             assert_eq!(own(&json.to_string(), "a", 0)[0].id, "a#Budget");
         }
+    }
+    #[test]
+    fn numeric_balances_and_daily_spending_share_the_unit_alias() {
+        let accounts = r#"[{"name":"A","balance":3.3189,"unit":"usd","days":{"2026-12-01":1}},
+            {"name":"B","balance":"-1.50","currency":"eur","unit":"USD"},
+            {"name":"C","balance":"$8.00","unit":"USD"},
+            {"name":"D","balance":0,"unit":"bad!"},{"name":"E","balance":"error 400","unit":"USD"},
+            {"name":"F","balance":-12,"currency":"$","unit":"cny"}]"#;
+        let plans = own(accounts, "local", 10);
+        assert_eq!(plans[0].daily.amount(1.), "1.00 USD");
+        assert_eq!(plans.iter().map(|p| p.balance.as_str()).collect::<Vec<_>>(), ["3.3189 USD", "-1.50 EUR", "$8.00", "0", "-12 CNY"]);
     }
     #[test]
     fn custom_balances_can_share_a_group_without_changing_identity() {
