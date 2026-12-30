@@ -16,7 +16,7 @@ use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
 use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
+use smooth_core::store::{FocusRounds, OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
@@ -533,24 +533,48 @@ pub struct Timer {
     pub elapsed: Duration,
     pub paused: Option<Duration>,
     pub focus: bool,
+    pub rounds: Option<FocusRounds>,
 }
 impl Timer {
+    pub fn round_label(&self) -> Option<String> {
+        let r = self.rounds?;
+        let phase = if self.paused.is_some() {
+            tr("Paused")
+        } else if self.focus {
+            tr("Focus")
+        } else {
+            tr("Break")
+        };
+        Some(format!("{}/{} · {}", r.round, r.count, phase))
+    }
+    pub fn focus(home: &smooth_core::config::Home) -> Timer {
+        let work = home.focus_minutes * 60;
+        let rounds = (home.focus_rounds > 1).then_some(FocusRounds { round: 1, count: home.focus_rounds, work, rest: home.break_minutes * 60 });
+        Timer { rounds, ..Self::new(work, true) }
+    }
+    pub fn next(&self, break_minutes: i64) -> Option<Timer> {
+        if let Some(plan) = self.rounds {
+            let (rounds, focus, seconds) = plan.next(self.focus)?;
+            return Some(Timer { rounds: Some(rounds), ..Self::new(seconds, focus) });
+        }
+        (self.focus && break_minutes > 0).then(|| Self::new(break_minutes * 60, false))
+    }
     pub fn new(secs: i64, focus: bool) -> Timer {
-        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, elapsed: Duration::ZERO, focus }
+        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, elapsed: Duration::ZERO, focus, rounds: None }
     }
     /// A stopwatch that has been going for so long.
     pub fn up(gone: Duration) -> Timer {
-        Timer { total: 0, ends: Instant::now(), elapsed: gone, paused: None, focus: false }
+        Timer { total: 0, ends: Instant::now(), elapsed: gone, paused: None, focus: false, rounds: None }
     }
     pub fn restart(&mut self) {
         let paused = self.paused.is_some();
-        *self = if self.counts_up() { Self::up(Duration::ZERO) } else { Self::new(self.total, self.focus) };
+        *self = if self.counts_up() { Self::up(Duration::ZERO) } else { Timer { rounds: self.rounds, ..Self::new(self.total, self.focus) } };
         if paused {
             self.paused = Some(Duration::from_secs(self.total as u64));
         }
     }
     pub fn snapshot(&self, at: i64, pause: bool) -> smooth_core::store::KeptTimer {
-        smooth_core::store::KeptTimer { total: self.total, left: self.left().as_millis() as i64, at, paused: pause || self.paused.is_some(), focus: self.focus }
+        smooth_core::store::KeptTimer { total: self.total, left: self.left().as_millis() as i64, at, paused: pause || self.paused.is_some(), focus: self.focus, rounds: self.rounds }
     }
     pub fn counts_up(&self) -> bool {
         self.total == 0
@@ -622,7 +646,7 @@ pub enum To {
     File(String),
     Update,
     /// A timer that is over; whether it was one to focus.
-    Timer(bool),
+    Timer(bool, Option<FocusRounds>),
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
 }
@@ -3164,6 +3188,49 @@ pub mod tests {
         let history = timer_history([0, 72, 86401, -1, 86400, 72, 3, 4, 5, 6, 7]);
         assert_eq!(history, [72, 86400, 3, 4, 5, 6]);
         assert_eq!(timer_history(std::iter::once(5).chain(history)), [5, 72, 86400, 3, 4, 6]);
+    }
+    #[test]
+    fn focus_rounds_keep_their_plan_and_stop_after_the_last_break() {
+        let mut home = Config::default().home;
+        home.break_minutes = 5;
+        assert!(Timer::focus(&home).next(5).unwrap().next(5).is_none());
+        home.focus_rounds = 3;
+        let mut t = Timer::focus(&home);
+        for round in 1..=3 {
+            assert_eq!((t.focus, t.total, t.rounds.unwrap().round), (true, 1500, round));
+            t.paused = Some(t.left());
+            t.restart();
+            t.go_on();
+            let extension = Timer { rounds: t.rounds, ..Timer::new(300, true) };
+            let rest = extension.next(0).unwrap();
+            assert_eq!((rest.focus, rest.total, rest.rounds.unwrap().round), (false, 300, round));
+            if round == 3 {
+                assert!(rest.next(0).is_none());
+            } else {
+                t = rest.next(0).unwrap();
+            }
+        }
+        home.break_minutes = 0;
+        let t = Timer::focus(&home).next(5).unwrap().next(5).unwrap();
+        assert_eq!((t.focus, t.rounds.unwrap().round), (true, 3));
+        assert!(t.next(5).is_none());
+    }
+    #[test]
+    fn focus_rounds_survive_a_restart_between_stages() {
+        let mut home = Config::default().home;
+        home.focus_rounds = 2;
+        home.break_minutes = 5;
+        let mut kept = Timer::focus(&home).snapshot(100, false);
+        kept.left = 10000;
+        let json = serde_json::to_string(&kept).unwrap();
+        let saved: smooth_core::store::KeptTimer = serde_json::from_str(&json).unwrap();
+        let rest = saved.resume(110).unwrap();
+        assert!(!rest.focus && rest.left == 300000);
+        let work = rest.resume(415).unwrap();
+        assert_eq!((work.rounds.unwrap().round, work.left), (2, 1495000));
+        assert!(work.resume(2210).is_none());
+        kept.paused = true;
+        assert_eq!(kept.resume(5000).unwrap().left, 10000);
     }
     #[test]
     fn a_shutdown_snapshot_does_not_pause_the_live_clock() {

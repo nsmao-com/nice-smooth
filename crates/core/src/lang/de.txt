@@ -564,6 +564,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+Focus rounds = Fokusrunden
 Windows clipboard history = Windows-Zwischenablageverlauf
 Windows keeps a separate clipboard history = Windows hat einen eigenen Zwischenablageverlauf
 Keep visible when hidden = Beim Ausblenden sichtbar lassen

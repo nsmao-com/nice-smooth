@@ -171,7 +171,7 @@ fn sing(st: &mut State) {
 /// What a timer says at its end.
 fn over(st: &State) -> Toast {
     let note = os::notify::Note { app: smooth_core::APP.into(), aumid: String::new(), title: tr("Time is up").into(), body: smooth_core::i18n::exact(600), source: None, ..st.notes[0].clone() };
-    Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false) }
+    Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Timer(false, None) }
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
@@ -305,7 +305,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "home-focus" => {
-            st.timer = Some(Timer { paused: Some(Duration::from_secs(546)), ..Timer::new(1500, true) });
+            st.timer = Some(Timer { paused: Some(Duration::from_secs(546)), ..Timer::focus(&st.cfg.home) });
             What::Home
         }
         "home" | "player" | "player-pinned" => {
@@ -881,7 +881,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         };
                     }
                     "stopwatch" => st.timer = Some(Timer::up(Duration::from_secs(754))),
-                    "timer" => st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(1112), ..Timer::new(1500, true) }),
+                    "timer" => st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(1112), ..Timer::focus(&st.cfg.home) }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;

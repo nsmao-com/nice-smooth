@@ -565,6 +565,7 @@ Peek at desktop = Просмотр рабочего стола
 Current desktop = Текущий
 Click the edge to show the bar = Показывать панель по щелчку у края
 Keep the clock visible = Оставлять часы на экране
+Focus rounds = Раунды концентрации
 Windows clipboard history = Журнал буфера обмена Windows
 Windows keeps a separate clipboard history = Windows хранит отдельный журнал буфера обмена
 Keep visible when hidden = Оставить при скрытии

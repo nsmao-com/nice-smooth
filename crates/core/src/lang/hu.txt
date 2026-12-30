@@ -566,6 +566,7 @@ Peek at desktop = Asztal előnézete
 Current desktop = Jelenlegi
 Click the edge to show the bar = Sáv megjelenítése a szélre kattintva
 Keep the clock visible = Az óra maradjon látható
+Focus rounds = Fókuszkörök
 Windows clipboard history = Windows vágólapelőzmények
 Windows keeps a separate clipboard history = A Windows külön vágólapelőzményeket tárol
 Keep visible when hidden = Elrejtéskor is látható

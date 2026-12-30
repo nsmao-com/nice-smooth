@@ -564,6 +564,7 @@ Peek at desktop = Náhled plochy
 Current desktop = Tato plocha
 Click the edge to show the bar = Zobrazit lištu kliknutím na okraj
 Keep the clock visible = Nechat hodiny viditelné
+Focus rounds = Počet kol soustředění
 Windows clipboard history = Historie schránky Windows
 Windows keeps a separate clipboard history = Windows uchovává vlastní historii schránky
 Keep visible when hidden = Ponechat při skrytí

@@ -647,7 +647,7 @@ fn simple_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let (on, act) = match t {
         Tile::Quiet => (Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
         Tile::Focus => {
-            let on = st.timer.as_ref().is_some_and(|t| t.focus);
+            let on = st.timer.as_ref().is_some_and(|t| t.focus || t.rounds.is_some());
             (Some(on), if on { Act::TimerStop } else { Act::Focus })
         }
         Tile::Theme => {

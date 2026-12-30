@@ -1975,7 +1975,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
             f.sized(&time, &like, 15.0, 600, c.text);
             f.gap(8.0);
-            f.text(
+            let round = t.round_label();
+            let label = round.as_deref().unwrap_or_else(|| {
                 if t.paused.is_some() {
                     tr("Paused")
                 } else if t.focus {
@@ -1984,11 +1985,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     tr("Stopwatch")
                 } else {
                     tr("Timer")
-                },
-                12.5,
-                400,
-                c.dim,
-            );
+                }
+            });
+            f.text(label, 12.5, 400, c.dim);
             f.gap(10.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);

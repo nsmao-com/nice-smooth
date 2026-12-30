@@ -214,6 +214,30 @@ pub fn finish_writing() {
     }
 }
 
+/// A multi-round session keeps the durations chosen at the start, even during a five-minute extension.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FocusRounds {
+    pub round: u8,
+    pub count: u8,
+    pub work: i64,
+    pub rest: i64,
+}
+impl FocusRounds {
+    pub fn next(mut self, focus: bool) -> Option<(Self, bool, i64)> {
+        if !(2..=6).contains(&self.count) || !(1..=self.count).contains(&self.round) || !(60..=14400).contains(&self.work) || !(0..=3600).contains(&self.rest) {
+            return None;
+        }
+        if focus && self.rest > 0 {
+            Some((self, false, self.rest))
+        } else if self.round < self.count {
+            self.round += 1;
+            Some((self, true, self.work))
+        } else {
+            None
+        }
+    }
+}
+
 /// A timer that outlives a restart of the program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -225,8 +249,27 @@ pub struct KeptTimer {
     pub at: i64,
     pub paused: bool,
     pub focus: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<FocusRounds>,
 }
 impl KeptTimer {
+    /// Skip stages that elapsed while Smooth was closed, without replaying their alarms.
+    pub fn resume(mut self, utc: i64) -> Option<Self> {
+        if self.total > 0 && !self.paused && self.rounds.is_some() {
+            self.left = self.left.saturating_sub(utc.saturating_sub(self.at).max(0).saturating_mul(1000));
+            while self.left <= 0 {
+                let (rounds, focus, seconds) = self.rounds?.next(self.focus)?;
+                self.rounds = Some(rounds);
+                self.focus = focus;
+                self.total = seconds;
+                self.left += seconds * 1000;
+            }
+        } else {
+            self.left = self.now(utc)?;
+        }
+        self.at = utc;
+        Some(self)
+    }
     /// Milliseconds left now, if it still runs, or passed for one that counts up.
     pub fn now(&self, utc: i64) -> Option<i64> {
         let gone = if self.paused { 0 } else { (utc - self.at).max(0) * 1000 };
@@ -398,7 +441,7 @@ mod tests {
     }
     #[test]
     fn a_timer_goes_on() {
-        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, rounds: None };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);

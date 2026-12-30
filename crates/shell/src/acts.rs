@@ -483,7 +483,7 @@ impl App {
                     self.timer_changed();
                 }
             }
-            Act::Focus => self.timer(Timer::new(self.st.cfg.home.focus_minutes * 60, true)),
+            Act::Focus => self.timer(Timer::focus(&self.st.cfg.home)),
             Act::Stopwatch => self.timer(Timer::up(Duration::ZERO)),
             Act::TimerPause => {
                 if let Some(t) = &mut self.st.timer {
@@ -496,6 +496,7 @@ impl App {
                 self.timer_changed();
             }
             Act::TimerStop => {
+                self.clear_timer_alert();
                 self.st.timer = None;
                 self.timer_changed();
             }
@@ -507,9 +508,8 @@ impl App {
                 self.act(Act::Url(link), at);
             }
             Act::Snooze => {
-                if let Some(Toast { to: To::Timer(focus), .. }) = self.st.toast {
-                    self.dismiss(0);
-                    self.timer(Timer::new(5 * 60, focus));
+                if let Some(Toast { to: To::Timer(focus, rounds), .. }) = self.st.toast {
+                    self.timer(Timer { rounds, ..Timer::new(5 * 60, focus) });
                 }
             }
             Act::Tab(t) => {
@@ -647,7 +647,7 @@ impl App {
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
-                let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && t.to == To::Timer(true));
+                let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && matches!(t.to, To::Timer(true, _) | To::Timer(_, Some(_))));
                 self.dismiss(id);
                 match note {
                     _ if home => self.open(What::Home, Some(at.monitor), None),
@@ -1270,7 +1270,15 @@ impl App {
         }
         self.timer(Timer::new(secs, false));
     }
+    fn clear_timer_alert(&mut self) {
+        if self.st.toast.take_if(|t| matches!(t.to, To::Timer(..))).is_some() {
+            self.cancel(Tick::StopRing);
+            audio::silence_ring();
+            self.dirty |= topic::NOTES;
+        }
+    }
     fn timer(&mut self, t: Timer) {
+        self.clear_timer_alert();
         if self.st.field == Some(Field::Timer) {
             self.set_field(None);
         }
@@ -1293,7 +1301,7 @@ impl App {
         if self.st.reading().is_none() {
             self.st.reading_id = None;
         }
-        if let Some(Toast { to: To::Timer(_), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
+        if let Some(Toast { to: To::Timer(..), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             self.cancel(Tick::StopRing);
             audio::silence_ring();
         }

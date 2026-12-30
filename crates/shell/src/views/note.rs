@@ -25,7 +25,7 @@ pub(super) const ISLAND_H: f32 = 68.;
 pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
         To::Preview => Act::EndPreview,
-        To::Sender | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
+        To::Sender | To::Timer(..) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::DeviceBattery => Act::Open(What::Quick(Quick::Bluetooth)),
         To::LocalSession(key) => Act::LocalSession(key.clone()),
@@ -38,7 +38,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
 /// What else can be done about it: the words on the button, what they mean, and how wide it is.
 pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
     let (label, name, act) = match &t.to {
-        To::Timer(_) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
+        To::Timer(..) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
         _ => return None,
     };

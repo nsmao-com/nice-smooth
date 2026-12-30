@@ -589,18 +589,24 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
         let restart_label = if t.counts_up() { tr("Reset stopwatch") } else { tr("Restart timer") };
         ui.icon_button(a.cut_right(34.0), g::RESTART, restart_label, Act::RestartTimer);
-        let what = match t {
+        let round = t.round_label();
+        let what = round.as_deref().unwrap_or_else(|| match t {
             t if t.focus && t.paused.is_some() => tr("Focus paused"),
             t if t.focus => tr("Focus: alerts are quiet"),
             t if t.counts_up() => tr("Stopwatch"),
             _ => tr("Timer"),
-        };
+        });
         ui.text(what, a, 12.5, 400, c.dim);
         return;
     }
     let focus = a.cut_right(118.0);
     let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
+    let rounds = st.cfg.home.focus_rounds;
+    let label = if rounds > 1 { format!("{m} × {rounds}") } else { format!("{} {m}", tr("Focus")) };
+    let button = ui.button(focus, Some(g::FOCUS), &label, Kind::Primary, Act::Focus);
+    if rounds > 1 {
+        button.label = format!("{} {label}", tr("Focus"));
+    }
     a.cut_right(8.0);
     // A time that was typed can be started without Enter too, and has more room.
     let history_w = if st.recent_timers.is_empty() { 0.0 } else { 28.0 };

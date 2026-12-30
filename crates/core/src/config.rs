@@ -1389,6 +1389,7 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    pub focus_rounds: u8,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
     /// Minutes on the two buttons for a timer.
@@ -1770,6 +1771,7 @@ impl Default for Home {
             notifications: true,
             calendar: true,
             focus_minutes: 25,
+            focus_rounds: 1,
             break_minutes: 0,
             timers: [5, 15],
             remind_minutes: 0,
@@ -2081,6 +2083,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.focus_rounds = self.home.focus_rounds.clamp(1, 6);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));

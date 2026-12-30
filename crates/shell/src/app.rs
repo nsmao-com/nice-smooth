@@ -4583,9 +4583,9 @@ impl App {
         let kept = file("timer.json");
         if kept.exists() {
             let t: KeptTimer = store::load(&kept);
-            if let Some(ms) = t.now(util::now()) {
-                let left = Duration::from_millis(ms as u64);
-                let mut timer = Timer { total: t.total, paused: Some(left), focus: t.focus, ..Timer::up(Duration::ZERO) };
+            if let Some(t) = t.resume(util::now()) {
+                let left = Duration::from_millis(t.left as u64);
+                let mut timer = Timer { total: t.total, paused: Some(left), focus: t.focus, rounds: t.rounds, ..Timer::up(Duration::ZERO) };
                 if !t.paused {
                     timer.go_on();
                 }
@@ -4719,11 +4719,11 @@ impl App {
         } else {
             let _ = unsafe { windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK) };
         }
-        let rest = if t.focus { self.st.cfg.home.break_minutes * 60 } else { 0 };
+        self.st.timer = t.next(self.st.cfg.home.break_minutes);
         let mut body = smooth_core::i18n::exact(t.total);
-        if rest > 0 {
-            self.st.timer = Some(Timer::new(rest, false));
-            body = format!("{}: {}", tr("Break"), smooth_core::i18n::exact(rest));
+        if let Some(next) = &self.st.timer {
+            let label = next.round_label().unwrap_or_else(|| tr("Break").into());
+            body = format!("{label}: {}", smooth_core::i18n::exact(next.total));
         }
         // Nothing was said of them while they came.
         let since = util::now() - t.total;
@@ -4733,7 +4733,7 @@ impl App {
             body = tr("Meanwhile: {}").replace("{}", &missed);
             self.st.tab = Tab::Notes;
         }
-        self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, To::Timer(t.focus));
+        self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, To::Timer(t.focus, t.rounds));
         self.timer_changed();
     }
 
