@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.40
+
+### Nice Smooth
+
+- Set one to six focus rounds in Home. The timer keeps track of rounds through breaks, pauses, extensions and restarts (upstream #2170).
+- Right-click an app or a notification to mute its notifications, or mute it while reading the full message (upstream #2172).
+- Muting an app now covers its tray balloons even when Windows uses a different identifier for its notifications (upstream #2172).
+- When several sets of timed lyrics fit the recording, Smooth prefers the writing system of your interface language (upstream #2097).
+- If a joint artist credit finds no matching lyrics, Smooth tries the first artist as well (upstream #2097).
+- The screenshot preview stays open when you hold the pointer over the pill while it resizes (upstream #2179).
+- Choose Centered on the bar for Start. Floating Home also centers when opened from the middle pill (upstream #2175).
+- Control apps playing through an output other than the Windows default in the volume mixer (upstream #2178).
+- Store apps that play audio through a helper process now share a volume and mute control with that helper (upstream #2178).
+- Phone Link shows the original app name when available. An empty mirror of a desktop message no longer interrupts the full notification (upstream #2180).
+- Corner notifications skip empty or repeated headings, center single lines and leave room for actions such as Join and Five more minutes (upstream #2180).
+
 ## 0.6.39
 
 ### Nice Smooth
