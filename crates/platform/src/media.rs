@@ -224,10 +224,20 @@ fn cover(r: &IRandomAccessStreamReference) -> Option<Pixels> {
     }
 }
 
-static FILTER: Mutex<(bool, Vec<String>)> = Mutex::new((false, vec![]));
+static FILTER: Mutex<(bool, Vec<String>, String)> = Mutex::new((false, vec![], String::new()));
 /// Re-evaluate the preference when a previously unknown player starts.
 pub fn filter(pill: &smooth_core::config::PillCfg) {
-    *FILTER.lock().unwrap() = (pill.only_selected, if pill.only_selected { pill.selected.clone() } else { pill.quiet.clone() });
+    *FILTER.lock().unwrap() = (pill.only_selected, if pill.only_selected { pill.selected.clone() } else { pill.quiet.clone() }, pill.pinned_player.clone());
+}
+
+/// A pin identifies an application, not a tab. Leave ambiguous sessions to Windows.
+fn preferred(pin: &str, players: &[Player], list: &[String], only: bool) -> Option<u64> {
+    if pin.is_empty() || list.iter().any(|app| app == pin) != only {
+        return None;
+    }
+    let mut playing = players.iter().filter(|p| p.playing && p.app == pin);
+    let key = playing.next()?.key;
+    playing.next().is_none().then_some(key)
 }
 /// Whose music to follow. Windows says who is `current`; if that is a quiet one, whoever plays comes first, or the one `before`.
 fn follow<'a>(current: &'a str, before: &'a str, players: &'a [Player], list: &[String], only: bool) -> &'a str {
@@ -345,6 +355,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut all: Vec<Session> = vec![];
         let mut skipped = Vec::new();
         let mut replacement = None;
+        let mut pin = String::new();
         loop {
             if news.sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
@@ -379,18 +390,25 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 _ => None,
             };
             let turn = other.is_some();
+            let (only, list, preferred_app) = FILTER.lock().unwrap().clone();
+            if pin != preferred_app {
+                pin = preferred_app;
+                picked = None;
+            }
             picked = other.or(picked);
-            let (only, list) = FILTER.lock().unwrap().clone();
-            let reconsider = news.players && (!list.is_empty() || !skipped.is_empty());
+            let reconsider = news.players && (!pin.is_empty() || !list.is_empty() || !skipped.is_empty());
             if news.sessions || turn || news.players {
                 skipped.retain(|key| !turn && players.iter().any(|p| p.key == *key && !p.playing && !p.can_prev && !p.can_next));
             }
             let manual = picked.as_ref().and_then(|(s, app)| place(&all, s, app, name));
+            if manual.is_none() {
+                picked = None;
+            }
             if news.sessions || turn || watch.is_none() || reconsider || replacement.is_some() {
                 let of = |app: &str| all.iter().find(|s| name(s) == app).cloned();
                 let by_key = |key| transports.iter().find(|t| t.key == key).map(|t| t.session.clone());
                 let before = watch.as_ref().map(|w| name(&w.session)).unwrap_or_default();
-                let chosen = replacement.take().and_then(by_key).or_else(|| manual.map(|i| all[i].clone())).or_else(|| {
+                let chosen = replacement.take().and_then(by_key).or_else(|| manual.map(|i| all[i].clone())).or_else(|| preferred(&pin, &players, &list, only).and_then(by_key)).or_else(|| {
                     let current = m.GetCurrentSession().ok()?;
                     let id = name(&current);
                     let app = follow(&id, &before, &players, &list, only);
@@ -473,6 +491,19 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pin_needs_one_playing_session_and_respects_filters() {
+        let player = |key, playing| Player { key, app: "browser".into(), playing, can_play_pause: true, can_prev: false, can_next: false };
+        let tabs = [player(1, false), player(2, true)];
+        let browser = ["browser".to_string()];
+        assert_eq!(preferred("browser", &tabs, &[], false), Some(2));
+        assert_eq!(preferred("browser", &tabs, &browser, true), Some(2));
+        assert_eq!(preferred("browser", &tabs, &browser, false), None);
+        assert_eq!(preferred("browser", &tabs, &[], true), None);
+        assert_eq!(preferred("browser", &tabs[..1], &[], false), None);
+        assert_eq!(preferred("browser", &[player(1, true), player(2, true)], &[], false), None);
+        assert_eq!(preferred("", &tabs, &[], false), None);
+    }
     #[test]
     fn a_quiet_player_leaves_the_place_to_another() {
         let player = |app: &str, playing| Player { key: 0, app: app.into(), playing, can_play_pause: true, can_prev: true, can_next: true };

@@ -441,6 +441,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.source",
             "pill.only_selected",
             "pill.selected",
+            "pill.pinned_player",
             "pill.brightness",
             "pill.changes",
             "pill.return_from",
@@ -1104,6 +1105,11 @@ fn pill(l: &mut List) {
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
         l.toggle(tr("Only selected players"), "", cfg.pill.only_selected, |c| c.pill.only_selected ^= true);
+        if !cfg.pill.pinned_player.is_empty() {
+            let pinned_name = super::home::player_name(st, &cfg.pill.pinned_player);
+            let clear_action = Act::Set(Rc::new(|c| c.pill.pinned_player.clear()));
+            l.button(tr("Pinned player"), &pinned_name, tr("Unpin"), clear_action);
+        }
         let only = cfg.pill.only_selected;
         let list = if only { &cfg.pill.selected } else { &cfg.pill.quiet };
         let mut all: Vec<&String> = list.iter().chain(st.players.iter().map(|p| &p.app)).collect();

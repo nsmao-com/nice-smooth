@@ -1189,6 +1189,8 @@ pub struct PillCfg {
     pub source: bool,
     pub only_selected: bool,
     pub selected: Vec<String>,
+    /// Prefer this Windows app ID while it plays, unless the user chose a session.
+    pub pinned_player: String,
     pub playful: bool,
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
@@ -1617,6 +1619,7 @@ impl Default for PillCfg {
             source: false,
             only_selected: false,
             selected: vec![],
+            pinned_player: String::new(),
             at_rest: AtRest::Greeting,
             words: String::new(),
             brightness: true,
@@ -2180,6 +2183,7 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(Config::parse("[pill]\nat_rest = \"fireworks\"").pill.at_rest, AtRest::Greeting);
         let mut c = Config::default();
         (c.pill.at_rest, c.pill.words) = (AtRest::Words, "Back at two".into());
+        c.pill.pinned_player = "Player.exe".into();
         c.pill.visible = false;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

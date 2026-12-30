@@ -253,10 +253,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.timer = Some(Timer { paused: Some(Duration::from_secs(546)), ..Timer::new(1500, true) });
             What::Home
         }
-        "home" | "player" => {
+        "home" | "player" | "player-pinned" => {
             st.apps.iter_mut().find(|a| a.id == "MSEdge")?.target = r"C:\Apps\msedge.exe".into();
             st.sound.sessions.push(os::audio::Session { exe: r"C:\Apps\msedge.exe".into(), volume: 0.65, muted: false, playing: true });
-            if name == "player" {
+            if name == "player-pinned" {
+                st.cfg.pill.pinned_player = st.track.as_ref()?.app.clone();
+            }
+            if name != "home" {
                 What::Player
             } else {
                 What::Home

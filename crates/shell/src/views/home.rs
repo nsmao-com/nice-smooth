@@ -431,6 +431,17 @@ fn media(ui: &mut Ui, r: Rect, standalone: bool) {
         top.cut_right(6.0);
         ui.icon_button(btn.center(28.0, 28.0), g::HOME, tr("Home panel"), Act::Open(What::Home));
     }
+    if !t.app.is_empty() {
+        let pinned = st.cfg.pill.pinned_player == t.app;
+        let app = if pinned { String::new() } else { t.app.clone() };
+        let pin_action = Act::Set(std::rc::Rc::new(move |c| c.pill.pinned_player.clone_from(&app)));
+        let btn = top.cut_right(34.0).center(28.0, 28.0);
+        if pinned {
+            ui.p.fill(btn, 14.0, tint.alpha(0.3));
+        }
+        let (icon, tip) = if pinned { (g::UNPIN, tr("Unpin player")) } else { (g::PIN, tr("Pin player")) };
+        ui.icon_button(btn, icon, tip, pin_action).role = Role::Toggle(pinned);
+    }
     if t.sources > 1 {
         use smooth_platform::media::Cmd;
         // With a dot for each, one goes straight to the right one. A long row of them says nothing.
@@ -935,6 +946,26 @@ mod tests {
 
     fn notes(n: u64) -> Vec<Note> {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
+    }
+
+    #[test]
+    fn pinning_a_player_keeps_the_source_buttons_and_can_be_undone() {
+        let easel = Easel::new();
+        let mut st = state();
+        let mut track = crate::state::tests::track("Player.exe", true);
+        track.sources = 5;
+        st.track = Some(track);
+        for pinned in [false, true] {
+            let out = easel.draw(&st, screen(1080.), player_size(&st), draw_player);
+            let pin = out.spots.iter().find(|s| matches!(s.act, Act::Set(_))).unwrap();
+            assert!(matches!(pin.role, Role::Toggle(on) if on == pinned));
+            let sources = out.spots.iter().filter(|s| matches!(s.act, Act::Media(smooth_platform::media::Cmd::Source(_)))).collect::<Vec<_>>();
+            assert_eq!(sources.len(), 6);
+            assert!(sources.iter().all(|s| s.r.right() <= pin.r.x));
+            let Act::Set(change) = &pin.act else { unreachable!() };
+            change(&mut st.cfg);
+            assert_eq!(st.cfg.pill.pinned_player, if pinned { "" } else { "Player.exe" });
+        }
     }
 
     #[test]

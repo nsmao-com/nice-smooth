@@ -4480,7 +4480,7 @@ impl App {
         if was.pill.return_from != now.pill.return_from {
             self.st.cancel_restore();
         }
-        if was.pill.quiet != now.pill.quiet || was.pill.only_selected != now.pill.only_selected || was.pill.selected != now.pill.selected {
+        if was.pill.quiet != now.pill.quiet || was.pill.only_selected != now.pill.only_selected || was.pill.selected != now.pill.selected || was.pill.pinned_player != now.pill.pinned_player {
             media::filter(&now.pill);
             let _ = self.to.media.send(media::Cmd::Sessions);
         }
