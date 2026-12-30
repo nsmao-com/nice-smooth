@@ -2230,6 +2230,16 @@ impl State {
             Previews::Never => false,
         }
     }
+    pub fn launch_here(&self, id: &str, monitor: isize) -> bool {
+        self.cfg.bar.open_here && self.bars.len() > 1 && self.bars.contains(&monitor) && !id.starts_with("steam:")
+    }
+    pub fn opens_here(&self, id: &str, monitor: isize) -> bool {
+        if !self.launch_here(id, monitor) {
+            return false;
+        }
+        let windows = self.windows_on(id, monitor);
+        !windows.is_empty() && !windows.iter().any(|w| self.belongs(w, monitor))
+    }
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();
         let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
@@ -3367,15 +3377,25 @@ pub mod tests {
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a2 b1".into(), "a1".into()));
         assert_eq!((windows(&st, "a", 1), windows(&st, "a", 2)), (vec![10, 11], vec![11]));
         assert_eq!(windows(&st, "b", 2), [12], "better the one elsewhere than a second one");
+        assert!(!st.opens_here("b", 2));
+        st.cfg.bar.open_here = true;
+        assert!(st.opens_here("b", 2));
+        assert!(!st.opens_here("a", 2) && !st.opens_here("b", 1));
+        assert!(!st.launch_here("steam:1", 2) && !st.launch_here("b", 3));
+        st.away.push(12);
+        assert!(!st.opens_here("b", 2));
+        st.away.clear();
         st.cfg.bar.apps_on = AppsOn::Own;
         assert_eq!((shown(&st, 1), shown(&st, 2)), ("pin0 a1 b1".into(), "a1".into()));
         // Nor may a window on a screen without a bar go missing.
         st.wins.push(os::wins::Win { hwnd: 13, title: "x".into(), aumid: "c".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 3 });
         st.owner.insert(13, "c".into());
         st.tasks.push(task("c", &[13], false));
+        assert!(!st.opens_here("c", 1) && st.opens_here("c", 2));
         assert_eq!((shown(&st, 1), shown(&st, 2), windows(&st, "c", 1)), ("pin0 a1 b1 c1".into(), "a1".into(), vec![13]));
         // With a single bar nothing is left out.
         st.bars = vec![1];
+        assert!(!st.launch_here("b", 1));
         assert_eq!(shown(&st, 1), "pin0 a2 b1 c1");
         st.cfg.bar.several = Several::Apart;
         st.opened = vec![11, 10];

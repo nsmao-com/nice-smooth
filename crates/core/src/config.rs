@@ -632,6 +632,8 @@ pub struct Bar {
     pub screens: BTreeMap<String, OnScreen>,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
+    /// Prefer a new window on the clicked bar over switching to another screen.
+    pub open_here: bool,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -1837,6 +1839,7 @@ impl Default for Bar {
             follow_active: false,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
+            open_here: false,
             floating_panels: false,
             hide: Hide::Never,
             hide_delay: 0,

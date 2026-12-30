@@ -337,6 +337,14 @@ pub struct Unsaved {
     pub limit_history: bool,
 }
 
+struct Placement {
+    id: String,
+    monitor: isize,
+    known: Vec<(isize, u32)>,
+    since: Instant,
+    launched: bool,
+}
+
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
 /// with us. Windows lets the new window have it only sometimes: not after the next key, and that is
 /// already the release of Enter; and not if a program hands the work to a copy that is running, as browsers do.
@@ -550,6 +558,7 @@ pub struct App {
     active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
+    placements: Vec<Placement>,
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
@@ -777,6 +786,7 @@ impl App {
             start_hover: None,
             before: 0,
             passing: None,
+            placements: vec![],
             active: false,
             tray_menu: None,
             covered: vec![],
@@ -2075,6 +2085,34 @@ impl App {
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
         wins::let_forward();
     }
+    pub fn expect_on(&mut self, id: &str, monitor: isize) -> Instant {
+        let since = Instant::now();
+        let known = self.st.wins.iter().map(|w| (w.hwnd, w.pid)).collect();
+        self.placements.push(Placement { id: id.into(), monitor, known, since, launched: false });
+        since
+    }
+    fn place_launches(&mut self) {
+        if self.placements.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let st = &self.st;
+        self.placements.retain(|p| now.duration_since(p.since) < Duration::from_secs(8) && st.launch_here(&p.id, p.monitor));
+        for w in st.wins.iter().rev() {
+            let Some(id) = st.owner.get(&w.hwnd) else { continue };
+            if st.away.contains(&w.hwnd) {
+                continue;
+            }
+            let Some(monitor) = take_placement(&mut self.placements, id, (w.hwnd, w.pid)) else { continue };
+            if w.monitor == monitor || w.minimized || self.run.hands_off {
+                continue;
+            }
+            let Some(s) = self.screen(monitor) else { continue };
+            if let Some(to) = wins::landing(w.hwnd, s.m.x + s.m.w / 2, s.m.y + s.m.h / 2).filter(|l| l.monitor == monitor) {
+                wins::move_to(w.hwnd, &to);
+            }
+        }
+    }
     /// This is the window that was started, or one that wants to come forward and may not.
     fn pass_to(&mut self, h: isize) -> bool {
         let Some(p) = self.passing.take() else { return false };
@@ -2478,6 +2516,17 @@ impl App {
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
+            Msg::LaunchResult(request, opened) => {
+                if let Some(i) = self.placements.iter().position(|p| p.since == request) {
+                    if opened {
+                        self.placements[i].launched = true;
+                    } else {
+                        self.placements.remove(i);
+                    }
+                }
+                // Some apps have already reported their new window by the time the shell returns.
+                self.place_launches();
+            }
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
                 if p.is_none() && st.icons.borrow().get(&k).is_some_and(Option::is_some) {
@@ -3012,6 +3061,7 @@ impl App {
     }
     fn start_over(&mut self) {
         self.leave_start_hover();
+        self.placements.clear();
         self.bar_toggle = BarToggle::default();
         if self.switch_button {
             self.clear_switch();
@@ -3443,6 +3493,7 @@ impl App {
             self.missing_icons.retain(|key| st.task_icon_source(key));
             self.schedule_icons();
         }
+        self.place_launches();
         self.glow_edge(&glow);
         self.recent.retain(|h| wins::exists(*h));
         for h in self.switch_all.clone() {
@@ -5453,6 +5504,20 @@ pub fn start(run: Run) -> Result<()> {
     Ok(())
 }
 
+/// A reused or restored existing window is not a new launch. Two rapid
+/// launches must not both claim the same window on successive refreshes.
+fn take_placement(requests: &mut Vec<Placement>, id: &str, key: (isize, u32)) -> Option<isize> {
+    let i = requests.iter().position(|p| p.id == id && !p.known.contains(&key))?;
+    if !requests[i].launched {
+        return None;
+    }
+    let monitor = requests.remove(i).monitor;
+    for p in requests.iter_mut().filter(|p| p.id == id) {
+        p.known.push(key);
+    }
+    Some(monitor)
+}
+
 /// The windows that can cover something. `behind`: those the desktop was raised over.
 fn above_desktop<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
     wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd))
@@ -5561,6 +5626,21 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_new_windows_can_fulfil_launch_requests() {
+        let mut pending = vec![];
+        for monitor in [2, 1] {
+            pending.push(Placement { id: "editor".into(), monitor, known: vec![(1, 9)], since: Instant::now(), launched: monitor == 1 });
+        }
+        assert_eq!(take_placement(&mut pending, "other", (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "editor", (1, 9)), None);
+        assert_eq!(take_placement(&mut pending, "editor", (2, 9)), None);
+        pending[0].launched = true;
+        assert_eq!(take_placement(&mut pending, "editor", (2, 9)), Some(2));
+        assert_eq!(take_placement(&mut pending, "editor", (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "editor", (1, 10)), Some(1));
+        assert!(pending.is_empty());
+    }
     #[test]
     fn scrubbing_survives_a_player_tick_but_never_carries_over_to_another_song() {
         let mut held = crate::state::tests::track("Player", true);

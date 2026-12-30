@@ -387,6 +387,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.follow_active",
             "bar.screens",
             "bar.apps_on",
+            "bar.open_here",
             "bar.floating_panels",
             "bar.hide",
             "bar.hide_delay",
@@ -938,6 +939,7 @@ fn bar(l: &mut List) {
             tr("On the bar of each screen"),
             picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
         );
+        l.toggle(tr("New window on this screen"), tr("A click opens one when an app is only open on other screens"), cfg.bar.open_here, |c| c.bar.open_here ^= true);
     } else {
         l.toggle(tr("Follow the active window"), tr("Show one bar on the screen you are using"), cfg.bar.follow_active, |c| c.bar.follow_active ^= true);
     }

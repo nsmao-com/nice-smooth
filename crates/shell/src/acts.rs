@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 #[derive(PartialEq)]
 enum Launch {
     App,
-    Bar,
+    Bar(isize),
     Admin,
 }
 
@@ -265,6 +265,9 @@ impl App {
             // The menu has the keyboard at the moment.
             Act::Keyboard(id) => self.type_with(if self.before != 0 { self.before } else { wins::foreground() }, id),
 
+            Act::App(id) if (at.slot == Slot::Bar(Island::Apps) || at.slot == Slot::Pop && matches!(self.panel(), Some(What::BarFolder(_)))) && self.st.opens_here(&id, at.monitor) => {
+                self.launch(id, Launch::Bar(at.monitor))
+            }
             Act::App(id) if at.slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.several == Several::Show && self.windows_of(&id, at.monitor).len() > 1 => {
                 let w = What::Windows(id);
                 // Those that pointing has brought stay with the first click.
@@ -308,7 +311,7 @@ impl App {
                     util::run(&exe, &args, false);
                 });
             }
-            Act::NewWindow(id) => self.launch(id, Launch::Bar),
+            Act::NewWindow(id) => self.launch(id, Launch::Bar(at.monitor)),
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {
@@ -1260,7 +1263,7 @@ impl App {
                     return self.tray_icon(index, at, tray::Click::Double);
                 }
             }
-            return self.launch(id.to_string(), Launch::Bar);
+            return self.launch(id.to_string(), Launch::Bar(at.monitor));
         }
         self.turn_to(id, &w);
     }
@@ -1313,7 +1316,13 @@ impl App {
         let admin = how == Launch::Admin;
         let profile = self.st.profile(&id).cloned();
         let (link, name) = (self.link.clone(), self.st.app_name(&id));
-        let target = if how == Launch::Bar { self.st.pin_file(&id).unwrap_or(&id).to_string() } else { id };
+        let placement = match how {
+            Launch::Bar(monitor) if self.st.launch_here(&id, monitor) => Some(self.expect_on(&id, monitor)),
+            _ => None,
+        };
+        // Keep the desktop shell's environment and privilege boundary, including
+        // profile arguments and pinned shortcuts. Place only the resulting window.
+        let target = if matches!(how, Launch::Bar(_)) { self.st.pin_file(&id).unwrap_or(&id).to_string() } else { id };
         util::thread("launch", move || {
             let opened = if let Some(p) = profile {
                 let (program, args) = p.start();
@@ -1321,6 +1330,9 @@ impl App {
             } else {
                 apps::launch(&target, admin)
             };
+            if let Some(request) = placement {
+                link.send(jobs::Msg::LaunchResult(request, opened));
+            }
             if !opened && !admin {
                 link.send(jobs::Msg::NotOpened(name));
             }
