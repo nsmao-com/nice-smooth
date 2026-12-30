@@ -990,7 +990,7 @@ mod tests {
         assert!(same_program(&idle.exe, &live.exe));
         assert!(!same_program(&idle.exe, &other.exe));
         for list in [[idle.clone(), live.clone()], [live.clone(), idle.clone()]] {
-            assert_eq!(mixer(list.into_iter()), [live.clone()]);
+            assert_eq!(mixer(list.into_iter()), std::slice::from_ref(&live));
         }
         let active = Session { exe: idle.exe.to_lowercase(), ..live.clone() };
         assert_eq!(mixer([idle.clone(), active.clone()].into_iter()), [active]);
