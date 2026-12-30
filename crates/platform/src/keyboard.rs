@@ -121,7 +121,45 @@ fn keyboard(id: isize) -> Option<String> {
         crate::util::reg_text(HKEY_LOCAL_MACHINE, &path, "Layout Text")
     }
 }
+// Use Windows' copy of ICU if available. Locale APIs alone translate into
+// the Windows display language, which can differ from Smooth's.
+fn translated_name(id: isize, alone: bool, display: &str) -> Option<String> {
+    use std::ffi::CString;
+    use std::sync::OnceLock;
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    type Proc = unsafe extern "system" fn() -> isize;
+    type Name = unsafe extern "C" fn(*const std::ffi::c_char, *const std::ffi::c_char, *mut u16, i32, *mut i32) -> i32;
+    static NAMES: OnceLock<Option<(Name, Name)>> = OnceLock::new();
+    let &(language, full) = NAMES
+        .get_or_init(|| unsafe {
+            let dll = LoadLibraryExW(w!("icu.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            let language = GetProcAddress(dll, s!("uloc_getDisplayLanguage"))?;
+            let full = GetProcAddress(dll, s!("uloc_getDisplayName"))?;
+            Some((std::mem::transmute::<Proc, Name>(language), std::mem::transmute::<Proc, Name>(full)))
+        })
+        .as_ref()?;
+    let source = CString::new(locale(id, LOCALE_SNAME)).ok()?;
+    let target = CString::new(display).ok()?;
+    if source.as_bytes().is_empty() {
+        return None;
+    }
+    let name = if alone { language } else { full };
+    let (mut out, mut status) = ([0u16; 256], 0);
+    let n = unsafe { name(source.as_ptr(), target.as_ptr(), out.as_mut_ptr(), out.len() as i32, &mut status) };
+    if status > 0 || n <= 0 || n as usize > out.len() {
+        return None;
+    }
+    let value = String::from_utf16(&out[..n as usize]).ok()?;
+    let mut chars = value.chars();
+    let first = chars.next()?;
+    if display.starts_with("tr") && first == 'i' {
+        return Some(format!("İ{}", chars.as_str()));
+    }
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
 fn list(ids: &[isize]) -> Vec<Layout> {
+    let display = smooth_core::i18n::tag();
     let one = |id: isize| Layout { id, language: locale(id, LOCALE_SISO639LANGNAME), region: locale(id, LOCALE_SISO3166CTRYNAME), ..Default::default() };
     let mut all: Vec<Layout> = ids.iter().map(|i| one(*i)).collect();
     let named: Vec<(String, bool)> = all
@@ -129,7 +167,8 @@ fn list(ids: &[isize]) -> Vec<Layout> {
         .map(|l| {
             let alone = all.iter().filter(|o| o.language == l.language).count() == 1;
             let twice = ids.iter().filter(|i| **i as u16 == l.id as u16).count() > 1;
-            (locale(l.id, if alone { LOCALE_SLOCALIZEDLANGUAGENAME } else { LOCALE_SLOCALIZEDDISPLAYNAME }), twice)
+            let name = translated_name(l.id, alone, display).unwrap_or_else(|| locale(l.id, if alone { LOCALE_SLOCALIZEDLANGUAGENAME } else { LOCALE_SLOCALIZEDDISPLAYNAME }));
+            (name, twice)
         })
         .collect();
     for (l, (name, twice)) in all.iter_mut().zip(named) {
@@ -258,6 +297,28 @@ fn typed_into(h: HWND) -> (HWND, u32) {
         (to, thread(to))
     }
 }
+fn override_layout(value: &str, loaded: &[isize]) -> Option<isize> {
+    let (language, klid) = value.split_once(':')?;
+    if language.len() != 4 || klid.len() != 8 || !value.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
+        return None;
+    }
+    let lang = u16::from_str_radix(language, 16).ok()?;
+    loaded.iter().copied().find(|&id| id as u16 == lang && key(id).is_some_and(|k| k.eq_ignore_ascii_case(klid)))
+}
+
+/// Only ask the new Run window, and only for an already loaded layout.
+/// Don't activate a profile globally or guess at a TSF service GUID.
+pub(crate) fn run_input(h: HWND) {
+    let Some(value) = crate::util::reg_text(HKEY_CURRENT_USER, r"Control Panel\International\User Profile", "InputMethodOverride") else { return };
+    let Some(id) = override_layout(&value, &ids()) else { return };
+    let (part, thread) = typed_into(h);
+    unsafe {
+        if GetForegroundWindow() == h && (part == h || IsChild(h, part).as_bool()) && layout(thread).is_some_and(|old| old != id) {
+            let _ = PostMessageW(Some(part), WM_INPUTLANGCHANGEREQUEST, WPARAM(0), LPARAM(id));
+        }
+    }
+}
+
 fn layout(thread: u32) -> Option<isize> {
     let k = unsafe { GetKeyboardLayout(thread) };
     (thread != 0 && !k.is_invalid()).then_some(k.0 as isize)
@@ -502,6 +563,24 @@ mod tests {
         assert_eq!((all[2].language.as_str(), all[2].region.as_str()), ("pl", "PL"));
         assert!(!all[2].name.is_empty() && !all[2].name.contains(['(', ',']), "one word is enough for the only one: {}", all[2].name);
         assert!(all[0].name.contains(", ") && all[1].name.contains(", ") && all[0].name != all[1].name);
+    }
+    #[test]
+    fn run_prefers_a_loaded_override_with_the_right_language() {
+        let ids = [0x0409_0409, 0x0409_0809];
+        assert_eq!(override_layout("0409:00000409", &ids), Some(ids[0]));
+        assert_eq!(override_layout("0809:00000409", &ids), Some(ids[1]));
+        for other in ["", "0409", "0409:0000040", "0409:{profile}", "0415:00000409", "0409:00010409"] {
+            assert_eq!(override_layout(other, &ids), None);
+        }
+    }
+    #[test]
+    fn keyboard_language_names_follow_smooth() {
+        if crate::util::build() >= 22000 {
+            assert_eq!(translated_name(0x0409_0409, true, "en-US").as_deref(), Some("English"));
+            assert_eq!(translated_name(0x0409_0409, true, "de-DE").as_deref(), Some("Englisch"));
+            assert_eq!(translated_name(0x0415_0415, true, "en-US").as_deref(), Some("Polish"));
+            assert_ne!(translated_name(0x0409_0409, false, "zh-CN"), translated_name(0x0809_0809, false, "zh-CN"));
+        }
     }
     #[test]
     fn every_kind_of_layout_is_found_in_the_registry() {

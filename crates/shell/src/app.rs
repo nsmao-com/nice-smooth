@@ -2427,7 +2427,13 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
+        let previous = smooth_core::i18n::tag();
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, sys.language));
+        if previous != smooth_core::i18n::tag() {
+            if let Some(worker) = &self.to.keyboard {
+                let _ = worker.send(keyboard::Ask::Refresh);
+            }
+        }
         smooth_core::i18n::set_typed(&util::typed_languages());
         self.gfx.shared.set_locale(smooth_core::i18n::tag());
         self.motion = Motion {

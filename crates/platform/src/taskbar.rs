@@ -94,6 +94,7 @@ pub fn run_dialog() -> bool {
         std::thread::sleep(Duration::from_millis(20));
         if let Some(h) = dialogs().into_iter().find(|h| !before.contains(h)) {
             crate::util::foreground(h);
+            crate::keyboard::run_input(h);
             return true;
         }
     }

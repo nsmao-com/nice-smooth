@@ -204,7 +204,7 @@ fn monochrome(mut mask: Pixels) -> Option<Pixels> {
     mask.h /= 2;
     let half = mask.bgra.len() / 2;
     let (and, xor) = mask.bgra.split_at_mut(half);
-    for (a, x) in and.chunks_exact_mut(4).zip(xor.chunks_exact(4)) {
+    for (a, x) in and.as_chunks_mut::<4>().0.iter_mut().zip(xor.as_chunks::<4>().0) {
         let alpha = if a[0] != 0 && x[0] == 0 { 0 } else { 255 };
         a.copy_from_slice(&[x[0], x[0], x[0], alpha]);
     }
