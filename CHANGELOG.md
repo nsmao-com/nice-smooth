@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.39
+
+### Nice Smooth
+
+- Keep selected islands visible when the bar hides. Choose Apps to leave the middle in place while the sides disappear. Full-screen apps still get the whole screen (upstream #2166).
+- The music pill keeps its playback buttons at the same distance from the right edge, even for short titles (upstream #2168).
+- Add Progress to the bar to follow downloads, copies and other tasks that report progress to the replacement taskbar. Click a task to return to its window (upstream #2164).
+- The top notification island can now stack up to three messages. Expand or dismiss each one separately (upstream #2127).
+- Open the full text of a long notification directly from a corner card (upstream #2127).
+- Identical text from different apps or websites no longer makes one notification disappear as a duplicate (upstream #2165).
+- A slow response from Explorer during a screen-sharing check no longer holds up the bar for seconds (upstream #2157).
+- Open Windows clipboard history from Smooth’s Win+V panel without switching off the shortcut. The two histories stay separate (upstream #2169).
+- Choose when the evening greeting begins, from 16:00 to 19:00, for both Home and the pill (upstream #2151).
+- Ctrl+Shift+click an app or press Win+Ctrl+Shift+1–9 to request an administrator launch through Windows (upstream #2128).
+
 ## 0.6.38
 
 ### Nice Smooth
