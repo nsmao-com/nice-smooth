@@ -655,7 +655,9 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(28.0, |ui, r| {
             let q = r.center(28.0, 32.0);
             ui.p.icon(if st.cfg.bar.edge_for(Island::Tray) == Edge::Bottom { g::UP } else { g::DOWN }, q, 11.0, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
+            // The arrow owns the glass around it, but not the drag margin of the next icon.
+            let hit = rect(0., r.y, r.right() + if visible == 0 { 5. } else { 0. }, r.h);
+            ui.spot(hit, tr("In the background"), 11.0, Act::Toggle(What::Widget(Island::Tray))).alt = Act::Open(What::Quick(Quick::Tray));
         });
     }
     // Labels share only the spare space in the tray budget. Never evict an icon for text.
@@ -682,7 +684,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Toggle(What::Quick(Quick::Main)));
+            ui.spot(rect(r.x, r.y, r.w + 5., r.h), tr("In the background"), 11.0, Act::Toggle(What::Quick(Quick::Main)));
         });
     }
     f.gap(5.0);
@@ -2403,6 +2405,33 @@ mod tests {
         st.now += 86400;
         assert_eq!(detail(&st, Island::ScreenTime, 0), span(600));
         assert_eq!(st.screen.total(st.today().add(-1)), 7200);
+    }
+    #[test]
+    fn tray_arrow_uses_the_glass_but_pinned_icons_keep_their_drag_margin() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(1440.));
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        icon.pin_key = "calendar".into();
+        st.tray.push(icon);
+        st.cfg.bar.tray_arrow = true;
+        let render = |st: &State, i| {
+            let dims = size(st, &e.gfx.shared, ctx, i);
+            (dims, e.draw(st, ctx, dims, |ui| draw(ui, i)))
+        };
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for i in [Island::Tray, Island::ShowDesktop] {
+                let ((w, h), out) = render(&st, i);
+                assert_eq!(out.spots.len(), 1);
+                assert_eq!(out.spots[0].r, rect(0., 0., w, h));
+            }
+        }
+        st.cfg.bar.toggle_tray_pin("calendar");
+        let (_, out) = render(&st, Island::Tray);
+        assert!(out.spots[0].drag.is_some());
+        assert!(!out.spots[0].r.contains(1., 10.));
     }
     #[test]
     fn tray_text_shares_one_click_target_and_yields_to_icons_and_privacy() {
