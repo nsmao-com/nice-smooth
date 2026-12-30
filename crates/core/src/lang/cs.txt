@@ -564,6 +564,7 @@ Peek at desktop = Náhled plochy
 Current desktop = Tato plocha
 Click the edge to show the bar = Zobrazit lištu kliknutím na okraj
 Keep the clock visible = Nechat hodiny viditelné
+Tray menu = Nabídka v oznamovací oblasti
 With apps = S aplikacemi
 Shadow colour = Barva stínu
 Enter #RRGGBB or clear to use black = Zadejte #RRGGBB nebo ponechte prázdné pro černou

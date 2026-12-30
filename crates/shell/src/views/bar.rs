@@ -1602,6 +1602,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
     let sender = f.ui.as_ref().and_then(|_| st.highlighted_sender(ctx.monitor));
+    let teams = f.ui.as_ref().and_then(|_| st.teams_button());
     // Without the button there has to be another way to Start, and something else on the island.
     if !st.separate_start(ctx.monitor) && (st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty()) {
         start_button(f, st, false);
@@ -1653,7 +1654,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 _ => String::new(),
             };
             let (icon, dot) = places(r, &st.cfg.bar);
-            let draw = match st.task_icon(t) {
+            let draw = match teams.and_then(|button| st.teams_picture(t, button)).or_else(|| st.task_icon(t)) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
@@ -2198,6 +2199,13 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
 }
 pub fn volume_tip(level: f32) -> What {
     What::Tip(format!("{} · {}", tr("Volume"), percent(level)))
+}
+pub fn level_tip(st: &State, monitor: isize) -> Option<What> {
+    match st.pill(monitor) {
+        Pill::Volume => Some(volume_tip(if st.sound.muted { 0. } else { st.sound.volume })),
+        Pill::Light => Some(What::Tip(format!("{} · {}", tr("Brightness"), percent(st.light?.0)))),
+        _ => None,
+    }
 }
 /// A line that shows how much, and the number.
 fn level(f: &mut Flow, v: f32, wide: f32) {

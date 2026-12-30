@@ -4146,6 +4146,7 @@ impl App {
                 self.hide_tip();
             }
             self.st.jumps.clear();
+            self.st.app_menu_tray = None;
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -4176,6 +4177,7 @@ impl App {
         }
         self.clear_tray_menu();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
+            self.st.app_menu_tray = self.st.app_tray_menu(id);
             self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(id) } else { vec![] };
         }
         self.shown.tip = None;
@@ -4511,6 +4513,11 @@ impl App {
                     return;
                 }
                 let old = std::mem::replace(&mut self.st.tray, v);
+                let was = self.st.teams_tray(&old).map(|i| &old[i]);
+                let now = self.st.teams_tray(&self.st.tray).map(|i| &self.st.tray[i]);
+                if was.map(|t| (&t.owner_exe, &t.image)) != now.map(|t| (&t.owner_exe, &t.image)) {
+                    self.dirty |= topic::APPS;
+                }
                 self.st.tray_pictures(&old);
                 self.dirty |= topic::TRAY;
             }

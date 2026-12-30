@@ -980,6 +980,18 @@ impl App {
             Act::TrayMenu(i) => {
                 self.tray_icon(i, at, tray::Click::Right);
             }
+            Act::AppTrayMenu(id, expected) => {
+                // The list may have been reordered, or the window reused, since the menu opened.
+                if let Some(index) = self.st.app_tray_index(&id).filter(|_| !self.run.hands_off) {
+                    let icon = &self.st.tray[index];
+                    if icon.id() == expected && tray::reachable(icon) && util::process_path(tray::owner_pid(icon)).is_some_and(|path| path.eq_ignore_ascii_case(&icon.owner_exe)) {
+                        self.tray_icon(index, at, tray::Click::Right);
+                        return;
+                    }
+                }
+                // The target went away, so no native menu will take the keyboard.
+                self.leave_menu();
+            }
 
             Act::Wallpaper(p) => {
                 let (x, y) = self.screen(at.monitor).map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));

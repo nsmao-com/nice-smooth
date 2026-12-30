@@ -567,6 +567,7 @@ Peek at desktop = 临时预览桌面
 Current desktop = 当前桌面
 Click the edge to show the bar = 点击屏幕边缘才显示任务栏
 Keep the clock visible = 隐藏任务栏时保留时钟
+Tray menu = 托盘菜单
 With apps = 应用区内
 Shadow colour = 阴影颜色
 Enter #RRGGBB or clear to use black = 输入 #RRGGBB，留空恢复黑色

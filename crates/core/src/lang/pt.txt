@@ -568,6 +568,7 @@ Peek at desktop = Pré-visualizar área de trabalho
 Current desktop = Atual
 Click the edge to show the bar = Mostrar a barra ao clicar na borda
 Keep the clock visible = Manter o relógio visível
+Tray menu = Menu da bandeja
 With apps = Com as apps
 Shadow colour = Cor da sombra
 Enter #RRGGBB or clear to use black = Insira #RRGGBB ou apague para usar preto

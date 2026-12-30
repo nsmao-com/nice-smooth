@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.44
+
+### Nice Smooth
+
+- Move Start into its own island on the left, in the middle or on the right. Choose With apps to put it back (upstream #2226).
+- Running indicators stay clear of app icons at the top and bottom of the screen, including when zooming one icon (upstream #2218).
+- On narrow screens, leave room for the last app before adding more widgets so the bar keeps even margins.
+- Keep windows in their group when Windows briefly fails to report an app or browser profile ID (upstream #2225).
+- Right-click an app and choose Tray menu to reach its own commands when a single tray icon can be identified (upstream #2055).
+- See Teams availability on the bar using its tray picture. Custom icons still take priority (upstream #2056).
+- See volume and brightness beside Home, the player and other panels that replace the pill. Start keeps its own level display (upstream #2089).
+- Yearly calendar events can count days from either end of the year, including leap years (upstream #2221).
+- The clipboard keeps two pictures separate when only the final pixel differs, even with an odd number of pixels (upstream #2220).
+- Show the first timed lyric even when a UTF-8 file starts with a byte order mark (upstream #2219).
+
 ## 0.6.43
 
 ### Nice Smooth

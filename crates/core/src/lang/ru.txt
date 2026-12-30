@@ -565,6 +565,7 @@ Peek at desktop = Просмотр рабочего стола
 Current desktop = Текущий
 Click the edge to show the bar = Показывать панель по щелчку у края
 Keep the clock visible = Оставлять часы на экране
+Tray menu = Меню в трее
 With apps = С приложениями
 Shadow colour = Цвет тени
 Enter #RRGGBB or clear to use black = Введите #RRGGBB или очистите для чёрного цвета

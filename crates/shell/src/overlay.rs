@@ -930,6 +930,19 @@ impl Overlay {
             sheet = Some(Panel { what: What::Windows(preview.app.clone()), monitor, from: rect_of(parent) });
         }
         let tip = mine(&shown.picker).or_else(|| {
+            if menu.is_none() && self.side.shows(Island::Pill) && matches!(grown, Some((Island::Pill, _))) {
+                if let Some(&(_, from)) = places.iter().find(|p| p.0 == Island::Pill) {
+                    if let Some(tip) = shown.level.as_ref().and_then(|v| v.tip(monitor, Instant::now(), Some(from))) {
+                        return Some(tip);
+                    }
+                    // Start already draws system levels in its header.
+                    if !matches!(panel.as_ref().map(|p| &p.what), Some(What::Start)) {
+                        if let Some(what) = views::bar::level_tip(st, monitor) {
+                            return Some(Panel { monitor, from, what });
+                        }
+                    }
+                }
+            }
             if self.side.shows(Island::Apps) && menu.is_none() && panel.as_ref().is_none_or(|p| matches!(p.what, What::Windows(_))) {
                 if let Some(tip) = shown.level.as_ref().and_then(|v| v.tip(self.m.id, Instant::now(), popover.as_ref().map(rect_of))) {
                     return Some(tip);
@@ -2093,6 +2106,62 @@ mod tests {
         assert!(s.note.is_none() && s.hit(&st, x, y).is_none());
         assert_eq!(s.region, resting);
         assert_eq!(st.notes.len(), 1);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn expanded_pill_levels_follow_the_panel_and_expire() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.floating_panels = false;
+        st.cfg.bar.split = false;
+        st.cfg.search.start_at = StartAt::Pill;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        s.keep_off(&st, false);
+        let motion = Motion { reduced: true, ..Default::default() };
+        let from = rect(120., 10., 40., 40.);
+        let mut shown = Shown { panel: Some(Panel { what: What::Home, monitor: 1, from }), ..Default::default() };
+        let until = Instant::now() + Duration::from_secs(60);
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            st.sound.volume = 0.62;
+            st.sound.muted = false;
+            st.volume_until = Some(until);
+            st.light = Some((0.34, until));
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            let tip = s.tip.as_ref().unwrap();
+            assert_eq!(tip.what, views::bar::volume_tip(0.62));
+            let panel = s.island(Island::Pill).unwrap();
+            assert!((panel.cx() - tip.rect.cx()).abs() <= 1.);
+            assert!(tip.rect.y >= 0. && tip.rect.bottom() <= s.ctx.h);
+            assert!(if edge == Edge::Top { tip.rect.y >= panel.bottom() } else { tip.rect.bottom() <= panel.y });
+            st.sound.muted = true;
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            assert_eq!(s.tip.as_ref().unwrap().what, views::bar::volume_tip(0.));
+            st.volume_until = Some(Instant::now());
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            assert!(matches!(&s.tip.as_ref().unwrap().what, What::Tip(t) if t.contains("34%")));
+            st.light = None;
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
+            assert!(s.tip.is_none());
+        }
+        st.volume_until = Some(until);
+        shown.panel.as_mut().unwrap().what = What::Start;
+        s.refresh(&st, motion, &shown, views::topic::ALL)?;
+        assert!(s.tip.is_none());
+        shown.level = Some(AppLevel { exe: "editor".into(), monitor: 1, from, level: Some(0.4), until });
+        s.refresh(&st, motion, &shown, views::topic::ALL)?;
+        assert_eq!(s.tip.as_ref().unwrap().what, views::bar::volume_tip(0.4));
+        shown.level = None;
+        shown.panel.as_mut().unwrap().what = What::Home;
+        st.cfg.bar.floating_panels = true;
+        s.refresh(&st, motion, &shown, views::topic::ALL)?;
+        assert!(s.tip.is_none());
         Ok(())
     }
     #[test]

@@ -25,6 +25,8 @@ pub struct Icon {
     guid: u128,
     /// Window handles, list positions and tooltips can all change during a session.
     pub pin_key: String,
+    /// Full path of the callback owner, read at registration rather than on every repaint.
+    pub owner_exe: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -79,13 +81,13 @@ impl Icon {
     }
 }
 
-fn pin_key(r: &Request, by_guid: bool) -> String {
+fn pin_key(r: &Request, by_guid: bool, path: &str) -> String {
     if by_guid {
         return format!("guid:{:032x}", r.guid);
     }
     let h = hwnd(r.hwnd);
-    if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
-        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+    if !path.is_empty() {
+        return format!("app:{}:{}", crate::util::file_stem(path).to_lowercase(), r.uid);
     }
     // A higher-integrity process may not allow a query for its executable.
     let mut name = [0u16; 256];
@@ -238,7 +240,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, pin_key: pin_key(r, guid != 0), ..Default::default() });
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid, ..Default::default() });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -247,6 +249,12 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             // Keep the one we know, or the icon is taken for dead and removed.
             if r.hwnd != 0 {
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
+            }
+            if r.what == ADD || before.hwnd != o.hwnd {
+                o.owner_exe = crate::util::process_path(owner_pid(o)).unwrap_or_default();
+                if at.is_none() {
+                    o.pin_key = pin_key(r, guid != 0, &o.owner_exe);
+                }
             }
             if r.flags & NIF_MESSAGE.0 != 0 {
                 // Only application messages can serve as icon callbacks. A bad
@@ -350,7 +358,8 @@ impl Fragments {
         let all = NIF_MESSAGE.0 | NIF_ICON.0;
         let complete = r.what == MODIFY && r.flags & all == all;
         if complete || icon.callback != 0 && icon.image.is_some() {
-            icon.pin_key = pin_key(r, icon.guid != 0);
+            icon.owner_exe = crate::util::process_path(pid).unwrap_or_default();
+            icon.pin_key = pin_key(r, icon.guid != 0, &icon.owner_exe);
             return Some(icon);
         }
         if icon.image.as_ref().is_none_or(|p| p.bgra.len() <= 256 * 256 * 4) {
@@ -1583,7 +1592,15 @@ mod tests {
             RegisterClassW(&wc);
             CreateWindowExW(Default::default(), wc.lpszClassName, None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap()
         };
-        let mut i = Icon { hwnd: id(h), callback: CALLBACK, uid: 3, version: 4, ..Default::default() };
+        let mut request = parse(&wire(ADD, 3, NIF_MESSAGE.0, "Example")).unwrap();
+        request.hwnd = id(h);
+        request.callback = CALLBACK;
+        let mut list = vec![];
+        apply(&mut list, &request, |_| None, drop).unwrap();
+        let mut i = list.pop().unwrap();
+        assert_eq!(i.owner_exe, crate::util::process_path(owner_pid(&i)).unwrap());
+        assert!(reachable(&i));
+        i.version = 4;
         let mut hover = Hover::default();
         let place = RECT { left: -40, ..Default::default() };
         hover.to(&i, -30, 20, place);
@@ -1599,11 +1616,17 @@ mod tests {
         hover.to(&i, 5, 6, place);
         hover.rest();
         hover.end();
+        i.version = 4;
+        click(&i, Click::Right, 5, 6, place);
         let _ = unsafe { DestroyWindow(h) };
+        assert!(!reachable(&i));
         let got = GOT.take();
         assert_eq!(got[0], (0x0014_FFE2, WM_MOUSEMOVE as isize));
         let said: Vec<u32> = got.iter().map(|g| g.1 as u32).collect();
-        assert_eq!(said, [WM_MOUSEMOVE, WM_MOUSEHOVER, NIN_POPUPOPEN, WM_MOUSELEAVE, NIN_POPUPCLOSE, WM_MOUSEMOVE, WM_MOUSEHOVER, WM_MOUSELEAVE]);
+        assert_eq!(
+            said,
+            [WM_MOUSEMOVE, WM_MOUSEHOVER, NIN_POPUPOPEN, WM_MOUSELEAVE, NIN_POPUPCLOSE, WM_MOUSEMOVE, WM_MOUSEHOVER, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU]
+        );
         assert_eq!(got[5].0, 3);
     }
     #[test]

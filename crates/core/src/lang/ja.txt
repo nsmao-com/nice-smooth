@@ -567,6 +567,7 @@ Peek at desktop = デスクトップをプレビュー
 Current desktop = 現在のみ
 Click the edge to show the bar = 画面の端をクリックしてバーを表示
 Keep the clock visible = バーを隠しても時計を表示
+Tray menu = トレイメニュー
 With apps = アプリ内
 Shadow colour = 影の色
 Enter #RRGGBB or clear to use black = #RRGGBB を入力。空欄で黒に戻ります

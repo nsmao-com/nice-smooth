@@ -188,6 +188,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
+            if let Some(icon) = st.app_menu_tray {
+                v.push(i(g::MORE, tr("Tray menu"), Act::AppTrayMenu(id.clone(), icon)));
+            }
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             icon_options(&mut v, st, id);
@@ -976,6 +979,21 @@ mod tests {
             assert!(!before.iter().flatten().any(|i| matches!(i.act, Act::ResetIcon(_))));
             st.cfg.bar.icons.insert("one".into(), "icon.png".into());
             assert!(items(&st, ctx, &menu).iter().flatten().any(|i| matches!(&i.act, Act::ResetIcon(id) if id == "one")));
+        }
+    }
+
+    #[test]
+    fn app_and_window_menus_keep_the_original_tray_destination() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        let icon = smooth_platform::tray::IconId::Window(42, 5);
+        for menu in [Menu::App("editor".into()), Menu::One("editor".into(), 2)] {
+            st.app_menu_tray = Some(icon);
+            let out = e.draw(&st, ctx, size(&st, &e.gfx.shared, ctx, &menu), |ui| draw(ui, &menu));
+            let entry = out.spots.iter().find(|s| s.label == tr("Tray menu")).unwrap();
+            assert!(matches!(&entry.act, Act::AppTrayMenu(id, to) if id == "editor" && *to == icon));
+            st.app_menu_tray = None;
+            assert!(!items(&st, ctx, &menu).iter().flatten().any(|i| matches!(i.act, Act::AppTrayMenu(..))));
         }
     }
 

@@ -455,6 +455,7 @@ pub enum Act {
     Tray(usize),
     RefreshTray,
     TrayMenu(usize),
+    AppTrayMenu(String, os::tray::IconId),
     Wallpaper(String),
     ScreenDay(i64),
     RunDialog,
@@ -1014,6 +1015,8 @@ pub struct State {
     pub tasks: Vec<Task>,
     /// What the app whose menu is open offers in it.
     pub jumps: Vec<Group>,
+    /// Keep the row in place while the menu is open. Recheck the owner on click.
+    pub app_menu_tray: Option<os::tray::IconId>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -1328,6 +1331,7 @@ impl State {
             sessions: Default::default(),
             tasks: vec![],
             jumps: vec![],
+            app_menu_tray: None,
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
@@ -1635,6 +1639,64 @@ impl State {
     /// The picture for an app: the one chosen for it, or its own as long as that one is not there.
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
         self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
+    }
+
+    /// Only an unambiguous executable can stand in for a tray icon. Names and
+    /// tooltips are not identities, especially for profiles of a shared host.
+    pub fn app_tray_index(&self, id: &str) -> Option<usize> {
+        if self.profile(id).is_some() {
+            return None;
+        }
+        let path = match self.app(id) {
+            Some(a) if a.shared => return None,
+            Some(a) if !a.target.is_empty() => &a.target,
+            _ => id,
+        };
+        if !std::path::Path::new(path).is_absolute() {
+            return None;
+        }
+        let mut found = self.tray.iter().enumerate().filter(|(_, t)| t.available() && t.owner_exe.eq_ignore_ascii_case(path));
+        let (index, icon) = found.next()?;
+        (found.next().is_none() && !self.cfg.bar.tray_hidden.contains(&icon.pin_key)).then_some(index)
+    }
+
+    pub fn app_tray_menu(&self, id: &str) -> Option<os::tray::IconId> {
+        let icon = &self.tray[self.app_tray_index(id)?];
+        os::tray::reachable(icon).then(|| icon.id())
+    }
+
+    /// The availability badge is already part of Teams' own tray picture.
+    pub fn teams_tray(&self, tray: &[os::tray::Icon]) -> Option<usize> {
+        let mut found = tray.iter().enumerate().filter(|(_, t)| {
+            let name = t.owner_exe.rsplit(['\\', '/']).next().unwrap_or_default();
+            (name.eq_ignore_ascii_case("Teams.exe") || name.eq_ignore_ascii_case("ms-teams.exe")) && t.available() && !self.cfg.bar.tray_hidden.contains(&t.pin_key)
+        });
+        let (index, icon) = found.next()?;
+        (!icon.blank && found.next().is_none()).then_some(index)
+    }
+
+    pub fn teams_button(&self) -> Option<(usize, Option<&str>)> {
+        let index = self.teams_tray(&self.tray)?;
+        let shortcut = self.notification_app(&self.tray[index].owner_exe).map(|a| a.id.as_str());
+        Some((index, shortcut))
+    }
+
+    pub fn teams_picture(&self, task: &Task, (index, shortcut): (usize, Option<&str>)) -> Option<Rc<Bitmap>> {
+        let id = &task.id;
+        if self.cfg.bar.icons.contains_key(id) || self.profile(id).is_some() {
+            return None;
+        }
+        let exe = &self.tray.get(index)?.owner_exe;
+        let classic = exe.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("Teams.exe"));
+        let known = if classic {
+            id.eq_ignore_ascii_case("com.squirrel.Teams.Teams")
+        } else {
+            id.eq_ignore_ascii_case("MSTeams_8wekyb3d8bbwe!MSTeams") || id.eq_ignore_ascii_case("MicrosoftTeams_8wekyb3d8bbwe!MicrosoftTeams")
+        };
+        if known || id.eq_ignore_ascii_case(exe) || shortcut == Some(id.as_str()) {
+            return self.icons.borrow().get(&format!("tray:{index}")).cloned().flatten();
+        }
+        None
     }
     /// Retry only sources used by bar tasks, never old search or clipboard pictures.
     pub fn task_icon_source(&self, key: &str) -> bool {
@@ -2808,6 +2870,68 @@ pub mod tests {
         assert_eq!(st.icons.borrow().len(), 2);
         st.icons.borrow_mut().insert("notes".into(), Some(Bitmap::new(1, 1, vec![255; 4])));
         assert!(st.task_icon(&st.tasks[0]).is_some());
+    }
+    #[test]
+    fn app_tray_match_tracks_reordering_and_rejects_ambiguous_owners() {
+        let path = r"C:\Apps\Steam.exe";
+        let mut st = with(vec![os::apps::App { id: "Steam".into(), target: path.into(), ..Default::default() }]);
+        let mut icon = os::tray::Icon::default();
+        icon.owner_exe = path.to_lowercase();
+        icon.pin_key = "steam".into();
+        icon.image = Some(std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+        st.tray.push(icon.clone());
+        assert_eq!(st.app_tray_index("Steam"), Some(0));
+        assert!(st.app_tray_menu("Steam").is_none(), "no callback");
+        let mut other = icon.clone();
+        other.owner_exe = r"D:\Apps\Steam.exe".into();
+        st.tray.insert(0, other);
+        assert_eq!(st.app_tray_index(path), Some(1));
+        assert_eq!(st.app_tray_index("Steam.exe"), None);
+        st.apps[0].shared = true;
+        assert_eq!(st.app_tray_index("Steam"), None);
+        st.cfg.bar.toggle_tray_hidden("steam");
+        assert_eq!(st.app_tray_index(path), None);
+        st.cfg.bar.toggle_tray_hidden("steam");
+        icon.uid = 2;
+        st.tray.push(icon);
+        assert_eq!(st.app_tray_index(path), None);
+        st.tray[2].hidden = true;
+        assert_eq!(st.app_tray_index(path), Some(1));
+    }
+    #[test]
+    fn teams_button_reuses_only_a_unique_visible_picture() {
+        let path = r"C:\Apps\MS-Teams.exe";
+        let mut st = with(vec![os::apps::App { id: "Shortcut".into(), target: path.into(), ..Default::default() }]);
+        let mut icon = os::tray::Icon::default();
+        icon.owner_exe = path.into();
+        icon.pin_key = "teams".into();
+        icon.image = Some(std::sync::Arc::new(os::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }));
+        st.tray.push(icon.clone());
+        st.tray_pictures(&[]);
+        let picture = |st: &State, id: &str| st.teams_picture(&Task { id: id.into(), pinned: true, windows: vec![] }, st.teams_button()?);
+        let packaged = "MSTeams_8wekyb3d8bbwe!MSTeams";
+        for id in [path, "Shortcut", packaged] {
+            assert!(Rc::ptr_eq(&picture(&st, id).unwrap(), &st.icon("tray:0").unwrap()));
+        }
+        assert!(picture(&st, r"D:\Other\MS-Teams.exe").is_none());
+        st.cfg.bar.icons.insert("Shortcut".into(), "chosen.png".into());
+        assert!(picture(&st, "Shortcut").is_none());
+        st.cfg.bar.toggle_tray_hidden("teams");
+        assert!(st.teams_button().is_none());
+        st.cfg.bar.toggle_tray_hidden("teams");
+        icon.uid = 2;
+        icon.owner_exe = r"C:\Classic\Teams.exe".into();
+        st.tray.push(icon);
+        assert!(st.teams_button().is_none());
+        st.tray[1].blank = true;
+        assert!(st.teams_button().is_none());
+        st.tray[1].blank = false;
+        st.tray.remove(0);
+        st.tray_pictures(&[]);
+        assert!(picture(&st, packaged).is_none());
+        assert!(picture(&st, "com.squirrel.Teams.Teams").is_some());
+        st.tray.clear();
+        assert!(st.teams_button().is_none());
     }
     #[test]
     fn tray_reuses_only_unchanged_bitmaps_and_invalidates_on_theme_change() {
