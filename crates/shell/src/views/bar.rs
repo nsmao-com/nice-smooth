@@ -2275,6 +2275,12 @@ mod tests {
                 let out = paint(&st);
                 let app = out.sprites.iter().find(|s| s.key == "notes").unwrap();
                 assert!(matches!(&app.badge,Some(Badge::Number(s)) if s=="8"));
+                let picture = Badge::Picture(smooth_compose::Bitmap::new(1, 1, vec![255; 4]));
+                for badge in [app.badge.as_ref().unwrap(), &picture] {
+                    let at = badge.place_on_bar(app.r, edge);
+                    assert!(at.y >= 0. && at.bottom() <= H);
+                    assert_eq!(at.cy() > app.r.cy(), edge == Edge::Top);
+                }
                 let dots: Vec<_> = out.sprites.iter().filter(|s| s.key.ends_with(":notes") && matches!(s.draw, Drawn::Dot(_))).collect();
                 assert_eq!(dots.len(), (n as usize).min(3));
                 assert_eq!(dots[0].key, "dot:notes");

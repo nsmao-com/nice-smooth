@@ -905,7 +905,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         for s in out.sprites.iter().rev() {
             draw_sprite(p, &st.pal, &s.draw, s.r);
             if let Some(b) = &s.badge {
-                b.draw(p, b.place(s.r));
+                b.draw(p, b.place_on_bar(s.r, st.cfg.bar.edge_for(Island::Apps)));
             }
         }
         if let Some((r, c)) = out.wave {

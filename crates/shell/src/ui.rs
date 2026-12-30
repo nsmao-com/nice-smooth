@@ -150,7 +150,7 @@ pub struct Sprite {
     pub key: String,
     pub r: Rect,
     pub draw: Drawn,
-    /// On its upper right corner.
+    /// On the right corner away from the screen edge.
     pub badge: Option<Badge>,
     /// Grows when the pointer comes near.
     pub magnify: bool,
@@ -183,6 +183,14 @@ impl Badge {
             Badge::Picture(_) => (n, n),
         };
         rect((icon.right() + icon.w * 0.2 - w).round(), (icon.y - icon.w * 0.16).round(), w.round(), h.round())
+    }
+    pub fn place_on_bar(&self, icon: Rect, edge: smooth_core::config::Edge) -> Rect {
+        let mut r = self.place(icon);
+        if edge == smooth_core::config::Edge::Top {
+            r.y = 2.0 * icon.cy() - r.bottom();
+        }
+        r.y = r.y.clamp(0., (crate::views::bar::H - r.h).max(0.));
+        r
     }
     pub fn draw(&self, p: &Painter, r: Rect) {
         match self {
