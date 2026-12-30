@@ -10,19 +10,20 @@ use std::time::{Duration, Instant, SystemTime};
 /// The clipboard can report the same capture more than once. Use the stash's
 /// content identity, never a global cooldown that would swallow different shots.
 #[derive(Default)]
-pub struct ShotOffers(Option<(u64, Instant)>);
+pub struct ShotOffers(Vec<(u64, Instant)>);
 
 impl ShotOffers {
     pub fn accept(&mut self, id: u64, now: Instant) -> bool {
-        if self.0.is_some_and(|(last, at)| last == id && now.saturating_duration_since(at) < Duration::from_millis(1250)) {
+        self.0.retain(|&(_, at)| now.saturating_duration_since(at) < Duration::from_millis(1250));
+        if self.0.iter().any(|&(last, _)| last == id) {
             return false;
         }
-        self.0 = Some((id, now));
+        self.0.push((id, now));
         true
     }
 
     pub fn recent(&self, now: Instant) -> bool {
-        self.0.is_some_and(|(_, at)| now.saturating_duration_since(at) < Duration::from_secs(5))
+        self.0.last().is_some_and(|&(_, at)| now.saturating_duration_since(at) < Duration::from_secs(5))
     }
 }
 
@@ -382,6 +383,19 @@ mod tests {
         let mut s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"kind":{"Text":"a"}}]}"#).unwrap();
         s.push(StashKind::Text("b".into()), 1, None);
         assert_eq!(s.items.iter().map(|i| i.id).collect::<Vec<_>>(), [8, 7]);
+    }
+    #[test]
+    fn an_interleaved_duplicate_does_not_restart_either_clock() {
+        let mut offers = ShotOffers::default();
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        assert!(offers.accept(1, now));
+        assert!(offers.accept(2, at(600)));
+        assert!(!offers.accept(1, at(1249)));
+        assert!(offers.accept(1, at(1250)));
+        assert!(!offers.accept(2, at(1849)));
+        assert!(offers.recent(at(6249)));
+        assert!(!offers.recent(at(6250)));
     }
     #[test]
     fn one_flight_per_capture_not_one_per_clipboard_message() {

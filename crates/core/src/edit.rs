@@ -101,7 +101,8 @@ impl TextBox {
         Some((a, a + p.text.chars().count()))
     }
     fn clean_line(s: &str) -> String {
-        s.trim_end_matches(['\r', '\n']).replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+        let line_break = |c| matches!(c, '\r' | '\n' | '\u{85}' | '\u{2028}' | '\u{2029}');
+        s.trim_end_matches(line_break).replace("\r\n", " ").chars().map(|c| if c.is_control() || line_break(c) { ' ' } else { c }).collect()
     }
     /// Update the inline input-method composition. An empty string clears it. A selection is only covered by it:
     /// it goes when the text is committed, and is back when the composition is cancelled.
@@ -222,6 +223,18 @@ mod tests {
         t.go(Move::Start, false);
         t.delete(Move::Right);
         assert_eq!((t.text.as_str(), t.caret), ("ół", 0));
+    }
+    #[test]
+    fn unicode_line_breaks_stay_on_one_line() {
+        for separator in ["\u{2028}", "\u{2029}", "\u{85}", "\r\n"] {
+            let mut t = TextBox::default();
+            let input = format!("甲{separator}乙{separator}\n");
+            t.set_preedit(&input, 9);
+            assert_eq!(t.preedit, Some(Preedit { text: "甲 乙".into(), cursor: 3 }));
+            t.commit_preedit(&input);
+            assert_eq!(t.text, "甲 乙");
+            assert_eq!(t.caret, 3);
+        }
     }
     #[test]
     fn selections() {

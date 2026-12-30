@@ -69,7 +69,9 @@ const PNG: PCWSTR = w!("PNG");
 /// # Safety
 /// `g` must be a live handle.
 pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
-    let b = unsafe { copy(g) }?;
+    decode_text(&unsafe { copy(g) }?)
+}
+fn decode_text(b: &[u8]) -> Option<String> {
     let t = crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
     (!t.trim().is_empty() && t.len() < LONGEST).then_some(t)
 }
@@ -90,8 +92,11 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
 
 /// Only the text, for a field of ours. Whoever pastes means it, so secrets are read too, and a picture is not even looked at.
 pub fn read_text(owner: isize) -> Option<String> {
-    let _open = Open::new(owner)?;
-    unsafe { text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)) }
+    let data = {
+        let _open = Open::new(owner)?;
+        bytes(CF_UNICODETEXT.0 as u32)?
+    };
+    decode_text(&data)
 }
 
 /// A window for a thread to read with. Windows lets everyone in who names the same window, or none at
@@ -125,26 +130,43 @@ pub fn read_changed(reader: isize, last: &mut u32) -> Option<Clip> {
     read_from(reader, last, None)
 }
 
-/// Several notifications may refer to the same clipboard contents. Check while
-/// open, before copying or decoding a potentially large bitmap. Zero is unknown.
-/// Nobody tells twice, so this waits up to two seconds for its turn: not for the thread with the windows.
+/// Delayed rendering can advance the sequence during capture. Save it before closing,
+/// not after decoding, when another program may already have copied something new.
 fn read_from(reader: isize, last: &mut u32, source: Option<isize>) -> Option<Clip> {
-    let current = || {
-        let sequence = unsafe { GetClipboardSequenceNumber() };
-        (sequence == 0 || sequence != *last) && source.is_none_or(|expected| expected == owner())
-    };
-    if !current() {
+    let same_owner = || source.is_none_or(|expected| expected == owner());
+    if !same_owner() {
         return None;
     }
-    unsafe {
-        let _open = Open::within(reader, 400)?;
-        if !current() || secret() {
-            return None;
-        }
-        let clip = read_open()?;
-        *last = GetClipboardSequenceNumber();
-        Some(clip)
+    let (data, sequence) = capture_changed(
+        *last,
+        || unsafe { GetClipboardSequenceNumber() },
+        || Open::within(reader, 400),
+        || {
+            if !same_owner() || secret() {
+                return None;
+            }
+            read_open()
+        },
+    )?;
+    let clip = data.decode()?;
+    *last = sequence;
+    Some(clip)
+}
+
+fn capture_changed<G>(last: u32, sequence: impl Fn() -> u32, open: impl FnOnce() -> Option<G>, capture: impl FnOnce() -> Option<Captured>) -> Option<(Captured, u32)> {
+    let changed = || {
+        let n = sequence();
+        n == 0 || n != last
+    };
+    if !changed() {
+        return None;
     }
+    let _guard = open()?;
+    if !changed() {
+        return None;
+    }
+    let data = capture()?;
+    Some((data, sequence()))
 }
 
 fn has(format: u32) -> bool {
@@ -163,22 +185,39 @@ fn from_passwords(url: &[u8]) -> bool {
     url.starts_with(b"https://passwords.google.com/")
 }
 
-fn read_open() -> Option<Clip> {
+/// Only owned data may cross the clipboard guard. HDROP handles must be read while open.
+enum Captured {
+    Ready(Clip),
+    Text(Vec<u8>),
+    Dib(Vec<u8>),
+}
+impl Captured {
+    fn decode(self) -> Option<Clip> {
+        match self {
+            Self::Ready(c) => Some(c),
+            Self::Text(b) => decode_text(&b).map(Clip::Text),
+            Self::Dib(b) => dib(&b).map(Clip::Image),
+        }
+    }
+}
+
+fn read_open() -> Option<Captured> {
     unsafe {
         if has(CF_HDROP.0 as u32) {
             let d = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
-            return Some(Clip::Files(dropped(d))).filter(|c| *c != Clip::Files(vec![]));
+            let files = dropped(d);
+            return (!files.is_empty()).then_some(Captured::Ready(Clip::Files(files)));
         }
         if has(CF_UNICODETEXT.0 as u32) {
-            return text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)).map(Clip::Text);
+            return bytes(CF_UNICODETEXT.0 as u32).map(Captured::Text);
         }
         // The usual bitmap knows nothing of transparency.
         let png = RegisterClipboardFormatW(PNG);
         if let Some(b) = has(png).then(|| bytes(png)).flatten().filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) {
-            return Some(Clip::Png(b));
+            return Some(Captured::Ready(Clip::Png(b)));
         }
         if has(CF_DIB.0 as u32) {
-            return dib(&bytes(CF_DIB.0 as u32)?).map(Clip::Image);
+            return bytes(CF_DIB.0 as u32).map(Captured::Dib);
         }
         None
     }
@@ -313,6 +352,42 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn clip_sequence_is_captured_while_open_and_duplicates_do_not_reopen() {
+        use std::cell::{Cell, RefCell};
+        let sequence = Cell::new(10);
+        let held = RefCell::new(());
+        let opens = Cell::new(0);
+        let open = || {
+            opens.set(opens.get() + 1);
+            Some(held.borrow_mut())
+        };
+        let capture = || {
+            assert!(held.try_borrow().is_err());
+            sequence.set(11);
+            Some(Captured::Text("复制".encode_utf16().flat_map(u16::to_le_bytes).collect()))
+        };
+        let (data, last) = capture_changed(9, || sequence.get(), open, capture).unwrap();
+        assert!(held.try_borrow().is_ok());
+        assert_eq!(last, 11);
+        assert_eq!(data.decode(), Some(Clip::Text("复制".into())));
+        for _ in 0..1000 {
+            assert!(capture_changed(last, || sequence.get(), open, capture).is_none());
+        }
+        assert_eq!(opens.get(), 1);
+        sequence.set(12);
+        assert!(capture_changed(
+            last,
+            || sequence.get(),
+            || {
+                sequence.set(11);
+                open()
+            },
+            || panic!("stale after waiting")
+        )
+        .is_none());
+        assert!(capture_changed(0, || 0, open, capture).is_some());
+    }
+    #[test]
     fn only_the_illustrator_executable_is_left_to_handle_delayed_copies() {
         assert!(!history_source(r"C:\Adobe\Illustrator 2024\Illustrator.exe"));
         assert!(!history_source("ILLUSTRATOR.EXE"));
@@ -332,7 +407,7 @@ mod tests {
         // Clear, half red (premultiplied), solid blue, above a row of black.
         let top = [[0, 0, 0, 0], [0, 0, 128, 128], [255, 0, 0, 255]];
         let p = Pixels { w: 3, h: 2, bgra: top.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect() };
-        let back = dib(&as_dib(&p)).unwrap();
+        let Some(Clip::Image(back)) = Captured::Dib(as_dib(&p)).decode() else { panic!() };
         let want = [[255, 255, 255, 255], [127, 127, 255, 255], [255, 0, 0, 255]];
         assert_eq!((back.w, back.h), (3, 2));
         assert_eq!(back.bgra, want.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect::<Vec<u8>>());
