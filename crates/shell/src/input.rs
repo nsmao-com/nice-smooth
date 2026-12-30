@@ -1227,10 +1227,10 @@ impl App {
                 }
             }
             Grab::Tray => self.drop_tray(false),
-            Grab::Player(win, slot, px, py) if win == h && button == Button::Left => {
-                if (x - px).hypot(y - py) <= APP_DRAG && self.screens[n].hit(&self.st, x, y) == Some((slot, None)) && self.player_background(n, slot, x, y) {
-                    self.close(true);
-                }
+            Grab::Player(win, slot, px, py)
+                if win == h && button == Button::Left && (x - px).hypot(y - py) <= APP_DRAG && self.screens[n].hit(&self.st, x, y) == Some((slot, None)) && self.player_background(n, slot, x, y) =>
+            {
+                self.close(true)
             }
             _ => {}
         }

@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.36
+
+### Nice Smooth
+
+- Separate pinned and running apps in Apps settings to keep pins first. Running a pinned app does not add a second icon (upstream #2124).
+- Choose a specific display for notifications. When it disconnects, alerts stay off other screens (upstream #2127).
+- Choose Speed on the disk island to see read and write speeds. Open the panel to compare individual drives (upstream #2106).
+- Mapped network drives now appear alongside local disks. Free space loads separately so a slow share does not hold up the other readings (upstream #2106).
+- The tray arrow and overflow count respond all the way to the edge of their island. You can still drag beside pinned icons (upstream #2132).
+- Click an empty spot in the standalone player to collapse it. A drag or a near miss on a button leaves it open (upstream #2129).
+- Small changes now shows Scroll Lock and Insert. Shift+Insert and Ctrl+Insert do not trigger a message (upstream #2120).
+- Apple Music lyrics highlight one second earlier to compensate for whole-second position updates. Seeking still uses the original time (upstream #2093).
+- Start checks initials as you type without building a full set for every name (upstream #2126).
+- Bar animations stop asking for updates once they settle or are replaced (upstream #2123).
+
 ## 0.6.35
 
 ### Nice Smooth
