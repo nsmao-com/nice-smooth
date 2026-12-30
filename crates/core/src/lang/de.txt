@@ -563,6 +563,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+Vertical position = Vertikale Position
 On hover = Bei Zeigerkontakt
 Invisible = Unsichtbar
 Invisible keeps the click area = Auch unsichtbar anklickbar

@@ -565,6 +565,7 @@ Peek at desktop = 바탕 화면 미리 보기
 Current desktop = 현재만
 Click the edge to show the bar = 화면 가장자리를 클릭해야 표시
 Keep the clock visible = 작업 표시줄을 숨겨도 시계 표시
+Vertical position = 세로 위치
 On hover = 가리킬 때
 Invisible = 투명
 Invisible keeps the click area = 투명해도 클릭할 수 있습니다

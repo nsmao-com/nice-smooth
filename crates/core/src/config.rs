@@ -1593,6 +1593,8 @@ pub struct SearchCfg {
     /// The Windows key and the button open the Start menu of Windows.
     pub windows_start: bool,
     pub start_at: StartAt,
+    /// Signed percentage of the space above or below the centred Start panel.
+    pub start_y: i8,
     pub start_size: StartSize,
     /// Scale shortcut art without changing the grid or the button on the taskbar.
     pub icon_size: StartSize,
@@ -1987,6 +1989,7 @@ impl Default for SearchCfg {
             file_order: FileOrder::Modified,
             windows_start: false,
             start_at: StartAt::Pill,
+            start_y: 0,
             start_size: StartSize::Normal,
             icon_size: StartSize::Normal,
             pinned: true,
@@ -2283,6 +2286,7 @@ impl Config {
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.pill.lyric_offset = self.pill.lyric_offset.clamp(-3000, 3000);
+        self.search.start_y = self.search.start_y.clamp(-100, 100);
         if Color::parse(&self.pill.lyric_colour).is_none() {
             self.pill.lyric_colour.clear();
         }

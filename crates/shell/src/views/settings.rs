@@ -545,6 +545,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.file_order",
             "search.windows_start",
             "search.start_at",
+            "search.start_y",
             "search.start_size",
             "search.icon_size",
             "search.pinned",
@@ -1573,6 +1574,9 @@ fn search(l: &mut List) {
     let widest = choices.map(|(name, ..)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
     let label = start_places(cfg).find(|x| x.2).unwrap().0;
     l.select(tr("Where Start opens"), "", label, widest, Menu::StartAt);
+    if cfg.search.start_position(&cfg.bar) == StartAt::Middle {
+        l.amount(tr("Vertical position"), &format!("{:+}%", cfg.search.start_y), (cfg.search.start_y as f32 + 100.) / 200., Slide::StartY);
+    }
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
     l.pick(
         tr("Start icon size"),

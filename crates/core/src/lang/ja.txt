@@ -566,6 +566,7 @@ Peek at desktop = デスクトップをプレビュー
 Current desktop = 現在のみ
 Click the edge to show the bar = 画面の端をクリックしてバーを表示
 Keep the clock visible = バーを隠しても時計を表示
+Vertical position = 上下位置
 On hover = ホバー時
 Invisible = 透明
 Invisible keeps the click area = 透明でもクリックできます

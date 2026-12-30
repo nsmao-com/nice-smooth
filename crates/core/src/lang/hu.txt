@@ -565,6 +565,7 @@ Peek at desktop = Asztal előnézete
 Current desktop = Jelenlegi
 Click the edge to show the bar = Sáv megjelenítése a szélre kattintva
 Keep the clock visible = Az óra maradjon látható
+Vertical position = Függőleges helyzet
 On hover = Rámutatásra
 Invisible = Láthatatlan
 Invisible keeps the click area = Láthatatlanul is kattintható

@@ -568,6 +568,7 @@ Peek at desktop = Xem trước màn hình nền
 Current desktop = Hiện tại
 Click the edge to show the bar = Nhấp vào cạnh để hiện thanh tác vụ
 Keep the clock visible = Luôn hiển thị đồng hồ
+Vertical position = Vị trí dọc
 On hover = Khi trỏ vào
 Invisible = Trong suốt
 Invisible keeps the click area = Vẫn nhấn được khi trong suốt

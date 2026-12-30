@@ -173,10 +173,29 @@ fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
     };
     (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st, ctx.monitor) + 10.0 + 40.0 + PAD).min(room))
 }
+fn vertical_bounds(st: &State, ctx: Ctx, height: f32) -> (f32, f32) {
+    use smooth_core::config::Edge;
+    let bar = &st.cfg.bar;
+    let space = (ctx.h - height - 24.).max(0.);
+    let clearance = (crate::layout::strip(st) + 8. - 12.).min(if bar.split { space / 2. } else { space });
+    let low = if bar.split || bar.edge == Edge::Top { clearance } else { 0. };
+    let high = if bar.split || bar.edge == Edge::Bottom { clearance } else { 0. };
+    (12. + low, 12. + space - high)
+}
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.
 pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
-    let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest(st, ctx)).y);
-    rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
+    let rest = rest(st, ctx);
+    let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest).y);
+    // Preserve the exact original placement, including small-screen behaviour.
+    if st.cfg.search.start_y == 0 {
+        return rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1);
+    }
+    let t = f32::from(st.cfg.search.start_y) / 100.;
+    let (lo, hi) = vertical_bounds(st, ctx, rest.1);
+    let end = if t < 0. { lo } else { hi };
+    let y = top + (end - top) * t.abs();
+    let (min_y, max_y) = vertical_bounds(st, ctx, s.1);
+    rect(m.x, y.round().min(max_y).max(min_y), s.0, s.1)
 }
 
 /// Show feedback here only when Start has replaced the pill on this screen.
@@ -964,6 +983,33 @@ mod tests {
         assert_eq!(search::reselect(&ranked, at, Some(chosen)), 0);
     }
 
+    #[test]
+    fn start_vertical_position_respects_both_edges_and_keeps_search_aligned() {
+        use smooth_core::config::Edge;
+        let mut st = state(Config::parse("[search]\nstart_at='middle'\nstart_y=112"));
+        assert_eq!(st.cfg.search.start_y, 100);
+        st.taskbar_pins = (0..20).map(|i| i.to_string()).collect();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920., h: 1080. };
+        let place = |st: &State| middle(st, ctx, size(st, ctx));
+        for (edge, split) in [(Edge::Top, false), (Edge::Bottom, false), (Edge::Bottom, true)] {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.split = split;
+            let mut previous = 0.;
+            for pos in [-100, -50, 0, 50, 100] {
+                st.cfg.search.start_y = pos;
+                let start = place(&st);
+                assert_eq!(start.cx().round(), ctx.w / 2.);
+                assert!(start.y > previous);
+                previous = start.y;
+                let gap = crate::layout::strip(&st);
+                assert!(start.y >= if split || edge == Edge::Top { gap } else { 12. });
+                assert!(start.bottom() <= ctx.h - if split || edge == Edge::Bottom { gap } else { 12. });
+                st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+                assert_eq!(place(&st).y, start.y);
+                st.drafts.clear();
+            }
+        }
+    }
     #[test]
     fn start_in_the_middle_keeps_its_field_in_place_and_off_the_bar() {
         let mut cfg = Config::default();

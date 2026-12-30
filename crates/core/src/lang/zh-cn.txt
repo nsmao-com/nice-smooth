@@ -566,6 +566,7 @@ Peek at desktop = 临时预览桌面
 Current desktop = 当前桌面
 Click the edge to show the bar = 点击屏幕边缘才显示任务栏
 Keep the clock visible = 隐藏任务栏时保留时钟
+Vertical position = 垂直位置
 On hover = 悬停时
 Invisible = 完全透明
 Invisible keeps the click area = 完全透明时仍可点击原位置返回桌面

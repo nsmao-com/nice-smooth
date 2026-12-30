@@ -562,6 +562,7 @@ Peek at desktop = Podejrzyj pulpit
 Current desktop = Bieżący
 Click the edge to show the bar = Kliknij krawędź, aby pokazać pasek
 Keep the clock visible = Zostaw zegar na ekranie
+Vertical position = Położenie w pionie
 On hover = Po wskazaniu
 Invisible = Niewidoczny
 Invisible keeps the click area = Niewidoczny przycisk nadal działa

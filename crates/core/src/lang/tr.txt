@@ -568,6 +568,7 @@ Peek at desktop = Masaüstünü önizle
 Current desktop = Geçerli
 Click the edge to show the bar = Çubuğu göstermek için kenara tıkla
 Keep the clock visible = Saati görünür tut
+Vertical position = Dikey konum
 On hover = Üzerindeyken
 Invisible = Görünmez
 Invisible keeps the click area = Görünmezken de tıklanabilir

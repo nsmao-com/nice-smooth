@@ -564,6 +564,7 @@ Peek at desktop = Aperçu du bureau
 Current desktop = Actuel
 Click the edge to show the bar = Cliquer sur le bord pour afficher la barre
 Keep the clock visible = Garder l’horloge visible
+Vertical position = Position verticale
 On hover = Au survol
 Invisible = Invisible
 Invisible keeps the click area = Le bouton invisible reste cliquable
