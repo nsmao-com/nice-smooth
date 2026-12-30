@@ -46,7 +46,7 @@ fn window(w: &Value, now: i64) -> Option<Window> {
         "month" | "monthly" => 30 * DAY,
         _ => 0,
     };
-    Some(Window { label: name.into(), used, resets_at, length })
+    Some(Window { seen: 0, label: name.into(), used, resets_at, length })
 }
 
 fn account(row: &Value, now: i64) -> Option<Plan> {

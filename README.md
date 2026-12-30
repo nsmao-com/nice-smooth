@@ -299,6 +299,8 @@ can put a limit on the bar:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+If limits update independently, set `seen` on each window to its reading time in Unix seconds or ISO 8601.
+Otherwise the window uses the account's reading time. A partial update keeps missing limits until their known reset.
 
 Give each account a unique `id` within its source to keep its visibility and history when you rename it.
 Use 1–128 ASCII letters, digits, hyphens or underscores. A missing or invalid ID keeps the old name-based identity.

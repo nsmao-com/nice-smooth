@@ -1291,7 +1291,7 @@ mod tests {
         let easel = Easel::new();
         let mut st = example();
         let now = utc(&st);
-        let w = Window { label: String::new(), used: 10., length: 7 * DAY, resets_at: now + DAY };
+        let w = Window { seen: 0, label: String::new(), used: 10., length: 7 * DAY, resets_at: now + DAY };
         let mut p = Plan { id: "A".into(), name: "Work".into(), windows: vec![w.clone(), Window { length: 18000, resets_at: now + 3600, ..w.clone() }], seen: now - DAY, ..Default::default() };
         let key = history::key(&p, &w, 0);
         st.limit_history.observe(&p, now, None);
@@ -1357,7 +1357,7 @@ mod tests {
         let panel = What::Widget(Island::Ai);
         assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + 210.0);
         for i in 1..=5 {
-            let w = Window { label: String::new(), used: 87.0, resets_at: utc(&st) + 4000, length: 7200 };
+            let w = Window { seen: 0, label: String::new(), used: 87.0, resets_at: utc(&st) + 4000, length: 7200 };
             st.accounts.push(Plan { id: i.to_string(), windows: vec![w], spare: 1, ..Default::default() });
             let cards = i as f32 * (26.0 + HEAD + LIMIT + 2.0 * LINE) + (i - 1) as f32 * GAP;
             assert_eq!(plans_height(&st), cards);
@@ -1527,7 +1527,7 @@ mod tests {
         let mut st = example();
         let now = utc(&st);
         for (i, used) in [96., 40., 10., 5.].into_iter().enumerate() {
-            let w = Window { label: String::new(), used, resets_at: now + 600, length: 7200 };
+            let w = Window { seen: 0, label: String::new(), used, resets_at: now + 600, length: 7200 };
             st.accounts.push(Plan { id: format!("magpie:{i}"), name: format!("P{i}"), maker: "Magpie".into(), seen: if i == 2 { now - 4000 } else { now }, windows: vec![w], ..Default::default() });
         }
         st.last_provider = Some("magpie:0".into());

@@ -60,7 +60,8 @@ impl History {
         let mut changed = false;
         for (i, w) in p.windows.iter().chain(&p.extras).enumerate() {
             let k = key(p, w, i);
-            let at = if p.seen > 0 { p.seen.min(now) } else { now };
+            let seen = w.read_at(p.seen);
+            let at = if seen > 0 { seen.min(now) } else { now };
             let reset = w.resets_at;
             if self.0.get(&k).is_some_and(|s| s.login == login && s.readings.last().is_some_and(|(t, _)| at < *t)) {
                 continue;
@@ -90,7 +91,7 @@ impl History {
             changed |= samples.len() != before;
             let len = samples.len();
             if let Some((last, value)) = samples.last_mut() {
-                if *value == w.used && (at == *last || p.seen == 0) {
+                if *value == w.used && (at == *last || seen == 0) {
                     continue;
                 }
                 // Keep the latest reading per bucket, not a write per poll.
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn weekly_readings_survive_reordering_but_not_a_new_period() {
         let now = 20 * DAY;
-        let w = Window { label: String::new(), used: 32., resets_at: now + DAY, length: 7 * DAY };
+        let w = Window { seen: 0, label: String::new(), used: 32., resets_at: now + DAY, length: 7 * DAY };
         let mut p = Plan { id: "local".into(), windows: vec![Window { length: 5 * 3600, ..w.clone() }, w], seen: now, ..Default::default() };
         let k = key(&p, &p.windows[1], 1);
         let mut h = History::default();
@@ -148,7 +149,7 @@ mod tests {
     #[test]
     fn account_changes_resets_and_old_snapshots_stay_separate() {
         let now = 9 * DAY;
-        let w = Window { label: "Private".into(), used: 10., resets_at: now + DAY, length: 7 * DAY };
+        let w = Window { seen: 0, label: "Private".into(), used: 10., resets_at: now + DAY, length: 7 * DAY };
         let mut p = Plan { id: "codex".into(), windows: vec![w], seen: now - DAY, ..Default::default() };
         let k = key(&p, &p.windows[0], 0);
         let mut h = History::default();

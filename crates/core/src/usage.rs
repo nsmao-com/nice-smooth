@@ -9,6 +9,8 @@ pub mod magpie;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
+    /// Unix seconds for this individual reading; zero inherits the account timestamp.
+    pub seen: i64,
     /// What is limited, when it is not simply everything: a model, a feature.
     pub label: String,
     /// Per cent.
@@ -104,6 +106,13 @@ pub fn turn(was: f32, is: f32) -> Option<Turn> {
 }
 
 impl Window {
+    fn read_at(&self, account: i64) -> i64 {
+        if self.seen > 0 {
+            self.seen
+        } else {
+            account
+        }
+    }
     /// The window as of `now`: after its reset nothing is used.
     pub fn current(&self, now: i64) -> Window {
         let over = self.resets_at > 0 && now >= self.resets_at;
@@ -163,23 +172,46 @@ pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
         .collect()
 }
 
-/// The same account can be read in more than one way: keep the newest numbers, in the order of first sight. When a limit starts over is
-/// as true as before if only an older reading says it.
+/// Keep the newest account metadata, but compare independent limits by their own
+/// timestamps. A partial report must not erase a still-live session.
 pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
-    let mut out: Vec<Plan> = vec![];
+    let mut groups: Vec<Vec<Plan>> = vec![];
     for p in all {
-        match out.iter_mut().find(|o| o.id == p.id) {
-            Some(o) => {
-                let old = if p.seen > o.seen { std::mem::replace(o, p) } else { p };
-                for w in o.windows.iter_mut().filter(|w| w.resets_at == 0) {
-                    let same = old.windows.iter().find(|x| x.label == w.label && x.length == w.length && x.resets_at > o.seen);
-                    w.resets_at = same.map_or(0, |x| x.resets_at);
-                }
-            }
-            None => out.push(p),
+        match groups.iter_mut().find(|g| g[0].id == p.id) {
+            Some(g) => g.push(p),
+            None => groups.push(vec![p]),
         }
     }
-    out
+    groups
+        .into_iter()
+        .map(|mut group| {
+            group.sort_by_key(|p| std::cmp::Reverse(p.seen));
+            let mut reports = group.into_iter();
+            let mut plan = reports.next().unwrap();
+            for older in reports {
+                // Match repeated labels by occurrence, just as history::key does.
+                let mut matched = vec![false; plan.windows.len()];
+                for mut other in older.windows {
+                    let at = other.read_at(older.seen);
+                    other.seen = at;
+                    let same = plan.windows.iter().zip(&matched).position(|(w, taken)| !taken && w.label == other.label && w.length == other.length);
+                    if let Some(i) = same {
+                        matched[i] = true;
+                        let w = &mut plan.windows[i];
+                        if at > w.read_at(plan.seen) {
+                            std::mem::swap(w, &mut other);
+                        }
+                        if w.resets_at == 0 && other.resets_at > w.read_at(plan.seen) {
+                            w.resets_at = other.resets_at;
+                        }
+                    } else if other.resets_at > plan.seen {
+                        plan.windows.push(other);
+                    }
+                }
+            }
+            plan
+        })
+        .collect()
 }
 
 fn num(v: &Value, keys: &[&str]) -> Option<f64> {
@@ -236,7 +268,7 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let limits = v.get("rate_limits")?;
     let win = |k: &str, length: i64| {
         let w = limits.get(k)?;
-        Some(Window { label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length })
+        Some(Window { seen: 0, label: String::new(), used: percentage(w, &["used_percentage"])?, resets_at: secs(num(w, &["resets_at"])?), length })
     };
     let windows: Vec<_> = [win("five_hour", 5 * 3600), win("seven_day", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -267,7 +299,7 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     let (seen, last) = v.get("samples")?.as_array()?.iter().filter_map(|s| Some((secs(num(s, &["t"])? / 1000.0), s.get("u")?))).max_by_key(|s| s.0)?;
     let win = |k: &str, length: i64| {
         let used = num(last, &[k])?.clamp(0.0, 100.0) as f32;
-        Some(Window { label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length })
+        Some(Window { seen: 0, label: String::new(), used: if now - seen >= length { 0.0 } else { used }, resets_at: 0, length })
     };
     let windows: Vec<_> = [win("fh", 5 * 3600), win("sd", 7 * DAY)].into_iter().flatten().collect();
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, ..Default::default() })
@@ -293,7 +325,7 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
             let Some(used) = percentage(w, &["used_percent", "usedPercent"]) else { continue };
             let long = num(w, &["window_minutes"]).map(|m| length(Some(m))).unwrap_or(if k == "primary" { 5 * 3600 } else { 7 * DAY });
             let resets_at = num(w, &["resets_at", "resetsAt", "reset_at"]).map(secs).or_else(|| num(w, &["resets_in_seconds"]).map(|t| seen + secs(t))).unwrap_or(0);
-            windows.push(Window { label: String::new(), used, resets_at, length: long });
+            windows.push(Window { seen: 0, label: String::new(), used, resets_at, length: long });
         }
         (!windows.is_empty()).then(|| Plan { id: "codex".into(), name: "Codex".into(), maker: "Codex".into(), windows, seen, ..Default::default() })
     })
@@ -314,6 +346,7 @@ pub fn t3(json: &str) -> Option<Plan> {
         .filter_map(|w| {
             let label = w.get("label").and_then(Value::as_str).unwrap_or_default();
             Some(Window {
+                seen: w.get("checkedAt").and_then(moment).unwrap_or(0),
                 label: if ["", "Session", "Weekly", "Monthly", "Overall"].contains(&label) { String::new() } else { label.into() },
                 used: percentage(w, &["usedPercent"])?,
                 resets_at: w.get("resetsAt").and_then(moment).unwrap_or(0),
@@ -365,6 +398,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let one = |w: &Value| {
             let of = num(w, &["of"]).filter(|o| *o > 0.0).unwrap_or(100.0);
             Some(Window {
+                seen: w.get("seen").and_then(moment).unwrap_or(0),
                 label: w.get("label").and_then(Value::as_str).unwrap_or_default().into(),
                 used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
@@ -391,7 +425,7 @@ fn amount(v: &Value) -> &str {
 mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
-        Window { label: String::new(), used, resets_at, length }
+        Window { seen: 0, label: String::new(), used, resets_at, length }
     }
     #[test]
     fn custom_ids_are_source_local_and_survive_a_rename() {
@@ -596,6 +630,27 @@ mod tests {
         assert_eq!(m("1970-01-01T00:00:05.250Z"), Some(5));
         assert_eq!(moment(&serde_json::json!(1_700_000_000_000i64)), Some(1_700_000_000));
         assert_eq!((m("soon"), m("1970-01-01T"), m("ąęśćżźółnń")), (None, None, None));
+    }
+    #[test]
+    fn limits_keep_their_own_times_across_partial_reports() {
+        let reports = own(
+            r#"[
+            {"name":"Work","seen":300,"windows":[{"minutes":10080,"used":8,"seen":100},{"minutes":60,"used":3}]},
+            {"name":"Work","seen":200,"windows":[{"minutes":300,"used":40,"resets_at":500},{"minutes":10080,"used":44}]},
+            {"name":"Work","seen":150,"windows":[{"minutes":10080,"used":10,"resets_at":600},{"minutes":15,"used":75,"resets_at":300}]}
+        ]"#,
+            "local",
+            0,
+        );
+        for all in [reports.clone(), reports.into_iter().rev().collect()] {
+            let p = merge(all).pop().unwrap();
+            let readings: Vec<_> = p.windows.iter().map(|w| (w.used, w.read_at(p.seen), w.resets_at)).collect();
+            assert_eq!(readings, [(44., 200, 600), (3., 300, 0), (40., 200, 500)]);
+            let mut history = history::History::default();
+            history.observe(&p, 310, None);
+            let week = &p.windows[0];
+            assert_eq!(history.readings(history::key(&p, week, 0), 310, week, false), [(200, 44.)]);
+        }
     }
     #[test]
     fn the_newest_reading_counts() {
