@@ -492,6 +492,7 @@ pub struct Hit {
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
+    pub fallback: bool,
 }
 
 /// Most recent first, whether read from disk or updated after a new countdown.

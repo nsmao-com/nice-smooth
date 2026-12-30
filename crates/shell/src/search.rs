@@ -143,7 +143,7 @@ pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
 }
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score, fallback: false }
 }
 
 fn app_hit(st: &State, app: &App, score: i32) -> Hit {
@@ -288,6 +288,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
     let other = search::other_layout(q);
+    let reading = search::Reading::new(q);
     // Typed in the other layout by mistake. What was typed right comes first.
     let mistaken = |name: &str| other.as_deref().filter(|o| o.is_ascii() || !name.is_ascii()).and_then(|o| search::score_exact(o, name)).map(|s| s - 90);
     let score = |name: &str| search::score(q, name).max(mistaken(name));
@@ -299,10 +300,16 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         let alias = st.cfg.search.aliases.get(&a.id).and_then(|name| score(name));
         let own = score(&a.name).max(alias).max(search::program_score(q, &a.target));
         let english = (!a.english.is_empty()).then(|| score(&a.english)).flatten().map(|s| s - 1);
-        if let Some(s) = own.max(english) {
+        let direct = own.max(english);
+        let via_name = || {
+            let r = reading.as_ref()?;
+            r.score(&a.name).max(st.cfg.search.aliases.get(&a.id).and_then(|alias| r.score(alias)))
+        };
+        if let Some(s) = direct.or_else(via_name) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
             let mut h = app_hit(st, a, s + known + habit(&a.id) + usage.get(a.id.as_str()).copied().unwrap_or(0));
+            h.fallback = direct.is_none();
             if english > own {
                 h.sub.clone_from(&a.english);
             }
@@ -372,7 +379,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let (name, url) = st.cfg.search.web(q);
-    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    let mut web = hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40);
+    web.fallback = v.iter().any(|h| h.fallback);
+    v.push(web);
     sort(&mut v, st.cfg.search.everything);
     v
 }
@@ -387,7 +396,7 @@ pub fn habit(h: &Hit) -> Option<&str> {
 }
 pub fn sort(v: &mut [Hit], keep_file_order: bool) {
     // Stable ties keep the provider's order even after the app index refreshes.
-    v.sort_by_key(|h| (std::cmp::Reverse(h.score), if keep_file_order && matches!(h.icon, IconRef::File(_)) { usize::MAX } else { h.title.len() }));
+    v.sort_by_key(|h| (h.fallback, std::cmp::Reverse(h.score), if keep_file_order && matches!(h.icon, IconRef::File(_)) { usize::MAX } else { h.title.len() }));
 }
 /// Files can arrive after the user has moved down the list. Keep Enter on the
 /// same target, but let the default first result follow the ranking.
@@ -501,6 +510,22 @@ mod tests {
             assert!(!results(&st, q).iter().any(|h| matches!(h.act, Act::Session(_))), "{q}");
         }
         assert!(matches!(results(&st, "restart")[0].act, Act::Session(Session::Restart)));
+    }
+    #[test]
+    fn transliteration_follows_direct_hits_and_stays_in_app_names() {
+        let mut st = state();
+        st.apps[0].name = "Kilo".into();
+        st.apps[1].name = "Километры".into();
+        st.apps[2].target = r"C:\Tools\kilo.exe".into();
+        let hits = results(&st, "кило");
+        assert_eq!((&*hits[0].title, &*hits[1].title), ("Километры", "Kilo"));
+        assert!(matches!(&hits[1].act, Act::Launch(id) if id=="notepad"));
+        assert!(!hits.iter().any(|h| h.title == "Steam"));
+        assert_eq!(results(&st, "лшдщ")[0].title, "Kilo");
+        st.apps[0].name = "Notes".into();
+        st.apps[2].target.clear();
+        assert_eq!(results(&st, "kilo")[0].title, "Километры");
+        assert!(!results(&st, "рестарт").iter().any(|h| matches!(h.act, Act::Session(_))));
     }
     #[test]
     fn the_wrong_layout_finds_the_same() {

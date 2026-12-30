@@ -66,6 +66,7 @@ A finished download can wait there in the same way, if you switch that on under 
 **Start and search** open with the Windows key: apps, Steam games, programs on your desktop, settings, the tools of Windows such as
 the Device Manager, files, sums (`today + 90` too), a few words with a meaning of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. One slip of the fingers does no harm, nor does Russian typed on the English layout or the other way round.
+For app names, `кило` also finds Kilo and `kilo` finds Кило. Names matching what you typed come first.
 Scroll through all matches or use ↑/↓ and Page Up/Page Down. Choosing an app even far down the list teaches Start which
 one you meant by those letters. If Smooth itself runs as administrator, normal launches go through the desktop's Explorer
 instead of inheriting Smooth's privileges. Choose **Run as administrator** explicitly when you need it.

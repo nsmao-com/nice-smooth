@@ -80,6 +80,71 @@ pub fn other_layout(query: &str) -> Option<String> {
     query.chars().map(|c| if same(c) { Some(c) } else { from.chars().zip(to.chars()).find(|x| x.0 == c).map(|x| x.1) }).collect()
 }
 
+/// A fallback for display names in Start, never for commands or paths.
+pub struct Reading {
+    latin: Vec<String>,
+    russian: bool,
+}
+
+fn russian(c: char) -> bool {
+    matches!(c, 'А'..='я' | 'ё' | 'Ё')
+}
+
+/// A bounded set of common spellings, rather than branching at every letter.
+fn spellings(text: &str) -> Vec<String> {
+    const LETTERS: [&str; 32] =
+        ["a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya"];
+    let mut forms = vec![String::with_capacity(text.len())];
+    for c in text.chars() {
+        if !russian(c) {
+            for s in &mut forms {
+                s.push(c);
+            }
+            continue;
+        }
+        let first = c.to_lowercase().next().unwrap_or(c);
+        let normal = if first == 'ё' { "yo" } else { LETTERS[first as usize - 'а' as usize] };
+        let short = match first {
+            'х' => "h",
+            'щ' => "sch",
+            'ё' => "e",
+            _ => normal,
+        };
+        if normal != short && forms.len() == 1 {
+            forms.push(forms[0].clone());
+        }
+        forms[0].push_str(normal);
+        if let Some(second) = forms.get_mut(1) {
+            second.push_str(short);
+        }
+    }
+    forms
+}
+
+impl Reading {
+    pub fn new(q: &str) -> Option<Self> {
+        if q.chars().filter(|c| c.is_alphabetic()).take(2).count() < 2 || q.contains(['/', '\\', '@']) || q.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !russian(c)) || as_url(q).is_some() {
+            return None;
+        }
+        let latin = spellings(q);
+        (latin[0].chars().filter(char::is_ascii_alphabetic).take(2).count() == 2).then(|| Self { latin, russian: q.contains(russian) })
+    }
+
+    pub fn score(&self, name: &str) -> Option<i32> {
+        let score = |n: &str| self.latin.iter().filter_map(|q| score_exact(q, n)).max();
+        if name.contains(russian) {
+            if name.chars().any(|c| ('\u{0400}'..='\u{052f}').contains(&c) && !russian(c)) {
+                return None;
+            }
+            spellings(name).iter().filter_map(|n| score(n)).max()
+        } else if self.russian {
+            score(name)
+        } else {
+            None
+        }
+    }
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere, each may have one slip.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     rank(query, name, true)
@@ -428,6 +493,19 @@ mod tests {
             [("windows", cmd), ("md", cmd), ("c", cmd), ("żółw", cmd), ("update", r"C:\Chat\Update.exe"), ("chrome", r"C:\Chrome\chrome_proxy.exe"), ("notes", r"C:\notes.txt"), ("x", "")]
         {
             assert_eq!(program_score(q, target), None, "{q}");
+        }
+    }
+    #[test]
+    fn russian_readings_match_names_in_either_script() {
+        for (q, name) in [("кило", "Kilo"), ("Kilo", "Кило"), ("КИл", "Kilo"), ("киlo", "Kilo"), ("khrom", "Хром"), ("hrom", "Хром"), ("Щит", "Shchit"), ("schit", "Щит"), ("yozh", "Ёж")]
+        {
+            assert!(Reading::new(q).unwrap().score(name).is_some(), "{q} -> {name}");
+        }
+        for (q, name) in [("дискорд", "Discord"), ("kilo", "Кіло"), ("кило", "Notes"), ("xx", "xx")] {
+            assert!(Reading::new(q).unwrap().score(name).is_none(), "{q} -> {name}");
+        }
+        for q in ["Кіло", "x", "42", "ъь", "https://kilo.com", "user@host", "D:\\app"] {
+            assert!(Reading::new(q).is_none(), "{q}");
         }
     }
     #[test]
