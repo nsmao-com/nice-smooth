@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.37
+
+### Nice Smooth
+
+- Turn on Recently used apps in Start and search for a row above recent files. It skips open apps, visible pins and hidden apps, and stays off private screens (upstream #1118, #2092).
+- Missing taskbar icons get another chance to load after startup. Retries stop after four attempts or as soon as the icon appears (upstream #2141).
+- Apps that report their identity late can rejoin the right taskbar pin, including separate shortcuts for different accounts (upstream #2137).
+- Alt+Tab now animates the selection inside the new tile without slipping behind live window previews (upstream #2139).
+- Enable Gemini in AI limits to read the selected Antigravity Tools account's local quota cache. Off by default (upstream #2024, #2116).
+- Turn off Music waveform in Islands to keep the controls and lyrics without listening for audio levels (upstream #2136).
+- Paused music stops scrolling, and tiny fluctuations in steady audio no longer restart the bar animations (upstream #2136).
+- The pill centers the current lyric. Title and artist return during breaks (upstream #2097).
+- Lyric lookup now recognizes quoted soundtrack credits without dropping ordinary titles starting with From (upstream #2097).
+- Chinese interfaces display lyrics in simplified or traditional characters using Windows locally. Timing stays unchanged (upstream #2102).
+
 ## 0.6.36
 
 ### Nice Smooth
