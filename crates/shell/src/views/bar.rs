@@ -1742,17 +1742,17 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
-fn playback_keys(f: &mut Flow, t: &smooth_platform::media::Track, step: f32) {
+fn playback_keys(f: &mut Flow, t: &smooth_platform::media::Track) {
     let solo = !t.can_prev && !t.can_next;
     let play = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
     for (can, glyph, label, cmd) in [(t.can_prev, g::PREV, tr("Previous"), Cmd::Prev), (true, play.0, play.1, Cmd::Toggle), (t.can_next, g::NEXT, tr("Next"), Cmd::Next)] {
         if can {
-            f.add(step, |ui, r| {
+            f.add(KEY, |ui, r| {
                 ui.icon_button(r.center(30.0, 30.0), glyph, label, Act::Media(cmd));
             });
         } else if !solo {
             // Keep Pause in place across playlist boundaries.
-            f.gap(step);
+            f.gap(KEY);
         }
     }
 }
@@ -1940,7 +1940,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 }
                 if stay {
                     f.gap(6.);
-                    playback_keys(f, t, KEY);
+                    playback_keys(f, t);
                     f.gap(8.);
                 } else {
                     f.gap(16.);
@@ -1952,20 +1952,15 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let width = if cover { COVER + 3.0 * KEY + 14.0 + if st.cfg.pill.lyrics { (ctx.w * 0.16).clamp(84., LYRIC) } else { 150. } } else { keys.width };
             let room = width - COVER;
             let solo = !t.can_prev && !t.can_next;
-            let left = room - if solo { KEY } else { 3.0 * KEY } - 14.0;
-            let step = if left >= 84.0 {
+            let keys = if solo { KEY } else { 3.0 * KEY } + 8.0;
+            let left = room - keys - 6.0;
+            if left >= 84.0 {
                 f.add(left, |ui, r| if cover && singing(st) { sung(ui, st, t, r) } else { song(ui, st, t, r) });
                 f.gap(6.0);
-                KEY
-            } else if solo {
-                f.gap((room - 8.0 - KEY).max(0.0));
-                KEY
             } else {
-                let step = ((room - 8.0) / 3.0).clamp(KEY, KEY + 10.0);
-                f.gap(((room - 8.0 - 3.0 * step) / 2.0).max(0.0));
-                step
-            };
-            playback_keys(f, t, step);
+                f.gap((room - keys).max(0.0));
+            }
+            playback_keys(f, t);
             f.x = width;
         }
         Pill::Timer => {
@@ -2291,6 +2286,19 @@ mod tests {
         let keys = controls.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).collect::<Vec<_>>();
         assert_eq!(keys.len(), 3);
         assert!(keys.iter().all(|s| s.r.right() <= width));
+        for title in ["X", "Morning Song", "A title long enough to share the controls"] {
+            for wave in [true, false] {
+                st.cfg.pill.waveform = wave;
+                st.keys = None;
+                st.track.as_mut().unwrap().title = title.into();
+                let width = view(&st).0;
+                st.keys = Some(Keys { monitor: ctx.monitor, width, hold: false });
+                let (hover, controls) = view(&st);
+                assert_eq!(hover, width);
+                let offsets: Vec<_> = controls.spots.iter().filter(|s| matches!(s.act, Act::Media(_))).map(|s| width - s.r.right()).collect();
+                assert_eq!(offsets, [68., 38., 8.]);
+            }
+        }
         st.cfg = st.cfg.reset(&crate::views::settings::reset(Page::Islands).1);
         assert!(st.cfg.pill.waveform);
     }
