@@ -27,6 +27,17 @@ const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smoot
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
+// An update replaces the file at the original path. Ask for the running image
+// only when that path disappeared, e.g. after moving a portable copy.
+fn locate(original: PathBuf, pid: u32) -> windows::core::Result<PathBuf> {
+    if original.is_file() {
+        return Ok(original);
+    }
+    util::process_path(pid).map(PathBuf::from).filter(|p| p.is_file()).ok_or_else(|| wrong(std::io::Error::from(std::io::ErrorKind::NotFound)))
+}
+fn source() -> windows::core::Result<PathBuf> {
+    locate(exe(), std::process::id())
+}
 fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
@@ -44,17 +55,19 @@ pub fn autostart() -> bool {
 /// still there was chosen, and stays.
 pub fn mend_autostart() {
     if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
-        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()));
+        if let Ok(path) = source() {
+            let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", path.display()));
+        }
     }
 }
 pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", source()?.display()))?;
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
-        Ok(())
     }
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+    Ok(())
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -85,13 +98,13 @@ pub fn installed() -> bool {
 }
 /// Install from inside the running program. A second process does it, as this one has to leave for the installed copy.
 pub fn begin() -> Done {
-    Command::new(exe()).arg("--install").spawn().map(drop).map_err(wrong)
+    Command::new(source()?).arg("--install").spawn().map(drop).map_err(wrong)
 }
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth.exe"));
+    let (from, to) = (source()?, home().join("smooth.exe"));
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
@@ -321,6 +334,15 @@ pub fn claude_line() {
 mod tests {
     use super::{copy, starts};
     use std::path::Path;
+
+    #[test]
+    fn moved_portable_copy_uses_the_running_image_only_if_needed() {
+        let here = std::env::current_exe().unwrap();
+        let gone = here.with_extension("gone.exe");
+        assert_eq!(super::locate(here.clone(), 0).unwrap(), here);
+        assert_eq!(super::locate(gone.clone(), std::process::id()).unwrap(), here);
+        assert!(super::locate(gone, 0).is_err());
+    }
 
     #[test]
     fn notices_that_the_copy_to_start_is_gone() {
