@@ -618,6 +618,7 @@ impl App {
                     self.to.notes(notify::Cmd::Clear);
                 }
                 self.st.notes.clear();
+                self.st.prune_notices(&[]);
                 self.st.reading_id = None;
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;

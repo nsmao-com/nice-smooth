@@ -961,6 +961,8 @@ pub struct State {
     /// A notification being read in Home. Do not retain its text after it is removed.
     pub reading_id: Option<u64>,
     pub toast: Option<Toast>,
+    /// Only IDs, so a waiting message cannot outlive its text in the listener.
+    pending_notes: VecDeque<(u64, Instant)>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -1232,6 +1234,7 @@ impl State {
             unfolded: None,
             reading_id: None,
             toast: None,
+            pending_notes: VecDeque::new(),
             code: None,
             shot: None,
             volume_until: None,
@@ -2138,9 +2141,52 @@ impl State {
         incoming.extend(self.notes.drain(..).filter(|n| n.id > u64::from(u32::MAX)));
         incoming.sort_by_key(|n| std::cmp::Reverse(n.at));
         self.notes = incoming;
+        self.prune_notices(&[]);
+    }
+    /// A replacement must pass the arrival filters (including code extraction)
+    /// again. Never show the old text or keep its click target alive.
+    pub fn prune_notices(&mut self, replaced: &[u64]) {
+        let alerts = &self.cfg.alerts;
+        let focus = self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none());
+        let enabled = !self.notes_denied && alerts.in_pill && !alerts.do_not_disturb && !focus;
+        let keep = |id| enabled && !replaced.contains(&id) && self.notes.iter().any(|n| n.id == id && !alerts.muted.contains(&n.aumid));
+        self.pending_notes.retain(|(id, _)| keep(*id));
+        if self.toast.as_ref().is_some_and(|t| t.note.windows_id().is_some() && !keep(t.note.id)) {
+            self.toast = None;
+        }
+    }
+    pub fn waiting(&self) -> bool {
+        !self.pending_notes.is_empty()
+    }
+    pub fn wait_for_notice(&mut self, id: u64, now: Instant) {
+        self.pending_notes.retain(|(other, end)| *other != id && *end > now);
+        if self.pending_notes.len() == 6 {
+            self.pending_notes.pop_front();
+        }
+        self.pending_notes.push_back((id, now + Duration::from_secs(30)));
+    }
+    pub fn next_notice(&mut self, now: Instant, quiet: bool) -> Option<os::notify::Note> {
+        if quiet || self.notes_denied || !self.cfg.alerts.in_pill {
+            self.pending_notes.clear();
+            return None;
+        }
+        while let Some((id, end)) = self.pending_notes.pop_front() {
+            if end <= now {
+                continue;
+            }
+            if let Some(n) = self.notes.iter().find(|n| n.id == id && !self.cfg.alerts.muted.contains(&n.aumid)) {
+                // A progress update may have acquired sensitive text in place.
+                if self.cfg.alerts.codes && smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)).is_some() {
+                    continue;
+                }
+                return Some(n.clone());
+            }
+        }
+        None
     }
     pub fn remove_note(&mut self, id: u64) -> Option<u32> {
         let windows = self.note(id).and_then(os::notify::Note::windows_id);
+        self.pending_notes.retain(|(other, _)| *other != id);
         self.notes.retain(|n| n.id != id);
         windows
     }
@@ -2521,6 +2567,43 @@ pub mod tests {
         st.day = Date::new(2026, 1, 31);
         assert_eq!(st.leaf(-1, false), Date::new(2026, 1, 24));
         assert_eq!([st.leaf(1, true), st.leaf(-2, true)], [Date::new(2026, 2, 28), Date::new(2025, 11, 30)]);
+    }
+    #[test]
+    fn a_burst_keeps_six_recent_ids_and_reads_the_current_text() {
+        let mut st = with(vec![]);
+        st.cfg.alerts.in_pill = true;
+        let now = Instant::now();
+        for id in 1..=8 {
+            st.notes.push(os::notify::Note {
+                id,
+                app: String::new(),
+                aumid: id.to_string(),
+                title: String::new(),
+                body: "First".into(),
+                at: 0,
+                face: None,
+                link: None,
+                source: None,
+                tray: None,
+                asks: false,
+            });
+            st.wait_for_notice(id, now);
+        }
+        st.wait_for_notice(8, now);
+        st.notes[2].body = "Latest".into();
+        let next = st.next_notice(now, false).unwrap();
+        assert_eq!((next.id, next.body.as_str()), (3, "Latest"));
+        st.remove_note(4);
+        st.cfg.alerts.muted.push("5".into());
+        st.prune_notices(&[6]);
+        assert_eq!(st.next_notice(now, false).unwrap().id, 7);
+        assert!(st.next_notice(now + Duration::from_secs(30), false).is_none());
+        st.wait_for_notice(8, now);
+        assert!(st.next_notice(now, true).is_none());
+        assert!(!st.waiting());
+        st.wait_for_notice(7, now);
+        st.set_windows_notes(vec![]);
+        assert!(!st.waiting());
     }
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {

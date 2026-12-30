@@ -487,7 +487,7 @@ pub struct App {
     sings: bool,
     used: (String, i64),
     /// The last notification shown, and when.
-    said: (String, Instant),
+    said: (String, Instant, Option<String>),
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
@@ -677,7 +677,7 @@ impl App {
             wish: String::new(),
             sings: false,
             used: (String::new(), util::now()),
-            said: (String::new(), Instant::now()),
+            said: (String::new(), Instant::now(), None),
             failed: 0,
             unpainted: 0,
             tray_click: None,
@@ -814,6 +814,13 @@ impl App {
     fn settle(&mut self) -> Option<Instant> {
         self.restore_settings();
         if self.dirty != 0 {
+            // Both expiry and dismissal reach here before the next paint.
+            if self.st.waiting() && self.st.toast.is_none() && self.st.code.is_none() {
+                let quiet = self.quiet();
+                if let Some(n) = self.st.next_notice(Instant::now(), quiet) {
+                    self.present_notice(n);
+                }
+            }
             if self.dirty & topic::TRAY != 0 {
                 self.check_tray();
             }
@@ -1065,7 +1072,11 @@ impl App {
             st.shot.map(|s| s.until),
             st.gives_way(),
         ];
-        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
+        // A slow repaint can cross a deadline. Run expiry once instead of
+        // stranding the queue behind a toast that is no longer visible.
+        if st.waiting() && (st.toast.as_ref().is_some_and(|t| t.until <= now) || st.code.as_ref().is_some_and(|c| c.until <= now)) {
+            self.at(Tick::Pill, now);
+        } else if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
@@ -3732,10 +3743,16 @@ impl App {
         }
         let was_denied = self.st.notes_denied;
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.st.prune_notices(&[]);
+            }
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.set_windows_notes(v);
+                if !new.is_empty() {
+                    self.st.prune_notices(&new);
+                }
                 if self.st.reading().is_none() {
                     self.st.reading_id = None;
                 }
@@ -3780,12 +3797,14 @@ impl App {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
-        let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
+        let phone = n.phone_link().then(|| format!("{}\n{}", n.aumid, n.app));
+        let same_sender = self.said.2.is_none() || phone.is_none() || self.said.2 == phone;
+        let again = same_sender && self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         if again && n.tray.is_some() && self.st.toast.as_ref().is_some_and(|t| self.st.same_message(&n, &t.note)) {
             // Windows was faster, but only the program itself says who wants to know about a click.
             self.st.toast.as_mut().unwrap().note.tray = n.tray.clone();
         }
-        self.said = (text, Instant::now());
+        self.said = (text, Instant::now(), phone);
         if again || self.told_by_shot(&n.aumid) {
             return;
         }
@@ -3793,7 +3812,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -3808,10 +3826,18 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.st.told_on = self.teller();
-            self.dirty |= topic::NOTES;
+            if n.windows_id().is_some() && (self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting()) {
+                self.st.wait_for_notice(n.id, Instant::now());
+            } else {
+                self.present_notice(n);
+            }
         }
+    }
+    fn present_notice(&mut self, n: notify::Note) {
+        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+        self.st.told_on = self.teller();
+        self.dirty |= topic::NOTES;
     }
     /// Whoever only flashes says nothing, but can be named.
     fn flashes(&mut self, id: String) {
@@ -4142,6 +4168,9 @@ impl App {
     }
     /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
     pub fn timer_changed(&mut self) {
+        if self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
+            self.st.prune_notices(&[]);
+        }
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
         let kept = file("timer.json");
@@ -4365,6 +4394,9 @@ impl App {
         if was.home.remind_minutes != now.home.remind_minutes && now.home.remind_minutes > 0 {
             self.check_reminders();
             self.after(Tick::Calendars, 10 * 60_000);
+        }
+        if was.alerts != now.alerts {
+            self.st.prune_notices(&[]);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
             self.to.notes(notify::Cmd::Stop);
