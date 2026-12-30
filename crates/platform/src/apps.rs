@@ -928,6 +928,26 @@ pub(crate) fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
 
+/// Start's folder shortcuts can point to redirected locations, including OneDrive.
+pub fn start_folder(alias: &str) -> Option<PathBuf> {
+    let id = match alias {
+        "shell:Personal" => &FOLDERID_Documents,
+        "shell:Downloads" => &FOLDERID_Downloads,
+        "shell:My Pictures" => &FOLDERID_Pictures,
+        _ => return None,
+    };
+    known_dir(id)
+}
+
+#[test]
+fn start_folders_follow_windows_and_leave_other_shell_links_alone() {
+    for (alias, id) in [("shell:Personal", FOLDERID_Documents), ("shell:Downloads", FOLDERID_Downloads), ("shell:My Pictures", FOLDERID_Pictures)] {
+        assert_eq!(start_folder(alias), known_dir(&id));
+    }
+    assert_eq!(start_folder("shell:AppsFolder"), None);
+    assert_eq!(start_folder("shell:Downloads\\other"), None);
+}
+
 /// Desktop toast IDs can start with a known-folder GUID before Start is indexed.
 /// For identity comparisons only: never launch or probe a path supplied by a notification.
 pub fn notification_path(id: &str) -> Option<std::borrow::Cow<'_, str>> {

@@ -84,9 +84,32 @@ pub struct At {
     pub y: f32,
 }
 
+fn launch_tool(tools: &Tools, target: &str) -> Option<(Tool, String)> {
+    if target.starts_with("shell:") {
+        tools.chosen(Tool::Files)?;
+        let folder = apps::start_folder(target)?;
+        return Tool::of(folder.to_str()?, true);
+    }
+    Tool::of(target, std::path::Path::new(target).is_dir())
+}
+
+#[test]
+fn custom_file_manager_gets_the_real_start_path() {
+    let mut tools = Tools::default();
+    for alias in ["shell:Downloads", "shell:Personal", "shell:My Pictures"] {
+        tools.file_manager.clear();
+        assert_eq!(launch_tool(&tools, alias), None);
+        tools.file_manager = "Files.exe".into();
+        let expected = apps::start_folder(alias).and_then(|p| Tool::of(p.to_str()?, true));
+        assert_eq!(launch_tool(&tools, alias), expected);
+    }
+    assert_eq!(launch_tool(&tools, "shell:AppsFolder"), None);
+    assert_eq!(launch_tool(&tools, "ms-settings:display"), Some((Tool::Settings, "ms-settings:display".into())));
+}
+
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
 pub fn launch(tools: &Tools, target: &str) {
-    if let Some((t, words)) = Tool::of(target, std::path::Path::new(target).is_dir()) {
+    if let Some((t, words)) = launch_tool(tools, target) {
         // One that is gone leaves the work to Windows again.
         if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
             util::run(p, &words, false);
