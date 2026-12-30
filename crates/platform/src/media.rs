@@ -239,6 +239,15 @@ fn follow<'a>(current: &'a str, before: &'a str, players: &'a [Player], list: &[
     plays.or_else(|| players.iter().filter(loud).find(|p| p.app == before)).map_or(current, |p| &p.app)
 }
 
+fn paused_clip(t: &Track, manual: bool) -> bool {
+    !manual && !t.playing && !t.can_prev && !t.can_next && t.artist.trim().is_empty()
+}
+
+/// A browser can own both a paused preview and a playlist. Use the session key, not the app name.
+fn instead(players: &[Player], skipped: &[u64], list: &[String], only: bool) -> Option<u64> {
+    players.iter().filter(|p| list.contains(&p.app) == only && !skipped.contains(&p.key)).min_by_key(|p| (!p.playing, !p.can_prev && !p.can_next)).map(|p| p.key)
+}
+
 struct Watch {
     session: Session,
     tokens: [i64; 3],
@@ -334,6 +343,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut players = Vec::new();
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
+        let mut skipped = Vec::new();
+        let mut replacement = None;
         loop {
             if news.sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
@@ -370,23 +381,35 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             let turn = other.is_some();
             picked = other.or(picked);
             let (only, list) = FILTER.lock().unwrap().clone();
-            if news.sessions || turn || watch.is_none() || news.players && !list.is_empty() {
+            let reconsider = news.players && (!list.is_empty() || !skipped.is_empty());
+            if news.sessions || turn || news.players {
+                skipped.retain(|key| !turn && players.iter().any(|p| p.key == *key && !p.playing && !p.can_prev && !p.can_next));
+            }
+            let manual = picked.as_ref().and_then(|(s, app)| place(&all, s, app, name));
+            if news.sessions || turn || watch.is_none() || reconsider || replacement.is_some() {
                 let of = |app: &str| all.iter().find(|s| name(s) == app).cloned();
+                let by_key = |key| transports.iter().find(|t| t.key == key).map(|t| t.session.clone());
                 let before = watch.as_ref().map(|w| name(&w.session)).unwrap_or_default();
-                let chosen = picked.as_ref().and_then(|(s, app)| Some(all[place(&all, s, app, name)?].clone())).or_else(|| {
+                let chosen = replacement.take().and_then(by_key).or_else(|| manual.map(|i| all[i].clone())).or_else(|| {
                     let current = m.GetCurrentSession().ok()?;
                     let id = name(&current);
                     let app = follow(&id, &before, &players, &list, only);
-                    if app == id {
-                        Some(current)
-                    } else {
-                        of(app)
+                    let candidate = if app == id { current } else { of(app)? };
+                    if !skipped.is_empty() {
+                        let source = place(&all, &candidate, app, name).and_then(|i| all.get(i));
+                        if transports.iter().any(|t| Some(&t.session) == source && skipped.contains(&t.key)) {
+                            if let Some(other) = instead(&players, &skipped, &list, only).and_then(by_key) {
+                                return Some(other);
+                            }
+                        }
                     }
+                    Some(candidate)
                 });
-                // Without news of sessions they are the ones they were, whatever object Windows hands out for them.
-                let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c || !news.sessions && !turn && name(c) == before);
+                let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
+                    song = Default::default();
+                    again = false;
                     news.song = true;
                 }
             }
@@ -418,7 +441,22 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
+            let mut now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
+            if let Some(clip) = now.as_ref().filter(|t| paused_clip(t, manual.is_some())) {
+                let source = clip.source.and_then(|i| all.get(i));
+                if let Some(t) = transports.iter().find(|t| Some(&t.session) == source && !skipped.contains(&t.key)) {
+                    skipped.push(t.key);
+                    replacement = instead(&players, &skipped, &list, only);
+                    if replacement.is_some() {
+                        // Each retry excludes one more session from this snapshot. Never
+                        // replay a command or wait for another player notification.
+                        news = News::default();
+                        wish = None;
+                        continue;
+                    }
+                }
+                now = None;
+            }
             if now != last {
                 last = now.clone();
                 post(now);
@@ -448,6 +486,41 @@ mod tests {
         let paused = [player("video", true), player("songs", false), player("radio", false)];
         assert_eq!(follow("video", "songs", &paused, &quiet, false), "songs");
         assert_eq!(follow("video", "", &paused, &quiet, false), "video");
+    }
+    #[test]
+    fn paused_previews_do_not_displace_music_or_a_manual_choice() {
+        let mut t = Track {
+            app: "browser".into(),
+            title: "Clip".into(),
+            artist: String::new(),
+            cover: None,
+            playing: false,
+            position: 0.,
+            duration: 5.,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: true,
+            source: Some(0),
+            sources: 3,
+        };
+        assert!(paused_clip(&t, false));
+        assert!(!paused_clip(&t, true));
+        t.playing = true;
+        assert!(!paused_clip(&t, false));
+        t.playing = false;
+        t.can_prev = true;
+        assert!(!paused_clip(&t, false));
+        t.can_prev = false;
+        t.artist = "Singer".into();
+        assert!(!paused_clip(&t, false));
+        let player = |key, app: &str, playing, can_next| Player { key, app: app.into(), playing, can_play_pause: true, can_prev: false, can_next };
+        let players = [player(1, "browser", false, false), player(2, "browser", false, true), player(3, "radio", true, false)];
+        let radio = ["radio".to_string()];
+        assert_eq!(instead(&players, &[1], &[], false), Some(3));
+        assert_eq!(instead(&players, &[1], &radio, false), Some(2));
+        assert_eq!(instead(&players, &[1, 2], &radio, false), None);
+        assert_eq!(instead(&players, &[1], &radio, true), Some(3));
     }
     #[test]
     fn a_player_is_found_by_its_name_only_if_that_is_its_own() {
