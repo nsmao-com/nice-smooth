@@ -188,17 +188,27 @@ fn process_aumid(pid: u32) -> Option<String> {
         r.is_ok().then(|| text(&b))
     }
 }
-fn owner_of(h: HWND) -> Owner {
-    unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        // Store apps live inside a frame that belongs to someone else, and are not in it while they are out of sight. The one
-        // whose frame it is must not be taken for them: ending it would close them all.
-        if class(h) == "ApplicationFrameWindow" {
-            pid = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, self::pid);
-        }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+// Never take a shared Store app host for the app inside it.
+fn window_pid(h: HWND, class: &str) -> u32 {
+    if class == "ApplicationFrameWindow" {
+        unsafe { FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) }.map_or(0, pid)
+    } else {
+        pid(h)
     }
+}
+/// A new dialog may not be listed yet. Desktop focus must not silence File Explorer.
+pub fn foreground_app_pid(front: isize) -> u32 {
+    let h = hwnd(front);
+    let name = class(h);
+    match name.as_str() {
+        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Shell_SystemDialogProxy" => 0,
+        _ => window_pid(h, &name),
+    }
+}
+
+fn owner_of(h: HWND) -> Owner {
+    let pid = window_pid(h, &class(h));
+    Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
 }
 
 impl Lister {

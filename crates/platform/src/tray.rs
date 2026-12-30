@@ -257,7 +257,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             if r.flags & NIF_ICON.0 != 0 {
                 // No picture is one half of blinking. The icon keeps its place until the other half comes.
                 let pixels = (r.hicon != 0).then(|| image(r.hicon)).flatten();
-                if r.hicon == 0 || pixels.as_ref().is_some_and(|p| p.bgra.chunks_exact(4).all(|px| px[3] == 0)) {
+                if r.hicon == 0 || pixels.as_ref().is_some_and(|p| p.bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 0)) {
                     if let Some(p) = o.image.as_mut().filter(|_| !o.blank) {
                         o.blink = Some((Instant::now() + Duration::from_secs(2), p.clone()));
                         o.blank = true;

@@ -1819,8 +1819,13 @@ impl App {
             // nothing to repaint. Listing a new window already paints the bar.
             if self.st.flash_started(h, Instant::now()) {
                 if let Some(id) = self.st.owner.get(&h).cloned() {
-                    self.glow_edge(&[h]);
                     self.dirty |= topic::APPS;
+                    // Keep the mark for the particular window, but do not
+                    // announce the app the user is already looking at.
+                    if same_front_app(&self.st, &id, front, wins::foreground_app_pid) {
+                        return;
+                    }
+                    self.glow_edge(&[h]);
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
                     self.flashes(id);
                 }
@@ -5110,6 +5115,23 @@ fn in_sight<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Ite
     above_desktop(wins, behind).filter(|w| !wins::elsewhere(w.hwnd))
 }
 
+fn same_front_app(st: &State, id: &str, front: isize, pid: impl FnOnce(isize) -> u32) -> bool {
+    if front == 0 || id.is_empty() {
+        return false;
+    }
+    if let Some(active) = st.owner.get(&front) {
+        return active == id;
+    }
+    // An unlisted warning window can share a PID with several distinct
+    // apps (e.g. browser profiles). Only silence an unambiguous match.
+    let process = pid(front);
+    if process == 0 {
+        return false;
+    }
+    let mut apps = st.wins.iter().filter(|w| w.pid == process).filter_map(|w| st.owner.get(&w.hwnd));
+    apps.next().is_some_and(|a| a == id) && apps.all(|a| a == id)
+}
+
 fn foreground_flash(window: isize, front: isize, root: impl Fn(isize) -> isize) -> bool {
     if window == front || window == 0 {
         return true;
@@ -5158,6 +5180,23 @@ mod tests {
         tick.revision += 1;
         keep_seek(held.revision, &held, &mut tick);
         assert_eq!(tick.position, 0.);
+    }
+    #[test]
+    fn unowned_warnings_silence_only_the_foreground_app() {
+        let mut st = crate::ui::tests::state();
+        st.wins.clear();
+        st.owner.clear();
+        let window = |hwnd| wins::Win { hwnd, title: String::new(), aumid: String::new(), exe: String::new(), pid: 77, topmost: false, minimized: false, monitor: 1 };
+        st.wins.push(window(10));
+        st.owner.insert(10, "a".into());
+        assert!(same_front_app(&st, "a", 10, |_| unreachable!()));
+        assert!(!same_front_app(&st, "b", 10, |_| unreachable!()));
+        assert!(same_front_app(&st, "a", 11, |_| 77));
+        assert!(!same_front_app(&st, "a", 12, |_| 0));
+        assert!(!same_front_app(&st, "a", 12, |_| 78));
+        st.wins.push(window(20));
+        st.owner.insert(20, "b".into());
+        assert!(!same_front_app(&st, "a", 11, |_| 77));
     }
     #[test]
     fn a_modal_flash_stays_quiet_but_a_separate_window_can_still_alert() {
