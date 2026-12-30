@@ -32,6 +32,19 @@ impl Layout {
         Choice { id: self.id, profile: self.profile }
     }
 
+    /// Use the language rather than a region or profile number on the bar.
+    /// The live IME mode still takes precedence over the name of the layout.
+    pub fn compact(&self, sign: Option<&str>, caps: Option<bool>) -> String {
+        if sign.is_some() || self.language.is_empty() {
+            return self.indicator(sign, caps).into_owned();
+        }
+        let mut code = self.language.to_uppercase();
+        if let Some(on) = caps.filter(|_| code == "EN") {
+            code.push_str(if on { " A" } else { " a" });
+        }
+        code
+    }
+
     /// Keep region and profile labels distinguishable. A missing IME reply does
     /// not imply Latin input, and a native conversion mode is not a letter.
     pub fn indicator<'a>(&'a self, sign: Option<&'a str>, caps: Option<bool>) -> std::borrow::Cow<'a, str> {
@@ -131,10 +144,14 @@ mod tests {
         assert_eq!(en.indicator(None, None), "UK");
         assert_eq!(en.indicator(None, Some(false)), "UK a");
         assert_eq!(en.indicator(None, Some(true)), "UK A");
+        assert_eq!(en.compact(None, Some(true)), "EN A");
         let zh = Layout { language: "zh".into(), short: "ZH²".into(), ..Default::default() };
         assert_eq!(zh.indicator(Some("中"), Some(true)), "中");
         assert_eq!(zh.indicator(Some("英"), Some(false)), "英 a");
         assert_eq!(zh.indicator(None, Some(true)), "ZH²");
+        assert_eq!(zh.compact(None, Some(true)), "ZH");
+        assert_eq!(zh.compact(Some("英"), Some(false)), "英 a");
+        assert_eq!(zh.compact(Some("中"), None), "中");
         assert_eq!(zh.indicator(Some("A"), Some(false)), "a");
     }
 

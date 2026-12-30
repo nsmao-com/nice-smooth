@@ -927,7 +927,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                     });
                 }
-                if let Some(l) = st.keyboard.layout() {
+                if let Some(l) = st.keyboard.layout().filter(|_| !st.cfg.status.compact_language) {
                     let case = st.cfg.status.keyboard_case;
                     let label = l.indicator(st.keyboard.sign, case.then_some(st.caps_lock));
                     let detail = if label == l.short { l.name.clone() } else { format!("{} · {label}", l.name) };
@@ -996,6 +996,27 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         }
                     });
                 }
+                if let Some(l) = st.keyboard.layout().filter(|_| st.cfg.status.compact_language) {
+                    let case = st.cfg.status.keyboard_case;
+                    let caps = case.then_some(st.caps_lock);
+                    let label = l.compact(st.keyboard.sign, caps);
+                    let detail = format!("{} · {}", l.name, l.indicator(st.keyboard.sign, caps));
+                    chunk(f, tr("Keyboard language"), detail.clone(), Some(detail), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                        // Include inactive layouts and the widest live mode, so
+                        // changing the foreground window never moves the clock.
+                        let width = |s: &str| f.wide(s, 12.5, 600);
+                        let mut w = width(&label);
+                        for layout in &st.keyboard.layouts {
+                            w = w.max(width(&layout.compact(None, case.then_some(true))));
+                            // Latin, native and (for Japanese) Katakana.
+                            for mode in [0, 1, 3] {
+                                let Some(sign) = smooth_core::keyboard::sign(layout.id, true, mode) else { break };
+                                w = w.max(width(&layout.indicator(Some(sign), case.then_some(true))));
+                            }
+                        }
+                        f.add(w.ceil() + 1., |ui, r| ui.center(&label, r, 12.5, 600, c.accent));
+                    });
+                }
                 if st.islands_on(ctx.monitor).any(|i| i == Island::Clock) {
                     if f.x == 6. {
                         chunk(f, tr("Quick settings"), String::new(), None, Act::Toggle(What::Quick(Quick::Main)), &mut |f| f.icon(g::SETTINGS, 15., c.text));
@@ -1031,13 +1052,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     });
                 }
                 if !date.is_empty() && !st.cfg.status.reverse_date {
-                    f.text(&date, 13.0, 400, c.dim);
+                    f.text(&date, 13.5, 600, c.dim);
                     f.gap(7.0);
                 }
                 f.sized(&time, &like, 13.5, 600, c.text);
                 if !date.is_empty() && st.cfg.status.reverse_date {
                     f.gap(7.0);
-                    f.text(&date, 13.0, 400, c.dim);
+                    f.text(&date, 13.5, 600, c.dim);
                 }
             });
             f.gap(6.0);
@@ -2147,6 +2168,35 @@ mod tests {
                 let current = (key.r, clock.r);
                 assert_eq!(*positions.get_or_insert(current), current);
             }
+        }
+    }
+    #[test]
+    fn compact_language_sits_between_quick_settings_and_the_date() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        st.cfg.status.compact_language = true;
+        st.cfg.status.calendar = true;
+        st.cfg.status.keyboard_case = true;
+        st.keyboard.layouts = [(0x804, "zh", "ZH²"), (0x809, "en", "UK"), (0x419, "ru", "RU")]
+            .map(|(id, language, short)| smooth_core::keyboard::Layout { id, language: language.into(), short: short.into(), name: language.into(), ..Default::default() })
+            .into();
+        let mut positions = None;
+        for (at, sign) in [(0, Some("中")), (0, Some("英")), (0, None), (1, None), (2, None)] {
+            st.keyboard.current = st.keyboard.layouts[at].choice();
+            st.keyboard.sign = sign;
+            let out = e.draw(&st, ctx, size(&st, &sh, ctx, Island::Status), |ui| draw(ui, Island::Status));
+            let key = out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))).unwrap();
+            let clock = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Calendar))).unwrap();
+            let quick = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main)))).unwrap();
+            assert_eq!(quick.r.right(), key.r.x);
+            assert_eq!(key.r.right(), clock.r.x);
+            if at == 1 {
+                assert!(key.detail.contains("UK"));
+            }
+            let current = (key.r, clock.r);
+            assert_eq!(*positions.get_or_insert(current), current);
         }
     }
     #[test]

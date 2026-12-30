@@ -180,6 +180,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "meters" => What::Meters,
         "menu-meters" => What::Menu(Menu::Meters),
         "hidden-clock" => What::Island(Island::Clock),
+        "status" => What::Island(Island::Status),
+        "settings-language" => {
+            st.drafts.insert(Field::Find, TextBox::new(tr("Compact language code")));
+            What::Settings(Page::Islands)
+        }
         "ime-latin" | "ime-native" => {
             st.cfg.status.hidden = smooth_core::config::Symbol::ALL.to_vec();
             st.cfg.status.date = smooth_core::config::DateShows::Off;

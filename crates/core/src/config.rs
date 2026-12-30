@@ -1205,6 +1205,7 @@ pub struct Status {
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
     pub keyboard: Shows,
+    pub compact_language: bool,
     pub keyboard_case: bool,
     /// Briefly name a change of keyboard language or input mode in the pill.
     pub keyboard_pill: bool,
@@ -1666,6 +1667,7 @@ impl Default for Status {
             devices: false,
             keyboard: Shows::Auto,
             keyboard_case: false,
+            compact_language: false,
             keyboard_pill: true,
         }
     }

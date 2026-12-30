@@ -431,6 +431,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.battery_news",
             "status.devices",
             "status.keyboard",
+            "status.compact_language",
             "status.keyboard_case",
             "status.keyboard_pill",
             "pill.at_rest",
@@ -1097,6 +1098,7 @@ fn islands(l: &mut List) {
         picks!(cfg.status.keyboard, status.keyboard; tr("Automatic") => Shows::Auto, tr("Always") => Shows::Always, tr("Never") => Shows::Never),
     );
     if cfg.status.keyboard != Shows::Never {
+        l.toggle(tr("Compact language code"), tr("Use the accent colour next to the clock"), cfg.status.compact_language, |c| c.status.compact_language ^= true);
         l.toggle(tr("Show English letter case"), tr("Show A or a with the language when typing in English"), cfg.status.keyboard_case, |c| c.status.keyboard_case ^= true);
         l.toggle(tr("Name it in the pill"), tr("Briefly show language and input mode changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
     }
