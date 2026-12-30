@@ -110,7 +110,8 @@ pub fn clock_seconds(secs: i64, h24: bool) -> String {
     time(minutes(secs), h24, format!(":{:02}", secs.rem_euclid(60)))
 }
 fn time(minutes: i64, h24: bool, seconds: String) -> String {
-    let (h, m) = (minutes / 60 % 24, minutes % 60);
+    let minutes = minutes.rem_euclid(DAY / 60);
+    let (h, m) = (minutes / 60, minutes % 60);
     if h24 {
         format!("{h}:{m:02}{seconds}")
     } else {
@@ -207,6 +208,10 @@ mod tests {
     fn formats() {
         assert_eq!(stamp(Date::new(2026, 12, 25).at(14 * 60 + 3) + 7), "2026-12-25 140307");
         assert_eq!(clock(13 * 60 + 5, true), "13:05");
+        assert_eq!(clock(-10, true), "23:50");
+        assert_eq!(clock(-10, false), "11:50 PM");
+        assert_eq!(clock(1445, false), "12:05 AM");
+        assert_eq!(clock_seconds(-1, true), "23:59:59");
         assert_eq!((clock_seconds(5 * 60 + 7, false), clock_seconds(5 * 60 + 7, true)), ("12:05:07 AM".into(), "0:05:07".into()));
         assert_eq!(clock_seconds(Date::new(2026, 12, 25).at(12 * 60 + 32) + 5, false), "12:32:05 PM");
         assert_eq!(countdown(3723), "1:02:03");

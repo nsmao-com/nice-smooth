@@ -104,11 +104,14 @@ fn notes(md: &str) -> Vec<Note> {
 fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
-    while let Some(a) = rest.find('[') {
-        let Some((b, c)) = rest[a..].find("](").and_then(|b| Some((a + b, a + b + rest[a + b..].find(')')?))) else { break };
+    while let Some(start) = rest.find('[') {
+        let Some(end) = rest[start..].find("](") else { break };
+        let b = start + end;
+        let Some(a) = rest[..b].rfind('[') else { break };
+        let Some((_, tail)) = rest[b + 2..].split_once(')') else { break };
         out += &rest[..a];
         out += &rest[a + 1..b];
-        rest = &rest[c + 1..];
+        rest = tail;
     }
     out += rest;
     out.replace("**", "").replace('`', "").trim().chars().take(400).collect()
@@ -152,6 +155,13 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brackets_before_links_survive() {
+        assert_eq!(plain("[修复] **[窗口](a)** 和 [通知](b)"), "[修复] 窗口 和 通知");
+        assert_eq!(plain("[unfinished [here](url)[](empty)"), "[unfinished here");
+        assert_eq!(plain("](text) [no link]"), "](text) [no link]");
+    }
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
