@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.27
+
+### Nice Smooth
+
+- Dragging a file across app icons or the Recycle Bin no longer crashes Smooth and brings back the Windows taskbar when the drop hint changes.
+- Window previews can appear when you move straight from a screenshot popup to an app, or leave a settings button focused. Active text fields still keep the keyboard (upstream #2026).
+- Adjust App icon spacing in Settings → Apps and windows from 38 to 62 px without changing icon size. The default is still 42 px (upstream #2013, #2018).
+- The resting dot now lines up with the other islands. Floating panels stay in place when it wakes up (upstream #2002, #2027).
+- Scroll the Memory panel to see programs beyond the first six. The usage gauge stays in view (upstream #2017).
+- Drop a pinned tray icon on the centre of a background icon to swap them. Drop at the edge to unpin as before (upstream #2011).
+- Press Win+X, then U, then the letter next to a power command. Holding U down won't select Shut down (upstream #2009).
+- Alt+Tab now rechecks the Alt key when a keyboard utility such as PowerToys delays sending it (upstream #149, #1954).
+- Search and the timer understand Thai, Bengali and Hindi time units and local digits (upstream #1970).
+- A paused preview without an artist or track controls can give way to your music. Choosing a player yourself still takes priority (upstream #1222).
+- To avoid interrupting copy and paste in Adobe Illustrator, Smooth leaves its clipboard contents out of history. History stays on for other programs (upstream #2023).
+
 ## 0.6.26
 
 ### Nice Smooth
