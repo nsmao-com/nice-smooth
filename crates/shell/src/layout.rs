@@ -347,10 +347,17 @@ pub fn follow_island(x: f32, was: Rect, is: Rect) -> f32 {
 /// pill at the other end of the screen needs no clearance here.
 pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacle: Option<Rect>) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
-    let top = matches!(c, Corner::TopLeft | Corner::TopRight);
-    let dist = st.cfg.bar.distance;
+    let island = c == Corner::TopIsland;
+    let top = island || matches!(c, Corner::TopLeft | Corner::TopRight);
+    let dist = if island { GAP } else { st.cfg.bar.distance };
     let far = if bar && st.edges_on(ctx.monitor).any(|edge| top == (edge == Edge::Top)) { strip(st) + dist } else { dist };
-    let x = if left { dist } else { ctx.w - s.0 - dist };
+    let x = if island {
+        (ctx.w - s.0) * 0.5
+    } else if left {
+        dist
+    } else {
+        ctx.w - s.0 - dist
+    };
     let mut y = if top { far } else { ctx.h - s.1 - far };
     if let Some(obs) = obstacle {
         if x < obs.right() && x + s.0 > obs.x && y < obs.bottom() && y + s.1 > obs.y {
@@ -548,6 +555,24 @@ mod tests {
         st.cfg.bar.backing = Backing::Off;
         st.cfg.bar.flush = false;
         assert_eq!(reserved(&st, ctx, 1.), strip(&st) as i32);
+    }
+    #[test]
+    fn top_island_centres_below_visible_top_content_only() {
+        for width in [360., 1920.] {
+            let (ctx, mut st) = screen(width, 1080.);
+            st.cfg.bar.distance = 24.;
+            for (edge, split) in [(Edge::Bottom, false), (Edge::Top, false), (Edge::Bottom, true)] {
+                st.cfg.bar.edge = edge;
+                st.cfg.bar.split = split;
+                let place = |bar, obs| corner(&st, ctx, Corner::TopIsland, (320., 68.), bar, obs);
+                let top = place(true, None);
+                assert_eq!(top.cx(), width / 2.);
+                assert_eq!(top.y, GAP + if split || edge == Edge::Top { strip(&st) } else { 0. });
+                assert_eq!(place(false, None).y, GAP);
+                let clock = rect(width / 2. - 80., 12., 160., 42.);
+                assert_eq!(place(false, Some(clock)).y, clock.bottom() + GAP);
+            }
+        }
     }
     #[test]
     fn a_card_in_a_corner_is_clear_of_the_bar() {

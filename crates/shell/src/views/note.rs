@@ -1,9 +1,10 @@
-//! A notification on a card of its own, in a corner of the screen.
+//! A notification in a corner or a transient island at the top of the screen.
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::{Align, TextStyle};
 use smooth_core::color::Color;
+use smooth_core::config::{Corner, Island};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -18,6 +19,7 @@ const MOST: f32 = 68.0;
 /// What it says, and where a click on it leads.
 pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
+        To::Preview => Act::EndPreview,
         To::Sender | To::Timer(_) | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
@@ -50,7 +52,28 @@ pub fn face(ui: &mut Ui, t: &Toast, r: Rect) {
     }
 }
 
-pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
+fn can_read(st: &State, t: &Toast) -> bool {
+    t.to == To::Sender && (st.cfg.home.notifications || st.cfg.bar.zone(Island::Notifications).is_some()) && st.notes.iter().any(|n| n.id == t.note.id)
+}
+
+fn summary(t: &Toast) -> (&str, Option<&str>, String) {
+    let n = &t.note;
+    let title = if n.title.trim().is_empty() { n.app.as_str() } else { n.title.as_str() };
+    let source = n.source.as_deref().or_else(|| (!n.app.is_empty() && n.app != title).then_some(n.app.as_str()));
+    (title, source, n.body.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+pub fn size(st: &State, sh: &Shared, screen_width: f32) -> (f32, f32) {
+    if st.cfg.alerts.card == Corner::TopIsland {
+        let w = st.toast.as_ref().map_or(320.0, |t| {
+            let (title, source, body) = summary(t);
+            let action = extra(sh, t).map_or_else(|| if matches!(t.to, To::File(_)) || can_read(st, t) { 36.0 } else { 0.0 }, |a| a.3.clamp(56.0, 128.0) + 8.0);
+            let title = sh.measure(title, 14.0, 600, None).0 + source.map_or(0.0, |s| sh.measure(s, 11.5, 400, None).0 + 12.0);
+            let body = sh.measure(&body, 12.5, 400, None).0;
+            (118.0 + action + title.max(body)).ceil().clamp(320.0, 468.0)
+        });
+        return (w.min((screen_width - 16.0).max(0.0)), 68.0);
+    }
     let body = st.toast.as_ref().map_or("", |t| &t.note.body);
     let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
     (W, TOP + h + 14.0)
@@ -61,6 +84,10 @@ pub fn draw(ui: &mut Ui) {
     let n = &t.note;
     let (label, act) = whole(t);
     ui.spot(a, &label, super::radius(st, &What::Note, a.h), act).take = super::bar::offered(st);
+    if st.cfg.alerts.card == Corner::TopIsland {
+        ui.c = st.glass_palette(&What::Note);
+        return island(ui, t);
+    }
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
     ui.text(&n.app, rect(X, 13.0, WORDS - 58.0, 17.0), 11.5, 400, c.faint);
     ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
@@ -71,5 +98,46 @@ pub fn draw(ui: &mut Ui) {
     ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
     if let To::File(p) = &t.to {
         ui.icon_button(rect(a.w - 68.0, 8.0, 28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+    }
+}
+
+fn island(ui: &mut Ui, t: &Toast) {
+    let (c, mut a, n) = (ui.c, ui.p.area(), &t.note);
+
+    let left_slot = a.cut_left(62.0);
+    let icon_bg = left_slot.center(42.0, 42.0);
+    ui.p.fill(icon_bg, 21.0, c.card);
+    ui.p.stroke(icon_bg, 21.0, 1.0, c.line);
+    face(ui, t, icon_bg.center(34.0, 34.0));
+
+    let close_slot = a.cut_right(46.0);
+    let dismiss = if t.to == To::Preview { Act::EndPreview } else { Act::NoteDismiss(n.id) };
+    ui.icon_button(close_slot.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), dismiss);
+
+    if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
+        let act_w = w.clamp(56.0, (a.w - 100.0).clamp(56.0, 128.0));
+        let slot = a.cut_right(act_w + 8.0);
+        let btn_r = rect(slot.x, slot.y + (slot.h - 30.0) * 0.5, act_w, 30.0);
+        ui.button(btn_r, None, &label, Kind::Normal, act).label = name.into();
+    } else if let To::File(p) = &t.to {
+        let slot = a.cut_right(36.0);
+        ui.icon_button(slot.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
+    } else if can_read(ui.st, t) {
+        let slot = a.cut_right(36.0);
+        ui.icon_button(slot.center(28.0, 28.0), g::DOWN, tr("Read full notification"), Act::ReadNote(Some(n.id)));
+    }
+
+    a.cut_right(6.0);
+
+    let (title, source, body) = summary(t);
+
+    if body.is_empty() {
+        let head_r = rect(a.x, a.y + (a.h - 20.0) * 0.5, a.w, 20.0);
+        ui.headline(title, source, head_r, 14.0);
+    } else {
+        let head_r = rect(a.x, a.y + 13.0, a.w, 20.0);
+        let body_r = rect(a.x, head_r.bottom() + 2.0, a.w, 18.0);
+        ui.headline(title, source, head_r, 14.0);
+        ui.text(&body, body_r, 12.5, 400, c.dim);
     }
 }

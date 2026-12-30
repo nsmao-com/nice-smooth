@@ -625,6 +625,26 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-end" => What::Menu(Menu::End(st.top.get(1)?.clone())),
         "menu-reset" => What::Menu(Menu::Reset(Page::Look)),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "top-island" | "top-island-timer" | "top-island-preview" | "top-island-settings" => {
+            st.cfg.alerts.in_pill = true;
+            st.cfg.alerts.card = smooth_core::config::Corner::TopIsland;
+            st.code = None;
+            if name == "top-island-settings" {
+                What::Settings(Page::Alerts)
+            } else {
+                let mut t = over(st);
+                if name == "top-island" {
+                    t.note = st.notes.first()?.clone();
+                    t.to = To::Sender;
+                } else if name == "top-island-preview" {
+                    t.note.title = tr("Top island").into();
+                    t.note.body = tr("Only appears for notifications").into();
+                    t.to = To::Preview;
+                }
+                st.toast = Some(t);
+                What::Note
+            }
+        }
         "note-over" => {
             st.toast = Some(over(st));
             What::Note

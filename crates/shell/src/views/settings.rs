@@ -1451,10 +1451,20 @@ fn alerts(l: &mut List) {
     l.section(tr("Notifications"));
     l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
     l.toggle(tr("Quiet while the screen is shared"), tr("Or recorded, or shown the same by a projector"), cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
-    let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), ("↖", Some(Corner::TopLeft)), ("↗", Some(Corner::TopRight)), ("↙", Some(Corner::BottomLeft)), ("↘", Some(Corner::BottomRight))];
     let place = cfg.alerts.in_pill.then_some(cfg.alerts.card);
     let set = |p: Option<Corner>| Rc::new(move |c: &mut Config| (c.alerts.in_pill, c.alerts.card) = (p.is_some(), p.unwrap_or(Corner::Off))) as Change;
-    l.pick(tr("Show new ones"), tr("In the pill or in a corner of the screen"), &places.map(|(name, p)| (name, p == place, set(p))));
+    let corner = match cfg.alerts.card {
+        Corner::Off | Corner::TopIsland => Corner::BottomRight,
+        c => c,
+    };
+    let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), (tr("Top island"), Some(Corner::TopIsland)), (tr("Corner"), Some(corner))];
+    l.pick(tr("Show new ones"), "", &places.map(|(name, p)| (name, p == place, set(p))));
+    if place == Some(corner) {
+        let corners = [("↖", Corner::TopLeft), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↘", Corner::BottomRight)];
+        l.pick(tr("Corner"), "", &corners.map(|(symbol, c)| (symbol, place == Some(c), set(Some(c)))));
+    } else if place == Some(Corner::TopIsland) {
+        l.button(tr("Top island"), tr("Only appears for notifications"), tr("Preview"), Act::PreviewNotice);
+    }
     if st.notes_denied {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     } else if cfg.alerts.in_pill {
@@ -1922,6 +1932,30 @@ mod tests {
         assert_eq!(sample[0].daily.recent(day).len(), 3);
     }
 
+    #[test]
+    fn top_island_is_optional_and_all_corners_are_still_selectable() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1100.), |ui| body(ui, Page::Alerts)).spots;
+        let select = |st: &mut State, label: &str| {
+            let spots = paint(st);
+            let Act::Set(set) = &spots.iter().find(|s| s.label == label).unwrap().act else { panic!() };
+            set(&mut st.cfg);
+        };
+        select(&mut st, tr("Top island"));
+        assert!(st.cfg.alerts.in_pill && st.cfg.alerts.card == Corner::TopIsland);
+        assert!(paint(&st).iter().any(|s| matches!(s.act, Act::PreviewNotice)));
+        select(&mut st, tr("Corner"));
+        for (symbol, corner) in [("↖", Corner::TopLeft), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↘", Corner::BottomRight)] {
+            select(&mut st, symbol);
+            assert_eq!(st.cfg.alerts.card, corner);
+        }
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::PreviewNotice)));
+        select(&mut st, tr("Pill"));
+        assert!(st.cfg.alerts.in_pill && st.cfg.alerts.card == Corner::Off);
+        select(&mut st, tr("Off"));
+        assert!(!st.cfg.alerts.in_pill);
+    }
     #[test]
     fn hiding_windows_banners_keeps_the_notification_feed_and_the_pill() {
         use crate::ui::tests::{screen, state, Easel};

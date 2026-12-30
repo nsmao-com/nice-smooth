@@ -3937,13 +3937,16 @@ impl App {
                 if self.shared() {
                     return;
                 }
+                self.st.end_preview();
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.st.told_on = self.teller();
-                self.dirty |= topic::PILL;
+                self.dirty |= topic::PILL | topic::NOTES;
                 return;
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
+            // A preview must never put a real notification in the waiting queue.
+            self.st.end_preview();
             if n.windows_id().is_some() && (self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting()) {
                 self.st.wait_for_notice(n.id, Instant::now());
             } else {
@@ -4538,6 +4541,9 @@ impl App {
             self.after(Tick::Calendars, 10 * 60_000);
         }
         if was.alerts != now.alerts {
+            if was.alerts.card != now.alerts.card || !now.alerts.in_pill {
+                self.st.end_preview();
+            }
             self.st.prune_notices(&[]);
         }
         if now.reads_notifications() != self.to.notes.is_some() {

@@ -144,7 +144,7 @@ impl App {
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
-        if matches!(at.slot, Slot::Bar(_) | Slot::Note) {
+        if matches!(at.slot, Slot::Bar(_) | Slot::Note) && !matches!(a, Act::EndPreview) {
             self.park_settings();
         }
         if at.slot == Slot::Flyout && self.shown.flyout.is_none() {
@@ -572,7 +572,28 @@ impl App {
                     self.act(Act::Url(link), at);
                 }
             }
+            Act::PreviewNotice => {
+                // Do not replace a live message, snooze button or download.
+                if self.st.toast.as_ref().is_none_or(|t| t.to == To::Preview) && self.st.code.is_none() && !self.st.waiting() {
+                    self.say(tr("Top island"), tr("Only appears for notifications"));
+                    if let Some(t) = self.st.toast.as_mut() {
+                        t.to = To::Preview;
+                    }
+                }
+            }
+            Act::EndPreview => {
+                self.st.end_preview();
+                self.dirty |= topic::NOTES;
+            }
             Act::ReadNote(id) => {
+                if at.slot == Slot::Note {
+                    let Some(id) = id.filter(|id| self.st.notes.iter().any(|n| n.id == *id)) else { return };
+                    if self.st.toast.take_if(|t| t.note.id == id && t.to == To::Sender).is_none() {
+                        return;
+                    }
+                    let panel = if self.st.cfg.home.notifications { What::Home } else { What::Widget(Island::Notifications) };
+                    self.open(panel, Some(at.monitor), None);
+                }
                 self.set_field(None);
                 self.st.tab = Tab::Notes;
                 self.st.reading_id = id.filter(|id| self.st.notes.iter().any(|n| n.id == *id));

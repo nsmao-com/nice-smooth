@@ -374,6 +374,8 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u64),
+    PreviewNotice,
+    EndPreview,
     ReadNote(Option<u64>),
     CopyNote(u64),
     /// Show a thread of T3 Code.
@@ -580,6 +582,8 @@ pub struct Toast {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
+    /// A local sample shown on request, never added to notification history.
+    Preview,
     /// Whoever sent it.
     Sender,
     /// A thread of T3 Code.
@@ -1765,6 +1769,9 @@ impl State {
     }
     pub fn glass_palette(&self, w: &What) -> Palette {
         let mut p = self.pal;
+        if matches!(w, What::Note) && self.cfg.alerts.card == Corner::TopIsland && p.edge.is_none() {
+            return Palette::new(true, p.accent, 0.90);
+        }
         if let What::Island(i) = w {
             if let Some(s) = self.cfg.bar.styles.get(i).filter(|s| s.opacity > 0 && p.edge.is_none()) {
                 let alpha = s.opacity.clamp(30, 100) as f32 / 100.0;
@@ -2001,7 +2008,7 @@ impl State {
     pub fn tells(&self, monitor: isize) -> bool {
         self.told_on.is_none_or(|m| m == monitor) && !self.private_previews(monitor)
     }
-    /// The corner of that screen that has a card for the newest notification now.
+    /// Where this screen shows a separate notification while it is active.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
         let corner = match self.cfg.alerts.card {
@@ -2249,6 +2256,9 @@ impl State {
         if self.toast.as_ref().is_some_and(|t| t.note.windows_id().is_some() && !keep(t.note.id)) {
             self.toast = None;
         }
+    }
+    pub fn end_preview(&mut self) {
+        self.toast.take_if(|t| t.to == To::Preview);
     }
     pub fn waiting(&self) -> bool {
         !self.pending_notes.is_empty()
@@ -2884,6 +2894,31 @@ pub mod tests {
         assert!(shown(&st, 1) && !shown(&st, 2));
     }
 
+    #[test]
+    fn top_island_only_shows_active_news_on_allowed_screens() {
+        let mut st = with(vec![]);
+        st.cfg.alerts.card = Corner::TopIsland;
+        assert_eq!(st.card(1), None);
+        let note =
+            os::notify::Note { id: 0, app: "Smooth".into(), aumid: String::new(), title: "Preview".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        let preview = Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Preview };
+        st.toast = Some(preview.clone());
+        assert_eq!(st.card(1), Some(Corner::TopIsland));
+        assert!(st.pill(1) == Pill::Idle);
+        st.end_preview();
+        assert!(st.card(1).is_none() && st.notes.is_empty());
+        st.toast = Some(Toast { to: To::Sender, ..preview });
+        st.end_preview();
+        st.cfg.pill.visible = false;
+        st.told_on = Some(2);
+        assert_eq!([st.card(1), st.card(2)], [None, Some(Corner::TopIsland)]);
+        st.displays.push(Display { monitor: 2, key: "tv".into(), name: "tv".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        st.told_on = None;
+        assert_eq!([st.card(1), st.card(2)], [Some(Corner::TopIsland), None]);
+        st.toast.as_mut().unwrap().until = Instant::now();
+        assert!(st.card(1).is_none());
+    }
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

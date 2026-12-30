@@ -82,8 +82,8 @@ choice!(
     TellOn { All, Main, Used }
 );
 choice!(
-    /// The corner of the screen where notifications have a card of their own, if any.
-    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight }
+    /// Placement of a notification separate from the bar. Off uses the bar's pill.
+    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight, TopIsland }
 );
 choice!(
     /// Which limit of an account stands for all of them.

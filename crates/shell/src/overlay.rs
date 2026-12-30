@@ -887,19 +887,24 @@ impl Overlay {
         let pivot = |p: &Panel| if layout::from_bottom(st, cx.ctx, p.from.cy()) { (0.5, 1.0) } else { (0.5, 0.0) };
         let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { popover.as_ref().map_or(edge, pivot) };
         let tip_edge = tip.as_ref().map_or(edge, pivot);
+        let note_anchor = if st.cfg.alerts.card == Corner::TopIsland { (0.5, 0.0) } else { (0.5, 0.5) };
         let slots = [
             (&mut self.settings, settings, (0.5, 0.5)),
             (&mut self.pop, popover, grows),
             (&mut self.sheet, sheet, if at_bar { edge } else { (0.5, 0.5) }),
             (&mut self.menu, menu, (0.0, 0.0)),
             (&mut self.flyout, flyout, (0.0, 0.0)),
-            (&mut self.note, card, (0.5, 0.5)),
+            (&mut self.note, card, note_anchor),
             (&mut self.tip, tip, tip_edge),
         ];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
+                    if p.what == What::Note && s.glass.anchor() != anchor {
+                        note(s.glass.set_anchor(anchor.0, anchor.1));
+                        note(s.glass.style(&self.style, &st.glass_palette(&p.what)));
+                    }
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
@@ -1010,7 +1015,7 @@ impl Overlay {
         by
     }
 
-    /// The corner of this screen that a notification shows in now, if it has a card.
+    /// The placement of this screen's notification, if it has a card.
     pub fn card(&self, st: &State) -> Option<Corner> {
         st.card(self.m.id).filter(|_| !self.kept_off || st.cfg.alerts.over_full)
     }
@@ -1873,6 +1878,61 @@ mod tests {
             assert_eq!((win::bounds(s.show), win::bounds(s.input)), before);
             assert!(!s.restore_geometry());
         }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn top_island_releases_its_hit_region_when_the_message_expires() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.alerts.card = Corner::TopIsland;
+        st.cfg.home.notifications = true;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let refresh = |s: &mut Overlay, st: &State| s.refresh(st, Motion::default(), &Shown::default(), views::topic::ALL);
+        refresh(&mut s, &st)?;
+        let (x, y) = (s.ctx.w / 2., 40.);
+        assert!(s.hit(&st, x, y).is_none());
+        let note = smooth_platform::notify::Note {
+            id: 7,
+            app: "Mail".into(),
+            aumid: String::new(),
+            title: "Hello".into(),
+            body: "One\nTwo".into(),
+            at: 0,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.notes.push(note.clone());
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        // The simulated screen starts covered by a full-screen game.
+        assert_eq!(s.card(&st), None);
+        st.cfg.alerts.over_full = true;
+        assert_eq!(s.card(&st), Some(Corner::TopIsland));
+        st.cfg.alerts.over_full = false;
+        s.keep_off(&st, false);
+        let resting = s.region.clone();
+        refresh(&mut s, &st)?;
+        assert_ne!(s.region, resting);
+        assert_eq!(s.hit(&st, x, y).unwrap().0, Slot::Note);
+        let card = s.surface(Slot::Note).unwrap();
+        assert_eq!(card.glass.anchor(), (0.5, 0.0));
+        let read = card.page.out.spots.iter().find(|b| matches!(b.act, Act::ReadNote(Some(7)))).unwrap();
+        let close = card.page.out.spots.iter().find(|b| matches!(b.act, Act::NoteDismiss(7))).unwrap();
+        assert!(read.r.right() < close.r.x);
+        st.toast.as_mut().unwrap().until = Instant::now();
+        refresh(&mut s, &st)?;
+        assert!(s.note.is_none() && s.hit(&st, x, y).is_none());
+        assert_eq!(s.region, resting);
+        assert_eq!(st.notes.len(), 1);
         Ok(())
     }
     #[test]

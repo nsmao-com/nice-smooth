@@ -178,7 +178,11 @@ select the count to see the rest in quick settings. Switch on *An arrow for the 
 in a small panel at the bar instead. Drop an overflow icon on the middle of a visible icon to swap them, or between icons to insert it.
 To replace a pin from the bar, drag it onto the centre of an unpinned background icon. Dropping at the edge still unpins it.
 
-If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
+For a notification at the top centre without moving the bar, choose *Settings → Notifications → Show new ones → Top island*.
+Click *Preview* to try it. Point at the island to keep it open, or use the down arrow to read a saved message in full.
+The island leaves no space behind when it disappears. The pill on the bar still works independently.
+
+If a message shows twice, as a banner of Windows and in Smooth, choose one of them under *Settings → Notifications*. To keep Smooth’s message,
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.
 
