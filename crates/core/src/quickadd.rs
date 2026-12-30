@@ -408,6 +408,75 @@ fn day_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Option<Da
     near.chain(named).chain(date).max_by_key(|d| d.1)
 }
 
+// Read only clock-sized numbers, not general Chinese text or amounts.
+fn clock_number(s: &str) -> Option<i64> {
+    let digit = |s: &str| match s {
+        "两" | "兩" => Some(2),
+        _ if s.chars().count() == 1 => "零一二三四五六七八九".chars().position(|c| s.starts_with(c)).map(|i| i as i64),
+        _ => None,
+    };
+    if let Some((tens, ones)) = s.split_once('十') {
+        let tens = if tens.is_empty() { 1 } else { digit(tens)? };
+        let ones = if ones.is_empty() { 0 } else { digit(ones)? };
+        return (tens > 0).then_some(tens * 10 + ones);
+    }
+    if s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse().ok();
+    }
+    digit(s).or_else(|| digit(s.strip_prefix('零')?))
+}
+
+/// Expand only a confirmed time at the start of a phrase. Reuse ordinary
+/// day parsing so "明晚" is relative to today, not to the open calendar page.
+fn chinese_clock(w: &Words, text: &str, after_day: bool) -> Option<(String, usize)> {
+    let point = if w.clock.contains(&"点") {
+        '点'
+    } else if w.clock.contains(&"點") {
+        '點'
+    } else {
+        return None;
+    };
+    let shortcuts = [("今晚", "今天 ", "晚上"), ("今早", "今天 ", "早上"), ("明晚", "明天 ", "晚上"), ("明早", "明天 ", "早上")];
+    let (day, period, rest) = shortcuts.into_iter().find_map(|(key, day, period)| Some((day, period, text.strip_prefix(key)?))).unwrap_or_else(|| {
+        let period = w.am.iter().chain(&w.pm).copied().find(|p| text.starts_with(p)).unwrap_or("");
+        ("", period, &text[period.len()..])
+    });
+    let (h, tail) = rest.split_once([point, ':'])?;
+    let hour = clock_number(h)?;
+    let colon = rest[h.len()..].starts_with(':');
+    let (minute, tail) = if colon {
+        if day.is_empty() {
+            return None;
+        }
+        (clock_number(tail.get(..2)?)?, &tail[2..])
+    } else if let Some(t) = tail.strip_prefix('半') {
+        (30, t)
+    } else if let Some(t) = tail.strip_prefix("一刻") {
+        (15, t)
+    } else if let Some(t) = tail.strip_prefix("三刻") {
+        (45, t)
+    } else if let Some(pair) = tail.split_once('分').and_then(|(m, t)| Some((clock_number(m)?, t))) {
+        pair
+    } else {
+        if period.is_empty() && !after_day || tail.starts_with(['零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十']) {
+            return None;
+        }
+        (0, tail.strip_prefix(['钟', '鐘']).unwrap_or(tail))
+    };
+    if hour > 23 || minute > 59 || !period.is_empty() && hour > 12 || tail.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let pm = w.pm.contains(&period) && !(period == "中午" && hour == 11);
+    let hour = if pm {
+        hour % 12 + 12
+    } else if w.am.contains(&period) {
+        hour % 12
+    } else {
+        hour
+    };
+    Some((format!("{day}{hour:02}:{minute:02}"), text.len() - tail.len()))
+}
+
 /// Puts spaces behind a day and a time that some languages write together with the rest: `明日の15時に歯医者`, `明天下午3点看牙医`.
 /// Only at the beginning, or it would find some inside of words.
 fn apart(w: &'static Words, part: &str) -> String {
@@ -429,7 +498,16 @@ fn apart(w: &'static Words, part: &str) -> String {
             let ends = ends.filter(|end| !w.particles.iter().any(|p| rest[..*end].ends_with(p)));
             ends.filter(|end| Time::read(&[w], &rest[..*end]).is_some_and(|t| t.sure && t.h < 24)).last()
         };
-        let Some(end) = day.or_else(date).or_else(time) else { break };
+        let date_end = day.or_else(date);
+        if date_end.is_none() {
+            if let Some((clock, end)) = chinese_clock(w, rest, !out.is_empty()) {
+                out += &clock;
+                out.push(' ');
+                rest = &rest[end..];
+                break;
+            }
+        }
+        let Some(end) = date_end.or_else(time) else { break };
         let goes_on = |t: &str| t.starts_with(|c: char| c.is_ascii_digit()) || half(t).is_some();
         let mut tail = &rest[end..];
         // `明日の15時` is one time, but `明日の会議の資料` is about the meeting.
@@ -1202,6 +1280,29 @@ mod tests {
         });
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
     }
+    #[test]
+    fn chinese_spoken_clocks_keep_titles_and_calendar_days() {
+        let today = Date::new(2026, 12, 24);
+        let page = today.add(5);
+        for (code, text, title, day, time) in [
+            ("zh-cn", "明晚八点半看电影", "看电影", 1, Some(1230)),
+            ("zh-cn", "周六下午两点一刻开会", "开会", 2, Some(855)),
+            ("zh-cn", "今晚８：３０接人", "接人", 0, Some(1230)),
+            ("zh-cn", "明天十点零五分复诊", "复诊", 1, Some(605)),
+            ("zh-cn", "中午十一点半吃饭", "吃饭", 5, Some(690)),
+            ("zh-cn", "明天上午十点开会", "开会", 1, Some(600)),
+            ("zh-tw", "明早九點三刻看牙醫", "看牙醫", 1, Some(585)),
+            ("zh-tw", "下午兩點二十分開會", "開會", 5, Some(860)),
+            ("zh-cn", "买两张票", "买两张票", 5, None),
+            ("zh-cn", "一点心意", "一点心意", 5, None),
+            ("zh-cn", "明晚看电影", "明晚看电影", 5, None),
+            ("zh-cn", "明晚八点六十分看电影", "明晚八点六十分看电影", 5, None),
+        ] {
+            let e = read(&say(&["en", code]), text, today, page).unwrap();
+            assert_eq!((e.title.as_str(), e.day, e.minutes), (title, today.add(day), time), "{text}");
+        }
+    }
+
     #[test]
     fn chinese_and_japanese_side_by_side() {
         let t = Date::new(2026, 12, 24);
