@@ -19,19 +19,30 @@ fn note() -> PathBuf {
     data_dir().join("taskbar.txt")
 }
 
+/// Window order can change during the walk, even back to a handle just visited.
+fn bar_handles(mut next: impl FnMut(Option<HWND>) -> Option<HWND>) -> Vec<HWND> {
+    let mut seen = Vec::new();
+    while seen.len() < 128 {
+        let Some(h) = next(seen.last().copied()) else { break };
+        if seen.contains(&h) {
+            break;
+        }
+        seen.push(h);
+    }
+    seen
+}
+
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
     let mut out = vec![];
     unsafe {
         for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
-            let mut after = None;
-            while let Ok(h) = FindWindowExW(None, after, class, None) {
+            for h in bar_handles(|after| FindWindowExW(None, after, class, None).ok()) {
                 let mut pid = 0;
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 if pid != GetCurrentProcessId() && crate::util::process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\explorer.exe")) {
                     out.push(h);
                 }
-                after = Some(h);
             }
         }
     }
@@ -491,6 +502,18 @@ mod tests {
         assert_eq!(desktop.0, [other]);
     }
 
+    #[test]
+    fn taskbar_walk_stops_on_cycles_and_continuous_replacement() {
+        let (a, b) = (crate::util::hwnd(10), crate::util::hwnd(20));
+        let found = bar_handles(|last| Some(if last == Some(a) { b } else { a }));
+        assert_eq!(found, [a, b]);
+        let mut i = 0;
+        let found = bar_handles(|_| {
+            i += 1;
+            Some(crate::util::hwnd(i))
+        });
+        assert_eq!(found.len(), 128);
+    }
     #[test]
     #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]
     fn show_desktop_minimizes_and_restores_a_window() {

@@ -39,29 +39,37 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
-/// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+fn endpoint(url: &str) -> Result<(HSTRING, u16, HSTRING)> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
-        if wide.is_empty() {
+        if wide.is_empty() || wide.contains(&0) {
             return Err(E_INVALIDARG.into());
         }
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
         WinHttpCrackUrl(&wide, 0, &mut u)?;
         // Nothing the shell fetches has a reason to travel unencrypted.
-        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS {
+        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS || u.dwHostNameLength == 0 || u.lpszHostName.is_null() {
             return Err(E_INVALIDARG.into());
         }
-        let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
-        // SAFETY: the host pointer lies inside wide, which outlives this block.
-        let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
-        let path = HSTRING::from_wide(&request_path(&wide[after..]));
+        // CrackUrl returns a view into the input. Slice the original allocation,
+        // not an unchecked pointer from an incomplete URL.
+        let offset = (u.lpszHostName.0 as usize).checked_sub(wide.as_ptr() as usize).ok_or(E_INVALIDARG)?;
+        let tail = wide.get(offset / size_of::<u16>()..).ok_or(E_INVALIDARG)?;
+        let (host, rest) = tail.split_at_checked(u.dwHostNameLength as usize).ok_or(E_INVALIDARG)?;
+        Ok((HSTRING::from_wide(host), u.nPort, HSTRING::from_wide(&request_path(rest))))
+    }
+}
+
+/// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let (host, port, path) = endpoint(url)?;
+    unsafe {
         let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.
-        let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
+        let c = Handle::new(WinHttpConnect(s.0, &host, port, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         receive(&r, limit, so_far)
     }
@@ -148,7 +156,12 @@ mod tests {
     }
     #[test]
     fn only_https_is_fetched() {
-        assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
-        assert!(fetch("", 10, |_| {}).is_err());
+        for url in ["http://example.com/a", "", "https://", "https:///calendar.ics", "https://?q=empty", "https://site\0/path"] {
+            assert!(endpoint(url).is_err(), "{url}");
+        }
+        let (host, port, path) = endpoint("https://example.org:8443/calendar.ics?q=1#event").unwrap();
+        assert_eq!(host.to_string(), "example.org");
+        assert_eq!(port, 8443);
+        assert_eq!(path.to_string(), "/calendar.ics?q=1");
     }
 }

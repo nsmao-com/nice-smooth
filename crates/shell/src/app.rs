@@ -901,9 +901,9 @@ impl App {
                 self.message(m);
             }
             let now = Instant::now();
-            let due: Vec<Tick> = self.timers.iter().filter(|t| t.1 <= now).map(|t| t.0).collect();
-            for t in due {
-                self.cancel(t);
+            // A zero-delay callback must not starve the next Windows message.
+            for _ in 0..self.timers.len() {
+                let Some(t) = pop_due(&mut self.timers, now) else { break };
                 self.tick(t);
             }
         }
@@ -5251,6 +5251,13 @@ fn foreground_flash(window: isize, front: isize, root: impl Fn(isize) -> isize) 
     front != 0 && owner != 0 && owner == root(front)
 }
 
+/// A callback may cancel another due timer or move its deadline into the
+/// future. Take only the next one, preserving insertion order for ties.
+fn pop_due(timers: &mut Vec<(Tick, Instant)>, now: Instant) -> Option<Tick> {
+    let i = timers.iter().position(|t| t.1 <= now)?;
+    Some(timers.remove(i).0)
+}
+
 fn keep_hover(menu: bool, grab: &crate::input::Grab) -> bool {
     menu || !matches!(grab, crate::input::Grab::None)
 }
@@ -5370,6 +5377,20 @@ mod tests {
         assert!(!foreground_flash(11, 20, root));
         assert!(!foreground_flash(42, 43, root));
         assert!(!foreground_flash(20, 0, root));
+    }
+    #[test]
+    fn a_due_callback_can_cancel_or_postpone_the_next_one() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(1);
+        let mut timers = vec![(Tick::Clock, later), (Tick::Look, now), (Tick::Peek, now), (Tick::Tip, now), (Tick::Minute, now)];
+        assert_eq!(pop_due(&mut timers, now), Some(Tick::Look));
+        timers.retain(|t| !matches!(t.0, Tick::Tip | Tick::Peek));
+        timers.push((Tick::Peek, later));
+        assert_eq!(pop_due(&mut timers, now), Some(Tick::Minute));
+        assert_eq!(pop_due(&mut timers, now), None);
+        assert_eq!(pop_due(&mut timers, later), Some(Tick::Clock));
+        assert_eq!(pop_due(&mut timers, later), Some(Tick::Peek));
+        assert!(timers.is_empty());
     }
     #[test]
     fn exclusive_checks_coalesce_and_do_not_follow_a_new_foreground_window() {
