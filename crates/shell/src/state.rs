@@ -825,8 +825,33 @@ pub struct TrayDrag {
     pub to: TrayDrop,
 }
 impl TrayDrag {
+    /// At the centre of a background icon, exchange its place with ours.
+    /// A gap or another visible pin keeps the usual panel reorder behaviour.
+    pub fn over_panel(&self, bar: &smooth_core::config::Bar, target: &str, centre: bool) -> TrayDrop {
+        // A preview paints the dragged icon's placeholder over the target.
+        // Moving from the edge into its centre must still allow the exchange.
+        let target = if target == self.key {
+            match &self.to {
+                TrayDrop::Among(k) | TrayDrop::Swap(k) if self.pinned => k.as_str(),
+                _ => return self.to.clone(),
+            }
+        } else {
+            target
+        };
+        if self.pinned && centre && !bar.tray_pins.iter().any(|k| k == target) {
+            TrayDrop::Swap(target.into())
+        } else {
+            TrayDrop::Among(target.into())
+        }
+    }
     /// The pins after letting go. From the bar into a panel is off the bar as well.
     pub fn pins(&self, bar: &mut smooth_core::config::Bar) {
+        if let TrayDrop::Swap(other) = &self.to {
+            if self.pinned {
+                // Bar::drop_tray takes the incoming icon first in either direction.
+                return bar.drop_tray(other, &TrayDrop::Swap(self.key.clone()));
+            }
+        }
         let off = self.pinned && matches!(self.to, TrayDrop::Among(_));
         bar.drop_tray(&self.key, if off { &TrayDrop::Out } else { &self.to });
     }
@@ -2364,6 +2389,19 @@ pub mod tests {
         st.tray_drag = None;
         assert_eq!(st.tray_pins(), [0]);
         assert_eq!(st.tray_icons(), [0, 1, 2]);
+        let mut drag = TrayDrag { key: "a".into(), pinned: true, overflow: false, to: TrayDrop::Keep };
+        assert_eq!(drag.over_panel(&st.cfg.bar, "a", true), TrayDrop::Keep);
+        assert_eq!(drag.over_panel(&st.cfg.bar, "c", false), TrayDrop::Among("c".into()));
+        drag.to = drag.over_panel(&st.cfg.bar, "c", false);
+        drag.to = drag.over_panel(&st.cfg.bar, "a", true);
+        assert_eq!(drag.to, TrayDrop::Swap("c".into()));
+        assert_eq!(drag.over_panel(&st.cfg.bar, "a", false), TrayDrop::Among("c".into()));
+        assert_eq!(drag.over_panel(&st.cfg.bar, "a", true), drag.to, "keep the preview under the pointer");
+        st.tray_drag = Some(drag);
+        assert_eq!(st.tray_pins(), [2]);
+        assert_eq!(st.tray_icons(), [2, 1, 0]);
+        st.tray_drag.take().unwrap().pins(&mut st.cfg.bar);
+        assert_eq!(st.cfg.bar.tray_pins, ["c"]);
     }
     #[test]
     fn tray_reuses_only_unchanged_bitmaps_and_invalidates_on_theme_change() {
