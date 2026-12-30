@@ -564,6 +564,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+Keep visible when hidden = Beim Ausblenden sichtbar lassen
 Except over full-screen apps = Außer bei Vollbild-Apps
 Always on top = Immer im Vordergrund
 Minimize = Minimieren

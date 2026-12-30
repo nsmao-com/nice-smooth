@@ -571,6 +571,7 @@ Peek at desktop = Vista previa del escritorio
 Current desktop = Actual
 Click the edge to show the bar = Mostrar la barra al hacer clic en el borde
 Keep the clock visible = Mantener visible el reloj
+Keep visible when hidden = Mantener visibles al ocultar
 Except over full-screen apps = Salvo en aplicaciones a pantalla completa
 Always on top = Siempre encima
 Minimize = Minimizar

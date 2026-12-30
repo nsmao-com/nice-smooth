@@ -569,6 +569,7 @@ Peek at desktop = Xem trước màn hình nền
 Current desktop = Hiện tại
 Click the edge to show the bar = Nhấp vào cạnh để hiện thanh tác vụ
 Keep the clock visible = Luôn hiển thị đồng hồ
+Keep visible when hidden = Vẫn hiện khi ẩn thanh
 Except over full-screen apps = Trừ khi có ứng dụng toàn màn hình
 Always on top = Luôn ở trên cùng
 Minimize = Thu nhỏ

@@ -110,6 +110,8 @@ pub enum Side {
     Pill,
     /// Only the clock, while the rest of the bar is hidden.
     Clock,
+    /// User-selected islands, at their normal positions.
+    Kept(u64),
     /// Nothing of it, but there is a panel in the middle of the screen.
     Panel,
     /// Nothing at all, and the window is gone too.
@@ -128,11 +130,30 @@ pub struct Scene {
     pub middle: bool,
     pub news: bool,
     pub clock: bool,
+    pub kept: u64,
 }
 impl Side {
+    pub fn kept(st: &State, monitor: isize) -> u64 {
+        let bar = &st.cfg.bar;
+        if bar.split || bar.keep_visible.is_empty() {
+            return 0;
+        }
+        let meter = bar.combined() && st.visible_islands(monitor).any(|i| i.meter() && bar.keep_visible.contains(&i));
+        st.islands_on(monitor).filter(|i| bar.keep_visible.contains(i) || meter && i.meter()).fold(0, |mask, i| mask | (1 << i as u32))
+    }
     pub fn of(s: Scene) -> Side {
         match s {
             _ if !s.away || s.revealed || s.used => Side::Here,
+            _ if s.kept != 0 => {
+                let mut mask = s.kept;
+                if s.news {
+                    mask |= 1 << Island::Pill as u32;
+                }
+                if s.clock {
+                    mask |= 1 << Island::Clock as u32;
+                }
+                Side::Kept(mask)
+            }
             _ if s.news => Side::Pill,
             _ if s.clock => Side::Clock,
             _ if s.middle => Side::Panel,
@@ -144,6 +165,7 @@ impl Side {
             Side::Here => true,
             Side::Pill => i == Island::Pill,
             Side::Clock => i == Island::Clock,
+            Side::Kept(mask) => mask & (1 << i as u32) != 0,
             Side::Panel | Side::Gone => false,
         }
     }
@@ -673,7 +695,7 @@ impl Overlay {
         let grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let whole = self.whole(st);
         let mut places = layout::islands_on(st, &sh, &mut self.ctx, grown, whole);
-        if self.side == Side::Clock {
+        if self.side.shows(Island::Clock) && !self.side.shows(Island::Status) {
             layout::hidden_clock(st, &sh, self.ctx, &mut places);
         }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
@@ -695,7 +717,7 @@ impl Overlay {
         }
         let card = self.card(st).map(|c| {
             let bar = self.side == Side::Here;
-            let obstacle = if bar { None } else { places.iter().find(|p| self.side.shows(p.0)).map(|p| p.1) };
+            let obstacle = places.iter().filter(|p| !bar && self.side.shows(p.0)).map(|p| p.1);
             let from = layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note), bar, obstacle);
             Panel { what: What::Note, monitor, from }
         });
@@ -2048,6 +2070,32 @@ mod tests {
     }
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
+    fn kept_apps_stay_interactive_at_rest() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.toggle_keep(Island::Apps);
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        let motion = Motion::default();
+        s.side = Side::Here;
+        s.keep_off(&st, false);
+        s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+        let apps = s.island(Island::Apps).unwrap();
+        let status = s.island(Island::Status).unwrap();
+        let scene = Scene { away: true, kept: Side::kept(&st, 1), ..Default::default() };
+        s.step_aside(&st, motion, Side::of(scene), None);
+        s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+        assert_eq!(s.hit(&st, apps.cx(), apps.cy()).map(|p| p.0), Some(Slot::Bar(Island::Apps)));
+        assert!(s.hit(&st, status.cx(), status.cy()).is_none());
+        s.step_aside(&st, motion, Side::of(Scene { revealed: true, ..scene }), None);
+        assert_eq!(s.hit(&st, status.cx(), status.cy()).map(|p| p.0), Some(Slot::Bar(Island::Status)));
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
     fn split_bar_hit_regions_leave_the_desktop_free() -> Result<()> {
         use crate::ui::tests::{state, Easel};
         let (mut st, easel) = (state(), Easel::new());
@@ -2255,5 +2303,16 @@ mod tests {
         assert!(Side::Clock.shows(Island::Clock) && !Side::Clock.shows(Island::Status));
         assert_eq!(Side::of(Scene { news: true, ..clock }), Side::Pill);
         assert_eq!(Side::of(Scene { revealed: true, ..clock }), Side::Here);
+        let mut st = crate::ui::tests::state();
+        let bar = &mut st.cfg.bar;
+        bar.toggle_keep(Island::Apps);
+        bar.toggle_keep(Island::Status);
+        let scene = Scene { kept: Side::kept(&st, 1), ..away };
+        let side = Side::of(scene);
+        assert!(side.shows(Island::Apps) && side.shows(Island::Status) && !side.shows(Island::Pill));
+        assert!(Side::of(Scene { news: true, ..scene }).shows(Island::Pill));
+        assert_eq!(Side::of(Scene { used: true, ..scene }), Side::Here);
+        st.cfg.bar.split = true;
+        assert_eq!(Side::kept(&st, 1), 0);
     }
 }

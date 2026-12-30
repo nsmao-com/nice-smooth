@@ -283,6 +283,19 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::KeepVisible => st
+            .cfg
+            .bar
+            .islands()
+            .chain(st.cfg.bar.keep_visible.iter().copied().filter(|i| st.cfg.bar.zone(*i).is_none()))
+            .map(|island| {
+                i(
+                    if st.cfg.bar.keep_visible.contains(&island) { g::CHECK } else { NONE },
+                    super::settings::island_name(island),
+                    Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_keep(island))),
+                )
+            })
+            .collect(),
         Menu::Bar | Menu::BarIsland(_) => {
             let mut v = vec![];
             if st.update.newer().is_some() {
@@ -293,6 +306,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             if let Menu::BarIsland(island) = m {
                 v.push(configure(*island));
+                if !st.cfg.bar.split {
+                    let island = *island;
+                    v.push(i(
+                        if st.cfg.bar.keep_visible.contains(&island) { g::CHECK } else { NONE },
+                        tr("Keep visible when hidden"),
+                        Act::Set(std::rc::Rc::new(move |c: &mut Config| c.bar.toggle_keep(island))),
+                    ));
+                }
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),

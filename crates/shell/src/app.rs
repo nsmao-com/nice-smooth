@@ -1070,7 +1070,7 @@ impl App {
             && self
                 .screens
                 .iter()
-                .any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0) || self.st.cfg.bar.combined() && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i))))
+                .any(|s| s.bar.iter().any(|b| s.side.shows(b.0) && (which(b.0) || self.st.cfg.bar.combined() && b.0.meter() && self.st.visible_islands(s.m.id).any(|i| i.meter() && which(i)))))
     }
     fn watch_memory(&self) -> bool {
         let bar = &self.st.cfg.bar;
@@ -2027,7 +2027,7 @@ impl App {
     pub fn poke(&mut self, id: &str, p: Poke) {
         // It was pressed, so at least it has to come back.
         let p = if self.st.cfg.bar.hop { p } else { Poke::Up };
-        for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
+        for s in self.screens.iter_mut().filter(|s| s.side.shows(Island::Apps)) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
     }
@@ -3470,7 +3470,7 @@ impl App {
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
-            let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            let pointed = s.side != Side::Here && s.side.shows(Island::Pill) && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id) || away && !full && !self.game && self.st.alert_on(id) && !self.quiet(),
@@ -3481,6 +3481,7 @@ impl App {
                     || s.card(&self.st).is_some()
                     || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(id, full),
+                kept: if away && !full && !self.game { Side::kept(&self.st, id) } else { 0 },
                 clock: !full && !self.game && self.st.cfg.bar.keep_clock && self.st.cfg.status.shows(Symbol::Clock) && self.st.cfg.bar.is_on(Island::Clock, self.st.key(id)),
             });
             let ms = self.st.cfg.bar.delays(Some(self.st.key(id))).0;

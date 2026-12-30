@@ -565,6 +565,7 @@ Peek at desktop = Просмотр рабочего стола
 Current desktop = Текущий
 Click the edge to show the bar = Показывать панель по щелчку у края
 Keep the clock visible = Оставлять часы на экране
+Keep visible when hidden = Оставить при скрытии
 Except over full-screen apps = Кроме полноэкранных приложений
 Always on top = Поверх всех окон
 Minimize = Свернуть

@@ -91,6 +91,7 @@ pub enum Menu {
     File(String),
     Bar,
     BarIsland(Island),
+    KeepVisible,
     /// The tools of Windows, as under Win+X.
     System,
     Power,

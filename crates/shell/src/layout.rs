@@ -364,7 +364,7 @@ pub fn follow_island(x: f32, was: Rect, is: Rect) -> f32 {
 }
 /// Reserve the full strip only while it is visible. A solitary clock or
 /// pill at the other end of the screen needs no clearance here.
-pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacle: Option<Rect>) -> Rect {
+pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacles: impl IntoIterator<Item = Rect>) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
     let island = c == Corner::TopIsland;
     let top = island || matches!(c, Corner::TopLeft | Corner::TopRight);
@@ -378,7 +378,7 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacl
         ctx.w - s.0 - dist
     };
     let mut y = if top { far } else { ctx.h - s.1 - far };
-    if let Some(obs) = obstacle {
+    for obs in obstacles {
         if x < obs.right() && x + s.0 > obs.x && y < obs.bottom() && y + s.1 > obs.y {
             y = if top { obs.bottom() + GAP } else { obs.y - GAP - s.1 };
         }

@@ -588,6 +588,7 @@ pub struct Bar {
     /// Dwell at the edge to call the bar over full-screen apps without intercepting clicks.
     pub fullscreen_edge: bool,
     pub keep_clock: bool,
+    pub keep_visible: Vec<Island>,
     /// A thin line stays at the edge while the bar is hidden.
     pub line: bool,
     /// Only while the bar never hides.
@@ -881,6 +882,13 @@ impl Bar {
     pub fn islands(&self) -> impl Iterator<Item = Island> + '_ {
         Self::ZONES.into_iter().flat_map(|z| self.row(z).iter().copied())
     }
+    pub fn toggle_keep(&mut self, island: Island) {
+        if self.keep_visible.contains(&island) {
+            self.keep_visible.retain(|i| *i != island);
+        } else {
+            self.keep_visible.push(island);
+        }
+    }
     /// Which row an island is in, if it is on the bar at all.
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
@@ -1091,6 +1099,8 @@ impl Bar {
         }
     }
     fn repair(&mut self) {
+        self.keep_visible.sort_unstable();
+        self.keep_visible.dedup();
         let mut seen = std::collections::HashSet::new();
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
@@ -1607,6 +1617,7 @@ impl Default for Bar {
             click_edge: false,
             fullscreen_edge: false,
             keep_clock: false,
+            keep_visible: Vec::new(),
             line: false,
             reserve_space: true,
             flush: false,

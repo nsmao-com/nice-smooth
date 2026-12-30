@@ -386,6 +386,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.click_edge",
             "bar.fullscreen_edge",
             "bar.keep_clock",
+            "bar.keep_visible",
             "bar.line",
             "bar.reserve_space",
             "bar.flush",
@@ -861,6 +862,16 @@ fn bar(l: &mut List) {
     l.toggle(tr("Reveal the bar in full screen"), tr("Pause at the screen edge · Except in games"), cfg.bar.fullscreen_edge, |c| c.bar.fullscreen_edge ^= true);
     if !cfg.bar.split && (cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never)) {
         l.toggle(tr("Click the edge to show the bar"), "", cfg.bar.click_edge, |c| c.bar.click_edge ^= true);
+        let count;
+        let label = match cfg.bar.keep_visible.as_slice() {
+            [] => tr("Off"),
+            [i] => island_name(*i),
+            s => {
+                count = s.len().to_string();
+                &count
+            }
+        };
+        l.select(tr("Keep visible when hidden"), tr("Except over full-screen apps"), label, 148.0, Menu::KeepVisible);
         if cfg.status.shows(Symbol::Clock) {
             l.toggle(tr("Keep the clock visible"), tr("Except over full-screen apps"), cfg.bar.keep_clock, |c| c.bar.keep_clock ^= true);
         }
