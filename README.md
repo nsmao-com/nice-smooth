@@ -22,6 +22,9 @@ that can be dragged to where the window should go, a program that wants you turn
 the bottom or at the top. It can hide by itself, always or only while a window reaches it: touch the edge of the screen
 and it comes out from under the pointer, spreading to both sides.
 
+Under *Settings → Apps*, adjust *App icon spacing* (38–62 px, normally 42) without resizing icons or the bar.
+If the row fills up, open *More apps* to reach the rest.
+
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.

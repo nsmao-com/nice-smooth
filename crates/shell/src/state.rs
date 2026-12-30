@@ -218,6 +218,7 @@ pub enum Slide {
     Shadows,
     Corners,
     IconSize,
+    IconSpacing,
     Growth,
     Recent,
     Distance,

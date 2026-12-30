@@ -89,7 +89,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
+    let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar.icon_spacing + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
     let apps = order.contains(&Island::Apps).then(|| (st.tasks_on(ctx.monitor).len(), bar::titles(st, *ctx).1));
     loop {
@@ -97,7 +97,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         let free = ctx.w - margin * 2.0 - others;
         if let Some((n, titles)) = apps {
             let (least, room) = (10.0 + always, free - titles);
-            ctx.apps = fit_apps(n, bar::SLOT, least, room);
+            ctx.apps = fit_apps(n, bar.icon_spacing, least, room);
             if ctx.apps >= n.min(4) && room >= least {
                 break;
             }

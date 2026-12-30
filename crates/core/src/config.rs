@@ -576,6 +576,8 @@ pub struct Bar {
     pub preview_delay: u16,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Centre-to-centre distance for app buttons without titles, in logical pixels.
+    pub icon_spacing: f32,
     pub magnify: bool,
     /// How many times its size an icon has under the pointer.
     pub growth: f32,
@@ -1051,6 +1053,7 @@ impl Bar {
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.icon_spacing = if self.icon_spacing.is_finite() { self.icon_spacing.clamp(Bar::SPACING_MIN, Bar::SPACING_MAX).round() } else { Bar::SPACING_DEFAULT };
     }
 }
 
@@ -1106,6 +1109,9 @@ impl Bar {
     pub const PREVIEW_DELAY_MAX: u16 = 1000;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const SPACING_MIN: f32 = 38.0;
+    pub const SPACING_DEFAULT: f32 = 42.0;
+    pub const SPACING_MAX: f32 = 62.0;
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
     pub const RECENT_MAX: u8 = 5;
@@ -1496,6 +1502,7 @@ impl Default for Bar {
             preview_order: PreviewOrder::Front,
             preview_delay: 250,
             icon_size: 26.0,
+            icon_spacing: Bar::SPACING_DEFAULT,
             magnify: true,
             growth: 1.4,
             hop: true,
@@ -1967,6 +1974,16 @@ mod tests {
         assert_eq!(f.calendar_colour(0), "#fb7185");
         f.colour_calendar(0, "");
         assert!(f.calendar_colours.is_empty());
+    }
+    #[test]
+    fn app_spacing_is_independent_and_bounded() {
+        assert_eq!(Config::parse("").bar.icon_spacing, 42.);
+        for (spacing, expected) in [("nan", 42.), ("20.0", 38.), ("50.8", 51.), ("90.0", 62.)] {
+            let c = Config::parse(&format!("[bar]\nicon_size = 29.0\nicon_spacing = {spacing}"));
+            assert_eq!((c.bar.icon_size, c.bar.icon_spacing), (29., expected));
+            assert_eq!(Config::parse(&c.text().unwrap()).bar.icon_spacing, expected);
+            assert_eq!(c.reset(&["bar.icon_spacing"]).bar.icon_spacing, 42.);
+        }
     }
     #[test]
     fn a_reset_touches_only_what_it_names() {
