@@ -12,7 +12,6 @@ const W: f32 = 360.0;
 /// Where the words begin, and how wide they may be.
 const X: f32 = 66.0;
 const WORDS: f32 = W - X - 18.0;
-const TOP: f32 = 54.0;
 /// Four lines.
 const MOST: f32 = 68.0;
 const FACE_SLOT: f32 = 62.0;
@@ -80,6 +79,31 @@ fn stack(st: &State, ctx: Ctx) -> impl Iterator<Item = Toast> + '_ {
     st.stacked_notes(now).take(extra).map(move |n| Toast { note: n.clone(), until: now, to: To::Sender })
 }
 
+struct Card {
+    header: bool,
+    title_y: f32,
+    body_y: f32,
+    body_h: f32,
+    height: f32,
+}
+
+fn card(sh: &Shared, t: &Toast) -> Card {
+    let n = &t.note;
+    let (app, title) = (n.app.trim(), n.title.trim());
+    let header = !app.is_empty() && !title.is_empty() && !app.eq_ignore_ascii_case(title);
+    let body = !n.body.trim().is_empty();
+    let body_h = if body { (sh.measure(&n.body, 12.5, 400, Some(WORDS)).1.ceil() + 1.).min(MOST) } else { 0. };
+    let title_y = match (header, body) {
+        (true, true) => 32.,
+        (true, false) => 33.,
+        (false, true) => 16.,
+        (false, false) => 24.,
+    };
+    let body_y = if header { 54. } else { 40. };
+    let height = (body_y + body_h + 14.).max(68.) + if extra(sh, t).is_some() { 40. } else { 0. };
+    Card { header, title_y, body_y, body_h, height }
+}
+
 pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.notice_corner() == Corner::TopIsland {
         let width = |t: &Toast| {
@@ -102,9 +126,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
         }
         return (w.min((ctx.w - 16.0).max(0.0)), height);
     }
-    let body = st.toast.as_ref().map_or("", |t| &t.note.body);
-    let h = if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(WORDS)).1.min(MOST).ceil() + 1.0 };
-    (W, TOP + h + 14.0)
+    (W, st.toast.as_ref().map_or(68., |t| card(sh, t).height))
 }
 pub(super) fn sender_menu(t: &Toast) -> Option<Menu> {
     (t.to == To::Sender && !t.note.aumid.is_empty()).then(|| Menu::Notice(t.note.aumid.clone()))
@@ -147,10 +169,17 @@ pub fn draw(ui: &mut Ui) {
     }
     face(ui, t, rect(16.0, 16.0, 36.0, 36.0));
     let readable = can_read(st, t);
-    let extra_width = if readable || matches!(t.to, To::File(_)) { 30. } else { 0. };
-    ui.text(&n.app, rect(X, 13.0, WORDS - 58.0 - extra_width, 17.0), 11.5, 400, c.faint);
-    ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(X, 31.0, WORDS, 20.0), 13.5);
-    ui.p.text(&n.body, rect(X, TOP, WORDS, a.h - TOP - 14.0), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+    let card = card(ui.p.shared(), t);
+    let buttons = if readable || matches!(t.to, To::File(_)) { 68. } else { 38. };
+    let width = (a.w - X - buttons - 4.).max(0.);
+    if card.header {
+        ui.text(n.app.trim(), rect(X, card.title_y - 18., width, 16.), 11.5, 400, c.faint);
+    }
+    let title = if n.title.trim().is_empty() { n.app.trim() } else { n.title.trim() };
+    ui.headline(title, n.source.as_deref(), rect(X, card.title_y, width, 20.), 13.5);
+    if card.body_h > 0. {
+        ui.p.text(&n.body, rect(X, card.body_y, WORDS, card.body_h), TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+    }
     if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
         ui.button(rect(a.w - w - 14.0, a.h - 42.0, w, 28.0), None, &label, Kind::Normal, act).label = name.into();
     }
@@ -205,4 +234,39 @@ fn island(ui: &mut Ui, t: &Toast, mut a: Rect) {
         ui.headline(title, source, head_r, 14.0);
         ui.text(&body, body_r, 12.5, 400, c.dim);
     }
+}
+
+#[test]
+fn corner_card_keeps_text_clear_of_actions() {
+    let sh = smooth_compose::Gfx::fonts().unwrap();
+    let note = smooth_platform::notify::Note {
+        id: 1,
+        app: "Mail".into(),
+        aumid: String::new(),
+        title: "Mail".into(),
+        body: String::new(),
+        at: 0,
+        face: None,
+        link: None,
+        source: None,
+        tray: None,
+        asks: false,
+    };
+    let mut t = Toast { note, to: To::Sender, until: std::time::Instant::now() };
+    let short = card(&sh, &t);
+    assert!(!short.header);
+    assert_eq!(short.title_y + 10., short.height / 2.);
+    t.note.app.clear();
+    t.note.body = "Long message ".repeat(80);
+    let plain = card(&sh, &t);
+    assert_eq!(plain.body_y, 40.);
+    assert_eq!(plain.body_h, MOST);
+    t.note.app = "Calendar".into();
+    t.to = To::Event(Some(String::new()));
+    let meeting = card(&sh, &t);
+    assert!(meeting.header && meeting.body_y >= meeting.title_y + 20.);
+    assert!(meeting.body_y + meeting.body_h < meeting.height - 42.);
+    t.note.body.clear();
+    let reminder = card(&sh, &t);
+    assert!(reminder.title_y + 20. < reminder.height - 42.);
 }

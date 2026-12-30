@@ -4254,7 +4254,11 @@ impl App {
         }
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
-        let notice = RecentNotice::new(&self.st, &n, Instant::now());
+        let now = Instant::now();
+        if self.st.toast.as_ref().is_some_and(|t| weaker_phone_mirror(t, &n, now)) {
+            return;
+        }
+        let notice = RecentNotice::new(&self.st, &n, now);
         let again = self.said.as_ref().is_some_and(|last| last.repeated(&notice));
         if again && n.tray.is_some() && self.st.toast.as_ref().is_some_and(|t| self.st.same_message(&n, &t.note)) {
             // Windows was faster, but only the program itself says who wants to know about a click.
@@ -5248,6 +5252,22 @@ fn keep_hover(menu: bool, grab: &crate::input::Grab) -> bool {
     menu || !matches!(grab, crate::input::Grab::None)
 }
 
+fn weaker_phone_mirror(active: &Toast, next: &notify::Note, now: Instant) -> bool {
+    let first = &active.note;
+    let title = next.title.trim();
+    next.phone_link()
+        && next.body.trim().is_empty()
+        && !next.asks
+        && active.to == To::Sender
+        && active.until > now
+        && !first.phone_link()
+        && !first.body.trim().is_empty()
+        && first.source == next.source
+        && !next.app.trim().is_empty()
+        && next.app.trim().eq_ignore_ascii_case(first.app.trim())
+        && (title.is_empty() || title == first.title.trim() || title.eq_ignore_ascii_case(next.app.trim()))
+}
+
 struct RecentNotice {
     at: Instant,
     title: String,
@@ -5405,6 +5425,27 @@ mod tests {
         let mirror = sent(phone, "Browser", None, 1);
         assert!(first.repeated(&mirror));
         assert!(!mirror.repeated(&sent(phone, "Mail", None, 2)));
+    }
+    #[test]
+    fn phone_stub_does_not_interrupt_the_same_desktop_message() {
+        let now = Instant::now();
+        let note =
+            notify::Note { id: 8, app: "Mail".into(), aumid: "Desktop".into(), title: "News".into(), body: "Hello".into(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        let t = Toast { note, until: now + Duration::from_secs(1), to: To::Sender };
+        let mut n = notify::Note { aumid: "Microsoft.YourPhone_8wekyb3d8bbwe!App".into(), body: String::new(), ..t.note.clone() };
+        assert!(weaker_phone_mirror(&t, &n, now));
+        assert!(!weaker_phone_mirror(&t, &n, t.until));
+        n.title = "Mail".into();
+        assert!(weaker_phone_mirror(&t, &n, now));
+        for other in [
+            notify::Note { title: "Other".into(), ..n.clone() },
+            notify::Note { body: "New".into(), ..n.clone() },
+            notify::Note { app: "Chat".into(), ..n.clone() },
+            notify::Note { source: Some("site".into()), ..n.clone() },
+            notify::Note { asks: true, ..n },
+        ] {
+            assert!(!weaker_phone_mirror(&t, &other, now));
+        }
     }
     #[test]
     fn only_the_pill_showing_this_notification_can_hold_it_open() {

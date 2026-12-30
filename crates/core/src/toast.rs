@@ -99,6 +99,32 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// Phone Link identifies the phone app in its action arguments, not in the visible text.
+pub fn phone_app(mut xml: &str) -> Option<String> {
+    while let Some((_, rest)) = xml.split_once('<') {
+        if let Some(comment) = rest.strip_prefix("!--") {
+            xml = comment.split_once("-->")?.1;
+            continue;
+        }
+        if let Some(literal) = rest.strip_prefix("![CDATA[") {
+            xml = literal.split_once("]]>")?.1;
+            continue;
+        }
+        let end = end_of_tag(rest)?;
+        xml = &rest[end + 1..];
+        let Some(tag) = rest[..end].strip_prefix("action").filter(|s| s.starts_with(char::is_whitespace)) else { continue };
+        let Some(args) = attr(tag, "arguments") else { continue };
+        for part in args.split(['?', '&', ';']) {
+            let Some(value) = part.trim().strip_prefix("ToastNotificationAppName=") else { continue };
+            let name = decode(&value.replace('+', " "));
+            if !name.trim().is_empty() && name.len() <= 512 && !name.contains(char::is_control) && !name.contains('�') {
+                return Some(name.trim().to_owned());
+            }
+        }
+    }
+    None
+}
+
 /// Whether it waits for an answer, as a call, an alarm and a reminder do. That takes its buttons.
 pub fn asks(xml: &str) -> bool {
     head(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|a| s.eq_ignore_ascii_case(a)))
@@ -234,6 +260,17 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn phone_app_uses_only_the_action_parameter() {
+        let xml = r#"<text><![CDATA[<action arguments="ToastNotificationAppName=Fake"/>]]></text>
+            <!-- <action arguments="ToastNotificationAppName=Comment"/> -->
+            <actions><action arguments="id=1&amp;ToastNotificationAppName=%E5%BE%AE%E4%BF%A1+%26%20Mail&amp;x=2"/></actions>"#;
+        assert_eq!(phone_app(xml).as_deref(), Some("微信 & Mail"));
+        for value in ["%20", "X%0AY", "%ff", ""] {
+            assert_eq!(phone_app(&format!("<action arguments='ToastNotificationAppName={value}'/>")), None);
+        }
+        assert_eq!(phone_app("<actions arguments='ToastNotificationAppName=Fake'><action arguments='NotToastNotificationAppName=Other'/>"), None);
+    }
     #[test]
     fn names_those_who_wrote_the_most() {
         assert_eq!(callers(&["Chat", "Mail", "Mail", "Shop", "News", "Mail"]), "Mail 3 · Chat · Shop");

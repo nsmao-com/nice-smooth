@@ -779,8 +779,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.toast = Some(over(st));
             What::Note
         }
-        "note" => {
+        "note" | "note-short" | "note-no-app" => {
             st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            let n = &mut st.toast.as_mut()?.note;
+            if name == "note-short" {
+                n.title.clone_from(&n.app);
+                n.body.clear();
+            } else if name == "note-no-app" {
+                n.app.clear();
+            }
             What::Note
         }
         "tip" => What::Tip("Visual Studio Code".into()),

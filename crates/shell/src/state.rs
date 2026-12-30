@@ -1687,7 +1687,8 @@ impl State {
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, n.app.trim());
-        if !id.is_empty() && self.app(id).is_some() {
+        // A mirrored display name is not the identity of a local application.
+        if n.phone_link() || !id.is_empty() && self.app(id).is_some() {
             return id.clone();
         }
         if let Some(path) = os::apps::notification_path(id) {

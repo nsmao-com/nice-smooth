@@ -37,9 +37,12 @@ pub struct Note {
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
 }
+fn phone_sender(id: &str) -> bool {
+    id.split_once('!').is_some_and(|(family, app)| !app.is_empty() && family.eq_ignore_ascii_case("Microsoft.YourPhone_8wekyb3d8bbwe"))
+}
 impl Note {
     pub fn phone_link(&self) -> bool {
-        self.aumid.split_once('!').is_some_and(|(family, app)| !app.is_empty() && family.eq_ignore_ascii_case("Microsoft.YourPhone_8wekyb3d8bbwe"))
+        phone_sender(&self.aumid)
     }
     pub fn windows_id(&self) -> Option<u32> {
         u32::try_from(self.id).ok().filter(|id| *id != 0)
@@ -99,6 +102,27 @@ pub(crate) fn stamp() -> Option<(Stamp, Option<Stamp>)> {
 fn read(known: &[Note]) -> Option<Vec<Note>> {
     notes(&Db::open(&database()?)?, crate::util::now(), crate::privacy::boot() as i64, known)
 }
+fn notification_app(sender: &str, xml: &str, known: &[Note]) -> String {
+    let phone = phone_sender(sender);
+    if phone {
+        if let Some(name) = smooth_core::toast::phone_app(xml) {
+            return name;
+        }
+    }
+    // The ordinary Phone Link ID is shared by unrelated phone apps.
+    let specific = phone && sender.contains("!YourPhoneNotifications_");
+    if !phone || specific {
+        if let Some(n) = known.iter().find(|n| n.aumid == sender && !n.app.trim().is_empty()) {
+            return n.app.clone();
+        }
+    }
+    let name = crate::apps::sender_name(sender);
+    if specific && name.trim().is_empty() {
+        crate::apps::sender_name("Microsoft.YourPhone_8wekyb3d8bbwe!App")
+    } else {
+        name
+    }
+}
 fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
     // One that has run out stays there for a while. Some are only good until Windows starts anew.
     const ALL: &CStr = c"SELECT n.Id, n.Payload, h.PrimaryId, n.ArrivalTime, CASE WHEN n.ExpiresOnReboot IN (1, 'TRUE') THEN n.BootId END, n.\"Group\" FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' AND (coalesce(n.ExpiryTime, 0) = 0 OR n.ExpiryTime > ?1)";
@@ -119,7 +143,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
             id: id.into(),
-            app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
+            app: notification_app(&sender, &xml, known),
             link: link(&xml).or_else(|| session(&sender, &group)),
             aumid: sender,
             title,
@@ -334,6 +358,8 @@ mod tests {
             asks: false,
         };
         let last = std::slice::from_ref(&old);
+        let xml = "<action arguments='ToastNotificationAppName=Mail'/>";
+        assert_eq!(notification_app(&old.aumid, xml, last), "Mail");
         assert!(arrivals(None, last).is_empty());
         assert_eq!(arrivals(Some(&[]), last), [6]);
         assert!(arrivals(Some(last), &[Note { at: 2, asks: true, ..old.clone() }]).is_empty());
@@ -342,6 +368,7 @@ mod tests {
         }
         for id in ["Downloads", "Microsoft.YourPhone_8wekyb3d8bbwe.fake!App"] {
             let download = Note { aumid: id.into(), ..old.clone() };
+            assert_eq!(notification_app(id, xml, std::slice::from_ref(&download)), "Chat");
             assert!(arrivals(Some(std::slice::from_ref(&download)), &[Note { body: "80%".into(), ..download.clone() }]).is_empty());
         }
     }
