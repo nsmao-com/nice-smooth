@@ -648,26 +648,47 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Battery => st.battery.as_ref().map(|b| format!("{}, {}", smooth_core::i18n::percent(b.percent), super::quick::battery(b))),
         _ => None,
     };
-    symbols(st).iter().filter_map(words).collect()
+    let quiet = st.cfg.alerts.do_not_disturb.then(|| tr("Quiet").to_string());
+    quiet.into_iter().chain(symbols(st).iter().filter_map(words)).collect()
 }
 
-/// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
+fn tray_metrics(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.cfg.bar.tray_all {
+        (22., ctx.w * 0.30 - 10.)
+    } else {
+        (32., ctx.w * 0.18)
+    }
+}
+/// Pins first. Compact mode spends at most 30% of the row including padding and overflow.
 fn pinned_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
-    let (pins, slots) = (st.tray_pins(), ((ctx.w * 0.18 / 32.0) as usize).max(2));
+    let (cell, budget) = tray_metrics(st, ctx);
+    let mut pins = st.tray_pins();
+    if st.cfg.bar.tray_all {
+        let mut others = st.tray_icons();
+        others.retain(|i| !pins.contains(i));
+        pins.extend(others);
+        let overflow = if st.cfg.bar.tray_arrow { 28. } else { 36. };
+        let visible = if pins.len() as f32 * cell <= budget { pins.len() } else { ((budget - overflow) / cell) as usize };
+        return (pins, visible);
+    }
+    let slots = ((budget / cell) as usize).max(2);
     let visible = if pins.len() > slots && !st.cfg.bar.tray_arrow { slots - 1 } else { pins.len().min(slots) };
     (pins, visible)
 }
 /// What is behind the arrow.
 pub fn other_tray(st: &State, ctx: Ctx) -> Vec<usize> {
+    if !st.cfg.bar.tray_arrow {
+        return vec![];
+    }
     let (pins, visible) = pinned_tray(st, ctx);
-    let mut all = if st.cfg.bar.tray_arrow { st.tray_icons() } else { vec![] };
+    let mut all = st.tray_icons();
     all.retain(|i| !pins[..visible].contains(i));
     all
 }
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let ((pins, visible), arrow) = (pinned_tray(st, ctx), st.cfg.bar.tray_arrow);
-    let others = !other_tray(st, ctx).is_empty();
+    let others = arrow && (visible < pins.len() || !st.cfg.bar.tray_all && st.tray_icons().iter().any(|i| !pins.contains(i)));
     if pins.is_empty() && !others {
         return;
     }
@@ -685,8 +706,9 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let private = st.private_previews(ctx.monitor);
     let labelled = |i: usize| !private && st.cfg.bar.tray_text.contains(&st.tray[i].pin_key) && !st.tray[i].tip.trim().is_empty();
     let count = pins[..visible].iter().filter(|i| labelled(**i)).count();
-    let spare = ctx.w * 0.18
-        - visible as f32 * 32.0
+    let (cell, budget) = tray_metrics(st, ctx);
+    let spare = budget
+        - visible as f32 * cell
         - if others {
             28.0
         } else if visible < pins.len() {
@@ -698,8 +720,8 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     for &i in &pins[..visible] {
         let show = cap >= 36.0 && labelled(i);
         let extra = if show { (f.wide(&super::quick::tray_label(st, i), 12.0, 500).ceil() + 9.0).min(cap) } else { 0.0 };
-        let width = 32.0 + extra;
-        f.add(width, |ui, r| super::quick::tray_icon(ui, i, r.center(width, 32.0), show));
+        let width = cell + extra;
+        f.add(width, |ui, r| super::quick::tray_icon(ui, i, r.center(width, 32.0), cell, show));
     }
     if visible < pins.len() && !arrow {
         f.add(36.0, |ui, r| {
@@ -1078,9 +1100,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     });
                 }
                 let shown = symbols(st);
-                if !shown.is_empty() {
+                if st.cfg.alerts.do_not_disturb || !shown.is_empty() {
                     let words = status(st);
                     chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                        if st.cfg.alerts.do_not_disturb {
+                            f.icon(g::BELL, 13.0, c.dim);
+                            if !shown.is_empty() {
+                                f.gap(8.0);
+                            }
+                        }
                         for (n, s) in shown.iter().enumerate() {
                             if n > 0 {
                                 f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
@@ -1895,6 +1923,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
                 f.gap(9.0);
                 f.add(w.min(WORDS_W), |ui, r| ui.text(&words, r, 13.5, 600, c.text));
+                if st.cfg.alerts.do_not_disturb {
+                    f.gap(10.0);
+                    f.icon(g::BELL, 13.0, c.dim);
+                    f.gap(6.0);
+                    f.text(tr("Quiet"), 12.5, 400, c.dim);
+                }
                 f.gap(20.0);
             }
         },
@@ -3399,6 +3433,9 @@ mod tests {
         st.in_use.microphone = vec!["C:\\Recorder.exe".into()];
         assert_eq!((symbols(&st), opens_quick(&st)), (vec![Symbol::Microphone], false), "a program that listens does not do so for ever");
         assert_eq!(says(&st), "Recorder is listening");
+        st.cfg.alerts.do_not_disturb = true;
+        assert_eq!(says(&st), "Quiet · Recorder is listening");
+        st.cfg.alerts.do_not_disturb = false;
         // With nothing left the time stays, or there would be nothing to point at.
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };

@@ -67,9 +67,11 @@ impl Icon {
         !self.hidden && !self.of_windows() && self.image.is_some()
     }
 
-    /// Volume, network, battery and notifications, which Windows itself puts there.
+    /// System indicators, including the mic already reported by the privacy monitor.
     pub fn of_windows(&self) -> bool {
-        (0x7820_AE73..=0x7820_AE76).contains(&(self.guid as u32))
+        // A third-party icon can share Data1. Check the rest of the GUID in wire order.
+        const SHELL: u128 = 0x9C5B_7DB6_1CE4_C182_4229_23E3;
+        self.guid >> 32 == SHELL && matches!(self.guid as u32, 0x7820_AE73..=0x7820_AE76 | 0x7820_AE82)
     }
 
     fn matches(&self, guid: u128, hwnd: isize, uid: u32) -> bool {
@@ -1504,10 +1506,24 @@ mod tests {
         assert!(ask(&mut asked, &icons).is_empty());
     }
     #[test]
+    fn only_shell_status_icons_are_filtered_from_the_tray() {
+        for (id, shell) in [(0x73, true), (0x76, true), (0x78, false), (0x82, true)] {
+            let mut data = wire(ADD, 101, NIF_GUID.0 | NIF_ICON.0, "");
+            data[8 + 20..8 + 24].copy_from_slice(&1u32.to_le_bytes());
+            data[944..960].copy_from_slice(&[id, 0xae, 0x20, 0x78, 0xe3, 0x23, 0x29, 0x42, 0x82, 0xc1, 0xe4, 0x1c, 0xb6, 0x7d, 0x5b, 0x9c]);
+            let mut list = vec![];
+            apply(&mut list, &parse(&data).unwrap(), |_| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }), drop);
+            assert_eq!(list[0].available(), !shell);
+            list[0].guid ^= 1 << 64;
+            assert!(list[0].available());
+        }
+    }
+    #[test]
     fn explorer_volume_does_not_answer_for_bluetooth() {
         let owner = |w| if w <= 3 { 1_000_001 } else { 1_000_002 };
         let candidates = || Owners { windows: vec![1, 2, 3, 4, 5], messages: HashSet::new(), shell: Some(owner(1)) };
-        let mut icons = vec![Icon { hwnd: 1, guid: 0x7820_AE73, ..Default::default() }, Icon { hwnd: 3, hidden: true, ..Default::default() }, Icon { hwnd: 4, ..Default::default() }];
+        let volume = Icon { hwnd: 1, guid: 0x9C5B_7DB6_1CE4_C182_4229_23E3_7820_AE73, ..Default::default() };
+        let mut icons = vec![volume, Icon { hwnd: 3, hidden: true, ..Default::default() }, Icon { hwnd: 4, ..Default::default() }];
         let mut asked = Asked::default();
         assert_eq!(asked.unanswered(candidates(), &icons, owner), [2]);
         icons.push(Icon { hwnd: 2, ..Default::default() });

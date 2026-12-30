@@ -151,6 +151,40 @@ fn on_fullscreen_edge(m: &util::Monitor, edge: Edge, (x, y): (i32, i32)) -> bool
     (m.x..m.x + m.w).contains(&x) && (0..(2.0 * m.scale).round().max(2.0) as i32).contains(&depth)
 }
 
+/// Win+T overrides only those displays whose normal policy would do the opposite.
+#[derive(Default)]
+struct BarToggle {
+    hidden: Vec<isize>,
+    peeking: Vec<isize>,
+    until: Option<Instant>,
+}
+
+impl BarToggle {
+    fn request(&mut self, id: isize, show: bool, normally_hidden: bool, now: Instant) {
+        if show && normally_hidden {
+            self.peeking.push(id);
+            self.until = Some(now + Duration::from_secs(3));
+        } else if !show && !normally_hidden {
+            self.hidden.push(id);
+        }
+    }
+    fn away(&self, id: isize, normally_hidden: bool) -> bool {
+        self.hidden.contains(&id) || normally_hidden && !self.peeking.contains(&id)
+    }
+    fn expire(&mut self, now: Instant, busy: bool) -> Option<Instant> {
+        let until = self.until.as_mut()?;
+        if busy {
+            *until = (*until).max(now + Duration::from_millis(800));
+        }
+        if *until > now && !self.peeking.is_empty() {
+            return Some(*until);
+        }
+        self.peeking.clear();
+        self.until = None;
+        None
+    }
+}
+
 /// Repaints cannot postpone a hide. Returning to the bar or entering full screen cancels it.
 fn hide_deadline(since: &mut Option<Instant>, leaving: bool, ms: u16, now: Instant) -> Option<Instant> {
     if leaving && ms != 0 {
@@ -521,6 +555,7 @@ pub struct App {
     last_cover_check: Instant,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    bar_toggle: BarToggle,
     fullscreen_edge: FullscreenEdge,
     corner: Option<CornerVisit>,
     pub desk_key: Option<(usize, Instant)>,
@@ -745,6 +780,7 @@ impl App {
             reached: vec![],
             last_cover_check: Instant::now(),
             revealed: None,
+            bar_toggle: BarToggle::default(),
             fullscreen_edge: FullscreenEdge::default(),
             corner: None,
             desk_key: None,
@@ -2963,6 +2999,7 @@ impl App {
         self.after(Tick::Display, 2000);
     }
     fn start_over(&mut self) {
+        self.bar_toggle = BarToggle::default();
         if self.switch_button {
             self.clear_switch();
         }
@@ -3134,11 +3171,12 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
+        keys::BAR.store(on && g.bar_key, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes && self.st.cfg.pill.visible;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || profile != 0 || on && (g.win_key || g.desk_keys || volume || clips || locks) {
+        if win_only || alt_tab || profile != 0 || on && (g.win_key || g.desk_keys || volume || clips || g.bar_key || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -3187,12 +3225,12 @@ impl App {
         let follow = |id| match self.st.hide_on(id) {
             Hide::Covered => true,
             Hide::Always => self.st.edge_for(id, Island::Apps) == Edge::Top,
-            Hide::Never => false,
+            Hide::Never => self.bar_toggle.hidden.contains(&id) && self.st.edge_for(id, Island::Apps) == Edge::Top,
         };
         wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
         for s in &mut self.screens {
-            s.reserve(&self.st, on && self.st.hide_on(s.m.id) == Hide::Never);
+            s.reserve(&self.st, on && !self.bar_toggle.hidden.contains(&s.m.id) && self.st.hide_on(s.m.id) == Hide::Never);
         }
     }
 
@@ -3471,8 +3509,24 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
+        if !self.bar_toggle.peeking.is_empty() || !self.bar_toggle.hidden.is_empty() {
+            let busy = matches!(self.hover, Some((_, Slot::Bar(_), _)))
+                || self.shown.menu.is_some()
+                || self.panel().is_some_and(|p| !in_the_middle(p))
+                || !matches!(self.grab, crate::input::Grab::None)
+                || self.in_tray_menu();
+            self.bar_toggle.peeking.retain(|id| !covered.contains(id) && (self.st.hide_on(*id) == Hide::Always || self.reached.contains(id)));
+            let quiet = self.quiet();
+            self.bar_toggle.hidden.retain(|id| {
+                let normally_hidden = self.st.hide_on(*id) == Hide::Always || self.reached.contains(id);
+                !normally_hidden || self.st.alert_on(*id) && !quiet
+            });
+            if let Some(until) = self.bar_toggle.expire(now, busy) {
+                self.at(Tick::Look, until);
+            }
+        }
         for s in &mut self.screens {
-            let top = self.st.edge_for(s.m.id, Island::Apps) == Edge::Top && self.st.hide_on(s.m.id) != Hide::Never;
+            let top = self.st.edge_for(s.m.id, Island::Apps) == Edge::Top && (self.st.hide_on(s.m.id) != Hide::Never || self.bar_toggle.hidden.contains(&s.m.id));
             let on = top && above_desktop(&self.st.wins, &behind).any(|w| wins::reaches(w.hwnd, s.m.id, s.corner()));
             s.spare(&self.st, on);
         }
@@ -3510,8 +3564,44 @@ impl App {
         }
         self.aside();
     }
+    fn normally_hidden(&self, id: isize) -> bool {
+        self.st.hide_on(id) == Hide::Always || self.reached.contains(&id)
+    }
+    /// Follow the screen under the pointer. Never put the bar on top of a full-screen app.
+    pub fn flip_bar(&mut self) {
+        if !self.st.cfg.general.bar_key || self.game || self.run.trial {
+            return;
+        }
+        let here = self.here();
+        let mut free = self.screens.iter().filter(|s| !self.covered.contains(&s.m.id));
+        let Some(current) = free.clone().find(|s| s.m.id == here).or_else(|| free.next()) else { return };
+        let show = current.side != Side::Here;
+        let mut toggle = BarToggle::default();
+        let now = Instant::now();
+        for s in &self.screens {
+            let id = s.m.id;
+            if !self.covered.contains(&id) {
+                let alert = self.st.alert_on(id) && !self.quiet();
+                toggle.request(id, show, self.normally_hidden(id) && !alert, now);
+            }
+        }
+        self.bar_toggle = toggle;
+        if !show {
+            if self.shown.menu.is_some() || self.panel().is_some_and(|p| !in_the_middle(p)) {
+                self.close(!self.soft);
+            }
+            self.revealed = None;
+            self.timers.retain(|(t, _)| !matches!(t, Tick::Reveal(_)));
+        }
+        self.show_sides(true);
+        self.reserve();
+        self.look_around();
+    }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        self.show_sides(false);
+    }
+    fn show_sides(&mut self, explicit: bool) {
         self.present_battery();
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
@@ -3520,9 +3610,10 @@ impl App {
                 self.dirty |= topic::CLOCK;
             }
             let s = &self.screens[n];
-            let away = full || self.st.hide_on(id) == Hide::Always || self.reached.contains(&id);
+            let forced = self.bar_toggle.hidden.contains(&id);
+            let away = full || self.bar_toggle.away(id, self.normally_hidden(id));
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if !explicit && !forced && away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -3536,7 +3627,7 @@ impl App {
             let pointed = s.side != Side::Here && s.side.shows(Island::Pill) && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
-                revealed: self.revealed == Some(id) || away && !full && !self.game && self.st.alert_on(id) && !self.quiet(),
+                revealed: self.revealed == Some(id) || !forced && away && !full && !self.game && self.st.alert_on(id) && !self.quiet(),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true)
                     || self.shown.parked.as_ref().is_some_and(|p| p.monitor == id)
@@ -3549,7 +3640,7 @@ impl App {
             });
             let side = side.with_levels(&self.st, id, full);
             let ms = self.st.cfg.bar.delays(Some(self.st.key(id))).0;
-            let leaving = !full && s.side == Side::Here && side != Side::Here;
+            let leaving = !explicit && !full && s.side == Side::Here && side != Side::Here;
             if let Some(due) = hide_deadline(&mut self.screens[n].hiding_since, leaving, ms, Instant::now()) {
                 self.at(Tick::Look, due);
                 continue;
@@ -3732,7 +3823,7 @@ impl App {
         if !news.change.low() && (full || news.shown.is_none() && self.quiet()) {
             return None;
         }
-        let away = full || (st.hide_on(id) == Hide::Always || self.reached.contains(&id)) && self.revealed != Some(id);
+        let away = full || self.bar_toggle.away(id, self.normally_hidden(id)) && self.revealed != Some(id);
         if !away && screen.island(Island::Status).is_some() {
             return Some(BatterySpot::Status(id));
         }
@@ -4424,18 +4515,22 @@ impl App {
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
-    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32) {
+    pub fn begin_tray_menu(&mut self, input: isize, window: isize, pid: u32, context_menu: bool) {
         self.clear_tray_menu();
         if pid == 0 || self.run.hands_off {
             return;
         }
         let panel = self.tray_in_panel();
-        if panel && wins::foreground() != input {
+        if (panel || context_menu) && wins::foreground() != input {
             win::focus(input);
         }
         self.tray_menu = Some(TrayMenu { window, pid, input, focus: MenuFocus::Waiting });
         // A slow app may not have taken focus by the end of the double-click interval.
         self.later(Tick::TrayMenu, if panel { 1500 } else { 3000 });
+        // If the owner is already active, no foreground change need follow the click.
+        if wins::pid(util::hwnd(wins::foreground())) == pid {
+            self.tray_foreground(false);
+        }
     }
 
     pub fn resume_tray_input(&mut self, input: isize) {
@@ -4952,10 +5047,11 @@ impl App {
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key);
+            let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.bar_key);
             (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
+            self.bar_toggle = BarToggle::default();
             self.take_over();
             self.look_around();
         } else {
@@ -5137,6 +5233,7 @@ impl App {
             self.later(Tick::Stats, 0);
         }
         if was.bar.icons != now.bar.icons
+            || was.bar.start_button != now.bar.start_button
             || was.bar.magnify != now.bar.magnify
             || was.bar.single_magnify != now.bar.single_magnify
             || was.bar.growth != now.bar.growth
@@ -5597,6 +5694,24 @@ mod tests {
         assert!(!t.active(leave + remaining), "a late hover cannot resurrect a toast");
         t.note.id += 1;
         assert!(!points_at_notice(t, Some((&pill, &visible))));
+    }
+    #[test]
+    fn win_t_respects_each_screen_and_expires_after_interaction() {
+        let now = Instant::now();
+        let mut toggle = BarToggle::default();
+        toggle.request(1, false, false, now);
+        toggle.request(2, false, true, now);
+        assert!(toggle.away(1, false) && toggle.away(2, true));
+        assert!(!toggle.away(2, false));
+        let mut toggle = BarToggle::default();
+        toggle.request(1, true, false, now);
+        toggle.request(2, true, true, now);
+        assert!(!toggle.away(1, false) && !toggle.away(2, true));
+        let end = now + Duration::from_secs(3);
+        assert_eq!(toggle.expire(now, false), Some(end));
+        assert_eq!(toggle.expire(end, true), Some(end + Duration::from_millis(800)));
+        assert_eq!(toggle.expire(end + Duration::from_secs(1), false), None);
+        assert!(toggle.away(2, true));
     }
     #[test]
     fn hiding_waits_once_and_a_return_cancels_the_deadline() {

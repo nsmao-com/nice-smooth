@@ -1430,7 +1430,7 @@ impl Overlay {
             for spot in &tray.page.out.spots {
                 let Some(target) = &spot.drag else { continue };
                 if spot.r.inset(spot.r.w * 0.22, 0.0).contains(x - tray.rect.x, y - tray.rect.y) {
-                    if target != key {
+                    if target != key && st.cfg.bar.tray_pins.contains(target) {
                         return TrayDrop::Swap(target.clone());
                     }
                     if matches!(d.to, TrayDrop::Swap(_)) {

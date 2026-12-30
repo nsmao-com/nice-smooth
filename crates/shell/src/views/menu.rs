@@ -414,6 +414,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
+            use smooth_core::config::StartButton;
             let hot = |key, glyph, label: &str, act| Some(Item { picture: None, key: Some(key), glyph, label: label.into(), act, bad: false });
             let tools = [
                 ('P', "Installed apps"),
@@ -426,10 +427,15 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 ('G', "Computer Management"),
             ];
             let mut v: Vec<_> = tools.into_iter().filter_map(|(key, name)| search::tool(name).map(|(g, l, a)| hot(key, g, l, a))).collect();
+            v.extend([hot('I', g::CODE, tr("Terminal"), Act::Terminal(false)), hot('A', g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)), None]);
+            if st.cfg.bar.start_button != StartButton::Hidden {
+                v.push(hot('C', g::PICTURE, tr("Change icon…"), Act::ChooseIcon(super::bar::START.into())));
+                if matches!(st.cfg.bar.start_button, StartButton::Picture | StartButton::Squares) || st.cfg.bar.icons.contains_key(super::bar::START) {
+                    v.push(hot('B', g::RESTART, tr("Original icon"), Act::ResetIcon(super::bar::START.into())));
+                }
+                v.push(None);
+            }
             v.extend([
-                hot('I', g::CODE, tr("Terminal"), Act::Terminal(false)),
-                hot('A', g::SHIELD, tr("Terminal (Admin)"), Act::Terminal(true)),
-                None,
                 hot('T', g::SPEED, tr("Task Manager"), Act::Url(util::system("taskmgr.exe"))),
                 hot('N', g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into())),
                 hot('E', g::FOLDER, tr("File Explorer"), Act::Url(util::files())),
@@ -984,6 +990,22 @@ mod tests {
         assert!(matches!(rows[1].as_ref().unwrap().act, Act::Timer(3601)));
         assert!(rows[2].is_none());
         assert!(matches!(rows[3].as_ref().unwrap().act, Act::ClearTimers));
+    }
+    #[test]
+    fn start_button_menu_restores_only_a_custom_start_mark() {
+        use smooth_core::config::StartButton;
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(720.);
+        for button in [StartButton::Smooth, StartButton::Picture, StartButton::Squares, StartButton::Hidden] {
+            st.cfg.bar.start_button = button;
+            let rows = items(&st, ctx, &Menu::System);
+            let mut keys = std::collections::HashSet::new();
+            assert!(rows.iter().flatten().all(|item| keys.insert(item.key.unwrap())));
+            let choose = rows.iter().flatten().any(|i| matches!(&i.act, Act::ChooseIcon(id) if id == super::super::bar::START));
+            let reset = rows.iter().flatten().any(|i| matches!(&i.act, Act::ResetIcon(id) if id == super::super::bar::START));
+            assert_eq!(choose, button != StartButton::Hidden);
+            assert_eq!(reset, matches!(button, StartButton::Picture | StartButton::Squares));
+        }
     }
     #[test]
     fn start_icon_options_use_the_same_shortcut_as_the_bar() {

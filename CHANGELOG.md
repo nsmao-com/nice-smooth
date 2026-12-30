@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.48
+
+### Nice Smooth
+
+- A pill at the far right or left keeps the edge distance you chose. Reserving room for music no longer pushes the idle pill away from the edge.
+- Put the taskbar at the top on one screen and at the bottom on another, or let each follow the main setting (#2239).
+- Choose which islands stay visible when the bar hides on each screen, including none (#2248).
+- Show all your tray icons on the bar in a compact row. Pins come first, hidden icons stay hidden and extras go into overflow (#2236).
+- Tray menus now open clear of the bar on the screen you clicked, including when the bar is at the top (#2234).
+- Turn on Win+T in Shortcuts to hide or show the bar. On an auto-hidden bar it gives you a temporary look without getting in the way of full-screen apps (#2235).
+- Quick reminders understand more spoken times in Czech, German, Italian, Polish, Portuguese and Russian (#2242).
+- A word between “evening” and the time no longer turns an evening reminder into a morning one (#2244).
+- See when Do not disturb is on in the status area and next to the idle greeting (#1894).
+- Keep the Windows microphone icon from lingering in the tray alongside Smooth’s own privacy indicator (#1823).
+- Right-click Start or press Win+X to change the Start icon or restore the original (#1814).
+
 ## 0.6.47
 
 ### Nice Smooth

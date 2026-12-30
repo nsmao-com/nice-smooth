@@ -920,7 +920,7 @@ pub type Entry = (i64, i64, String, String, Option<usize>, Option<String>, Optio
 /// A tray icon on the pointer. The settings change when it is let go.
 pub struct TrayDrag {
     pub key: String,
-    /// Taken from the bar, not from a panel.
+    /// Taken from a pinned slot on the bar, not an automatic slot or a panel.
     pub pinned: bool,
     /// Quick settings may also list icons that were already visible.
     pub overflow: bool,
@@ -2134,7 +2134,7 @@ impl State {
         if let Some(d) = self.tray_drag.as_ref().filter(|d| d.to != TrayDrop::Keep) {
             d.pins(bar.to_mut());
         }
-        let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key).collect::<Vec<_>>();
+        let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key && !bar.tray_hidden.contains(key)).collect::<Vec<_>>();
         bar.tray_pins.iter().flat_map(of).collect()
     }
     /// All tray icons somebody wants to see, in their order for the panels.

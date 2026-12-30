@@ -355,7 +355,7 @@ impl App {
                         self.feel(n, slot, place, None);
                         self.point(n, None);
                         self.grab = Grab::Tray;
-                        let pinned = slot == Slot::Bar(Island::Tray);
+                        let pinned = slot == Slot::Bar(Island::Tray) && self.st.cfg.bar.tray_pins.contains(&key);
                         let visible = self.screens[n].surface(Slot::Bar(Island::Tray)).is_some_and(|s| s.page.out.spots.iter().any(|p| p.drag.as_ref() == Some(&key)));
                         self.st.tray_drag = Some(TrayDrag { key, pinned, overflow: !pinned && !visible, to: TrayDrop::Keep });
                         self.dirty |= topic::TRAY;
@@ -2543,6 +2543,7 @@ impl App {
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::BarProfile => self.set(|c| c.bar.select_layout(!c.bar.focus_layout)),
+            Key::Bar => self.flip_bar(),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
                 if self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {

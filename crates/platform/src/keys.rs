@@ -31,6 +31,8 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
+    /// Win+T: toggle taskbar visibility.
+    Bar,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -75,6 +77,7 @@ pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static SAME_APP: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
+pub static BAR: AtomicBool = AtomicBool::new(false);
 pub static SEARCH: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Whether anybody wants to know of `Key::Language`: 1 for another language, 2 also for another way to write the same one.
@@ -172,6 +175,7 @@ struct On {
     alt_tab: bool,
     volume: bool,
     clips: bool,
+    bar: bool,
     search: bool,
     notes: bool,
     switching: bool,
@@ -416,6 +420,7 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    0x54 if on.bar && !self.shift => Some(Key::Bar),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -607,6 +612,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
+                    bar: BAR.load(Relaxed),
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
@@ -765,6 +771,7 @@ mod tests {
         alt_tab: true,
         volume: true,
         clips: true,
+        bar: true,
         search: true,
         notes: true,
         switching: false,
@@ -1049,6 +1056,20 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()), "Win+S is that of Windows");
         let v = run(&mut Machine::default(), &On { notes: false, ..ALL }, &[(LWIN, true), (0x4E, true), (0x4E, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_t_is_optional_and_does_not_repeat_or_take_modified_chords() {
+        let press = [(LWIN, true), (VK_T.0, true), (VK_T.0, true), (VK_T.0, false), (LWIN, false)];
+        for on in [ALL, On { win: false, ..ALL }] {
+            let v = run(&mut Machine::default(), &on, &press);
+            assert_eq!(v[1], Verdict { swallow: true, mask: true, key: Some(Key::Bar) });
+            assert!(v[2].swallow && v[3].swallow && v[2..].iter().all(|v| v.key.is_none()));
+        }
+        assert!(run(&mut Machine::default(), &On { bar: false, ..ALL }, &press)[1..4].iter().all(|v| *v == Verdict::default()));
+        for modifier in [VK_LSHIFT.0, VK_LCONTROL.0, VK_LMENU.0] {
+            let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (modifier, true), (VK_T.0, true)]);
+            assert_eq!(v[2], Verdict::default());
+        }
     }
     #[test]
     fn what_was_copied() {

@@ -6,7 +6,7 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::win;
-use smooth_core::config::{Island, Several, Tool, Tools};
+use smooth_core::config::{Edge, Island, Several, Tool, Tools};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -82,6 +82,22 @@ pub struct At {
     pub from: Rect,
     pub x: f32,
     pub y: f32,
+}
+
+/// Only the callback point moves. Shell_NotifyIconGetRect still reports the actual icon.
+fn tray_anchor(point: (f32, f32), bar: Option<Edge>, height: f32, strip: f32) -> (f32, f32) {
+    match bar {
+        Some(Edge::Top) => (point.0, point.1.max(strip)),
+        Some(Edge::Bottom) => (point.0, point.1.min(height - strip)),
+        None => point,
+    }
+}
+
+#[test]
+fn tray_menu_avoids_the_local_strip_without_moving_panel_clicks() {
+    assert_eq!(tray_anchor((55., 12.), Some(Edge::Top), 900., 58.), (55., 58.));
+    assert_eq!(tray_anchor((55., 880.), Some(Edge::Bottom), 900., 58.), (55., 842.));
+    assert_eq!(tray_anchor((55., 20.), None, 900., 58.), (55., 20.));
 }
 
 fn launch_tool(tools: &Tools, target: &str) -> Option<(Tool, String)> {
@@ -406,6 +422,9 @@ impl App {
             }
             Act::ResetIcon(id) => self.set(|c| {
                 c.bar.icons.remove(&id);
+                if id == crate::views::bar::START {
+                    c.bar.start_button = smooth_core::config::StartButton::Smooth;
+                }
             }),
             Act::CloseApp(id) => {
                 for h in self.windows_of(&id, at.monitor) {
@@ -1355,9 +1374,12 @@ impl App {
         }
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let (x, y, place) = screen.on_desktop((at.x, at.y), at.from);
+            // An open overflow panel may share the tray island's surface.
+            let edge = screen.surface(at.slot).filter(|s| s.what == What::Island(Island::Tray)).map(|_| self.st.edge_for(at.monitor, Island::Tray));
+            let point = tray_anchor((at.x, at.y), edge, screen.ctx.h, crate::layout::strip(&self.st));
+            let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
-            self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
+            self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t), c == tray::Click::Right);
             tray::click(&t, c, x, y, place);
         }
     }

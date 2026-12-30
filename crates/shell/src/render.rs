@@ -179,6 +179,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-dnd" => {
+            quiet(st);
+            st.cfg.alerts.do_not_disturb = true;
+            st.cfg.pill.at_rest = AtRest::Greeting;
+            return Some(vec![]);
+        }
         "bar-screen-reserved" => {
             quiet(st);
             st.cfg.pill.at_rest = AtRest::Dot;
@@ -552,7 +558,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.quick.percent = true;
             What::Quick(Quick::Main)
         }
-        "tray-quick" | "tray-pins" | "tray-bar" | "tray-arrow" | "tray-text" | "tray-text-settings" => {
+        "tray-quick" | "tray-pins" | "tray-bar" | "tray-all" | "tray-arrow" | "tray-text" | "tray-text-settings" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
                 (r"C:\Windows\System32\notepad.exe", "Notepad"),
@@ -577,7 +583,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
             }
             match name {
-                "tray-bar" | "tray-text" => {
+                "tray-bar" | "tray-all" | "tray-text" => {
+                    st.cfg.bar.tray_all = name == "tray-all";
                     for i in [Island::Wallpaper, Island::Github, Island::Ai] {
                         st.cfg.bar.put(i, None);
                     }
@@ -680,6 +687,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Settings(Page::Search)
         }
         "menu-system" => What::Menu(Menu::System),
+        "menu-start-icon" => {
+            st.cfg.bar.start_button = StartButton::Squares;
+            What::Menu(Menu::System)
+        }
         "menu-letters" => What::Menu(Menu::Letters),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),

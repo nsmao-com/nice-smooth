@@ -60,15 +60,16 @@ pub(super) fn text_action(show: bool) -> &'static str {
     }
 }
 
-pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, show_text: bool) {
+pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, cell: f32, show_text: bool) {
     let (tip, key) = (tray_label(ui.st, i), ui.st.tray[i].pin_key.clone());
     let mut r = q;
-    let icon = if show_text { r.cut_left(32.0) } else { r };
+    let icon = if show_text { r.cut_left(cell) } else { r };
+    let size = if cell <= 22.0 { 14.0 } else { 16.0 };
     if ui.st.tray_drag.as_ref().is_some_and(|d| d.key == key) {
         // It hangs on the pointer, and this is where it would go.
         ui.p.fill(q.center(q.w - 6.0, 26.0), 9.0, ui.c.track);
     } else {
-        ui.picture(&IconRef::File(format!("tray:{i}")), icon.center(16.0, 16.0));
+        ui.picture(&IconRef::File(format!("tray:{i}")), icon.center(size, size));
         if show_text {
             r.cut_right(8.0);
             ui.text(&tip, r, 12.0, 500, ui.c.text);
@@ -82,7 +83,7 @@ pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect, show_text: bool) {
 fn tray_rows(ui: &mut Ui, a: &mut Rect, icons: &[usize], cols: usize) {
     for row in icons.chunks(cols) {
         for (i, r) in row.iter().zip(a.cut_top(42.0).columns(cols, 0.0)) {
-            tray_icon(ui, *i, r.center(38.0, 38.0), false);
+            tray_icon(ui, *i, r.center(38.0, 38.0), 38.0, false);
         }
     }
 }

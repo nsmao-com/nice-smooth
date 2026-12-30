@@ -848,6 +848,19 @@ mod tests {
         st.cfg.bar.tray_pins.clear();
         assert_eq!(bar::other_tray(&st, ctx).len(), 30);
         assert!(bar::size(&st, &sh, ctx, Island::Tray).0 > 0.0);
+        st.cfg.bar.tray_all = true;
+        st.cfg.bar.toggle_tray_pin("app:chat:30");
+        for w in [640., 1280., 1920.] {
+            let screen = Ctx { w, ..ctx };
+            let others = bar::other_tray(&st, screen);
+            assert!(!others.contains(&29) && others.contains(&28));
+            assert!(bar::size(&st, &sh, screen, Island::Tray).0 <= w * 0.30);
+            st.cfg.bar.tray_arrow = false;
+            assert!(bar::size(&st, &sh, screen, Island::Tray).0 <= w * 0.30);
+            st.cfg.bar.tray_arrow = true;
+        }
+        st.cfg.bar.toggle_tray_pin("app:chat:30");
+        assert!(bar::size(&st, &sh, ctx, Island::Tray).0 > 38.);
         for i in 1..=30 {
             st.cfg.bar.toggle_tray_hidden(&format!("app:chat:{i}"));
         }

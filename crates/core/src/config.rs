@@ -494,6 +494,8 @@ pub struct General {
     pub desk_keys: bool,
     /// With Ctrl+Win, switch between the standard and focus bar profiles.
     pub profile_key: ProfileKey,
+    /// Take over Win+T to show or hide the bar without changing its settings.
+    pub bar_key: bool,
     pub alt_tab: bool,
     pub switch_close: bool,
     pub media_keys: bool,
@@ -754,6 +756,8 @@ pub struct Bar {
     pub tray_hidden: Vec<String>,
     /// An arrow next to the pinned ones opens the others, instead of the quick settings.
     pub tray_arrow: bool,
+    /// Append unpinned tray icons in panel order, with smaller cells.
+    pub tray_all: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1215,7 +1219,7 @@ impl Bar {
     }
     /// Whether there is something for the island of the tray.
     pub fn has_tray(&self) -> bool {
-        self.tray_arrow || !self.tray_pins.is_empty()
+        self.tray_arrow || self.tray_all || !self.tray_pins.is_empty()
     }
     /// What is pinned needs an island. It starts next to the clock, wherever that is.
     pub fn place_tray(&mut self) {
@@ -1751,6 +1755,7 @@ impl Default for General {
             win_key: true,
             desk_keys: false,
             profile_key: ProfileKey::Off,
+            bar_key: false,
             alt_tab: true,
             switch_close: false,
             media_keys: true,
@@ -1898,6 +1903,7 @@ impl Default for Bar {
             tray_order: vec![],
             tray_hidden: vec![],
             tray_arrow: false,
+            tray_all: false,
         }
     }
 }

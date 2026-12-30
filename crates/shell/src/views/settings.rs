@@ -441,6 +441,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.gpu",
             "bar.desktops",
             "bar.tray_arrow",
+            "bar.tray_all",
             "status.seconds",
             "status.date",
             "status.two_lines",
@@ -583,6 +584,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.win_key",
             "general.desk_keys",
             "general.profile_key",
+            "general.bar_key",
             "general.alt_tab",
             "general.switch_close",
             "general.media_keys",
@@ -1169,6 +1171,10 @@ fn islands(l: &mut List) {
     let widest = modes.iter().map(|(_, name)| l.ui.p.measure(name, 13., 600)).fold(0., f32::max);
     l.select(tr("Meters"), tr("Memory, processor and the like"), label, widest, Menu::Meters);
     l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+    l.toggle(tr("All tray icons on the bar"), "", cfg.bar.tray_all, |c| {
+        c.bar.tray_all ^= true;
+        c.bar.place_tray();
+    });
     l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
         c.bar.tray_arrow ^= true;
         c.bar.place_tray();
@@ -1700,6 +1706,7 @@ fn keys(l: &mut List) {
     l.section(tr("Taken over from Windows"));
     l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
     l.toggle("Ctrl+Win+1–9", tr("Switch directly to a desktop"), cfg.general.desk_keys, |c| c.general.desk_keys ^= true);
+    l.toggle("Win+T", tr("Hides the bar or shows it"), cfg.general.bar_key, |c| c.general.bar_key ^= true);
     let profile_hint = format!("Ctrl+Win+F9–F11 · {} / {}", tr("Standard"), tr("Focus layout"));
     l.pick(
         tr("Bar profile"),
