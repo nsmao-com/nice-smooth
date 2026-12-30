@@ -733,6 +733,7 @@ Glow at the screen edge = Resplandor en el borde de la pantalla
 Glow when an app opens or flashes = Iluminar el borde al abrirse o parpadear una aplicación
 Never = Nunca
 When in the way = Cuando estorbe
+Only avoid the active window = Evitar solo la ventana activa
 Always = Siempre
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = La barra se retira cuando una ventana la alcanza. La píldora sigue saliendo para notificaciones, códigos y volumen.
 The pill still comes out for notifications, codes and the volume. = La píldora sigue saliendo para notificaciones, códigos y volumen.

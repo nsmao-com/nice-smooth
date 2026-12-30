@@ -730,6 +730,7 @@ Glow at the screen edge = Leuchten am Bildschirmrand
 Glow when an app opens or flashes = Aufleuchten beim Öffnen oder Blinken einer App
 Never = Nie
 When in the way = Wenn im Weg
+Only avoid the active window = Nur dem aktiven Fenster ausweichen
 Always = Immer
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = Die Leiste weicht aus, wenn ein Fenster sie erreicht. Die Pille erscheint weiterhin für Meldungen, Codes und Lautstärke.
 The pill still comes out for notifications, codes and the volume. = Die Pille erscheint weiterhin für Meldungen, Codes und Lautstärke.

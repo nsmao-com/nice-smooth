@@ -731,6 +731,7 @@ Glow at the screen edge = Ekran kenarında parlama
 Glow when an app opens or flashes = Uygulama açıldığında veya yanıp söndüğünde kenarı aydınlat
 Never = Asla
 When in the way = Pencere örtünce
+Only avoid the active window = Yalnızca etkin pencereden kaçın
 Always = Her zaman
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = Pencere çubuğa değdiğinde çubuk gizlenir. Bildirimler, kodlar ve ses düzeyi için kapsül görünmeye devam eder.
 The pill still comes out for notifications, codes and the volume. = Bildirimler, kodlar ve ses düzeyi için kapsül görünmeye devam eder.

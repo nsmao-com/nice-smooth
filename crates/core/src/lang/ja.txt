@@ -729,6 +729,7 @@ Glow at the screen edge = 画面端の光の効果
 Glow when an app opens or flashes = アプリの起動時や点滅時に端を光らせる
 Never = しない
 When in the way = 重なるとき
+Only avoid the active window = アクティブなウィンドウのみを避ける
 Always = 常に
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = ウィンドウが重なっている間はバーが隠れます。通知、コード、音量のときはピルだけ出てきます。
 The pill still comes out for notifications, codes and the volume. = 通知、コード、音量のときはピルだけ出てきます。

@@ -728,6 +728,7 @@ Glow at the screen edge = Fényhatás a képernyő szélén
 Glow when an app opens or flashes = Fényjelzés az alkalmazás megnyitásakor vagy villogásakor
 Never = Soha
 When in the way = Ha útban van
+Only avoid the active window = Csak az aktív ablak elől térjen ki
 Always = Mindig
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = A sáv eltűnik, ha egy ablak eléri. A pirula így is előjön az értesítésekhez, kódokhoz és a hangerőhöz.
 The pill still comes out for notifications, codes and the volume. = A pirula így is előjön az értesítésekhez, kódokhoz és a hangerőhöz.

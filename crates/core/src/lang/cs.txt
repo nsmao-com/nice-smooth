@@ -730,6 +730,7 @@ Glow at the screen edge = Záře na okraji obrazovky
 Glow when an app opens or flashes = Rozsvítit okraj při spuštění nebo blikání aplikace
 Never = Nikdy
 When in the way = Když překáží
+Only avoid the active window = Uhýbat jen aktivnímu oknu
 Always = Vždy
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = Lišta se skryje, když se k ní přiblíží okno. Pilulka se dál vysouvá pro oznámení, kódy a hlasitost.
 The pill still comes out for notifications, codes and the volume. = Pilulka se dál vysouvá pro oznámení, kódy a hlasitost.

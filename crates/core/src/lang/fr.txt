@@ -727,6 +727,7 @@ Glow at the screen edge = Lueur au bord de l’écran
 Glow when an app opens or flashes = Éclairer le bord à l’ouverture ou au clignotement d’une appli
 Never = Jamais
 When in the way = Si recouverte
+Only avoid the active window = Éviter uniquement la fenêtre active
 Always = Toujours
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = La barre s'efface quand une fenêtre la recouvre. La pilule reste visible pour les notifications, codes et le volume.
 The pill still comes out for notifications, codes and the volume. = La pilule réapparaît pour les notifications, les codes et le volume.

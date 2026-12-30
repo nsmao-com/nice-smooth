@@ -77,7 +77,7 @@ choice!(
 );
 choice!(
     /// When the bar leaves by itself.
-    Hide { Never, Covered, Always }
+    Hide { Never, Covered, Always, Active }
 );
 choice!(
     /// Which screens tell about something new: all with a bar, the main one, or the one that is worked on.

@@ -3287,7 +3287,7 @@ impl App {
         // Nothing else tells that a window was maximised by its button. A hidden bar at the top has to know it too, to
         // leave the window in front its buttons.
         let follow = |id| match self.st.hide_on(id) {
-            Hide::Covered => true,
+            Hide::Covered | Hide::Active => true,
             Hide::Always => self.st.edge_for(id, Island::Apps) == Edge::Top,
             Hide::Never => self.bar_toggle.hidden.contains(&id) && self.st.edge_for(id, Island::Apps) == Edge::Top,
         };
@@ -3541,10 +3541,18 @@ impl App {
         let now = Instant::now();
         let mut exclusive = || self.exclusive.check(foreground, now, &self.to.exclusive);
         let front_full = wins::fullscreen_with(front, &mut exclusive);
+        // Opening a panel shouldn't change which app the bar is avoiding.
+        let active = if self.screens.iter().any(|s| s.input == front) {
+            self.st.active
+        } else if self.st.owner.contains_key(&front) {
+            front
+        } else {
+            wins::root_owner(front)
+        };
         self.reached.clear();
         for s in &self.screens {
-            let reaches = |w: &wins::Win| wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.hide_on(s.m.id) == Hide::Covered && in_sight(&self.st.wins, &behind).any(reaches) {
+            let mode = self.st.hide_on(s.m.id);
+            if avoids_window(mode, active, in_sight(&self.st.wins, &behind).map(|w| w.hwnd), |h| wins::reaches(h, s.m.id, s.area(&self.st))) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -5518,6 +5526,14 @@ fn take_placement(requests: &mut Vec<Placement>, id: &str, key: (isize, u32)) ->
     Some(monitor)
 }
 
+fn avoids_window(mode: Hide, active: isize, mut visible: impl Iterator<Item = isize>, reaches: impl Fn(isize) -> bool) -> bool {
+    match mode {
+        Hide::Covered => visible.any(reaches),
+        Hide::Active => visible.any(|h| h == active && reaches(h)),
+        Hide::Never | Hide::Always => false,
+    }
+}
+
 /// The windows that can cover something. `behind`: those the desktop was raised over.
 fn above_desktop<'a>(wins: &'a [wins::Win], behind: &'a [isize]) -> impl Iterator<Item = &'a wins::Win> {
     wins.iter().filter(|w| !w.minimized && !behind.contains(&w.hwnd))
@@ -5626,6 +5642,15 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn background_overlap_only_counts_when_avoiding_all_windows() {
+        let hides = |mode, active| avoids_window(mode, active, [10, 11].into_iter(), |h| h == 11);
+        assert!(hides(Hide::Covered, 10));
+        assert!(!hides(Hide::Active, 10));
+        assert!(hides(Hide::Active, 11));
+        assert!(!hides(Hide::Active, 12));
+        assert!(!avoids_window(Hide::Active, 11, [10].into_iter(), |_| true));
+    }
     #[test]
     fn only_new_windows_can_fulfil_launch_requests() {
         let mut pending = vec![];

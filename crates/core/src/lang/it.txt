@@ -730,6 +730,7 @@ Glow at the screen edge = Bagliore sul bordo dello schermo
 Glow when an app opens or flashes = Illumina il bordo quando un’app si apre o lampeggia
 Never = Mai
 When in the way = Quando d'intralcio
+Only avoid the active window = Evita solo la finestra attiva
 Always = Sempre
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = La barra scompare quando una finestra la raggiunge. La pillola compare comunque per notifiche, codici e volume.
 The pill still comes out for notifications, codes and the volume. = La pillola compare comunque per notifiche, codici e volume.

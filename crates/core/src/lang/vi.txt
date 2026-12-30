@@ -731,6 +731,7 @@ Glow at the screen edge = Hiệu ứng phát sáng ở cạnh màn hình
 Glow when an app opens or flashes = Sáng mép màn hình khi ứng dụng mở hoặc nhấp nháy
 Never = Không bao giờ
 When in the way = Khi vướng cửa sổ
+Only avoid the active window = Chỉ tránh cửa sổ đang hoạt động
 Always = Luôn luôn
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = Thanh tự ẩn khi có cửa sổ chạm tới. Nút trung tâm vẫn hiện thông báo, mã đăng nhập và âm lượng.
 The pill still comes out for notifications, codes and the volume. = Nút trung tâm vẫn hiện thông báo, mã đăng nhập và âm lượng.

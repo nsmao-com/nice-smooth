@@ -728,6 +728,7 @@ Glow at the screen edge = 화면 가장자리 빛 효과
 Glow when an app opens or flashes = 앱이 열리거나 깜박이면 가장자리 밝히기
 Never = 사용 안 함
 When in the way = 창과 겹칠 때
+Only avoid the active window = 활성 창만 피하기
 Always = 항상
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = 창이 바에 닿으면 바가 숨겨집니다. 알림, 코드, 볼륨을 표시할 때는 캡슐이 나타납니다.
 The pill still comes out for notifications, codes and the volume. = 알림, 코드, 볼륨을 표시할 때는 캡슐이 나타납니다.

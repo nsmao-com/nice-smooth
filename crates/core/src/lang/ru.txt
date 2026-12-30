@@ -731,6 +731,7 @@ Glow at the screen edge = Свечение у края экрана
 Glow when an app opens or flashes = Подсветка при запуске или мигании приложения
 Never = Никогда
 When in the way = Когда мешает
+Only avoid the active window = Уступать место только активному окну
 Always = Всегда
 The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume. = Панель скрывается, когда её касается окно. Капсула появляется для уведомлений, кодов и громкости
 The pill still comes out for notifications, codes and the volume. = Капсула появляется для уведомлений, кодов и громкости

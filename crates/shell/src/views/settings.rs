@@ -775,9 +775,13 @@ fn has_bar(l: &mut List, key: &str) -> bool {
     on
 }
 fn hiding(l: &mut List, now: Hide, set: impl Fn(Hide) -> Change) {
-    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), Hide::Covered), (tr("Always"), Hide::Always)];
+    let mid = if now == Hide::Active { Hide::Active } else { Hide::Covered };
+    let items = [(tr("Never"), Hide::Never), (tr("When in the way"), mid), (tr("Always"), Hide::Always)];
     let hint = if l.ui.st.cfg.bar.click_edge { tr("Click the edge to show the bar") } else { tr("Touch the screen edge to bring it back") };
     l.pick(tr("Hide by itself"), hint, &items.map(|(name, h)| (name, now == h, set(h))));
+    if matches!(now, Hide::Covered | Hide::Active) {
+        l.switch(tr("Only avoid the active window"), "", now == Hide::Active, Act::Set(set(if now == Hide::Active { Hide::Covered } else { Hide::Active })));
+    }
 }
 fn hiding_delays(l: &mut List, now: Hide, screen: Option<&str>) {
     if matches!(now, Hide::Never) {
@@ -797,7 +801,7 @@ fn hiding_note(l: &mut List, now: Hide) {
     match now {
         Hide::Never => {}
         Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
-        Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
+        Hide::Always | Hide::Active => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
     }
 }
 
@@ -2145,6 +2149,23 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn active_window_avoidance_is_a_per_screen_choice() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.displays = [(0, "desk"), (1, "tv")].map(|(monitor, k)| Display { monitor, key: k.into(), name: k.into(), mirrors: vec![] }).into();
+        st.only = Some("tv".into());
+        st.cfg.bar.hide = Hide::Covered;
+        for expected in [Hide::Active, Hide::Covered] {
+            let out = easel.draw(&st, screen(900.), (612., 1800.), |ui| body(ui, Page::Bar));
+            let toggle = out.spots.iter().find(|s| s.label == tr("Only avoid the active window")).unwrap();
+            let Act::Set(change) = &toggle.act else { panic!() };
+            change(&mut st.cfg);
+            st.cfg = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!((st.hide_on(0), st.hide_on(1)), (Hide::Covered, expected));
+        }
+        assert!(!st.cfg.bar.screens.contains_key("tv"));
+    }
     #[test]
     fn position_picker_changes_only_the_selected_screen_and_panels_follow() {
         use crate::ui::tests::{screen, state, Easel};
