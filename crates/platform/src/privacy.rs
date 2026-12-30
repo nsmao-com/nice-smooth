@@ -1,7 +1,9 @@
 //! Which programs are using the microphone or the camera right now, and whether others see the screen.
 use crate::audio::Ears;
 use crate::Post;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, sync_channel, Sender, SyncSender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Media::MediaFoundation::*;
@@ -61,7 +63,25 @@ fn using(what: &str) -> Vec<String> {
 /// Can others see the screen? Windows knows when a presentation goes on, when a second screen shows the same, and which
 /// programs take the picture of the screen through it. Those that take it from the graphics card go unnoticed.
 pub fn shared() -> bool {
-    crate::wins::presenting() || crate::power::duplicated() || !using("graphicsCaptureProgrammatic").is_empty()
+    static CHECK: OnceLock<SyncSender<Sender<bool>>> = OnceLock::new();
+    let worker = CHECK.get_or_init(|| {
+        let (send, requests) = sync_channel::<Sender<bool>>(1);
+        crate::util::thread("screen sharing", move || {
+            for reply in requests {
+                let shared = crate::wins::presenting() || crate::power::duplicated() || !using("graphicsCaptureProgrammatic").is_empty();
+                let _ = reply.send(shared);
+            }
+        });
+        send
+    });
+    shared_within(worker, Duration::from_millis(40))
+}
+
+// Explorer can stall for seconds when a video starts. A delayed "private"
+// answer must never release a later message during a presentation.
+fn shared_within(worker: &SyncSender<Sender<bool>>, budget: Duration) -> bool {
+    let (reply, answer) = channel();
+    worker.try_send(reply).is_err() || answer.recv_timeout(budget).unwrap_or(true)
 }
 
 /// The processes that get pictures from a camera.
@@ -173,6 +193,23 @@ pub fn watch(post: Post<InUse>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn slow_sharing_check_stays_quiet_and_never_reuses_a_late_answer() {
+        let (worker, requests) = sync_channel(1);
+        assert!(shared_within(&worker, Duration::ZERO));
+        assert!(shared_within(&worker, Duration::ZERO));
+        assert!(requests.recv().unwrap().send(false).is_err());
+        assert!(requests.try_recv().is_err());
+        let task = std::thread::spawn(move || {
+            for result in [true, false] {
+                requests.recv().unwrap().send(result).unwrap();
+            }
+        });
+        assert!(shared_within(&worker, Duration::from_secs(2)));
+        assert!(!shared_within(&worker, Duration::from_secs(2)));
+        task.join().unwrap();
+        assert!(shared_within(&worker, Duration::ZERO));
+    }
     #[test]
     fn what_was_open_before_the_start_is_not_in_use() {
         assert!(open(Some(200), Some(0), 100));
