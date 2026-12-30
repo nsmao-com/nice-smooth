@@ -1,6 +1,7 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
+use smooth_core::lyrics::Line;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,6 +13,58 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 
 type Session = GlobalSystemMediaTransportControlsSession;
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
+
+/// A timeline update must not convert the same recording again. Always convert
+/// from the original, never from a previous (possibly lossy) display variant.
+#[derive(Default)]
+pub struct LyricDisplay {
+    language: &'static str,
+    source: Arc<[Line]>,
+    shown: Arc<[Line]>,
+}
+
+fn kana_or_hangul(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, 'ぁ'..='ヿ' | 'ｦ'..='ﾟ' | '가'..='힣' | 'ㄱ'..='ㆎ' | '\u{1100}'..='\u{11ff}'))
+}
+
+impl LyricDisplay {
+    pub fn lines(&mut self, language: &'static str, title: &str, artist: &str, lines: &Arc<[Line]>) -> Arc<[Line]> {
+        use windows::Win32::Globalization::{LCMapStringEx, LCMAP_SIMPLIFIED_CHINESE, LCMAP_TRADITIONAL_CHINESE};
+        let (locale, flag) = match language {
+            "zh-cn" => (w!("zh-CN"), LCMAP_SIMPLIFIED_CHINESE),
+            "zh-tw" => (w!("zh-TW"), LCMAP_TRADITIONAL_CHINESE),
+            _ => return lines.clone(),
+        };
+        if kana_or_hangul(title) || kana_or_hangul(artist) {
+            return lines.clone();
+        }
+        if language == self.language && Arc::ptr_eq(lines, &self.source) {
+            return self.shown.clone();
+        }
+        self.language = language;
+        self.source = lines.clone();
+        self.shown = lines.clone();
+        if lines.iter().any(|l| kana_or_hangul(&l.text)) || !lines.iter().any(|l| l.text.chars().any(|c| matches!(c, '一'..='鿿'))) {
+            return lines.clone();
+        }
+        let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+        let src: Vec<u16> = text.encode_utf16().collect();
+        let mut buf = vec![0; src.len()];
+        // Positive source length: neither buffer includes a terminating NUL.
+        let n = unsafe { LCMapStringEx(locale, flag, &src, Some(&mut buf), None, None, Default::default()) };
+        if n > 0 {
+            if let Ok(mut mapped) = String::from_utf16(&buf[..n as usize]) {
+                if language == "zh-tw" {
+                    mapped = mapped.replace('墻', "牆");
+                }
+                if mapped != text && mapped.split('\n').count() == lines.len() {
+                    self.shown = lines.iter().zip(mapped.split('\n')).map(|(l, s)| Line { at: l.at, text: s.into() }).collect();
+                }
+            }
+        }
+        self.shown.clone()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Track {
@@ -560,6 +613,22 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lyric_display_converts_locally_without_retiming_or_changing_other_scripts() {
+        let mut display = LyricDisplay::default();
+        let lines: Arc<[Line]> = smooth_core::lyrics::parse("[00:00.25]軟體\n[00:01]\n[00:02]音乐\n[00:03]").into();
+        let cn = display.lines("zh-cn", "", "", &lines);
+        assert_eq!(cn[0].text, "软体");
+        assert!(Arc::ptr_eq(&cn, &display.lines("zh-cn", "", "", &lines)));
+        let tw = display.lines("zh-tw", "", "", &lines);
+        assert_eq!(tw[2].text, "音樂");
+        assert_eq!(tw.iter().map(|l| l.at).collect::<Vec<_>>(), [0.25, 1., 2., 3.]);
+        for (lang, title, artist) in [("en", "", ""), ("zh-tw", "かな", ""), ("zh-cn", "", "한글")] {
+            assert!(Arc::ptr_eq(&lines, &display.lines(lang, title, artist, &lines)));
+        }
+        let japanese = smooth_core::lyrics::parse("[00:00]音楽\n[00:02]テスト").into();
+        assert!(Arc::ptr_eq(&japanese, &display.lines("zh-cn", "", "", &japanese)));
+    }
     #[test]
     fn position_and_seek_share_the_same_timeline_origin() {
         for start in [0, -500_000_000, 900_000_001] {

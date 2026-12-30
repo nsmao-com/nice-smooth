@@ -50,7 +50,15 @@ pub fn parse(lrc: &str) -> Vec<Line> {
 /// The title without what shops and video sites add to it.
 fn plain(title: &str) -> String {
     const EXTRA: [&str; 14] = ["feat", "ft.", "official", "video", "vídeo", "clipe", "audio", "áudio", "lyric", "remaster", "visuali", "explicit", "4k", " hd"];
-    let extra = |s: &str| EXTRA.iter().any(|x| format!(" {}", s.to_lowercase()).contains(x));
+    let extra = |s: &str| {
+        let lower = s.to_lowercase();
+        let suffix = lower.trim_start_matches(['(', '[']).trim();
+        if let Some(source) = suffix.strip_prefix("from ") {
+            let source = source.trim();
+            return [('"', '"'), ('“', '”'), ('‘', '’'), ('\'', '\'')].iter().any(|&(open, close)| source.strip_prefix(open).and_then(|s| s.strip_suffix(close)).is_some_and(|s| !s.trim().is_empty()));
+        }
+        EXTRA.iter().any(|x| format!(" {lower}").contains(x))
+    };
     let mut t = title.trim().to_string();
     while let Some(open) = t.char_indices().filter(|c| matches!(c.1, '(' | '[')).map(|c| c.0).find(|i| extra(t[*i..].split([')', ']']).next().unwrap_or(""))) {
         let end = t[open..].find([')', ']']).map_or(t.len(), |e| open + e + 1);
@@ -120,6 +128,12 @@ mod tests {
             ("Song - 2011 Remaster", "Song"),
             ("Song (Part 2)", "Song (Part 2)"),
             ("Song - Live", "Song - Live"),
+            ("Song (From \"A Film\")", "Song"),
+            ("Song - From “A Film”", "Song"),
+            ("Song [FROM 'A Film']", "Song"),
+            ("Song - From The Start", "Song - From The Start"),
+            ("Song (From The Vault)", "Song (From The Vault)"),
+            ("Song - From \"Unclosed", "Song - From \"Unclosed"),
             ("Canção (Clipe Oficial", "Canção"),
             ("(Official Video)", "(Official Video)"),
         ] {

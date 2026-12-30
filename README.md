@@ -52,6 +52,9 @@ Smooth remembers the app ID, not the song or browser tab. Unpin on the card or i
 Click an empty area of the standalone player to collapse it. For Apple Music on Windows,
 lyrics highlight one second early to compensate for coarse position updates. Clicking a line
 still seeks to its original timestamp.
+The pill centers the current lyric, showing title and artist instead during gaps. Quoted soundtrack
+credits are dropped for lookup. In Chinese, Windows converts lyrics locally to the interface script;
+tracks with kana or Hangul are left alone. Character mapping can miss context-dependent spellings.
 To keep the song, lyrics and playback controls without the audio animation, turn off
 *Settings → Islands → Music waveform*. Smooth stops listening for levels when no waveform is visible.
 Long titles stop scrolling when playback pauses.

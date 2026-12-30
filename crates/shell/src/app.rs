@@ -537,6 +537,7 @@ pub struct App {
     mixing: bool,
     /// Songs whose words were asked for, `None` until there is an answer.
     songs: HashMap<String, Option<Vec<Song>>>,
+    lyric_display: media::LyricDisplay,
     /// The song to ask for next.
     wish: String,
     /// Whether somebody can see the words.
@@ -747,6 +748,7 @@ impl App {
             listening: None,
             mixing: false,
             songs: HashMap::new(),
+            lyric_display: Default::default(),
             wish: String::new(),
             sings: false,
             used: (String::new(), util::now()),
@@ -2760,6 +2762,9 @@ impl App {
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.st.tray_pictures(&[]);
+        if previous != smooth_core::i18n::tag() {
+            self.lyrics();
+        }
     }
     /// Without transparency in Windows there is nothing to blur, and a contrast theme wants a plain background.
     fn solid(&self) -> bool {
@@ -2959,8 +2964,11 @@ impl App {
     /// nobody is asked before a song has played for a moment.
     fn lyrics(&mut self) {
         let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
-        let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
-        let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| s.lines.clone())));
+        let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t)));
+        let lines = found.and_then(|(all, t)| {
+            let chosen = lyrics::pick(all.as_ref()?, t.duration);
+            Some(chosen.map_or_else(|| [].into(), |s| self.lyric_display.lines(smooth_core::i18n::language_code(), &t.title, t.matching_artist(), &s.lines)))
+        });
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
         if wish != self.wish {
             self.cancel(Tick::Lyrics);
