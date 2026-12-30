@@ -2202,7 +2202,12 @@ impl State {
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !self.cfg.pill.brief && !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        !self.cfg.pill.brief
+            && !open
+            && now.playing
+            && !next.playing
+            && now.app == next.app
+            && ((self.cfg.home.new_songs && self.heard(now)) || self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -2221,7 +2226,7 @@ impl State {
         } else if changed {
             is.playing.then_some(Duration::from_millis(2500))
         } else {
-            (was.playing != is.playing).then_some(Duration::from_millis(1500))
+            (was.playing != is.playing && (live || !was.jumped(is))).then_some(Duration::from_millis(1500))
         }
     }
     pub fn announce_song(&mut self, next: Option<&os::media::Track>, now: Instant) -> bool {
@@ -3190,6 +3195,30 @@ pub mod tests {
         st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600, all_day: None }];
         assert!(st.between_songs(Some(&paused), false));
         assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
+    }
+    #[test]
+    fn seeking_does_not_announce_a_pause_or_resume_but_normal_controls_do() {
+        let mut st = with(vec![]);
+        st.cfg.home.new_songs = true;
+        let current = track("Player", true);
+        let mut pause = current.clone();
+        pause.at += Duration::from_secs(20);
+        pause.position = 20.;
+        pause.playing = false;
+        st.track = Some(current);
+        assert!(st.between_songs(Some(&pause), false));
+        assert!(!st.between_songs(Some(&pause), true));
+        assert!(st.song_news(Some(&pause)).is_some());
+        pause.position += 1.5;
+        assert!(st.song_news(Some(&pause)).is_none());
+        st.track = Some(pause.clone());
+        let mut resumed = pause;
+        resumed.playing = true;
+        assert!(st.song_news(Some(&resumed)).is_some());
+        resumed.position = 4.;
+        assert!(st.song_news(Some(&resumed)).is_none());
+        resumed.title = "Next".into();
+        assert!(st.song_news(Some(&resumed)).is_some());
     }
     #[test]
     fn a_new_song_is_shown_for_a_moment_if_that_is_wanted() {

@@ -52,7 +52,18 @@ impl Track {
     }
 
     pub fn now(&self) -> f64 {
-        let p = self.position + if self.playing { self.at.elapsed().as_secs_f64() } else { 0.0 };
+        self.position_at(Instant::now())
+    }
+
+    /// Compare both readings at the same instant, not when a deferred
+    /// pause finally reaches the UI.
+    pub fn jumped(&self, next: &Self) -> bool {
+        let at = self.at.max(next.at);
+        (self.position_at(at) - next.position_at(at)).abs() >= 1.5
+    }
+
+    fn position_at(&self, at: Instant) -> f64 {
+        let p = self.position + if self.playing { at.saturating_duration_since(self.at).as_secs_f64() } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
@@ -71,7 +82,7 @@ impl PartialEq for Track {
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
             && (self.source, self.sources) == (o.source, o.sources)
-            && (self.now() - o.now()).abs() < 1.5
+            && !self.jumped(o)
     }
 }
 
