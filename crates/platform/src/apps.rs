@@ -123,19 +123,31 @@ struct StartLink {
     path: PathBuf,
 }
 
+fn link_name(parent: Option<&IShellItem>, path: &Path) -> Option<String> {
+    let display = |i: IShellItem| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }.map(take).ok();
+    // Ask the folder directly instead of resolving every ancestor of each
+    // shortcut. Keep the absolute path fallback for unusual shell namespaces.
+    let relative = || {
+        let name = HSTRING::from(path.file_name()?);
+        let item = unsafe { SHCreateItemFromRelativeName(parent?, &name, None) }.ok()?;
+        display(item)
+    };
+    relative().or_else(|| display(item(&path.to_string_lossy()).ok()?))
+}
+
 fn start_links(localized_only: bool) -> Vec<StartLink> {
-    // As Windows shows it, which can be in another language than on the disk.
-    let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<StartLink>, localized_only: bool) {
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, skip: &[PathBuf], out: &mut Vec<StartLink>, localized_only: bool) {
         // Let the shell resolve localized names; never evaluate desktop.ini resources ourselves.
         let read_links = !localized_only || at.join("desktop.ini").is_file();
+        let parent = std::cell::OnceCell::new();
+        let shown = |p: &Path| link_name(parent.get_or_init(|| item(&at.to_string_lossy()).ok()).as_ref(), p);
         for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let p = f.path();
             if f.file_type().is_ok_and(|t| t.is_dir()) {
                 if depth < 5 && !skip.contains(&p) {
                     // Windows shows one level: what is in a folder of a folder is in the first one.
                     let name = if localized_only { None } else { folder.map(str::to_string).or_else(|| shown(&p)) };
-                    walk(&p, name.as_deref(), depth + 1, shown, skip, out, localized_only);
+                    walk(&p, name.as_deref(), depth + 1, skip, out, localized_only);
                 }
             } else if read_links && p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
                 out.extend(shown(&p).map(|name| StartLink { name, folder: folder.map(str::to_string), path: p }));
@@ -146,7 +158,7 @@ fn start_links(localized_only: bool) -> Vec<StartLink> {
     let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
     let mut out = vec![];
     for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
-        walk(&root, None, 0, &shown, &skip, &mut out, localized_only);
+        walk(&root, None, 0, &skip, &mut out, localized_only);
     }
     out
 }
@@ -948,6 +960,24 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn relative_and_full_start_names_agree() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let root = std::env::temp_dir().join(format!("smooth-folders-{}", std::process::id()));
+        let folder = root.join("工具 & Łódź");
+        std::fs::create_dir_all(&folder).unwrap();
+        let link = folder.join("工具 & Łódź.lnk");
+        write_link(&link, &std::env::current_exe().unwrap().to_string_lossy(), "", "").unwrap();
+        for path in [&folder, &link] {
+            let parent = item(&path.parent().unwrap().to_string_lossy()).unwrap();
+            let direct = link_name(None, path).unwrap();
+            assert!(!direct.is_empty());
+            assert_eq!(link_name(Some(&parent), path).unwrap(), direct);
+        }
+        std::fs::remove_file(link).unwrap();
+        std::fs::remove_dir(folder).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
     #[test]
     fn localized_names_are_unique_and_package_specific() {
         let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..Default::default() };
