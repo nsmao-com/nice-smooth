@@ -115,6 +115,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Progress => Some(format!("{} · {}", s.label, s.detail)),
             Island::TaskView | Island::Switcher | Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
@@ -269,6 +270,12 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
             let (usage, day) = st.screen_usage();
             span(usage.total(day))
         }
+        Island::Progress => st
+            .progress_rows(monitor)
+            .into_iter()
+            .map(|(_, id, p)| format!("{} · {} {}", st.app_name(id), progress_style(&st.pal, p.pace).1, smooth_core::i18n::percent(p.percent)))
+            .collect::<Vec<_>>()
+            .join(", "),
         Island::Notifications => st.unread().to_string(),
         Island::Todos => st.todos.iter().filter(|t| !t.done).count().to_string(),
         Island::Pill if st.pill(monitor) == Pill::Idle => match &st.weather {
@@ -328,6 +335,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Progress => w("Task progress"),
         Island::Clock => None,
         Island::Notifications => w("Notifications"),
         Island::Todos => w("To do"),
@@ -898,6 +906,14 @@ fn rings_on_bar(f: &mut Flow, st: &State, ctx: Ctx) {
     }
 }
 
+pub(super) fn progress_style(c: &Palette, pace: Pace) -> (Color, &'static str) {
+    match pace {
+        Pace::Going => (c.accent, tr("At work")),
+        Pace::Paused => (c.warn, tr("Paused")),
+        Pace::Failed => (c.bad, tr("Stopped by an error")),
+    }
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     if i.meter() && st.cfg.bar.meter_mode() == Some(Meters::Together) {
@@ -1360,6 +1376,26 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let level = st.github.iter().find(|d| d.0 == day.add(-i)).map_or(0, |d| d.1);
                 f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
                 f.gap(if i > 0 { 3.0 } else { 0.0 });
+            }
+        }
+        Island::Progress => {
+            let rows = st.progress_rows(ctx.monitor);
+            if let Some(&(_, id, p)) = rows.iter().min_by_key(|(_, _, p)| match p.pace {
+                Pace::Failed => 0,
+                Pace::Paused => 1,
+                Pace::Going => 2,
+            }) {
+                let (col, _) = progress_style(&c, p.pace);
+                f.add(28., |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 12., 2.4, p.percent as f32 / 100., col, c.track);
+                    ui.picture(&IconRef::App(id.into()), r.center(16., 16.));
+                });
+                f.gap(6.);
+                f.sized(&smooth_core::i18n::percent(p.percent), "100%", 13., 600, c.text);
+                if rows.len() > 1 {
+                    f.gap(4.);
+                    f.sized(&format!("+{}", rows.len() - 1), "+9", 12., 600, c.dim);
+                }
             }
         }
         Island::ScreenTime => {

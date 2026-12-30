@@ -241,6 +241,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tasks.extend(smooth_core::tasks::recent(&st.tasks, lately.iter().map(String::as_str), 2));
             return Some(vec![]);
         }
+        "progress-panel" | "progress-island" => {
+            pick(st, "bar-progress");
+            if name == "progress-panel" {
+                What::Widget(Island::Progress)
+            } else {
+                What::Island(Island::Progress)
+            }
+        }
         "bar-progress" => {
             use smooth_platform::tray::{Pace, Progress};
             let windows: Vec<isize> = st.tasks.iter().filter_map(|t| t.windows.first().copied()).collect();

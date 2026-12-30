@@ -114,7 +114,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ShowDesktop | I::TouchKeyboard | I::TaskView | I::Switcher) => 0,
         What::Island(I::Batteries) => NET | POWER,
         What::Island(I::Desktops | I::RecycleBin) => APPS,
-        What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
+        What::Island(I::Apps | I::Progress) | What::Widget(I::Apps | I::Progress) => APPS | ICONS,
         What::Island(I::Memory) => MEMORY,
         What::Island(I::Cpu) => CPU,
         What::Island(I::Gpu) => GPU,

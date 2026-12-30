@@ -711,13 +711,7 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         return unsafe { DefWindowProcW(h, m, w, l) };
     }
     if let DONE | PACE = m {
-        let news = HOST.with_borrow_mut(|host| {
-            let host = host.as_mut()?;
-            put_progress(&mut host.progress, w.0 as isize, m, l.0).then(|| (host.post.clone(), host.progress.clone()))
-        });
-        if let Some((post, all)) = news {
-            post(Event::Progress(all));
-        }
+        progress(|all| put_progress(all, w.0 as isize, m, l.0));
     }
     if m == OVERLAY {
         // The icon belongs to the program and may be gone once it has its answer.
@@ -727,6 +721,16 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         badges(|all| put_badge(all, w.0 as isize, image));
     }
     real_tasks().map_or(LRESULT(0), |real| pass(real, m, w, l))
+}
+/// Keep the UI snapshot in sync even when a window closes without reporting completion.
+fn progress(change: impl FnOnce(&mut HashMap<isize, Progress>) -> bool) {
+    let news = HOST.with_borrow_mut(|host| {
+        let host = host.as_mut()?;
+        change(&mut host.progress).then(|| (host.post.clone(), host.progress.clone()))
+    });
+    if let Some((post, all)) = news {
+        post(Event::Progress(all));
+    }
 }
 /// Change them, and tell if anything did.
 fn badges(change: impl FnOnce(&mut Badges) -> bool) {
@@ -898,7 +902,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     all.retain(|w, _| crate::wins::exists(*w));
                     n != all.len()
                 });
-                HOST.with_borrow_mut(|host| host.iter_mut().for_each(|host| host.progress.retain(|w, _| crate::wins::exists(*w))));
+                progress(|all| {
+                    let n = all.len();
+                    all.retain(|w, _| crate::wins::exists(*w));
+                    n != all.len()
+                });
                 // Explorer raises its own window now and then; whoever is in front gets the icons.
                 let mut first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 let mut back = false;

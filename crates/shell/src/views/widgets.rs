@@ -133,6 +133,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             }
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if limits_empty(st) { 210.0 } else { plans_height(st) }).min(max)),
             Island::Github => (400.0, 260.0),
+            Island::Progress => {
+                let rows = st.progress_rows(ctx.monitor).len();
+                let height = if rows == 0 { 150. } else { rows as f32 * PROGRESS_ROW };
+                (372f32.min(ctx.w - 32.), (PAD * 2. + 30. + height).min(crate::layout::popover_room(st, ctx)).min(max))
+            }
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + if st.cfg.bar.screen_session { 0. } else { 126. } + 6.0 * 38.0),
             Island::Notifications | Island::Todos => (440f32.min(ctx.w - 32.), super::home::list_height(st, if *i == Island::Todos { Tab::Todo } else { Tab::Notes }).min(max)),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -361,6 +366,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Progress => {
+            let rows = st.progress_rows(ui.ctx.monitor);
+            title(ui, &mut a, tr("Task progress"), &rows.len().to_string());
+            if rows.is_empty() {
+                ui.empty(a, g::DOWNLOAD, tr("Nothing here yet"), "");
+            } else {
+                ui.out.body = Some((a, rows.len() as f32 * PROGRESS_ROW));
+            }
+        }
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -1256,7 +1270,42 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
     ui.out.thumbs.push((w.hwnd, shot));
 }
 
+const PROGRESS_ROW: f32 = 72.;
+
+fn task_progress(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for (w, id, p) in st.progress_rows(ui.ctx.monitor) {
+        let r = a.cut_top(PROGRESS_ROW).inset(0., 3.);
+        let (col, status) = progress_style(&c, p.pace);
+        let label = st.window_label(ui.ctx.monitor, w);
+        let app = st.app_name(id);
+        let pct = smooth_core::i18n::percent(p.percent);
+        let sub = if label == app { status.to_string() } else { format!("{app} · {status}") };
+        ui.card(r);
+        let mut inner = r.inset(12., 10.);
+        let bar = inner.cut_bottom(10.).cut_bottom(4.);
+        ui.picture(&IconRef::App(id.into()), inner.cut_left(32.).center(24., 24.));
+        inner.cut_left(10.);
+        ui.right(&pct, inner.cut_right(44.), 13., 600, col);
+        inner.cut_right(8.);
+        ui.text(&label, inner.cut_top(20.), 13., 600, c.text);
+        ui.text(&sub, inner, 12., 400, c.dim);
+        ui.p.fill(bar, 2., c.track);
+        let fill = bar.w * p.percent as f32 / 100.;
+        if fill > 0. {
+            ui.p.fill(rect(bar.x, bar.y, fill, bar.h), 2., col);
+        }
+        let spot = ui.spot(r, &label, 14., Act::Window(w.hwnd));
+        spot.detail = format!("{sub} ({pct})");
+        spot.tip = Some(format!("{label} · {sub}"));
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Progress) {
+        return task_progress(ui);
+    }
     if *w == What::Widget(Island::Disk) {
         let (st, c) = (ui.st, ui.c);
         let mut a = ui.p.area();
@@ -1571,6 +1620,51 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn task_progress_only_shows_live_local_windows_and_protects_private_titles() {
+        use smooth_platform::tray::{Pace, Progress};
+        let (mut st, easel) = (example(), Easel::new());
+        let mut ctx = Ctx { apps: 1, monitor: 1, w: 900., h: 400. };
+        let what = What::Widget(Island::Progress);
+        let island = Island::Progress;
+        let shown = |st: &State, ctx: &mut Ctx, grown| crate::layout::islands(st, &easel.gfx.shared, ctx, grown).iter().any(|i| i.0 == island);
+        assert!(st.cfg.bar.zone(island).is_none());
+        st.cfg.bar.order.retain(|i| i.fixed());
+        st.cfg.bar.put(island, Some(smooth_core::config::Zone::Right));
+        st.cfg.bar.badges = false;
+        st.cfg.bar.apps_on = smooth_core::config::AppsOn::Own;
+        (st.main, st.bars) = (1, vec![1, 2]);
+        assert!(!shown(&st, &mut ctx, None));
+        st.tasks.push(smooth_core::tasks::Task { id: "Player".into(), pinned: false, windows: (1..=10).collect() });
+        for hwnd in 2..=9 {
+            st.owner.insert(hwnd, "Player".into());
+            st.wins.push(Win { hwnd, monitor: if hwnd == 9 { 2 } else { 1 }, ..st.wins[0].clone() });
+        }
+        st.away.push(8);
+        for hwnd in 1..=11 {
+            st.progress.insert(hwnd, Progress { percent: hwnd as u8 * 8, pace: [Pace::Going, Pace::Paused, Pace::Failed][hwnd as usize % 3] });
+        }
+        assert_eq!(st.progress_rows(1).len(), 7);
+        assert!(shown(&st, &mut ctx, None));
+        assert_eq!(st.progress_rows(2).len(), 1);
+        let bounds = size(&st, ctx, &what);
+        let (area, total) = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what)).body.unwrap();
+        assert!(area.h < total && bounds.1 <= ctx.h - 90.);
+        assert_eq!(total, 7. * PROGRESS_ROW);
+        let list = |st: &State| easel.draw(st, ctx, (area.w, total), |ui| body(ui, &what)).spots;
+        let spots = list(&st);
+        assert_eq!(spots.len(), 7);
+        assert_eq!(spots[0].label, "Other.exe");
+        assert!(spots.iter().enumerate().all(|(i, s)| matches!(s.act,Act::Window(h) if h == i as isize+1) && s.r.bottom() <= total));
+        st.displays = vec![Display { monitor: 1, key: "private".into(), name: String::new(), mirrors: vec![] }];
+        st.cfg.bar.on_screen("private", |s| s.private_previews = true);
+        assert!(list(&st).iter().all(|s| !format!("{} {} {:?}", s.label, s.detail, s.tip).contains("Other.exe")));
+        st.progress.clear();
+        assert!(shown(&st, &mut ctx, Some((island, bounds))));
+        assert!(!shown(&st, &mut ctx, None));
+        assert!(easel.draw(&st, ctx, size(&st, ctx, &what), |ui| draw(ui, &what)).body.is_none());
     }
 
     #[test]

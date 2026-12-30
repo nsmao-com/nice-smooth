@@ -2350,6 +2350,27 @@ impl State {
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
         t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
     }
+    /// Reports belong to windows, not apps. Follow taskbar order rather than
+    /// sorting by percent: a row must not move underneath an incoming click.
+    pub fn progress_rows(&self, monitor: isize) -> Vec<(&os::wins::Win, &str, os::tray::Progress)> {
+        if self.progress.is_empty() || !self.cfg.general.replace_taskbar {
+            return Vec::new();
+        }
+        let own = self.own_only(monitor);
+        let mut rows = Vec::new();
+        for task in &self.tasks {
+            for h in &task.windows {
+                let Some(&p) = self.progress.get(h) else { continue };
+                if self.away.contains(h) {
+                    continue;
+                }
+                if let Some(w) = self.wins.iter().find(|w| w.hwnd == *h && (!own || self.belongs(w, monitor))) {
+                    rows.push((w, task.id.as_str(), p));
+                }
+            }
+        }
+        rows
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains_key(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())

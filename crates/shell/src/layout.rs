@@ -102,6 +102,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     if hide_notifications(st) && grown.is_none_or(|g| g.0 != Island::Notifications) {
         items.retain(|i| i.kind != Island::Notifications);
     }
+    items.retain(|i| i.kind != Island::Progress || grown.is_some_and(|g| g.0 == i.kind) || !st.progress_rows(ctx.monitor).is_empty());
     // A panel that grows out of the pill brings it back while it is open.
     let shield = bar::shield_on(st, ctx.monitor);
     if st.pill_away(ctx.monitor) && shield != Some(Island::Pill) && grown.is_none_or(|g| g.0 != Island::Pill) {
@@ -290,6 +291,7 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
         Island::Tray => bar::size(st, sh, ctx, i).0 == 0.0,
         Island::Pill => st.pill_away(ctx.monitor),
         Island::Notifications => hide_notifications(st),
+        Island::Progress => st.progress_rows(ctx.monitor).is_empty(),
         _ => false,
     };
     st.islands_on(ctx.monitor).filter(|i| !empty(*i) && !there.iter().any(|t| t.0 == *i)).collect()

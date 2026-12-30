@@ -192,6 +192,8 @@ impl List<'_, '_, '_> {
         self.warn = self.lost.get_or_insert_with(|| crate::layout::no_room(ui.st, ui.p.shared(), ui.ctx)).contains(&i);
         if self.warn {
             tr("Not enough room on this screen")
+        } else if i == Island::Progress {
+            tr("Downloads and copies reported to the taskbar")
         } else {
             ""
         }
@@ -326,6 +328,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Ai => tr("AI limits"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
+        Island::Progress => tr("Task progress"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::RecycleBin => tr("Recycle Bin"),
         Island::ShowDesktop => tr("Show desktop"),
