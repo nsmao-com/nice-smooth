@@ -8,6 +8,7 @@ use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -477,6 +478,58 @@ impl Glass {
     }
 }
 
+// Windows 10 can keep posting a message per frame after a spring is at rest.
+// Keep the object alive until the final write, so its address cannot be reused.
+#[derive(Default)]
+struct Springs {
+    pending: HashMap<(usize, HSTRING), (CompositionObject, Instant, f32)>,
+    earliest: Option<Instant>,
+}
+thread_local! { static SPRINGS: RefCell<Springs> = RefCell::new(Springs::default()); }
+
+fn remember(o: CompositionObject, name: &HSTRING, spring: Spring, target: f32, delay: Duration) {
+    // Allow for the extra linear factor in critically damped motion, even on a 4K display.
+    let end = Instant::now() + delay + Duration::from_secs_f32(spring.settle(0.000_001));
+    SPRINGS.with_borrow_mut(|s| {
+        s.pending.insert((o.as_raw() as usize, name.clone()), (o, end, target));
+        s.earliest = Some(s.earliest.map_or(end, |t| t.min(end)));
+    });
+}
+
+pub(crate) fn replaced(o: &CompositionObject, name: &HSTRING) {
+    SPRINGS.with_borrow_mut(|s| {
+        if !s.pending.is_empty() {
+            s.pending.remove(&(o.as_raw() as usize, name.clone()));
+            if s.pending.is_empty() {
+                s.earliest = None;
+            }
+        }
+    });
+}
+
+/// Complete due springs on their owning UI thread. No per-frame timer.
+pub fn settle_springs(now: Instant) -> Option<Instant> {
+    SPRINGS.with_borrow_mut(|s| {
+        if s.earliest.is_some_and(|end| end <= now) {
+            s.earliest = None;
+            s.pending.retain(|(_, name), (o, end, target)| {
+                if *end <= now {
+                    let _ = write_scalar(o, name, *target);
+                    false
+                } else {
+                    s.earliest = Some(s.earliest.map_or(*end, |t| t.min(*end)));
+                    true
+                }
+            });
+        }
+        s.earliest
+    })
+}
+
+pub fn clear_springs() {
+    SPRINGS.with_borrow_mut(|s| *s = Springs::default());
+}
+
 /// Run one number on a spring in the compositor, starting from where it is and how fast it moves.
 pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: &mut Animated, target: f32, spring: Option<Spring>, now: Instant) -> Result<()> {
     let from = a.value(now);
@@ -489,7 +542,9 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
             x.SetInitialValue(&single(from)?)?;
             x.SetInitialVelocity(v)?;
             x.SetFinalValue(&single(target)?)?;
-            props.StartAnimation(name, &x)
+            props.StartAnimation(name, &x)?;
+            remember(props.cast()?, name, s, target, Duration::ZERO);
+            Ok(())
         }
         _ => {
             props.InsertScalar(name, target)?;
@@ -537,7 +592,12 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
     }
     a.InsertKeyFrameWithEasingFunction(1.0, to, &ease(&c)?)?;
     a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-    SIDES.iter().try_for_each(|n| v.StartAnimation(n, &a))
+    let o: CompositionObject = v.cast()?;
+    SIDES.iter().try_for_each(|n| {
+        o.StartAnimation(n, &a)?;
+        replaced(&o, n);
+        Ok(())
+    })
 }
 
 /// Set one number of something that may be moving, at once. An animation surely takes the place of
@@ -545,6 +605,12 @@ pub fn zoom(v: &impl Interface, from: Option<f32>, to: f32, time: Duration) -> R
 /// what it believes to be there already and does not know where the animation has got to.
 pub fn put(o: &impl Interface, name: &HSTRING, v: f32) -> Result<()> {
     let o: CompositionObject = o.cast()?;
+    write_scalar(&o, name, v)?;
+    replaced(&o, name);
+    Ok(())
+}
+
+fn write_scalar(o: &CompositionObject, name: &HSTRING, v: f32) -> Result<()> {
     let a = o.Compositor()?.CreateScalarKeyFrameAnimation()?;
     a.InsertKeyFrame(0.0, v)?;
     a.InsertKeyFrame(1.0, v)?;
@@ -555,24 +621,32 @@ pub fn put(o: &impl Interface, name: &HSTRING, v: f32) -> Result<()> {
 /// Send one number of something to a value: on a spring that starts from where it is, as fast as it
 /// moves, or from `from`; without a spring at once. It sets out `after` a while.
 pub fn go(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration) -> Result<()> {
-    let o: CompositionObject = o.cast()?;
-    let c = o.Compositor()?;
     // A spring without a way to go would not even start, and leave everything as it is.
     let Some(s) = on.filter(|_| from != Some(to)) else {
-        return put(&o, name, to);
+        return put(o, name, to);
     };
-    let a = c.CreateSpringScalarAnimation()?;
+    spring_to(o, name, from, to, s, after, None)
+}
+
+pub(crate) fn spring_to(o: &impl Interface, name: &HSTRING, from: Option<f32>, to: f32, s: Spring, after: Duration, velocity: Option<f32>) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let a = o.Compositor()?.CreateSpringScalarAnimation()?;
     a.SetDampingRatio(s.zeta)?;
     a.SetPeriod(span(s.period()))?;
     a.SetFinalValue(&single(to)?)?;
     if let Some(f) = from {
         a.SetInitialValue(&single(f)?)?;
     }
+    if let Some(speed) = velocity {
+        a.SetInitialVelocity(speed)?;
+    }
     if !after.is_zero() {
         a.SetDelayTime(span(after))?;
         a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
     }
-    o.StartAnimation(name, &a)
+    o.StartAnimation(name, &a)?;
+    remember(o, name, s, to, after);
+    Ok(())
 }
 pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>, after: Duration) -> Result<()> {
     SIDES.iter().try_for_each(|n| go(v, n, from, to, on, after))
@@ -581,4 +655,77 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::WinRT::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    // Pump the compositor on this test thread without opening a window.
+    fn messages(ms: u32) -> usize {
+        unsafe {
+            let timer = SetTimer(None, 0, ms, None);
+            assert_ne!(timer, 0);
+            let mut m = MSG::default();
+            let mut count = 0;
+            while GetMessageW(&mut m, None, 0, 0).as_bool() {
+                if m.message == WM_TIMER && m.hwnd.0.is_null() && m.wParam.0 == timer {
+                    break;
+                }
+                DispatchMessageW(&m);
+                count += 1;
+            }
+            KillTimer(None, timer).unwrap();
+            count
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows compositor"]
+    fn a_settled_spring_leaves_the_message_loop_idle() -> Result<()> {
+        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(options)? };
+        let c = Compositor::new()?;
+        let v = c.CreateContainerVisual()?;
+        let spring = Spring::new(24., 0.8);
+        go(&v, h!("Offset.X"), Some(200.), 0., Some(spring), Duration::ZERO)?;
+        let end = settle_springs(Instant::now()).unwrap();
+        messages(1200);
+        assert!(end <= Instant::now());
+        assert_eq!(settle_springs(Instant::now()), None);
+        messages(100);
+        let idle = messages(500);
+        assert!(idle < 6, "{idle} messages while idle");
+        Ok(())
+    }
+
+    #[test]
+    fn spring_completion_respects_delays_retargeting_and_keyframes() -> Result<()> {
+        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(options)? };
+        let c = Compositor::new()?;
+        let v: Visual = c.CreateContainerVisual()?.cast()?;
+        let s = Spring::new(20., 0.8);
+        let x = h!("Offset.X");
+        go(&v, x, Some(100.), 0., Some(s), Duration::ZERO)?;
+        let first = settle_springs(Instant::now()).unwrap();
+        go(&v, x, None, 80., Some(s), Duration::from_secs(2))?;
+        let second = settle_springs(first).unwrap();
+        assert!(second >= first + Duration::from_secs(2));
+        assert_eq!(SPRINGS.with_borrow(|s| s.pending.len()), 1);
+        crate::parts::push(&v, 40., 20., s)?;
+        scale(&v, None, 2., Some(s), Duration::ZERO)?;
+        assert_eq!(SPRINGS.with_borrow(|s| s.pending.len()), 4);
+        crate::play::hop(&v, 12., Duration::from_millis(250))?;
+        assert_eq!(SPRINGS.with_borrow(|s| s.pending.len()), 1);
+        put(&v, x, 42.)?;
+        assert_eq!(settle_springs(Instant::now()), None);
+        crate::play::dip(&v, 10., Some(s))?;
+        zoom(&v, None, 0.95, Duration::from_millis(150))?;
+        assert_eq!(SPRINGS.with_borrow(|s| s.pending.len()), 1);
+        assert_eq!(settle_springs(second), None);
+        Ok(())
+    }
 }

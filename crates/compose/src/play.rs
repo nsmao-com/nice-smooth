@@ -1,6 +1,6 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, fade_late, go, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, fade_late, go, replaced, scale, span, spring_to, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -69,13 +69,16 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
     let c = v.Compositor()?;
     let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.75 }, Vector2 { X: 0.45, Y: 1.0 })?;
     let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.8, Y: 0.25 })?;
+    let o: CompositionObject = v.cast()?;
     let move_through = |name: &HSTRING, keys: &[(f32, f32, &CubicBezierEasingFunction)]| -> Result<()> {
         let a = c.CreateScalarKeyFrameAnimation()?;
         for (t, x, e) in keys {
             a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
         }
         a.SetDuration(span(time))?;
-        v.StartAnimation(name, &a)
+        o.StartAnimation(name, &a)?;
+        replaced(&o, name);
+        Ok(())
     };
     move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
     move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
@@ -84,12 +87,7 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
 /// Sink by about `down` pixels and come back up: what it stands for went away.
 pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
     let Some(s) = on else { return Ok(()) };
-    let a = v.Compositor()?.CreateSpringScalarAnimation()?;
-    a.SetDampingRatio(s.zeta)?;
-    a.SetPeriod(span(s.period()))?;
-    a.SetFinalValue(&single(0.0)?)?;
-    a.SetInitialVelocity(down * s.omega * 1.7)?;
-    v.StartAnimation(h!("Offset.Y"), &a)?;
+    spring_to(v, h!("Offset.Y"), None, 0., s, Duration::ZERO, Some(down * s.omega * 1.7))?;
     scale(v, None, 1.0, on, Duration::ZERO)
 }
 

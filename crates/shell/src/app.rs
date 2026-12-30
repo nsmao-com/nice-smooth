@@ -934,7 +934,7 @@ impl App {
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
-        self.timers.iter().map(|t| t.1).chain(next).min()
+        self.timers.iter().map(|t| t.1).chain(next).chain(smooth_compose::glass::settle_springs(now)).min()
     }
 
     fn measure_previews(&mut self) -> bool {
@@ -2813,6 +2813,7 @@ impl App {
         self.reserve();
     }
     fn build(&mut self) -> Result<()> {
+        smooth_compose::glass::clear_springs();
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
@@ -5051,6 +5052,7 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
+        smooth_compose::glass::clear_springs();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
