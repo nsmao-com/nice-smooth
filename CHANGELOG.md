@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.46
+
+### Nice Smooth
+
+- Keep the music pill at the same width while pointing at the bar, so a song change does not move the app you are about to click (#2233).
+- With the waveform off, short titles no longer reserve room on the right for a missing Next button.
+- Switch between Standard and Focus with an optional Ctrl+Win+F9, F10 or F11 shortcut (#1783).
+- Turn on small, gradual position shifts for OLED displays. Each screen can opt in separately and the corners stay clickable (#1777).
+- Pin separate tray icons from the same app independently when it reuses an icon number in different windows (#2240).
+- Choose Invisible for Show desktop to keep its click target without showing the icon, even on hover (#2238).
+- Move a centred Start menu up or down within the available space (#2241).
+- Choose Categories for All apps in Start. Search and renamed shortcuts still work as before (#2241).
+- Keep the Windows taskbar covered when dragging files onto Smooth, resting over an app or leaving the bar.
+- Short titles no longer leave a gap after long notification sources. Top island notifications without a message use a smaller single-line layout.
+- Prefer the login code over a nearby six-digit order number (#1605).
+- Recognise verification codes in more languages, including Greek, Romanian, Arabic, Persian, Thai, Hindi and Bengali (#2243).
+
 ## 0.6.45
 
 ### Nice Smooth
