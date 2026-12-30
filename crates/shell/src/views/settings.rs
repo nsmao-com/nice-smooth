@@ -359,6 +359,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.style",
             "look.speed",
             "look.marquee",
+            "look.scrollbars",
             "look.saving",
             "look.album_colour",
         ],
@@ -526,6 +527,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.card",
             "alerts.only_ours",
             "alerts.flashing",
+            "alerts.highlight_sender",
             "alerts.screen",
             "alerts.codes",
             "alerts.over_full",
@@ -661,6 +663,7 @@ fn look(l: &mut List) {
     let font = Some(cfg.look.font.as_str()).filter(|f| !f.is_empty()).unwrap_or(tr("Like Windows"));
     let wide = l.ui.p.measure(font, 13.0, 600).max(100.0);
     l.select(tr("Typeface"), tr("Search local fonts"), font, wide, Menu::Fonts);
+    l.toggle(tr("Always show scrollbars"), "", cfg.look.scrollbars, |c| c.look.scrollbars ^= true);
     l.section(tr("Motion"));
     l.pick(tr("Animations"), "", picks!(cfg.look.animations, look.animations; tr("Like Windows") => Animations::Windows, tr("On") => Animations::On, tr("Off") => Animations::Off));
     if !st.moves() {
@@ -1474,6 +1477,9 @@ fn alerts(l: &mut List) {
         l.pick(tr("On which screen"), "", picks!(cfg.alerts.screen, alerts.screen; tr("All screens") => TellOn::All, tr("Main screen") => TellOn::Main, tr("The one in use") => TellOn::Used));
     }
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+    if cfg.alerts.in_pill {
+        l.toggle(tr("Highlight the sending app"), tr("While the notification is visible"), cfg.alerts.highlight_sender, |c| c.alerts.highlight_sender ^= true);
+    }
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);

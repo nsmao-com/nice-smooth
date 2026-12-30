@@ -884,6 +884,9 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = 记住我复制的内容
 Show “Copied” in the pill = 在胶囊中显示“已复制”
 Clipboard exclusions = 剪贴板排除名单
+Always show scrollbars = 始终显示滚动条
+Highlight the sending app = 高亮发送通知的应用
+While the notification is visible = 通知显示期间，在任务栏上标出来源
 By .exe name. Illustrator is always excluded. = 按 .exe 文件名匹配，始终排除 Illustrator。
 Copies from unidentified apps are also skipped. = 无法识别来源应用时，也不会记录复制的内容。
 Passwords from password managers are always skipped = 自动跳过密码管理器标记的密码

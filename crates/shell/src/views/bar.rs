@@ -1361,6 +1361,16 @@ fn running_marks(ui: &mut Ui, key: &str, icon: Rect, dot: f32, count: usize, act
     }
 }
 
+fn sender_frame(ui: &Ui, r: Rect) {
+    let c = &ui.c;
+    let w = (r.w - 3.0).min(36.0);
+    let h = (r.h - 2.0).min(34.0);
+    let frame = r.center(w, h);
+    let radius = (w.min(h) * 0.32).clamp(6.0, 11.0);
+    ui.p.fill(frame, radius, c.accent.alpha(0.20));
+    ui.p.stroke(frame, radius, 1.5, c.edge.unwrap_or(c.accent));
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -1368,6 +1378,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
+    let sender = f.ui.as_ref().and_then(|_| st.highlighted_sender(ctx.monitor));
     // Without the button there has to be another way to Start, and something else on the island.
     let start = st.cfg.bar.start_button;
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
@@ -1428,7 +1439,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: key.clone(), r: icon, draw, badge, magnify: true });
-            if alert {
+            if sender.as_deref() == Some(&t.id) {
+                sender_frame(ui, r);
+            } else if alert {
                 ui.p.fill(r.center(36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
             if let Some(p) = progress {
@@ -1456,6 +1469,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     if n < tasks.len() {
         f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
+            if sender.as_ref().is_some_and(|id| tasks[n..].iter().any(|t| t.id == *id)) {
+                sender_frame(ui, r);
+            }
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });

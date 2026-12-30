@@ -524,6 +524,8 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
+    /// Leave a draggable mark wherever more of a list is out of sight.
+    pub scrollbars: bool,
     pub saving: Saving,
     pub album_colour: bool,
 }
@@ -1424,6 +1426,8 @@ pub struct Alerts {
     pub only_ours: bool,
     /// Tell about a window that flashes, too.
     pub flashing: bool,
+    /// Outline the sender on the bar for the lifetime of its notification.
+    pub highlight_sender: bool,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
     pub codes: bool,
@@ -1535,6 +1539,7 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,
             marquee: true,
+            scrollbars: false,
             album_colour: true,
         }
     }
@@ -1755,6 +1760,7 @@ impl Default for Alerts {
             card: Corner::Off,
             only_ours: false,
             flashing: false,
+            highlight_sender: false,
             screen: TellOn::All,
             codes: true,
             over_full: false,

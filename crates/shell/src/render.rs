@@ -167,6 +167,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "bar-sender" => {
+            let note = os::notify::Note { app: "Notes".into(), aumid: "Notes".into(), ..st.notes.first()?.clone() };
+            st.cfg.alerts.highlight_sender = true;
+            st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            return Some(vec![]);
+        }
         "bar-task-view" => {
             st.cfg.bar.move_to(Island::TaskView, smooth_core::config::Zone::Middle, Some(Island::Pill));
             return Some(vec![]);
@@ -955,6 +961,13 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, what: &What) {
     p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
 }
 
+fn scroll_thumb(p: &Painter, r: Rect, total: f32, offset: f32, c: Color) {
+    if total > r.h {
+        let (y, h) = crate::surface::thumb_position(r.h, total, offset);
+        p.fill(rect(r.right() - 4.0, r.y + y, 3.0, h), 0.0, c);
+    }
+}
+
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f32) -> Out {
     let mut out = Out::default();
@@ -1015,11 +1028,17 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
                 }
             });
             p.unclip();
+            if st.cfg.look.scrollbars {
+                scroll_thumb(p, r, h, scroll, st.pal.faint);
+            }
         }
         if let Some((r, h)) = out.day {
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| views::day(&mut Ui::new(p, st, ctx)));
             p.unclip();
+            if st.cfg.look.scrollbars {
+                scroll_thumb(p, r, h, 0., st.pal.faint);
+            }
         }
     });
     out

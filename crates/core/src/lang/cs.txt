@@ -881,6 +881,9 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Pamatovat si, co kopíruji
 Show “Copied” in the pill = Zobrazit „Zkopírováno“ v pilulce
 Clipboard exclusions = Výjimky schránky
+Always show scrollbars = Vždy zobrazit posuvníky
+Highlight the sending app = Zvýraznit odesílající aplikaci
+While the notification is visible = Po dobu zobrazení oznámení
 By .exe name. Illustrator is always excluded. = Podle názvu .exe. Illustrator se vždy vynechá.
 Copies from unidentified apps are also skipped. = Kopie z nerozpoznaných aplikací se také vynechají.
 Passwords from password managers are always skipped = Hesla ze správců hesel jsou vždy přeskočena

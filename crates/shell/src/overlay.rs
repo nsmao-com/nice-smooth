@@ -1365,7 +1365,7 @@ impl Overlay {
         Some((f.page.spot(p)?, f.page.place(p)?.offset(f.rect.x, f.rect.y)))
     }
     /// Whether a list can be dragged by its edge there, and how far down the mark that is.
-    pub fn edge(&self, s: Slot, x: f32, y: f32) -> Option<f32> {
+    pub fn edge(&self, s: Slot, x: f32, y: f32) -> Option<(crate::surface::ScrollList, f32)> {
         let f = self.surface(s)?;
         f.page.edge(x - f.rect.x, y - f.rect.y)
     }

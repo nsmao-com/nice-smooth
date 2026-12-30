@@ -884,6 +884,9 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = コピーしたものを覚えておく
 Show “Copied” in the pill = ピルに「コピーしました」と表示
 Clipboard exclusions = クリップボードの除外設定
+Always show scrollbars = スクロールバーを常に表示
+Highlight the sending app = 通知元のアプリを強調表示
+While the notification is visible = 通知が表示されている間
 By .exe name. Illustrator is always excluded. = .exe 名で指定。Illustrator は常に除外します。
 Copies from unidentified apps are also skipped. = コピー元のアプリを特定できない場合も記録しません。
 Passwords from password managers are always skipped = パスワードマネージャーのパスワードは常に除外されます

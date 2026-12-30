@@ -460,7 +460,7 @@ pub struct App {
     /// Another program's file or text hangs on it, over our windows.
     pub dropping: bool,
     /// The list whose edge it is at.
-    pub edge: Option<(isize, Slot)>,
+    pub edge: Option<(isize, Slot, crate::surface::ScrollList)>,
     /// The window that is shown whole while pointing at its preview, or 0 for the desktop.
     pub peeked: Option<isize>,
     /// The monitor and corner currently holding a temporary desktop preview.

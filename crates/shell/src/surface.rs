@@ -47,6 +47,18 @@ const PUSHED: f32 = 0.3;
 /// How wide the edge is that a list can be dragged by.
 const GRIP: f32 = 8.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollList {
+    Body,
+    Day(Date),
+}
+
+pub fn thumb_position(height: f32, total: f32, offset: f32) -> (f32, f32) {
+    let limit = (total - height).max(0.);
+    let h = (height * height / total.max(1.)).max(24.).min(height);
+    ((height - h) * offset.clamp(0., limit) / limit.max(f32::EPSILON), h)
+}
+
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
     rect(x, y, (r.right() * k).round() - x, (r.bottom() * k).round() - y)
@@ -100,6 +112,7 @@ struct Body {
     caret: Option<Caret>,
     /// The mark that shows how far down the list is.
     thumb: SpriteVisual,
+    persistent: bool,
     /// The pointer is at it, so it stays in sight and can be dragged.
     held: bool,
     area: Rect,
@@ -138,7 +151,8 @@ impl Body {
         scroller.Children()?.InsertAtTop(&hover.visual)?;
         let thumb = c.CreateSpriteVisual()?;
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
-        thumb.SetOpacity(0.0)?;
+        let persistent = cx.st.cfg.look.scrollbars && total > area.h;
+        thumb.SetOpacity(persistent as u8 as f32)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
         Ok(Body {
@@ -151,6 +165,7 @@ impl Body {
             focus: None,
             caret: None,
             thumb,
+            persistent,
             held: false,
             area,
             total,
@@ -332,8 +347,7 @@ impl Body {
     }
     /// Where the mark is, and how long.
     fn marked(&self) -> (f32, f32) {
-        let h = (self.area.h * self.area.h / self.total.max(1.0)).max(24.0);
-        ((self.area.h - h) * self.scroll / self.limit().max(1.0), h)
+        thumb_position(self.area.h, self.total, self.scroll)
     }
     fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
@@ -373,7 +387,7 @@ impl Body {
     }
     /// Show for a moment where we are.
     fn glimpse(&self, cx: &Cx) -> Result<()> {
-        if self.held {
+        if self.held || self.persistent {
             return Ok(());
         }
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -541,7 +555,7 @@ impl Page {
             return Ok(None);
         };
         let mut b = match was {
-            Some(b) if !swap && b.area == area && b.total == total && b.day == day => b,
+            Some(b) if !swap && b.area == area && b.total == total && b.day == day && b.persistent == (cx.st.cfg.look.scrollbars && total > area.h) => b,
             was => {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
                 if swap {
@@ -1151,22 +1165,32 @@ impl Page {
         }
     }
     /// The edge a list is dragged by, if that is where the point is: how far down the mark it is held.
-    pub fn edge(&self, x: f32, y: f32) -> Option<f32> {
-        let b = self.body.as_ref().filter(|b| b.limit() > 0.0)?;
+    pub fn edge(&self, x: f32, y: f32) -> Option<(ScrollList, f32)> {
+        let b = self.day.iter().chain(self.body.iter()).find(|b| b.limit() > 0.0 && b.area.contains(x, y))?;
         let ((top, h), down) = (b.marked(), y - b.area.y);
         let on = rect(b.area.right() - GRIP, b.area.y, GRIP, b.area.h).contains(x, y);
-        on.then(|| if (top..=top + h).contains(&down) { down - top } else { h / 2.0 })
+        on.then(|| (b.day.map_or(ScrollList::Body, ScrollList::Day), if (top..=top + h).contains(&down) { down - top } else { h / 2.0 }))
+    }
+    fn grabbed(&mut self, list: ScrollList) -> Option<&mut Body> {
+        match list {
+            ScrollList::Body => self.body.as_mut(),
+            ScrollList::Day(day) => self.day.as_mut().filter(|b| b.day == Some(day)),
+        }
+        .filter(|b| b.limit() > 0.)
     }
     /// The pointer has come to that edge, or left it.
-    pub fn hold(&mut self, cx: &Cx, on: bool) -> Result<()> {
-        let Some(b) = &mut self.body else { return Ok(()) };
+    pub fn hold(&mut self, cx: &Cx, list: ScrollList, on: bool) -> Result<()> {
+        let Some(b) = self.grabbed(list) else { return Ok(()) };
         b.held = on;
         b.mark(cx.scale, None)?;
+        if b.persistent {
+            return Ok(());
+        }
         fade(&b.thumb, None, on as u8 as f32, cx.motion.content_in(), Duration::ZERO)
     }
     /// Scroll until the mark is at `top`.
-    pub fn drag(&mut self, cx: &Cx, w: &What, top: f32) -> Result<()> {
-        let Some(b) = &mut self.body else { return Ok(()) };
+    pub fn drag(&mut self, cx: &Cx, w: &What, list: ScrollList, top: f32) -> Result<()> {
+        let Some(b) = self.grabbed(list) else { return Ok(()) };
         let room = (b.area.h - b.marked().1).max(1.0);
         b.go(cx, w, (top - b.area.y) / room * b.limit(), None)
     }
@@ -1282,6 +1306,8 @@ impl Surface {
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what, cx.ctx.monitor);
+        let sender_changed =
+            matches!(what, What::Island(Island::Apps)) && cx.st.cfg.alerts.highlight_sender && (dirty & views::topic::NOTES != 0 || cx.st.toast.is_some() && dirty & views::topic::TIMER != 0);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
         let was_island = matches!(self.what, What::Island(_));
@@ -1330,7 +1356,7 @@ impl Surface {
             let left = if collapsing { was.collapse(out) } else { was.leave(out) };
             self.old.push((was, Instant::now() + out));
             entered.and(left)?;
-        } else if sized || other || dirty & views::topics(what) != 0 {
+        } else if sized || other || sender_changed || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
@@ -1469,6 +1495,44 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn persistent_scrollbars_follow_drag_and_ignore_short_lists() -> Result<()> {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = screen(650.);
+        let what = What::Settings(crate::state::Page::Bar);
+        for enabled in [false, true] {
+            st.cfg.look.scrollbars = enabled;
+            let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: 1., lens: &lens };
+            let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, 1., (0., 0.), false)?;
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
+            let mut s = Surface::new(&cx, &style, (ctx.w, ctx.h), &what, rect(0., 0., w, h), (0.5, 0.5))?;
+            let b = s.page.body.as_ref().unwrap();
+            let (r, limit) = (b.area, b.limit());
+            assert!(limit > 0.);
+            assert_eq!(b.thumb.Opacity()?, enabled as u8 as f32);
+            let (list, d) = s.page.edge(r.right() - 2., r.y + 4.).unwrap();
+            assert_eq!((list, d), (ScrollList::Body, 4.));
+            s.page.hold(&cx, list, true)?;
+            s.page.drag(&cx, &what, list, r.bottom())?;
+            s.page.hold(&cx, list, false)?;
+            assert_eq!(s.page.body_scroll(), limit);
+            let b = s.page.body.as_ref().unwrap();
+            if enabled {
+                assert_eq!(b.thumb.Opacity()?, 1.);
+            }
+            let short = Body::new(&cx, &s.page.root, r, r.h, None)?;
+            assert_eq!(short.thumb.Opacity()?, 0.);
+            let day = ScrollList::Day(st.day);
+            s.page.day = Some(Body::new(&cx, &s.page.root, r, r.h * 2., Some(st.day))?);
+            assert_eq!(s.page.edge(r.right() - 1., r.y + 3.), Some((day, 3.)));
+            assert!(s.page.grabbed(ScrollList::Day(Date::new(1900, 1, 1))).is_none());
+            assert_eq!(s.page.grabbed(day).unwrap().scroll, 0.);
+        }
+        Ok(())
+    }
     #[test]
     fn island_shortcut_scrolls_to_the_actual_controls_on_first_paint() {
         use crate::ui::tests::{screen, state, Easel};

@@ -886,6 +886,9 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Ghi nhớ những gì tôi sao chép
 Show “Copied” in the pill = Hiện “Đã sao chép” trên nút trung tâm
 Clipboard exclusions = Loại trừ khỏi bảng tạm
+Always show scrollbars = Luôn hiện thanh cuộn
+Highlight the sending app = Làm nổi bật ứng dụng gửi
+While the notification is visible = Khi thông báo đang hiển thị
 By .exe name. Illustrator is always excluded. = Theo tên .exe. Luôn loại trừ Illustrator.
 Copies from unidentified apps are also skipped. = Cũng bỏ qua nội dung sao chép từ ứng dụng không xác định.
 Passwords from password managers are always skipped = Mật khẩu từ trình quản lý mật khẩu luôn bị bỏ qua

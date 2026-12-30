@@ -2016,6 +2016,17 @@ impl State {
     pub fn tells(&self, monitor: isize) -> bool {
         self.told_on.is_none_or(|m| m == monitor) && !self.private_previews(monitor)
     }
+    /// Reuse the actual notice, including its screen choice and expiry. Do
+    /// not identify senders on private screens or for local timer/preview cards.
+    pub fn highlighted_sender(&self, monitor: isize) -> Option<String> {
+        let alerts = &self.cfg.alerts;
+        if !alerts.highlight_sender || !alerts.in_pill || alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
+            return None;
+        }
+        let t = self.toast.as_ref().filter(|t| t.to == To::Sender && t.until > Instant::now() && self.tells(monitor))?;
+        let id = self.sender(&t.note);
+        (!id.is_empty() && !alerts.muted.contains(&id) && !alerts.muted.contains(&t.note.aumid)).then_some(id)
+    }
     /// Where this screen shows a separate notification while it is active.
     pub fn card(&self, monitor: isize) -> Option<Corner> {
         let there = self.tells(monitor) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now());
@@ -2810,6 +2821,29 @@ pub mod tests {
         assert_eq!(st.note(2), Some(&note(2)));
         st.notes.clear();
         assert_eq!(st.note(1), None);
+    }
+    #[test]
+    fn a_sender_highlight_stays_with_its_notice() {
+        let mut st = crate::ui::tests::state();
+        let note =
+            os::notify::Note { id: 5, app: "Mail".into(), aumid: "mail".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+        st.told_on = Some(1);
+        assert_eq!(st.highlighted_sender(1), None);
+        st.cfg.alerts.highlight_sender = true;
+        assert_eq!(st.highlighted_sender(1).as_deref(), Some("mail"));
+        assert_eq!(st.highlighted_sender(2), None);
+        st.cfg.alerts.muted.push("mail".into());
+        assert_eq!(st.highlighted_sender(1), None);
+        st.cfg.alerts.muted.clear();
+        st.cfg.alerts.do_not_disturb = true;
+        assert_eq!(st.highlighted_sender(1), None);
+        st.cfg.alerts.do_not_disturb = false;
+        st.toast.as_mut().unwrap().to = To::Preview;
+        assert_eq!(st.highlighted_sender(1), None);
+        st.toast.as_mut().unwrap().to = To::Sender;
+        st.toast.as_mut().unwrap().until = Instant::now();
+        assert_eq!(st.highlighted_sender(1), None);
     }
     #[test]
     fn news_is_told_on_one_screen_or_on_all() {

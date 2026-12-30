@@ -45,7 +45,7 @@ pub enum Grab {
     Slide(Slide, Rect),
     Text(Field, Slot),
     /// A list by the mark at its edge, and how far down the mark.
-    Scroll(Slot, f32),
+    Scroll(Slot, crate::surface::ScrollList, f32),
     /// An app being moved along the bar, by its picture.
     App(String, isize),
     /// A tile of Start, and its picture once it moves.
@@ -367,9 +367,8 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::Scroll(slot, d) => {
-                let (slot, d) = (*slot, *d);
-                self.scroll_to(n, slot, y - d);
+            Grab::Scroll(slot, list, d) => {
+                self.scroll_to(n, *slot, *list, y - *d);
             }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Start { .. } => self.drag_pin(n, x, y),
@@ -561,11 +560,11 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
-        let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
+        let edge = hit.zip(at).and_then(|((h, s, _), (x, y))| self.screens[n].edge(s, x, y).map(|(list, _)| (h, s, list)));
         if edge != self.edge {
-            for ((w, slot), on) in [(self.edge, false), (edge, true)].into_iter().filter_map(|(e, on)| Some((e?, on))) {
+            for ((w, slot, list), on) in [(self.edge, false), (edge, true)].into_iter().filter_map(|(e, on)| Some((e?, on))) {
                 if let Some(k) = self.index(w) {
-                    let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hold(cx, on));
+                    let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.hold(cx, list, on));
                 }
             }
             self.edge = edge;
@@ -913,10 +912,10 @@ impl App {
         if slot == Slot::Settings {
             self.activate_settings(h);
         }
-        if let Some(d) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
+        if let Some((list, d)) = self.screens[n].edge(slot, x, y).filter(|_| button == Button::Left) {
             win::capture(Some(h));
-            self.grab = Grab::Scroll(slot, d);
-            return self.scroll_to(n, slot, y - d);
+            self.grab = Grab::Scroll(slot, list, d);
+            return self.scroll_to(n, slot, list, y - d);
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             if let Some(r) = self.screens[n].surface(slot).filter(|_| slot == Slot::Settings && button == Button::Left).map(|s| s.rect) {
@@ -1320,10 +1319,10 @@ impl App {
         }
     }
 
-    fn scroll_to(&mut self, n: usize, slot: Slot, y: f32) {
+    fn scroll_to(&mut self, n: usize, slot: Slot, list: crate::surface::ScrollList, y: f32) {
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.drag(cx, &what, y - s.rect.y)
+            s.page.drag(cx, &what, list, y - s.rect.y)
         });
     }
     pub fn turn_preview(&mut self, page: usize) {

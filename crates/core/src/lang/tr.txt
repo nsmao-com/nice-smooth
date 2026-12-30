@@ -886,6 +886,9 @@ Login codes are forgotten when Smooth closes, unless you pin one. Notifications 
 Remember what I copy = Kopyaladıklarımı hatırla
 Show “Copied” in the pill = Kapsülde “Kopyalandı” göster
 Clipboard exclusions = Pano istisnaları
+Always show scrollbars = Kaydırma çubuklarını her zaman göster
+Highlight the sending app = Gönderen uygulamayı vurgula
+While the notification is visible = Bildirim görünürken
 By .exe name. Illustrator is always excluded. = .exe adına göre. Illustrator her zaman hariç tutulur.
 Copies from unidentified apps are also skipped. = Tanımlanamayan uygulamalardan kopyalananlar da atlanır.
 Passwords from password managers are always skipped = Parola yöneticilerinden gelen parolalar her zaman atlanır
