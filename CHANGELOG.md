@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.29
+
+### Nice Smooth
+
+- If Smooth cannot back up a damaged data file, it keeps the original instead of overwriting it. The next save tries the backup again (upstream #2037).
+- Restoring microphones or leaving airplane mode no longer turns on unrelated devices when the ones Smooth changed were unplugged or restored by hand (upstream #2038).
+- Clipboard history releases the Windows clipboard before decoding text and bitmaps, so other programs can paste sooner (upstream #2036).
+- A delayed repeat of an earlier screenshot no longer interrupts the offer for your latest capture (upstream #2039).
+- Pasting text with Unicode line or paragraph breaks into a single-line field now leaves spaces between words (upstream #2044).
+- If one Codex quota is missing its percentage, AI limits still shows the other valid reading (upstream #2041).
+- T3 Code can alert you when another run in the same thread needs an answer or approval, even if the last run was waiting too (upstream #2040).
+- Calendar events lasting exactly 24 hours now end at the right time across daylight saving changes. A calendar day still ends at the same local hour (upstream #2042).
+- Quick add recognises a.m. and p.m. before punctuation. “Dentist tomorrow at 5 a.m.!” stays in the morning (upstream #2043).
+- In Start, type кило to find Kilo or kilo to find Кило. Direct matches appear first. This applies to app names, not system commands (upstream #1920).
+
 ## 0.6.28
 
 ### Nice Smooth
