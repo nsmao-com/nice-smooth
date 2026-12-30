@@ -79,7 +79,7 @@ pub enum Msg {
         disks_scanned: bool,
         top: Option<(os::stats::By, Vec<os::stats::Process>)>,
     },
-    Copied(Copied),
+    Copied(Copied, String),
     Downloaded(os::downloads::Download),
     /// Can Windows read words in pictures?
     Reads(bool),
@@ -142,6 +142,7 @@ pub enum Msg {
     BinChanged,
     BinTotals(Option<(u64, u64)>),
     ChosenTool(Tool, String),
+    ClipboardExclusion(String),
     ChosenTimerSound(String),
     /// The settings are in the file the user chose, or what went wrong.
     Kept(Result<(), String>),
@@ -225,17 +226,19 @@ pub struct Copied {
 
 /// Reads what was copied, when told that something was. Programs may take their time to hand it over,
 /// and a big picture takes a while to save.
-pub fn clips(link: &Link) -> Sender<()> {
-    let (tx, rx) = channel::<()>();
+pub fn clips(link: &Link) -> Sender<Vec<String>> {
+    let (tx, rx) = channel::<Vec<String>>();
     let link = link.clone();
     thread("clipboard", move || {
         let (reader, mut sequence) = (os::clipboard::reader(), 0);
-        while rx.recv().is_ok() {
+        while let Ok(mut excluded) = rx.recv() {
             // Some programs clear it first and open it again to fill it, and would find us in the way.
             std::thread::sleep(Duration::from_millis(20));
             // Of several in a row only the last is still there.
-            while rx.try_recv().is_ok() {}
-            let Some((clip, from)) = os::clipboard::read_history(reader, link.host, &mut sequence) else { continue };
+            while let Ok(newest) = rx.try_recv() {
+                excluded = newest;
+            }
+            let Some((clip, from)) = os::clipboard::read_history_except(reader, link.host, &mut sequence, &excluded) else { continue };
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
             let c = match clip {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
@@ -244,7 +247,7 @@ pub fn clips(link: &Link) -> Sender<()> {
                 os::clipboard::Clip::Png(b) => os::image::decode(&b, 0).ok().and_then(|p| keep_picture(&p, Some(&b), &from)),
             };
             if let Some(c) = c {
-                link.send(Msg::Copied(c));
+                link.send(Msg::Copied(c, from));
             }
         }
     });
@@ -844,6 +847,9 @@ impl FileDialog {
     }
     pub fn choose_tool(self, t: Tool) {
         self.run("tool", move || crate::pick::program().map(|p| Msg::ChosenTool(t, p)));
+    }
+    pub fn choose_clipboard_exclusion(self) {
+        self.run("clipboard exclusion", || crate::pick::program().map(Msg::ClipboardExclusion));
     }
     pub fn keep_settings(self, cfg: Config) {
         self.run("settings", move || {

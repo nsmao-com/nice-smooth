@@ -1452,6 +1452,8 @@ pub struct Feeds {
     pub calendars: Vec<String>,
     pub calendar_colours: BTreeMap<String, String>,
     pub clipboard: bool,
+    /// Executable names only; do not export private installation paths.
+    pub clipboard_exclusions: Vec<String>,
     /// Acknowledgement only. Never put the contents of a copy in the pill.
     pub copy_hint: bool,
     /// Leave out what looks like a key, a token or a private key.
@@ -1769,13 +1771,44 @@ impl Default for Games {
         Self { step_aside: true, exes: vec![] }
     }
 }
+/// Never ask Illustrator to render delayed formats. With exclusions enabled,
+/// an unidentified clipboard owner cannot safely be included either.
+pub fn clipboard_excluded(program: &str, excluded: &[String]) -> bool {
+    let name = program.rsplit(['\\', '/']).next().unwrap_or_default();
+    if name.eq_ignore_ascii_case("Illustrator.exe") {
+        return true;
+    }
+    if excluded.is_empty() {
+        return false;
+    }
+    let key = name.to_lowercase();
+    key.is_empty() || excluded.iter().any(|e| e.to_lowercase() == key)
+}
+
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], calendar_colours: BTreeMap::new(), clipboard: true, copy_hint: false, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self {
+            github: String::new(),
+            calendars: vec![],
+            calendar_colours: BTreeMap::new(),
+            clipboard: true,
+            clipboard_exclusions: vec![],
+            copy_hint: false,
+            skip_secrets: true,
+            forget_days: 0,
+            remember: Stash::OTHERS,
+        }
     }
 }
 
 impl Feeds {
+    pub fn exclude_clipboard_app(&mut self, path: &str) {
+        let name = path.rsplit(['\\', '/']).next().unwrap_or_default().trim();
+        if name.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("exe")) && !clipboard_excluded(name, &self.clipboard_exclusions) {
+            self.clipboard_exclusions.push(name.to_owned());
+        }
+    }
+
     pub fn calendar_colour(&self, index: usize) -> &str {
         if self.calendar_colours.is_empty() {
             return "";
@@ -1972,6 +2005,9 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        for path in std::mem::take(&mut self.feeds.clipboard_exclusions) {
+            self.feeds.exclude_clipboard_app(&path);
+        }
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -2044,6 +2080,20 @@ mod tests {
         assert_eq!(saved.quick.sound_presets, [desk, call]);
         assert_eq!(saved.quick.sound_preset(" DESK ").unwrap().volume, None);
         assert_eq!(saved.quick.sound_preset("会议").unwrap().output, "usb-2");
+    }
+    #[test]
+    fn clipboard_exclusions_travel_by_program_name_not_install_path() {
+        let mut c = Config::parse("[feeds]\nclipboard_exclusions=['C:\\Private\\Notes.exe','notes.EXE','Illustrator.exe','note.txt']");
+        c.feeds.exclude_clipboard_app("D:/Tools/绘图.EXE");
+        let text = c.text().unwrap();
+        assert!(!text.contains("Private"));
+        let list = Config::parse(&text).feeds.clipboard_exclusions;
+        assert_eq!(list, ["Notes.exe", "绘图.EXE"]);
+        assert!(clipboard_excluded(r"D:\Other\NOTES.EXE", &list));
+        assert!(clipboard_excluded("绘图.exe", &list));
+        assert!(!clipboard_excluded("MyNotes.exe", &list));
+        assert!(!clipboard_excluded(r"C:\Notes.exe\app.exe", &list));
+        assert!(clipboard_excluded("", &list));
     }
     #[test]
     fn calendar_colours_follow_subscriptions_not_their_position() {

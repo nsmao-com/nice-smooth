@@ -1800,6 +1800,14 @@ fn privacy(l: &mut List) {
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
         l.toggle(tr("Show “Copied” in the pill"), "", cfg.feeds.copy_hint, |c| c.feeds.copy_hint ^= true);
+        l.button(tr("Clipboard exclusions"), tr("By .exe name. Illustrator is always excluded."), tr("Choose"), Act::ChooseClipboardExclusion);
+        for exe in &cfg.feeds.clipboard_exclusions {
+            let name = exe.clone();
+            l.button(exe, "", tr("Remove"), Act::Set(Rc::new(move |c| c.feeds.clipboard_exclusions.retain(|e| e != &name))));
+        }
+        if !cfg.feeds.clipboard_exclusions.is_empty() {
+            l.note(tr("Copies from unidentified apps are also skipped."));
+        }
     }
     // Things can also be dragged there while copying is not remembered.
     l.pick(tr("Forget copied things after"), tr("What you keep stays"), picks!(cfg.feeds.forget_days, feeds.forget_days; tr("Never") => 0, tr("1 day") => 1, tr("1 week") => 7, tr("1 month") => 30));
@@ -2023,6 +2031,22 @@ mod tests {
         assert_eq!(st.cfg.feeds.calendar_colour(0), "#4ade80");
     }
     #[test]
+    fn clipboard_exclusions_are_removable_by_name_and_survive_a_settings_reset() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 1100.), |ui| body(ui, Page::Privacy)).spots;
+        st.cfg.feeds.exclude_clipboard_app("Notes.exe");
+        st.cfg.feeds.exclude_clipboard_app("Editor.exe");
+        st.cfg = st.cfg.reset(&reset(Page::Privacy).1);
+        let rows = paint(&st);
+        assert!(rows.iter().any(|s| matches!(s.act, Act::ChooseClipboardExclusion)));
+        let Act::Set(remove) = &rows.iter().find(|s| s.detail == "Notes.exe" && s.label == tr("Remove")).unwrap().act else { panic!() };
+        remove(&mut st.cfg);
+        assert_eq!(st.cfg.feeds.clipboard_exclusions, ["Editor.exe"]);
+        st.cfg.feeds.clipboard = false;
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ChooseClipboardExclusion) || s.detail == "Editor.exe"));
+    }
+    #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.
         let stays = [
@@ -2048,6 +2072,7 @@ mod tests {
             "weather.town",
             "feeds.github",
             "feeds.calendars",
+            "feeds.clipboard_exclusions",
             "quick.sound_presets",
             "feeds.calendar_colours",
             "ai.sources",

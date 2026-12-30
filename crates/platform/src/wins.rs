@@ -140,6 +140,16 @@ fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
     }
 }
 
+// Some main windows (including Flutter runners) never set a native caption.
+// A titleless helper must not acquire a button just because it is visible.
+fn untitled_main(style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, minimized: bool, client: impl FnOnce() -> Option<RECT>) -> bool {
+    !ex.contains(WS_EX_TOOLWINDOW)
+        && !ex.contains(WS_EX_NOACTIVATE)
+        && !click_through(ex)
+        && (ex.contains(WS_EX_APPWINDOW) || style.contains(WS_CAPTION | WS_SYSMENU))
+        && (minimized || client().is_some_and(|r| r.right > r.left && r.bottom > r.top))
+}
+
 fn window_aumid(h: HWND) -> Option<String> {
     unsafe {
         let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
@@ -212,13 +222,26 @@ impl Lister {
             .filter_map(|h| Some((h, on_taskbar(h, || all_desktops && self.away(h))?)))
             .filter_map(|(h, aside)| {
                 let t = title(id(h));
-                if t.is_empty() {
-                    return None;
+                let blank = t.trim().is_empty();
+                let minimized = minimized(id(h));
+                let ex = WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32);
+                if blank {
+                    let style = WINDOW_STYLE(unsafe { GetWindowLongW(h, GWL_STYLE) } as u32);
+                    if !untitled_main(style, ex, minimized, || {
+                        let mut r = RECT::default();
+                        unsafe { GetClientRect(h, &mut r) }.ok()?;
+                        Some(r)
+                    }) {
+                        return None;
+                    }
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
+                if blank && (o.pid == 0 || o.exe.is_empty() && o.aumid.trim().is_empty()) {
+                    return None;
+                }
                 let monitor = monitor_of(id(h));
-                let topmost = WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST);
-                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, topmost, minimized: minimized(id(h)), monitor }, aside))
+                let topmost = ex.contains(WS_EX_TOPMOST);
+                Some((Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, topmost, minimized, monitor }, aside))
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.0.hwnd).collect();
@@ -1129,6 +1152,21 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn untitled_main_windows_need_a_real_frame_or_explicit_taskbar_style() {
+        let (style, ex) = (WINDOW_STYLE(0x14cf0000), WINDOW_EX_STYLE(0x100));
+        let client = || Some(RECT { right: 800, bottom: 600, ..Default::default() });
+        assert!(untitled_main(style, ex, false, client));
+        assert!(untitled_main(style, ex, true, || None));
+        assert!(untitled_main(WS_POPUP, WS_EX_APPWINDOW, false, client));
+        assert!(!untitled_main(WS_POPUP, ex, false, client));
+        assert!(!untitled_main(WS_CAPTION, ex, false, client));
+        assert!(!untitled_main(style, ex, false, || Some(RECT::default())));
+        assert!(!untitled_main(style, ex, false, || None));
+        for helper in [WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
+            assert!(!untitled_main(style, WS_EX_APPWINDOW | helper, false, client));
+        }
+    }
     #[test]
     fn a_later_choice_and_topmost_windows_are_left_alone() {
         let chosen = Activation { window: 1, process: 32 };

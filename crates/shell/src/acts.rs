@@ -1019,6 +1019,7 @@ impl App {
                 }
             }
             Act::ChooseTool(t) => self.file_dialog().choose_tool(t),
+            Act::ChooseClipboardExclusion => self.file_dialog().choose_clipboard_exclusion(),
             Act::KeepSettings => self.file_dialog().keep_settings(self.st.cfg.clone()),
             Act::LoadSettings => self.file_dialog().load_settings(),
             Act::RefreshLimits => self.refresh_magpie(),

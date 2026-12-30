@@ -48,8 +48,13 @@ pub fn owner() -> isize {
 }
 /// The program that window belongs to, if it can be told.
 pub fn owner_program() -> Option<String> {
-    let h = unsafe { GetClipboardOwner() }.ok()?;
-    crate::util::process_path(crate::wins::pid(h))
+    program_of(owner())
+}
+fn program_of(source: isize) -> Option<String> {
+    if source == 0 {
+        return None;
+    }
+    crate::util::process_path(crate::wins::pid(crate::util::hwnd(source)))
 }
 /// Ask to be told, through `WM_CLIPBOARDUPDATE`, when the clipboard changes.
 pub fn watch(h: isize) {
@@ -105,21 +110,19 @@ pub fn reader() -> isize {
     unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
 }
 
-fn history_source(program: &str) -> bool {
-    // Requesting even a plain-text representation can force Illustrator to
-    // render a delayed clipboard object in the middle of its own copy/paste.
-    !program.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case("Illustrator.exe"))
-}
-
 /// Background history only. Check the source without opening the clipboard.
 /// A new owner gets a separate update and must pass its own checks.
 pub fn read_history(reader: isize, host: isize, last: &mut u32) -> Option<(Clip, String)> {
+    read_history_except(reader, host, last, &[])
+}
+
+pub fn read_history_except(reader: isize, host: isize, last: &mut u32, excluded: &[String]) -> Option<(Clip, String)> {
     let source = owner();
     if source == host {
         return None;
     }
-    let from = owner_program().unwrap_or_default();
-    if !history_source(&from) {
+    let from = program_of(source).unwrap_or_default();
+    if smooth_core::config::clipboard_excluded(&from, excluded) {
         return None;
     }
     read_from(reader, last, Some(source)).map(|clip| (clip, from))
@@ -389,6 +392,7 @@ mod tests {
     }
     #[test]
     fn only_the_illustrator_executable_is_left_to_handle_delayed_copies() {
+        let history_source = |program: &str| !smooth_core::config::clipboard_excluded(program, &[]);
         assert!(!history_source(r"C:\Adobe\Illustrator 2024\Illustrator.exe"));
         assert!(!history_source("ILLUSTRATOR.EXE"));
         for other in ["", r"C:\Illustrator.exe\app.exe", "MyIllustrator.exe", "Illustrator.exe.bak", "Photoshop.exe"] {

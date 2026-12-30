@@ -344,7 +344,7 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
     exclusive: Sender<isize>,
-    pub clips: Sender<()>,
+    pub clips: Sender<Vec<String>>,
     pub loader: Loader,
     picture_pending: bool,
 }
@@ -1577,7 +1577,7 @@ impl App {
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
-                    let _ = self.to.clips.send(());
+                    let _ = self.to.clips.send(self.st.cfg.feeds.clipboard_exclusions.clone());
                 }
             }
             Ev::Settings(what) => {
@@ -2236,7 +2236,11 @@ impl App {
                     self.schedule_stats();
                 }
             }
-            Msg::Copied(c) => self.copied(c),
+            Msg::Copied(c, from) => {
+                if !smooth_core::config::clipboard_excluded(&from, &st.cfg.feeds.clipboard_exclusions) {
+                    self.copied(c);
+                }
+            }
             Msg::Downloaded(d) => self.downloaded(d),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -2526,6 +2530,7 @@ impl App {
                 }
             }),
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
+            Msg::ClipboardExclusion(path) => self.set(move |c| c.feeds.exclude_clipboard_app(&path)),
             Msg::ChosenTimerSound(path) => {
                 if audio::timer_file(&path) {
                     self.set(move |c| c.home.timer_sound = path);

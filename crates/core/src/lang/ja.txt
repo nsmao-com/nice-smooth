@@ -883,6 +883,9 @@ There is no account and no tracking. Notes, clipboard and screen time live in on
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = ログインコードは、ピン留めしない限り Smooth を閉じると消去されます。通知は、ホームパネル、ピル、ログインコードに必要な間だけ読み取ります。
 Remember what I copy = コピーしたものを覚えておく
 Show “Copied” in the pill = ピルに「コピーしました」と表示
+Clipboard exclusions = クリップボードの除外設定
+By .exe name. Illustrator is always excluded. = .exe 名で指定。Illustrator は常に除外します。
+Copies from unidentified apps are also skipped. = コピー元のアプリを特定できない場合も記録しません。
 Passwords from password managers are always skipped = パスワードマネージャーのパスワードは常に除外されます
 Leave out keys and tokens = キーとトークンを除外する
 Text that looks like an access key or a private key is not remembered = アクセスキーや秘密鍵のように見えるテキストは記録されません

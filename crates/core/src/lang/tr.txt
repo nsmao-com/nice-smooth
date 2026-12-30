@@ -885,6 +885,9 @@ There is no account and no tracking. Notes, clipboard and screen time live in on
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Giriş kodları, birini sabitlemediğiniz sürece Smooth kapanınca unutulur. Bildirimler yalnızca ana panel, kapsül veya giriş kodları gerektirdiğinde okunur.
 Remember what I copy = Kopyaladıklarımı hatırla
 Show “Copied” in the pill = Kapsülde “Kopyalandı” göster
+Clipboard exclusions = Pano istisnaları
+By .exe name. Illustrator is always excluded. = .exe adına göre. Illustrator her zaman hariç tutulur.
+Copies from unidentified apps are also skipped. = Tanımlanamayan uygulamalardan kopyalananlar da atlanır.
 Passwords from password managers are always skipped = Parola yöneticilerinden gelen parolalar her zaman atlanır
 Leave out keys and tokens = Anahtarları ve belirteçleri atla
 Text that looks like an access key or a private key is not remembered = Erişim anahtarına veya özel anahtara benzeyen metin hatırlanmaz

@@ -885,6 +885,9 @@ There is no account and no tracking. Notes, clipboard and screen time live in on
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Mã đăng nhập sẽ bị xóa khi Smooth đóng, trừ khi bạn ghim mã đó. Thông báo chỉ được đọc khi bảng chính, nút trung tâm hoặc mã đăng nhập cần đến.
 Remember what I copy = Ghi nhớ những gì tôi sao chép
 Show “Copied” in the pill = Hiện “Đã sao chép” trên nút trung tâm
+Clipboard exclusions = Loại trừ khỏi bảng tạm
+By .exe name. Illustrator is always excluded. = Theo tên .exe. Luôn loại trừ Illustrator.
+Copies from unidentified apps are also skipped. = Cũng bỏ qua nội dung sao chép từ ứng dụng không xác định.
 Passwords from password managers are always skipped = Mật khẩu từ trình quản lý mật khẩu luôn bị bỏ qua
 Leave out keys and tokens = Bỏ qua khóa và mã token
 Text that looks like an access key or a private key is not remembered = Văn bản trông giống khóa truy cập hoặc khóa riêng tư sẽ không được ghi nhớ

@@ -458,6 +458,7 @@ pub enum Act {
     Install,
     /// Write the settings into a file of the user's choice, or take them from one.
     ChooseTool(Tool),
+    ChooseClipboardExclusion,
     KeepSettings,
     LoadSettings,
     Claude(Claude),
@@ -1715,11 +1716,15 @@ impl State {
     /// Label the destination before drawing or exposing a spot to accessibility.
     /// Stacking order changes with focus; the number must not.
     pub fn window_label<'a>(&self, monitor: isize, w: &'a os::wins::Win) -> std::borrow::Cow<'a, str> {
-        if !self.private_previews(monitor) {
+        let private = self.private_previews(monitor);
+        if !private && !w.title.trim().is_empty() {
             return (&w.title).into();
         }
         let id = self.owner.get(&w.hwnd);
-        let app = id.map(|id| self.app_name(id)).filter(|name| !name.is_empty()).unwrap_or_else(|| tr("Open window").into());
+        let app = id.map(|id| self.app_name(id)).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| tr("Open window").into());
+        if !private {
+            return app.into();
+        }
         let same = |h: isize| self.owner.get(&h) == id;
         let n = self
             .opening_order
@@ -3086,6 +3091,18 @@ pub mod tests {
         assert!(st.pill_away(0));
         st.volume_until = Some(Instant::now() + Duration::from_secs(60));
         assert!(!st.pill_away(0));
+    }
+    #[test]
+    fn blank_window_labels_follow_the_resolved_app_without_changing_its_title() {
+        let mut st = with(vec![]);
+        let mut w = os::wins::Win { hwnd: 1, title: "  ".into(), aumid: String::new(), exe: "dln_inc.exe".into(), pid: 1, topmost: false, minimized: false, monitor: 1 };
+        st.owner.insert(w.hwnd, w.exe.clone());
+        st.names.insert(w.exe.clone(), "Digilink Neo".into());
+        assert_eq!(st.window_label(1, &w), "Digilink Neo");
+        assert_eq!(st.window_label(2, &w), "Digilink Neo");
+        assert_eq!(w.title, "  ");
+        w.title = "Meeting".into();
+        assert_eq!(st.window_label(1, &w), "Meeting");
     }
     #[test]
     fn previews_can_be_kept_for_apps_with_several_windows() {

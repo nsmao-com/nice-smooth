@@ -882,6 +882,9 @@ There is no account and no tracking. Notes, clipboard and screen time live in on
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = A bejelentkezési kódok a Smooth bezárásakor törlődnek, hacsak nem tűzöl ki egyet. Az értesítéseket csak akkor olvassa, amikor a kezdőpanelnek, a pirulának vagy a bejelentkezési kódoknak szükségük van rájuk.
 Remember what I copy = Emlékezzen arra, amit másolok
 Show “Copied” in the pill = A „Másolva” jelzés megjelenítése a pirulán
+Clipboard exclusions = Vágólap kivételei
+By .exe name. Illustrator is always excluded. = Az .exe neve alapján. Az Illustrator mindig kimarad.
+Copies from unidentified apps are also skipped. = Az azonosítatlan alkalmazásokból másolt tartalom is kimarad.
 Passwords from password managers are always skipped = A jelszókezelőkből származó jelszavakat mindig kihagyja
 Leave out keys and tokens = Kulcsok és tokenek kihagyása
 Text that looks like an access key or a private key is not remembered = A hozzáférési vagy titkos kulcsnak látszó szöveget nem jegyzi meg

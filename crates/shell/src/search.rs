@@ -369,9 +369,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     indexed(st, scoped.unwrap_or(q), &mut v);
     if !st.private_previews(st.monitor) && q.chars().count() >= 3 {
         for w in st.wins.iter().filter(|w| !st.switcher_only || !st.away.contains(&w.hwnd)) {
-            if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
+            let label = st.window_label(st.monitor, w);
+            if let Some(s) = search::score_exact(q, &label).max(mistaken(&label)).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
+                v.push(hit(&label, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
             }
         }
     }

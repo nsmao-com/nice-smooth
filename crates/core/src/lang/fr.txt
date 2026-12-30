@@ -881,6 +881,9 @@ There is no account and no tracking. Notes, clipboard and screen time live in on
 Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them. = Les codes de connexion sont oubliés à la fermeture de Smooth, sauf si vous en épinglez un. Les notifications ne sont lues que lorsque l'accueil, la pilule ou les codes de connexion en ont besoin.
 Remember what I copy = Mémoriser ce que je copie
 Show “Copied” in the pill = Afficher « Copié » dans la pilule
+Clipboard exclusions = Exceptions du presse-papiers
+By .exe name. Illustrator is always excluded. = Par nom de .exe. Illustrator est toujours exclu.
+Copies from unidentified apps are also skipped. = Les copies issues d’applications non identifiées sont aussi ignorées.
 Passwords from password managers are always skipped = Les mots de passe des gestionnaires sont toujours ignorés
 Leave out keys and tokens = Ignorer les clés et les jetons
 Text that looks like an access key or a private key is not remembered = Un texte qui ressemble à une clé d’accès ou à une clé privée n’est pas mémorisé
