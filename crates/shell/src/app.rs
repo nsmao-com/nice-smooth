@@ -4101,6 +4101,10 @@ impl App {
             self.st.drafts.remove(&Field::Font);
         }
         if self.shown.menu.take().is_some() {
+            if matches!(self.hover, Some((_, Slot::Menu, _))) {
+                self.hide_tip();
+            }
+            self.st.jumps.clear();
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }

@@ -103,6 +103,10 @@ fn preferred_icon(app: Option<Pixels>, own: Option<Pixels>) -> Option<Pixels> {
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
+    if let Some(resource) = key.strip_prefix("jump-icon:") {
+        let (index, path) = resource.split_once(':')?;
+        return apps::jump_icon(path, index.parse().ok()?, SIZE.load(Relaxed));
+    }
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }

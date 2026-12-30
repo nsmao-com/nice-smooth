@@ -875,10 +875,27 @@ impl App {
         let Some(n) = self.index(win) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         self.deferred_preview = !self.dropping && slot == Slot::Bar(Island::Apps) && matches!(s.act, Act::App(_) | Act::One(..));
-        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+        if !matches!(self.grab, Grab::None) {
             return;
         }
         let mon = self.screens[n].m.id;
+        if let Some(menu) = &self.shown.menu {
+            // Only the pointed-at jump entry, never a bar preview behind a menu.
+            if !self.dropping
+                && slot == Slot::Menu
+                && menu.monitor == mon
+                && matches!(menu.what, What::Menu(Menu::App(_) | Menu::One(..)))
+                && self.st.cfg.bar.jumps
+                && !self.st.private_previews(mon)
+                && matches!(s.act, Act::Jump(..))
+            {
+                if let Some(t) = s.tip {
+                    self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            return;
+        }
         if self.dropping {
             // It comes forward, so that the file can be dropped there. Nothing is started or put away.
             match reach(&self.st, mon, slot, &s.act) {

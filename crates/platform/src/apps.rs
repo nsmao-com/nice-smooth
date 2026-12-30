@@ -525,6 +525,18 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         p
     }
 }
+/// Resolve the shortcut's resource on the icon worker, never by launching
+/// the target or asking the Shell to resolve a remote destination.
+pub fn jump_icon(path: &str, index: i32, px: i32) -> Option<Pixels> {
+    if !smooth_core::jumps::drive_path(path) || !crate::stats::fixed_drive(path.chars().next()?) {
+        return None;
+    }
+    match Path::new(path).extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "exe" | "dll" | "ico" | "icl" => in_file(&HSTRING::from(path), index, px).map(image::trim),
+        _ => None,
+    }
+}
+
 fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
     unsafe {
         let mut h = HICON::default();

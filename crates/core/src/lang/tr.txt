@@ -198,6 +198,7 @@ Smooth has been removed. = Smooth kaldırıldı.
 This file cannot be read = Bu dosya okunamıyor
 Claude Code was not found on this computer = Bu bilgisayarda Claude Code bulunamadı
 New window = Yeni pencere
+Tasks = Görevler
 Open = Aç
 Original icon = Varsayılan simge
 Change icon… = Simgeyi değiştir…

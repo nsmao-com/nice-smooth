@@ -58,7 +58,9 @@ impl Reader {
             let (mut exe, mut args) = ([0u16; 1024], [0u16; 4096]);
             let _ = l.GetPath(&mut exe, std::ptr::null_mut(), 0);
             let _ = l.GetArguments(&mut args);
-            Some(Jump { label, exe: crate::util::text(&exe), args: crate::util::text(&args) })
+            let (mut file, mut index) = ([0u16; 1024], 0);
+            let icon = (l.GetIconLocation(&mut file, &mut index).is_ok() && file[0] != 0).then(|| (crate::util::text(&file), index));
+            Some(Jump { label, exe: crate::util::text(&exe), args: crate::util::text(&args), icon })
         }
     }
 }
@@ -110,6 +112,7 @@ mod tests {
             let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
             l.SetPath(w!(r"C:\Windows\explorer.exe")).unwrap();
             l.SetArguments(w!("--folder x")).unwrap();
+            l.SetIconLocation(w!(r"C:\Windows\System32\shell32.dll"), 3).unwrap();
             let s = l.cast::<IPropertyStore>().unwrap();
             s.SetValue(&TITLE, &"Project [SSH: box]".into()).unwrap();
             s.Commit().unwrap();
@@ -147,7 +150,7 @@ mod tests {
                 end,
             ]
             .concat();
-            let j = Jump { label: "Project [SSH: box]".into(), exe: r"C:\Windows\explorer.exe".into(), args: "--folder x".into() };
+            let j = Jump { label: "Project [SSH: box]".into(), exe: r"C:\Windows\explorer.exe".into(), args: "--folder x".into(), icon: Some((r"C:\Windows\System32\shell32.dll".into(), 3)) };
             let want = [Group::default(), Group { title: String::new(), jumps: vec![j.clone()] }, Group { title: "Recent".into(), jumps: vec![j.clone(), j] }];
             assert_eq!(parse(&file), want);
             // Cut off anywhere it gives what came before, and never more.

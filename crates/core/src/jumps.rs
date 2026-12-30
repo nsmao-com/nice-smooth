@@ -5,6 +5,35 @@ pub struct Jump {
     pub label: String,
     pub exe: String,
     pub args: String,
+    pub icon: Option<(String, i32)>,
+}
+
+/// A drive-qualified file name, never a URI, device path or network share.
+pub fn drive_path(s: &str) -> bool {
+    matches!(s.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic()) && !s[2..].contains([':', '"', '<', '>', '|', '?', '*']) && !s.chars().any(char::is_control)
+}
+
+/// Show only an unambiguous target. Never display an application's command
+/// line: a task can include switches, URLs or account-specific arguments.
+pub fn destination<'a>(exe: &'a str, args: &'a str) -> Option<&'a str> {
+    let args = args.trim();
+    let path = if args.is_empty() {
+        exe
+    } else if let Some(quoted) = args.strip_prefix('"') {
+        quoted.strip_suffix('"')?
+    } else if !args.contains(char::is_whitespace) {
+        args
+    } else {
+        return None;
+    };
+    drive_path(path).then_some(path)
+}
+
+impl Jump {
+    pub fn picture(&self) -> Option<String> {
+        let (path, index) = self.icon.as_ref().filter(|(p, _)| drive_path(p)).map_or((self.exe.as_str(), 0), |(p, index)| (p.as_str(), *index));
+        drive_path(path).then(|| format!("jump-icon:{index}:{path}"))
+    }
 }
 /// Without a title these are the tasks of the program, which stay the same.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,6 +73,20 @@ pub fn fit(groups: &[Group], most: usize, known: &[&str]) -> Vec<Group> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn jump_paths_are_files_not_command_lines() {
+        let exe = r"C:\Program Files\Editor.exe";
+        assert_eq!(destination(exe, ""), Some(exe));
+        assert_eq!(destination(exe, r#""D:\目录\one two.txt""#), Some(r"D:\目录\one two.txt"));
+        assert_eq!(destination(exe, r"D:\one.txt"), Some(r"D:\one.txt"));
+        for args in [r"--profile work", r#""D:\one" "D:\two""#, r"D:\one --token secret", r"\\host\share", r"\\?\C:\one", "https://example.org/", r"C:\one:stream"] {
+            assert_eq!(destination(exe, args), None);
+        }
+        let mut entry = Jump { exe: exe.into(), icon: Some((r"C:\app\icons.dll".into(), -17)), ..Default::default() };
+        assert_eq!(entry.picture().as_deref(), Some(r"jump-icon:-17:C:\app\icons.dll"));
+        entry.icon = Some((r"\\server\share\icon.ico".into(), 0));
+        assert_eq!(entry.picture().as_deref(), Some(r"jump-icon:0:C:\Program Files\Editor.exe"));
+    }
     #[test]
     fn files_are_named_like_windows_does() {
         assert_eq!(file_name("Microsoft.VisualStudioCode"), "1ced32d74a95c7bc.customDestinations-ms");

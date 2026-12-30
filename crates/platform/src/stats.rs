@@ -484,10 +484,18 @@ impl RemoteSpace {
 const FIXED: u32 = 3;
 const REMOTE: u32 = 4;
 
+fn drive_type(letter: char) -> u32 {
+    unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) }
+}
+
+pub(crate) fn fixed_drive(letter: char) -> bool {
+    drive_type(letter) == FIXED
+}
+
 fn drive_types() -> impl Iterator<Item = (char, u32)> {
     let mask = unsafe { GetLogicalDrives() };
     let letters = (0..26u32).filter(move |i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
-    letters.map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) }))
+    letters.map(|l| (l, drive_type(l)))
 }
 /// File search must not start traversing mapped shares.
 pub(crate) fn fixed() -> Vec<char> {

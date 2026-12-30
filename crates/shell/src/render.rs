@@ -1252,7 +1252,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
-    let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), ..Default::default() };
+    let folder_icon = std::env::var("SystemRoot").ok().map(|root| (format!(r"{root}\System32\shell32.dll"), 3));
+    let jump = |label: &str| smooth_core::jumps::Jump { label: label.into(), icon: folder_icon.clone(), ..Default::default() };
     st.jumps = vec![smooth_core::jumps::Group { title: "Recent Folders".into(), jumps: ["Letters", "Recipes", "garden-planner [SSH: greenhouse]"].map(jump).to_vec() }];
     st.tasks = ids
         .iter()

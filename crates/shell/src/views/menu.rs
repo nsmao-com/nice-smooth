@@ -14,6 +14,7 @@ use smooth_platform::stats::{may_end, Process};
 use smooth_platform::util;
 
 struct Item {
+    picture: Option<String>,
     key: Option<char>,
     glyph: char,
     label: String,
@@ -51,7 +52,7 @@ fn font_items(st: &State) -> Vec<Option<Item>> {
     let line = |name: &str, label: &str, selected: bool| {
         let chosen = name.to_string();
         let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.look.font = chosen.clone()));
-        Some(Item { key: None, glyph: if selected { g::CHECK } else { NONE }, label: label.into(), act, bad: false })
+        Some(Item { picture: None, key: None, glyph: if selected { g::CHECK } else { NONE }, label: label.into(), act, bad: false })
     };
     let mut rows = vec![];
     if query.is_empty() {
@@ -107,7 +108,7 @@ pub fn first_font(st: &State) -> Option<Act> {
 }
 
 fn i(glyph: char, label: &str, act: Act) -> Option<Item> {
-    Some(Item { key: None, glyph, label: label.into(), act, bad: false })
+    Some(Item { picture: None, key: None, glyph, label: label.into(), act, bad: false })
 }
 
 fn icon_options(v: &mut Vec<Option<Item>>, st: &State, id: &str) {
@@ -150,8 +151,8 @@ pub(super) fn visibility(id: &str, show: bool) -> Act {
 }
 
 fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
-    let bad = |glyph, label: &str, act| Some(Item { key: None, glyph, label: label.into(), act, bad: true });
-    let says = |glyph, label| Some(Item { key: None, glyph, label, act: Act::None, bad: false });
+    let bad = |glyph, label: &str, act| Some(Item { picture: None, key: None, glyph, label: label.into(), act, bad: true });
+    let says = |glyph, label| Some(Item { picture: None, key: None, glyph, label, act: Act::None, bad: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -161,13 +162,12 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![];
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
             let most = (((ctx.h - 480.0) / ROW) as usize).clamp(3, 12);
-            let jumps = if st.private_previews(ctx.monitor) { &[][..] } else { &st.jumps[..] };
+            let jumps = if !st.cfg.bar.jumps || st.private_previews(ctx.monitor) { &[][..] } else { &st.jumps[..] };
             for group in jumps::fit(jumps, most, &["New window", tr("New window")]) {
                 let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
-                if !group.title.is_empty() {
-                    v.push(i(QUESTION, &group.title, Act::None));
-                }
-                v.extend(group.jumps.into_iter().map(|j| i(glyph, &j.label, Act::Jump(j.exe, j.args))));
+                let title = if group.title.trim().is_empty() { tr("Tasks") } else { &group.title };
+                v.push(i(QUESTION, title, Act::None));
+                v.extend(group.jumps.into_iter().map(|j| Some(Item { picture: j.picture(), key: None, glyph, label: j.label, act: Act::Jump(j.exe, j.args), bad: false })));
                 v.push(None);
             }
             if open && !game {
@@ -256,7 +256,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { key: None, glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { picture: None, key: None, glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
@@ -365,7 +365,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             Engine::KNOWN.iter().map(|k| line(k.0, k.1)).chain([None, line(Engine::Own, tr("Another one"))]).collect()
         }
         Menu::System => {
-            let hot = |key, glyph, label: &str, act| Some(Item { key: Some(key), glyph, label: label.into(), act, bad: false });
+            let hot = |key, glyph, label: &str, act| Some(Item { picture: None, key: Some(key), glyph, label: label.into(), act, bad: false });
             let tools = [
                 ('P', "Installed apps"),
                 ('O', "Power options"),
@@ -722,15 +722,24 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32, fonts: boo
             continue;
         }
         let power = is_power_row(&i.act);
+        let hint = match &i.act {
+            Act::Jump(exe, args) => jumps::destination(exe, args).map(str::to_owned),
+            _ => None,
+        };
         let spot = ui.spot(r, &i.label, 11.0, i.act);
         spot.access_key = i.key;
-        if let Some(key) = i.key {
+        if let Some(h) = hint {
+            spot.detail = h.clone();
+            spot.tip = Some(h);
+        } else if let Some(key) = i.key {
             spot.detail = key.to_string();
         }
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
         let place = q.cut_left(16.0);
-        if i.glyph != NONE {
+        if let Some(b) = i.picture.as_deref().and_then(|key| ui.st.icon(key)) {
+            ui.p.image_fit(&b, place.center(16., 16.), 1.);
+        } else if i.glyph != NONE {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
@@ -928,6 +937,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn jump_rows_show_the_destination_without_changing_launch_arguments() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(768.));
+        let menu = Menu::App("editor".into());
+        let path = format!(r"C:\{}report.txt", r"Shared Files\".repeat(12));
+        let jump = jumps::Jump { exe: r"C:\Windows\explorer.exe".into(), label: "report.txt".into(), args: format!("\"{path}\""), icon: Some((r"C:\Windows\System32\shell32.dll".into(), 3)) };
+        st.jumps.push(jumps::Group { title: String::new(), jumps: vec![jump.clone()] });
+        let draw_menu = |st: &State| e.draw(st, ctx, size(st, &e.gfx.shared, ctx, &menu), |ui| draw(ui, &menu));
+        assert_eq!(items(&st, ctx, &menu)[0].as_ref().unwrap().label, tr("Tasks"));
+        let out = draw_menu(&st);
+        let entry = out.spots.iter().find(|s| s.label == jump.label).unwrap();
+        assert_eq!(entry.tip.as_ref(), Some(&path));
+        assert_eq!(entry.detail, path);
+        assert!(matches!(&entry.act, Act::Jump(x, a) if *x == jump.exe && *a == jump.args));
+        assert!(st.wanted.borrow().contains(&jump.picture().unwrap()));
+        let tip = What::Tip(path);
+        let dim = crate::views::size(&st, &e.gfx.shared, ctx, &tip);
+        assert!(dim.0 <= ctx.w && dim.1 > 30.);
+        e.draw(&st, ctx, dim, |ui| crate::views::draw(ui, &tip));
+        st.wanted.borrow_mut().clear();
+        st.cfg.bar.jumps = false;
+        assert!(!draw_menu(&st).spots.iter().any(|s| matches!(s.act, Act::Jump(..))));
+        st.cfg.bar.jumps = true;
+        st.displays.push(Display { monitor: ctx.monitor, key: "tv".into(), name: "TV".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        assert!(!draw_menu(&st).spots.iter().any(|s| matches!(s.act, Act::Jump(..))));
+        assert!(st.wanted.borrow().is_empty());
+    }
     #[test]
     fn hiding_a_pinned_app_is_reversible_and_never_uninstalls_it() {
         let mut st = crate::ui::tests::state();

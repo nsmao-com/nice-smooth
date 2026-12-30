@@ -145,6 +145,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(Menu::Desktops) => VIEW | APPS,
         What::Menu(Menu::Fonts) => VIEW | EDIT,
+        What::Menu(Menu::App(_) | Menu::One(..)) => VIEW | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
@@ -263,7 +264,16 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh, ctx.w),
-        What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
+        What::Tip(t) => {
+            let width = sh.measure(t, 12.5, 400, None).0.ceil();
+            let available = (ctx.w - 48.).clamp(64., 640.).floor();
+            if smooth_core::jumps::drive_path(t) && width > available {
+                let h = sh.measure(t, 12.5, 400, Some(available)).1;
+                (available + 22., (h.ceil() + 14.).clamp(30., (ctx.h - 24.).max(30.)))
+            } else {
+                (width.min(640.) + 22. + if swatch(t).is_some() { 22. } else { 0. }, 30.)
+            }
+        }
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
     }
@@ -344,7 +354,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
+            if a.h > 30. && smooth_core::jumps::drive_path(t) {
+                ui.para(t, a.inset(11., 7.), 12.5, ui.c.text);
+            } else {
+                ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text);
+            }
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
