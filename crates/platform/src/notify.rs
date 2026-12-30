@@ -3,7 +3,7 @@ use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
 use smooth_core::toast::{asks, face, lines, link, session, source, Face};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
@@ -38,6 +38,9 @@ pub struct Note {
     pub asks: bool,
 }
 impl Note {
+    pub fn phone_link(&self) -> bool {
+        self.aumid.split_once('!').is_some_and(|(family, app)| !app.is_empty() && family.eq_ignore_ascii_case("Microsoft.YourPhone_8wekyb3d8bbwe"))
+    }
     pub fn windows_id(&self) -> Option<u32> {
         u32::try_from(self.id).ok().filter(|id| *id != 0)
     }
@@ -168,6 +171,20 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32]) {
     gone.retain(|id| present.contains(id));
 }
 
+/// Phone Link replaces a conversation in place. Other programs often use
+/// the same mechanism for progress; those updates should stay quiet.
+fn arrivals(previous: Option<&[Note]>, now: &[Note]) -> Vec<u64> {
+    let Some(previous) = previous else { return vec![] };
+    let by_id: HashMap<_, _> = previous.iter().map(|n| (n.id, n)).collect();
+    now.iter()
+        .filter(|n| {
+            let Some(old) = by_id.get(&n.id) else { return true };
+            n.phone_link() && (n.aumid != old.aumid || n.app != old.app || n.title != old.title || n.body != old.body)
+        })
+        .map(|n| n.id)
+        .collect()
+}
+
 /// Windows tells when something is written to the folder of the list, so nobody has to go and see. If it does not, this
 /// is a clock.
 pub(crate) fn watch(tx: Sender<Cmd>) {
@@ -207,7 +224,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut last: Vec<Note> = vec![];
         // Since when it cannot be read, and when to ask Windows instead.
         let (mut late, mut asks): (Option<Instant>, _) = (None, Asks::default());
-        let mut seen: Option<HashSet<u64>> = None;
+        let mut seen = false;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
         let (mut looks, mut before) = (Looks::default(), Instant::now());
@@ -268,7 +285,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         looks.again();
                         let Ok(list) = list else { continue };
                         ((&list).into_iter().filter_map(|n| n.Id().ok()).collect(), list.into_iter().filter_map(|n| ask(&n).ok()).collect())
-                    } else if seen.is_some() {
+                    } else if seen {
                         if !asks.knows(&mark) {
                             looks.again();
                         }
@@ -285,15 +302,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
             now.retain(|n| n.windows_id().is_none_or(|id| !gone.contains(&id)));
             now.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
-            let ids: HashSet<u64> = now.iter().map(|n| n.id).collect();
-            // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
-            seen = Some(ids);
             // Even if there is nothing, now that it may be read.
             if std::mem::take(&mut denied) || now != last {
+                let new = arrivals(seen.then_some(&last), &now);
                 last = now.clone();
                 post(Event::All(now, new));
             }
+            seen = true;
         }
     });
     tx
@@ -302,6 +317,34 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_conversations_can_replace_an_existing_notification() {
+        let old = Note {
+            id: 6,
+            app: "Chat".into(),
+            aumid: "Microsoft.YourPhone_8wekyb3d8bbwe!App".into(),
+            title: "Ana".into(),
+            body: "Hello".into(),
+            at: 1,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        let last = std::slice::from_ref(&old);
+        assert!(arrivals(None, last).is_empty());
+        assert_eq!(arrivals(Some(&[]), last), [6]);
+        assert!(arrivals(Some(last), &[Note { at: 2, asks: true, ..old.clone() }]).is_empty());
+        for n in [Note { title: "Sam".into(), ..old.clone() }, Note { body: "Bye".into(), ..old.clone() }, Note { app: "Messages".into(), ..old.clone() }] {
+            assert_eq!(arrivals(Some(last), &[n]), [6]);
+        }
+        for id in ["Downloads", "Microsoft.YourPhone_8wekyb3d8bbwe.fake!App"] {
+            let download = Note { aumid: id.into(), ..old.clone() };
+            assert!(arrivals(Some(std::slice::from_ref(&download)), &[Note { body: "80%".into(), ..download.clone() }]).is_empty());
+        }
+    }
 
     #[test]
     fn only_current_toasts_are_read() {
