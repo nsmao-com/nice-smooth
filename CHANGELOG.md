@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.57
+
+### Nice Smooth
+
+- On wide screens, Settings now puts subcategories beside the main menu. Smaller screens keep tabs above the controls (#2328).
+- When you switch categories in the sidebar, each one remembers its last subcategory until you quit Smooth. Choose All to see the whole page.
+- Open Islands → Order in this area to arrange enabled islands with arrows, without dragging them on the bar (#1555).
+- With two bars, the arrows now move neighbours on the same bar and side. Moving a Dock button no longer swaps it with an item in the top menu.
+- Choose One icon under Islands → Meters to fit all your system readings behind one button. Hover for live values or click for the overview (#1539, #2328).
+- Show Chinese lunar dates for lunar years 1901–2100 in Home and the calendar, including leap months (#897).
+- Compare the selected day with the civil Hijri calendar. Calculated dates can differ from moon sightings (#1842).
+- Add Bengali dates using Bangladesh’s 2019 revision. Under Home panel → Calendar you can enable any combination of these calendars alongside Gregorian dates (#1842).
+- Choose an alternative date for the bar under Islands → Clock and status. Hover over the clock for today’s calendar comparisons alongside your world clocks, even while browsing another day.
+- On short screens, Home and the calendar keep the new event field in reach, even between two fixed bars.
+
 ## 0.6.56
 
 ### Nice Smooth
