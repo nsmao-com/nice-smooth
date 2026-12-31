@@ -43,9 +43,10 @@ pub(crate) fn try_list() -> Option<Vec<Vpn>> {
         }
     }
     // WinRT may omit personal L2TP and SSTP profiles, especially when running elevated.
-    let book = phone_book();
-    let readable = available && book.is_some();
-    let active = connections().unwrap_or_default();
+    let active = connections();
+    let book = phone_book(active.as_deref().unwrap_or_default());
+    let readable = available && book.is_some() && active.is_some();
+    let active = active.unwrap_or_default();
     for entry in book.into_iter().flatten() {
         let connected = active.iter().any(|c| entry.matches(c));
         merge(&mut out, Vpn { name: entry.name, connected, app: false });
@@ -162,7 +163,7 @@ pub fn switch(name: &str, on: bool) -> bool {
     }
     // Resolve again at click time. Leave ambiguous profiles to Windows settings.
     let Some(all) = connections() else { return false };
-    let mut choices = phone_book().into_iter().flatten().filter(|e| e.name.eq_ignore_ascii_case(name));
+    let mut choices = phone_book(&all).into_iter().flatten().filter(|e| e.name.eq_ignore_ascii_case(name));
     let Some(entry) = choices.next() else {
         // Never dial a name inferred from a previous connection.
         return !on && unlisted_connection(&all, name).is_some_and(disconnect);
@@ -240,15 +241,43 @@ fn connections() -> Option<Vec<RASCONNW>> {
     records(first, |buf, bytes, n| unsafe { RasEnumConnectionsW(Some(buf), bytes, n) })
 }
 
-fn entries() -> Option<Vec<RASENTRYNAMEW>> {
+fn entries(path: Option<&str>) -> Option<Vec<RASENTRYNAMEW>> {
     let first = RASENTRYNAMEW { dwSize: size_of::<RASENTRYNAMEW>() as u32, ..Default::default() };
-    records(first, |buf, bytes, n| unsafe { RasEnumEntriesW(None, None, Some(buf), bytes, n) })
+    match path {
+        None => records(first, |buf, bytes, n| unsafe { RasEnumEntriesW(None, None, Some(buf), bytes, n) }),
+        Some(path) => {
+            let file = HSTRING::from(path);
+            records(first, |buf, bytes, n| unsafe { RasEnumEntriesW(None, &file, Some(buf), bytes, n) })
+        }
+    }
 }
 
-fn phone_book() -> Option<Vec<Entry>> {
-    let one = |item: RASENTRYNAMEW| {
+// A custom phone book used by a live Windows VPN may be outside both
+// default lists. Only inspect a local book reported for this user's VPN.
+fn extra_books(active: &[RASCONNW], known: &[Entry]) -> Vec<String> {
+    let mut books: Vec<String> = vec![];
+    for c in active {
+        if own_vpn(c).is_none() || known.iter().any(|e| e.matches(c)) {
+            continue;
+        }
+        let path = text(&c.szPhonebook);
+        let mut parts = std::path::Path::new(&path).components();
+        let Some(std::path::Component::Prefix(p)) = parts.next() else { continue };
+        if matches!(p.kind(), std::path::Prefix::Disk(_))
+            && parts.next() == Some(std::path::Component::RootDir)
+            && path.to_ascii_lowercase().ends_with(".pbk")
+            && !books.iter().any(|s| s.eq_ignore_ascii_case(&path))
+        {
+            books.push(path);
+        }
+    }
+    books
+}
+
+fn phone_book(active: &[RASCONNW]) -> Option<Vec<Entry>> {
+    let one = |item: RASENTRYNAMEW, source: Option<&str>| {
         let name = text(&item.szEntryName);
-        let path = text(&item.szPhonebookPath);
+        let path = source.map_or_else(|| text(&item.szPhonebookPath), str::to_owned);
         if name.is_empty() || path.is_empty() {
             return None;
         }
@@ -263,12 +292,26 @@ fn phone_book() -> Option<Vec<Entry>> {
     };
     let mut out = vec![];
     let mut readable = true;
-    for item in entries()? {
-        match one(item) {
-            Some(Some(entry)) => out.push(entry),
-            Some(None) => {}
-            None => readable = false,
+    let mut read = |out: &mut Vec<Entry>, source: Option<&str>| {
+        let Some(items) = entries(source) else {
+            readable = false;
+            return;
+        };
+        for item in items {
+            match one(item, source) {
+                Some(Some(entry)) => {
+                    if !out.iter().any(|e| e.path.eq_ignore_ascii_case(&entry.path) && e.name.eq_ignore_ascii_case(&entry.name)) {
+                        out.push(entry);
+                    }
+                }
+                Some(None) => {}
+                None => readable = false,
+            }
         }
+    };
+    read(&mut out, None);
+    for path in extra_books(active, &out) {
+        read(&mut out, Some(&path));
     }
     (readable || !out.is_empty()).then_some(out)
 }
@@ -386,9 +429,29 @@ mod tests {
     }
 
     #[test]
+    fn custom_books_are_only_considered_once_for_unlisted_personal_vpns() {
+        let vpn = |file: &str| {
+            let mut c = RASCONNW { dwFlags: RASCF_OwnerKnown | RASCF_OwnerMatch, ..Default::default() };
+            c.szEntryName[..4].copy_from_slice(&[87, 111, 114, 107]);
+            c.szDeviceType[..3].copy_from_slice(&[86, 80, 78]);
+            for (p, unit) in c.szPhonebook.iter_mut().zip(file.encode_utf16()) {
+                *p = unit;
+            }
+            c
+        };
+        let path = r"C:\VPN\Personal.pbk";
+        let c = vpn(path);
+        let mut other = vpn(r"C:\other.pbk");
+        other.dwFlags = RASCF_OwnerKnown;
+        assert_eq!(extra_books(&[c, vpn(r"c:\vpn\personal.PBK"), other, vpn(r"\\server\vpn.pbk"), vpn("x.pbk"), vpn(r"C:\other.txt")], &[]), [path]);
+        let known = Entry { name: "Work".into(), path: path.into(), id: GUID::zeroed() };
+        assert!(extra_books(&[c], &[known]).is_empty());
+    }
+
+    #[test]
     #[ignore = "reads local Windows RAS lists without dialing"]
     fn windows_can_enumerate_phone_books_and_connections() {
-        assert!(entries().is_some());
+        assert!(entries(None).is_some());
         assert!(connections().is_some());
         assert!(addressed().is_some());
     }
