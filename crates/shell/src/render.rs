@@ -47,6 +47,7 @@ pub fn run(args: &[String]) -> Result<()> {
         crate::icons::LIGHT.store(has("light"), std::sync::atomic::Ordering::Relaxed);
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        st.settings_group = val("group").and_then(|s| s.parse().ok()).unwrap_or(0);
         st.cleartype = val("cleartype").map_or_else(os::util::cleartype, |v| v == "on");
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
@@ -1315,6 +1316,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     for edge in st.edges_on(ctx.monitor) {
                         let strip = layout::band(st, ctx.monitor, edge);
                         let bottom = edge == smooth_core::config::Edge::Bottom;
+                        if bottom && st.cfg.bar.dock() {
+                            if let Some((r, radius)) = layout::dock_frame(st, ctx, &all) {
+                                glass(p, st, ctx, r.offset(0., h - ctx.h), radius, &What::Island(Island::Apps));
+                            }
+                            continue;
+                        }
                         let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
                         p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
                         p.stroke(r, 0.0, st.pal.rim_width / p.scale, st.pal.rim.0);

@@ -361,7 +361,9 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
             if let Menu::BarIsland(island) = m {
-                v.push(configure(*island));
+                if *island != Island::AppMenu {
+                    v.push(configure(*island));
+                }
                 if !st.cfg.bar.split {
                     let island = *island;
                     let screen = st.key(ctx.monitor);

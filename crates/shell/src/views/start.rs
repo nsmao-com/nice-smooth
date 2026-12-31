@@ -250,7 +250,7 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     let rest = rest(st, ctx);
     let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest).y);
     // Preserve the exact original placement, including small-screen behaviour.
-    if st.cfg.search.start_y == 0 && crate::layout::deepest(st, ctx.monitor) == crate::layout::strip(st) {
+    if st.cfg.search.start_y == 0 && !st.cfg.bar.dock() && crate::layout::deepest(st, ctx.monitor) == crate::layout::strip(st) {
         return rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1);
     }
     let t = f32::from(st.cfg.search.start_y) / 100.;
@@ -1055,9 +1055,8 @@ mod tests {
                 assert_eq!(start.cx().round(), ctx.w / 2.);
                 assert!(start.y > previous);
                 previous = start.y;
-                let gap = crate::layout::strip(&st);
-                assert!(start.y >= if split || edge == Edge::Top { gap } else { 12. });
-                assert!(start.bottom() <= ctx.h - if split || edge == Edge::Bottom { gap } else { 12. });
+                assert!(start.y >= if split || edge == Edge::Top { crate::layout::strip_on(&st, Edge::Top) } else { 12. });
+                assert!(start.bottom() <= ctx.h - if split || edge == Edge::Bottom { crate::layout::strip_on(&st, Edge::Bottom) } else { 12. });
                 st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
                 assert_eq!(place(&st).y, start.y);
                 st.drafts.clear();

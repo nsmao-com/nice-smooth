@@ -383,7 +383,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::TaskView => Some((tr("Task View").into(), Act::TaskView)),
         Island::SearchButton => Some((tr("Search").into(), Act::SearchButton)),
         Island::Switcher => Some((tr("Switch windows").into(), Act::SwitchWindows)),
-        Island::Status | Island::Start | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::AppMenu | Island::Status | Island::Start | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -995,6 +995,27 @@ pub(super) fn progress_style(c: &Palette, pace: Pace) -> (Color, &'static str) {
     }
 }
 
+fn app_menu(f: &mut Flow, st: &State) {
+    let c = f.c;
+    f.add(32., |ui, r| {
+        super::welcome::mark(ui, r.center(18., 18.));
+        ui.spot(r, smooth_core::APP, 8., Act::Open(What::Menu(Menu::Bar)));
+    });
+    let (name, menu) = match st.owner.get(&st.active) {
+        Some(id) => (st.app_name(id), Menu::App(id.clone())),
+        None => (smooth_core::APP.to_owned(), Menu::Bar),
+    };
+    f.gap(4.);
+    f.add(1., |ui, r| ui.p.fill(r.center(1., 16.), 0.5, c.line));
+    f.gap(4.);
+    let w = (f.wide(&name, 13., 600) + 16.).clamp(40., 160.);
+    let size = 13. * f.text_scale;
+    f.add(w, |ui, r| {
+        ui.spot(r, &name, 8., Act::Open(What::Menu(menu))).tip = Some(name.clone());
+        ui.text(&name, r.inset(8., 0.), size, 600, c.text);
+    });
+}
+
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     // The pill uses its own fixed media and notification layouts.
     let k = if i == Island::Pill { 1.0 } else { st.cfg.bar.text_scale() };
@@ -1039,6 +1060,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             return;
         }
+        Island::AppMenu => return app_menu(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Start => return start_button(f, st, true),
         Island::SearchButton => return f.add(H, |ui, r| ui.p.icon(g::SEARCH, r, 18.0, c.text)),
@@ -3817,6 +3839,21 @@ mod tests {
         assert_eq!(look(100, false, true, false), (g::CHARGING[10], c.text), "full and plugged in all day is no news");
         assert_eq!(look(18, false, false, true), (g::SAVER[2], c.warn));
         assert_eq!(look(8, false, false, true), (g::SAVER[1], c.bad), "nearly empty counts for more");
+    }
+    #[test]
+    fn menu_bar_follows_the_active_app_without_replacing_the_dock() {
+        use super::*;
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let ctx = screen(900.);
+        st.cfg.bar.split = true;
+        st.active = 17;
+        st.owner.insert(17, "editor".into());
+        let dims = size(&st, &easel.gfx.shared, ctx, Island::AppMenu);
+        let out = easel.draw(&st, ctx, dims, |ui| draw(ui, Island::AppMenu));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Bar)))));
+        assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Open(What::Menu(Menu::App(id))) if id == "editor")));
+        assert!(!st.cfg.bar.islands().any(|i| i == Island::AppMenu));
     }
     #[test]
     fn codes_are_split_in_half() {

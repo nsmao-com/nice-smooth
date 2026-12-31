@@ -1672,7 +1672,7 @@ impl App {
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
     fn can_drag(&self, n: usize, i: Island) -> bool {
-        !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
+        i != Island::AppMenu && !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
     }
     /// Take an island that was pressed at `px`; it stays under the pointer the way it was taken.
     fn take_island(&mut self, n: usize, i: Island, px: f32, x: f32) {
@@ -1692,6 +1692,21 @@ impl App {
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         // What has found no room on this screen keeps its place next to the others.
         let edge = self.st.edge_for(s.m.id, i);
+        if bar.dock() {
+            // The dock merges saved rows. Use actual neighbouring centres, not the
+            // single-bar positions, and insert in the neighbour's saved row.
+            let row: Vec<_> = s.bar.iter().filter(|b| b.0 != Island::AppMenu && self.st.edge_for(s.m.id, b.0) == edge).collect();
+            let Some(from) = row.iter().position(|b| b.0 == i) else { return };
+            let to = drop_index(&row.iter().map(|b| b.1.rect.cx()).collect::<Vec<_>>(), from, x);
+            if to != from {
+                let target = row[to].0;
+                if let Some(zone) = bar.zone(target) {
+                    let after = if to > from { Some(target) } else { bar.row(zone).iter().take_while(|k| **k != target).copied().last() };
+                    self.set(|c| c.bar.move_to(i, zone, after));
+                }
+            }
+            return;
+        }
         let mut rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| self.st.edge_for(s.m.id, b.0) == edge && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
         crate::layout::reserve_pill(&self.st, s.ctx, rows.iter_mut().flatten());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };

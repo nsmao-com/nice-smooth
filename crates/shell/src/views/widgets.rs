@@ -1938,7 +1938,7 @@ mod tests {
         let bounds = size(&st, ctx, &what);
         let from = rect(205., ctx.h - 64., 200., 40.);
         let preview = crate::layout::above(&st, ctx, from, bounds, 10.);
-        assert!(preview.y >= crate::layout::strip(&st) && preview.bottom() < from.y);
+        assert!(preview.y >= crate::layout::strip_on(&st, smooth_core::config::Edge::Top) && preview.bottom() < ctx.h - crate::layout::strip(&st));
         let mut seen = Vec::new();
         for page in 0..pages {
             st.preview_page = page;

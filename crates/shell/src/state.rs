@@ -310,6 +310,7 @@ pub enum Act {
     None,
     Open(What),
     Configure(Island),
+    SettingsGroup(usize),
     Toggle(What),
     Close,
     App(String),
@@ -1322,6 +1323,8 @@ pub struct State {
     pub settings_scroll: Option<f32>,
     /// A shortcut from the bar directly to the island's placement controls.
     pub settings_island: Option<Island>,
+    /// Zero shows the entire settings page; the other entries follow the visible navigation.
+    pub settings_group: usize,
 }
 
 /// A screen, as the settings list it.
@@ -1600,6 +1603,7 @@ impl State {
             settings_at: (0.0, 0.0),
             settings_scroll: None,
             settings_island: None,
+            settings_group: 0,
         }
     }
     pub fn usage_totals(&self) -> [(u64, u64); 3] {
@@ -2197,7 +2201,24 @@ impl State {
     }
     pub fn zone_on(&self, monitor: isize, i: Island) -> Option<smooth_core::config::Zone> {
         use smooth_core::config::{ScreenLayout, Zone};
+        if i == Island::AppMenu {
+            return Some(Zone::Left);
+        }
         let zone = self.cfg.bar.zone(i)?;
+        if self.cfg.bar.dock() {
+            // Keep the saved order and explicit edge assignments when switching modes.
+            if self.cfg.bar.edge_for(i) == smooth_core::config::Edge::Bottom {
+                return Some(Zone::Middle);
+            }
+            if zone == Zone::Middle {
+                return Some(match i {
+                    Island::Pill => Zone::Middle,
+                    Island::Status | Island::Clock | Island::Tray | Island::Notifications | Island::Batteries | Island::TouchKeyboard | Island::Ai => Zone::Right,
+                    _ => Zone::Left,
+                });
+            }
+            return Some(zone);
+        }
         Some(match self.cfg.bar.screens.get(self.key(monitor)).map(|s| s.layout).unwrap_or_default() {
             ScreenLayout::Follow => zone,
             ScreenLayout::Center => Zone::Middle,

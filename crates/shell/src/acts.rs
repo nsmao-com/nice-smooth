@@ -643,7 +643,14 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Act::SettingsGroup(group) => {
+                self.set_field(None);
+                self.st.settings_island = None;
+                self.st.settings_group = group;
+                self.dirty |= topic::VIEW;
+            }
             Act::Only(key) => {
+                self.st.settings_group = 0;
                 self.st.only = key;
                 self.dirty |= topic::VIEW;
             }

@@ -454,6 +454,7 @@ pub struct Run {
 #[derive(Clone, Copy)]
 pub struct SettingsPlace {
     page: Page,
+    group: usize,
     monitor: isize,
     scroll: f32,
     turn: u64,
@@ -4100,7 +4101,7 @@ impl App {
     }
     fn near(&self, s: &Overlay) -> bool {
         self.nearest_edge(s).is_some_and(|(edge, d)| {
-            let extra = crate::layout::band(&self.st, s.m.id, edge) - crate::layout::strip(&self.st);
+            let extra = crate::layout::band(&self.st, s.m.id, edge) - crate::layout::strip_on(&self.st, edge);
             (d as f32) < (72.0 + self.st.cfg.bar.clearance() + extra) * s.scale
         })
     }
@@ -4223,7 +4224,7 @@ impl App {
     fn settings_place(&self, panel: Option<&Panel>) -> Option<SettingsPlace> {
         let Panel { what: What::Settings(page), monitor, .. } = panel? else { return None };
         let scroll = self.st.settings_scroll.unwrap_or_else(|| self.screen(*monitor).and_then(|s| s.surface(Slot::Settings)).map_or(0.0, |s| s.page.body_scroll()));
-        Some(SettingsPlace { page: *page, monitor: *monitor, scroll, turn: self.panel_turn })
+        Some(SettingsPlace { page: *page, group: self.st.settings_group, monitor: *monitor, scroll, turn: self.panel_turn })
     }
 
     // File pickers run on another thread, below the topmost overlay. Leave room for
@@ -4239,6 +4240,7 @@ impl App {
         // Refresh fields from the possibly imported configuration, not the search query.
         let find = self.st.drafts.remove(&Field::Find);
         self.open_panel(What::Settings(place.page), Some(monitor), None, focus);
+        self.st.settings_group = place.group;
         if let Some(query) = find {
             self.st.drafts.insert(Field::Find, query);
         }
@@ -4259,6 +4261,7 @@ impl App {
             self.shown.parked = None;
             self.st.settings_scroll = None;
             self.st.settings_island = None;
+            self.st.settings_group = 0;
         } else {
             self.park_settings();
         }
@@ -5407,7 +5410,10 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
-        let edges_changed = was.bar.split != now.bar.split || was.bar.edge != now.bar.edge || self.st.displays.iter().any(|d| was.bar.edges_on(&d.key).ne(now.bar.edges_on(&d.key)));
+        let edges_changed = was.bar.split != now.bar.split
+            || was.bar.dock() != now.bar.dock()
+            || was.bar.edge != now.bar.edge
+            || self.st.displays.iter().any(|d| was.bar.edges_on(&d.key).ne(now.bar.edges_on(&d.key)));
         if was.general.size != now.general.size || scales(&was) != scales(&now) || edges_changed || self.st.bar_screens(&was) != self.st.bar_screens(&now) {
             let open = self.shown.panel.clone().filter(|p| !matches!(p.what, What::Settings(_)));
             self.start_over();
@@ -6286,7 +6292,7 @@ mod tests {
 
     #[test]
     fn settings_resume_only_on_an_available_bar_without_replacing_newer_panels() {
-        let back = SettingsPlace { page: Page::Look, monitor: 2, scroll: 320.0, turn: 8 };
+        let back = SettingsPlace { page: Page::Look, group: 2, monitor: 2, scroll: 320.0, turn: 8 };
         assert_eq!(back.destination(&[1, 2], false, &[]), Some(2));
         assert_eq!(back.destination(&[1, 3], false, &[1]), Some(3));
         assert_eq!(back.destination(&[], false, &[]), None);
@@ -6319,7 +6325,7 @@ mod tests {
     #[test]
     fn settings_file_dialog_returns_on_cancel_and_after_the_result() {
         let (link, rx) = Link::new(0);
-        let place = SettingsPlace { page: Page::General, monitor: 1, scroll: 128.0, turn: 3 };
+        let place = SettingsPlace { page: Page::General, group: 0, monitor: 1, scroll: 128.0, turn: 3 };
         let dialog = |back| jobs::FileDialog { link: link.clone(), back };
         dialog(Some(place)).finish(None);
         assert!(matches!(rx.try_recv(), Ok(Msg::FileClosed(p)) if p.page == place.page && p.scroll == place.scroll));

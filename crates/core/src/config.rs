@@ -225,7 +225,7 @@ impl SearchCfg {
     /// choice so it can take effect again when floating panels are disabled.
     pub fn start_position(&self, bar: &Bar) -> StartAt {
         match self.start_at {
-            StartAt::Pill | StartAt::Apps if bar.floating_panels => StartAt::Dock,
+            StartAt::Pill | StartAt::Apps if bar.panels_float() => StartAt::Dock,
             StartAt::Pill if bar.split => StartAt::Button,
             at => at,
         }
@@ -260,6 +260,9 @@ impl SearchCfg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Island {
+    /// A built-in part of the menu bar, never stored in a user's island order.
+    #[serde(skip)]
+    AppMenu,
     Status,
     Clock,
     Brightness,
@@ -609,6 +612,8 @@ pub struct Bar {
     pub edge: Edge,
     /// Separate the apps from status islands without overwriting the single-bar settings.
     pub split: bool,
+    /// Keep the original full-width lower strip instead of a floating dock.
+    pub classic_split: bool,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
     pub left: Vec<Island>,
@@ -945,6 +950,12 @@ impl Bar {
             Some(key) => self.on_screen(key, |s| s.show_delay = local),
             None => self.show_delay = ms,
         }
+    }
+    pub fn dock(&self) -> bool {
+        self.split && !self.classic_split
+    }
+    pub fn panels_float(&self) -> bool {
+        self.floating_panels || self.dock()
     }
     pub fn edge_for(&self, island: Island) -> Edge {
         if !self.split {
@@ -1865,6 +1876,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             split: false,
+            classic_split: false,
             order: vec![Disk, Memory, Cpu, Status, Pill, TaskView, Apps, Ai],
             left: vec![],
             right: vec![],
