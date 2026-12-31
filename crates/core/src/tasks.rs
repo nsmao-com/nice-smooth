@@ -65,11 +65,36 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
     windows.iter().find(|w| **w == active).or(windows.first()).copied()
 }
 
+fn naming_song<'a>(song: &str, windows: &'a [(isize, &str)], whole_words: bool) -> impl Iterator<Item = isize> + 'a {
+    let song = song.trim().to_lowercase();
+    windows
+        .iter()
+        .filter(move |w| {
+            if song.is_empty() {
+                return false;
+            }
+            let title = w.1.to_lowercase();
+            // "Box" in "Inbox" is not enough evidence to replace a thumbnail.
+            let joined = |a: &str, b: &str| a.ends_with(|c: char| c.is_ascii_alphanumeric()) && b.starts_with(|c: char| c.is_ascii_alphanumeric());
+            title.match_indices(&song).any(|(i, _)| !whole_words || !joined(&title[..i], &song) && !joined(&song, &title[i + song.len()..]))
+        })
+        .map(|w| w.0)
+}
+
+/// A cover replaces a real thumbnail. Unlike a click, it must not fall back
+/// to the active window when the playing tab is hidden or ambiguous.
+pub fn artwork_window(song: &str, windows: &[(isize, &str)]) -> Option<isize> {
+    if let [(only, _)] = windows {
+        return Some(*only);
+    }
+    let mut candidates = naming_song(song, windows, true);
+    let one = candidates.next()?;
+    candidates.next().is_none().then_some(one)
+}
+
 /// The window of a player to bring forward: the one that names the song, as a browser does for the page in front, or else any.
 pub fn playing(song: &str, windows: &[(isize, &str)], active: isize) -> Option<isize> {
-    let song = song.trim().to_lowercase();
-    let all = |named: bool| windows.iter().filter(|w| !named || !song.is_empty() && w.1.to_lowercase().contains(&song)).map(|w| w.0).collect::<Vec<_>>();
-    to_show(&all(true), active).or_else(|| to_show(&all(false), active))
+    to_show(&naming_song(song, windows, false).collect::<Vec<_>>(), active).or_else(|| to_show(&windows.iter().map(|w| w.0).collect::<Vec<_>>(), active))
 }
 
 /// A click outside a menu only closes it, unless it asks for a different app's menu.
@@ -942,6 +967,13 @@ mod tests {
         assert_eq!([1, 2, 3].map(|active| playing("Northern Lights", &all, active)), [Some(2), Some(2), Some(3)]);
         assert_eq!([1, 3].map(|active| playing("In another tab", &all, active)), [Some(1), Some(3)]);
         assert_eq!((playing(" ", &all, 9), playing("Northern Lights", &[], 1)), (Some(1), None));
+        assert_eq!(artwork_window("Northern Lights", &all), None);
+        assert_eq!(artwork_window(" northern lights ", &all[..2]), Some(2));
+        assert_eq!(artwork_window("In another tab", &all), None);
+        assert_eq!(artwork_window("", &all), None);
+        assert_eq!(artwork_window("In another tab", &all[..1]), Some(1));
+        assert_eq!(artwork_window("Box", &[(1, "Inbox"), (2, "Calendar")]), None);
+        assert_eq!(artwork_window("音乐", &[(1, "正在播放音乐"), (2, "Calendar")]), Some(1));
     }
     #[test]
     fn whose_window() {

@@ -1160,7 +1160,11 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let player = preview_player(st, id);
     // Media sessions identify an app, not an HWND. A page, screen or separate
     // taskbar button can show just one of several windows owned by that app.
-    let artwork = player.filter(|p| p.playing && st.track.as_ref().is_some_and(|t| t.playing) && st.owner.values().filter(|owner| *owner == id).take(2).count() == 1);
+    let artwork = player.filter(|p| p.playing && st.cover.is_some()).and_then(|p| {
+        let track = st.track.as_ref().filter(|t| t.playing && t.app.eq_ignore_ascii_case(&p.app))?;
+        let own: Vec<_> = st.wins.iter().filter(|w| st.owner.get(&w.hwnd).is_some_and(|owner| owner == id)).map(|w| (w.hwnd, w.title.as_str())).collect();
+        smooth_core::tasks::artwork_window(&track.title, &own)
+    });
     if let Some(p) = player {
         let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
         let cmd = |b| Cmd::Preview(p.key, b);
@@ -1188,7 +1192,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let spot = ui.spot(r, &label, 15.0, Act::Window(w.hwnd));
         spot.role = Role::Radio(on);
         spot.tip = tip;
-        preview(ui, w, &label, r, true, artwork);
+        preview(ui, w, &label, r, true, player.filter(|_| artwork == Some(w.hwnd)));
     }
 }
 fn preview_pages(ui: &mut Ui, area: &mut Rect, page: usize, pages: usize) {
@@ -2038,7 +2042,17 @@ mod tests {
         st.wins.push(Win { hwnd: 2, monitor: 2, ..st.wins[0].clone() });
         assert_eq!(shown(&st), [1, 2]);
         assert_eq!(preview_player(&st, "Player").unwrap().key, 2);
+        st.wins[1].title = "SONG – Player".into();
+        assert_eq!(shown(&st), [1]);
+        st.wins[0].title = "Song – lyrics".into();
+        assert_eq!(shown(&st), [1, 2]);
+        st.wins[0].title = "Mail".into();
+        st.away.push(2);
+        assert_eq!(shown(&st), [1]);
+        st.away.clear();
         st.preview_one = Some(2);
+        assert!(shown(&st).is_empty());
+        st.track.as_mut().unwrap().title = "A hidden tab".into();
         assert_eq!(shown(&st), [2]);
         st.preview_one = None;
         st.bars = vec![1, 2];

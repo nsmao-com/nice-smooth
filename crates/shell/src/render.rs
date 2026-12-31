@@ -565,11 +565,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows("Notes".into())
         }
         "more-apps" => What::Widget(Island::Apps),
-        "media-preview" | "media-paused" => {
+        "media-preview" | "media-windows" | "media-paused" => {
             let id = "MSEdge";
-            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
+            st.players.push(os::media::Player { key: 1, app: id.into(), playing: name != "media-paused", can_play_pause: true, can_prev: true, can_next: true });
             st.owner.insert(401, id.into());
             st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, topmost: false, minimized: true, monitor: 1 });
+            if name == "media-windows" {
+                st.owner.insert(402, id.into());
+                st.wins.push(os::wins::Win { hwnd: 402, title: "Inbox – Mail".into(), ..st.wins.last()?.clone() });
+            }
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
