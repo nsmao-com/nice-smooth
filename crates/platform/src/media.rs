@@ -299,6 +299,37 @@ struct News {
 const SETTLE: Duration = Duration::from_millis(40);
 const RESYNC: Duration = Duration::from_millis(500);
 
+/// Some players publish a session before its first title, then send only
+/// timeline events (or nothing). Keep the retry local to the watched session.
+#[derive(Default)]
+struct TitleRetry {
+    attempts: usize,
+    due: Option<Instant>,
+}
+impl TitleRetry {
+    fn missing(&mut self, now: Instant) {
+        if self.due.is_some_and(|due| due > now) {
+            return;
+        }
+        self.due = [180, 700, 2000].get(self.attempts).map(|&ms| now + Duration::from_millis(ms));
+        self.attempts += usize::from(self.due.is_some());
+    }
+
+    fn next(&self, rx: &Receiver<Cmd>) -> Option<Cmd> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let Some(due) = self.due else { return rx.recv().ok() };
+        match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            Ok(command) => Some(command),
+            Err(RecvTimeoutError::Timeout) => Some(Cmd::Song),
+            Err(RecvTimeoutError::Disconnected) => None,
+        }
+    }
+
+    fn ready(&self) -> bool {
+        self.due.is_some_and(|due| due <= Instant::now())
+    }
+}
+
 // Track::now advances between readings. Only timeline-only batches can wait:
 // a pause, session switch or track change must shorten an outstanding wait.
 fn deadline(first: Cmd, now: Instant, sampled: Instant) -> Instant {
@@ -487,7 +518,9 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     let c = i.Controls()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
     let rate = i.PlaybackRate().and_then(|r| r.Value()).ok().filter(|r| r.is_finite() && *r > 0.).unwrap_or(1.);
-    let (position, end) = timeline(s, playing, rate)?;
+    // A valid playing session can have no timeline. Keep its title and
+    // transport buttons; seeking stays disabled until a duration arrives.
+    let (position, end) = timeline(s, playing, rate).unwrap_or_default();
     Ok(Track {
         revision,
         app: name(s),
@@ -501,7 +534,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
-        can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        can_seek: end > 0.0 && c.IsPlaybackPositionEnabled().unwrap_or(false),
         shuffle: if c.IsShuffleEnabled().unwrap_or(false) { i.IsShuffleActive().and_then(|v| v.Value()).ok() } else { None },
         repeat: if c.IsRepeatEnabled().unwrap_or(false) { i.AutoRepeatMode().and_then(|v| v.Value()).ok().and_then(Repeat::read) } else { None },
         source: place(all, s, &name(s), name),
@@ -527,6 +560,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut watch: Option<Watch> = None;
         let mut picked: Option<(Session, String)> = None;
         let mut song = (String::new(), String::new(), None);
+        let mut title_retry = TitleRetry::default();
         let mut revision = 0;
         // Has a missing cover been asked for a second time?
         let mut again = false;
@@ -604,6 +638,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     revision += 1;
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     song = Default::default();
+                    title_retry = TitleRetry::default();
                     again = false;
                     news.song = true;
                 }
@@ -620,9 +655,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     (news.song, again) = (true, true);
                 }
                 // Some sessions publish their first title only when playback starts.
-                if news.song || news.players && song.0.is_empty() {
+                if news.song || (news.players || news.playback) && song.0.trim().is_empty() && title_retry.due.is_none() || title_retry.ready() {
                     if let Ok(p) = answer(s.TryGetMediaPropertiesAsync()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
+                        if title.trim().is_empty() {
+                            title_retry.missing(Instant::now());
+                        } else {
+                            title_retry = TitleRetry::default();
+                        }
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));
                         // Keep the same picture object when nothing changed, so nothing is redrawn.
@@ -634,12 +674,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                             again &= song.0 == title && song.1 == artist;
                             song = (title, artist, new.map(Arc::new));
                         }
+                    } else {
+                        title_retry.missing(Instant::now());
                     }
                 }
             } else {
                 song = Default::default();
             }
-            let current = || watch.as_ref().and_then(|w| read(&w.session, &song, &all, revision).ok()).filter(|t| !t.title.is_empty());
+            let current = || watch.as_ref().and_then(|w| read(&w.session, &song, &all, revision).ok()).filter(|t| !t.title.trim().is_empty());
             let mut now = current();
             // Session and metadata notifications can be ahead of the release
             // in this same batch. Use the latest mode, but never act on a
@@ -681,9 +723,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             let full_read = Instant::now();
             loop {
                 let sampled = Instant::now();
-                let Ok(c) = rx.recv() else { return };
+                let Some(c) = title_retry.next(&rx) else { return };
                 (news, wish) = gather(c, &rx, sampled);
-                if news != News::default() || wish.is_some() || full_read.elapsed() >= Duration::from_secs(5) {
+                if news != News::default() || wish.is_some() || title_retry.ready() || full_read.elapsed() >= Duration::from_secs(5) {
                     break;
                 }
                 let Some((w, track)) = watch.as_ref().zip(last.as_ref()) else { break };
@@ -834,6 +876,26 @@ mod tests {
         assert_eq!(place(&all, &(7, "songs"), "songs", name), Some(2));
         assert_eq!(place(&all, &(7, "browser"), "browser", name), None);
         assert_eq!(place(&all, &(7, "radio"), "radio", name), None);
+    }
+    #[test]
+    fn late_titles_retry_without_blocking_commands_or_polling_forever() {
+        let (tx, rx) = channel();
+        let mut retry = TitleRetry::default();
+        let mut at = Instant::now();
+        for ms in [180, 700, 2000] {
+            retry.missing(at);
+            retry.missing(at);
+            at += Duration::from_millis(ms);
+            assert_eq!(retry.due, Some(at));
+            tx.send(Cmd::Next).unwrap();
+            assert_eq!(retry.next(&rx), Some(Cmd::Next));
+        }
+        retry.missing(at);
+        assert!(retry.due.is_none());
+        retry.due = Some(Instant::now());
+        assert_eq!(retry.next(&rx), Some(Cmd::Song));
+        drop(tx);
+        assert_eq!(retry.next(&rx), None);
     }
     #[test]
     fn news_come_together_and_wishes_at_once() {
