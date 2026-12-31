@@ -189,12 +189,12 @@ impl BarToggle {
         let bar = &st.cfg.bar;
         reserve
             && bar.native_edge
-            && !bar.split
-            && bar.hide == Hide::Never
+            // Split mode fixes both bars even when the saved single bar auto-hides.
+            && (bar.split || bar.hide == Hide::Never)
             && !st.displays.is_empty()
             && st.displays.iter().all(|d| {
                 let id = d.monitor;
-                st.bars.contains(&id) && !self.hidden.contains(&id) && st.hide_on(id) == Hide::Never && st.edges_on(id).eq([Edge::Bottom])
+                st.bars.contains(&id) && !self.hidden.contains(&id) && st.hide_on(id) == Hide::Never && st.edges_on(id).any(|edge| edge == Edge::Bottom)
             })
     }
 
@@ -6433,7 +6433,32 @@ mod tests {
         assert!(!toggle.native_edge(&st, true));
         st.displays.pop();
         assert!(toggle.native_edge(&st, true));
+    }
+    #[test]
+    fn split_bars_can_keep_explorers_edge_only_with_a_bottom_row_on_every_screen() {
+        let mut st = crate::ui::tests::state();
+        let mut toggle = BarToggle::default();
+        st.displays = [(1, "desk"), (2, "side")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.bars = vec![1, 2];
+        st.cfg.bar.all_screens = true;
+        st.cfg.bar.native_edge = true;
+        st.cfg.bar.hide = Hide::Always;
+        st.cfg.bar.order = vec![Island::Apps, Island::Status];
         st.cfg.bar.split = true;
+        for classic in [false, true] {
+            st.cfg.bar.classic_split = classic;
+            assert!(toggle.native_edge(&st, true));
+            assert!(!toggle.native_edge(&st, false));
+            toggle.hidden.push(2);
+            assert!(!toggle.native_edge(&st, true));
+            toggle.hidden.clear();
+            st.cfg.bar.on_screen("side", |s| s.without = vec![Island::Apps]);
+            assert!(!toggle.native_edge(&st, true));
+            st.cfg.bar.on_screen("side", |s| s.without = vec![Island::Status]);
+            assert!(toggle.native_edge(&st, true));
+            st.cfg.bar.screens.clear();
+        }
+        st.cfg.bar.split = false;
         assert!(!toggle.native_edge(&st, true));
     }
     #[test]

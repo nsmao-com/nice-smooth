@@ -1071,7 +1071,7 @@ fn bar(l: &mut List) {
     }
     if cfg.bar.split || cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
-        if cfg.general.replace_taskbar && cfg.bar.reserve_space && !cfg.bar.split {
+        if cfg.general.replace_taskbar && cfg.bar.reserve_space {
             l.toggle(tr("Avoid the white line under maximised windows"), tr("Keep Windows taskbar space when every screen has a fixed bottom bar"), cfg.bar.native_edge, |c| c.bar.native_edge ^= true);
         }
         if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
@@ -2603,6 +2603,14 @@ mod tests {
         let Act::Set(set) = toggle(&st).unwrap().act else { panic!() };
         set(&mut st.cfg);
         assert!(st.cfg.bar.native_edge);
+        st.cfg.bar.hide = Hide::Always;
+        assert!(toggle(&st).is_none());
+        st.cfg.bar.split = true;
+        let Act::Set(set) = toggle(&st).unwrap().act else { panic!() };
+        set(&mut st.cfg);
+        assert!(!st.cfg.bar.native_edge);
+        st.cfg.bar.classic_split = true;
+        assert!(toggle(&st).is_some());
         st.cfg.bar.reserve_space = false;
         assert!(toggle(&st).is_none());
         st.cfg.bar.reserve_space = true;
