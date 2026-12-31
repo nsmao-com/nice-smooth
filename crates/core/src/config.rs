@@ -124,8 +124,8 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(
-    /// Free space, active time or logical read and write rates.
-    DiskShows { Free, Activity, Speed }
+    /// Free space, active time, logical read and write rates or physical drive temperature.
+    DiskShows { Free, Activity, Speed, Temperature }
 );
 choice!(
     /// What the island of the graphics card tells.
@@ -817,6 +817,8 @@ pub struct Bar {
     pub storage_button: bool,
     /// Which drive the disk island is about, by its letter. Empty is the first one, `all` all of them together.
     pub drive: String,
+    /// A local drive letter, or "all" for the hottest physical disk.
+    pub temperature_drive: String,
     /// The id of the network adapter to measure. Empty is the one that leads to the internet.
     pub adapter: String,
     pub data_usage: bool,
@@ -2161,6 +2163,7 @@ impl Default for Bar {
             disk: DiskShows::Free,
             storage_button: true,
             drive: String::new(),
+            temperature_drive: Self::ALL_DRIVES.into(),
             adapter: String::new(),
             data_usage: false,
             graphics_card: String::new(),

@@ -521,6 +521,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.disk",
             "bar.storage_button",
             "bar.drive",
+            "bar.temperature_drive",
             "bar.adapter",
             "bar.data_usage",
             "bar.graphics_card",
@@ -1328,10 +1329,15 @@ fn islands(l: &mut List) {
             l.toggle(tr("Hide app icons on the bar"), "", cfg.bar.hide_screen_icons, |c| c.bar.hide_screen_icons ^= true);
         }
         if i == Island::Disk && now.is_some() {
-            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity, tr("Speed") => DiskShows::Speed));
+            l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity, tr("Speed") => DiskShows::Speed, tr("Temperature") => DiskShows::Temperature));
             l.toggle(tr("Show the “Free up space” button"), "", cfg.bar.storage_button, |c| c.bar.storage_button ^= true);
             // Known since the island measures them.
-            if st.stats.disks.len() > 1 {
+            if cfg.bar.disk == DiskShows::Temperature {
+                let choices = super::bar::temperature_choices(st);
+                let widest = choices.iter().map(|(_, n)| l.ui.p.measure(n, 13., 600)).fold(0., f32::max);
+                let name = choices.iter().find(|(k, _)| *k == cfg.bar.temperature_drive).map_or(tr("Not available"), |(_, n)| n.as_str());
+                l.select(tr("Drive"), "", name, widest, Menu::Drive);
+            } else if st.stats.disks.len() > 1 {
                 let all = [tr("All together").to_string()].into_iter().chain(st.stats.disks.iter().map(|d| d.name())).collect::<Vec<_>>();
                 let widest = all.iter().map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
                 let name = match cfg.bar.drives(&st.stats.disks, |d| d.letter) {

@@ -60,8 +60,17 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        for (d, t) in st.stats.disks.iter_mut().zip(args.iter().filter_map(|a| a.strip_prefix("celsius=")?.parse::<i16>().ok())) {
+            d.heat = Some(std::sync::Arc::new(os::stats::DriveHeat { celsius: t, warning: None, critical: None, sensors: vec![(0, t)] }));
+        }
         if let Some(pixels) = val("kept").and_then(|s| s.parse().ok()) {
             st.kept.insert(1, layout::Measured { edge: st.cfg.bar.edge, pixels, scale });
+        }
+        if has("performance") {
+            st.stats.performance = os::stats::performance();
+        }
+        if let Some((down, up)) = val("link").and_then(|v| v.split_once(',')) {
+            st.stats.link_bps = down.parse().ok().zip(up.parse().ok()).map(|(rx, tx)| [rx, tx]);
         }
         if let Some(data) = val("batteryhub") {
             st.cfg.tools.battery_hub = "batteryhub-json.exe".into();
@@ -852,7 +861,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-bar" => What::Menu(Menu::Bar),
         "menu-island" => What::Menu(Menu::BarIsland(Island::Memory)),
         "disk-speeds" | "disk-settings" | "disk-bar" | "disk-meters" => {
-            st.cfg.bar.disk = smooth_core::config::DiskShows::Speed;
+            if st.cfg.bar.disk != smooth_core::config::DiskShows::Temperature {
+                st.cfg.bar.disk = smooth_core::config::DiskShows::Speed;
+            }
             st.stats.disks[0].io = Some([2.6e7, 3.7e6]);
             st.stats.disks[1].io = Some([600., 0.]);
             st.stats.disks.push(os::stats::Disk { letter: 'Z', network: true, ..Default::default() });
@@ -1631,12 +1642,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         cpu: 0.41,
         cpu_ticks: (0, 0),
         uptime: 3 * 86400 + 4 * 3600,
+        performance: None,
         mem_used: 27 * GB,
         mem_total: 32 * GB,
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
         down: 1.4e6,
         up: 9.2e4,
         counters: None,
+        link_bps: None,
         adapter: String::new(),
         gpus: vec![gpu("Example Graphics 9000 XT", 0.34, 6 * GB + GB / 5, 24 * GB, Some(52.0)), gpu("Example UHD Graphics", 0.03, GB / 2, 16 * GB, None)],
     };

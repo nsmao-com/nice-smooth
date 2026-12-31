@@ -8,18 +8,27 @@ use smooth_core::stats::{entries, Entry, Sample};
 pub use smooth_core::stats::{By, Instance, Process};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
-use windows::Win32::NetworkManagement::Ndis::IfOperStatusNotPresent;
+use windows::Win32::NetworkManagement::Ndis::{IfOperStatusNotPresent, IfOperStatusUp};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Ioctl::*;
 use windows::Win32::System::Performance::*;
+use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::IO::DeviceIoControl;
+
+#[derive(Debug, PartialEq)]
+pub struct DriveHeat {
+    pub celsius: i16,
+    pub warning: Option<i16>,
+    pub critical: Option<i16>,
+    pub sensors: Vec<(u16, i16)>,
+}
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Disk {
@@ -32,6 +41,8 @@ pub struct Disk {
     /// Read and write bytes/s, absent before two readings or without a counter.
     pub io: Option<[f64; 2]>,
     pub network: bool,
+    pub physical: Option<u32>,
+    pub heat: Option<Arc<DriveHeat>>,
 }
 impl Disk {
     /// As Explorer calls it.
@@ -46,6 +57,22 @@ impl Disk {
         format!("{label} ({}:)", self.letter)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Performance {
+    pub processes: u32,
+    pub threads: u32,
+    pub handles: u32,
+    pub committed: u64,
+    pub limit: u64,
+}
+
+pub fn performance() -> Option<Performance> {
+    let mut p = PERFORMANCE_INFORMATION::default();
+    unsafe { GetPerformanceInfo(&mut p, size_of::<PERFORMANCE_INFORMATION>() as u32) }.ok()?;
+    let bytes = |pages: usize| (pages as u64).saturating_mul(p.PageSize as u64);
+    Some(Performance { processes: p.ProcessCount, threads: p.ThreadCount, handles: p.HandleCount, committed: bytes(p.CommitTotal), limit: bytes(p.CommitLimit) })
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Stats {
     /// 0–1.
@@ -54,6 +81,7 @@ pub struct Stats {
     pub cpu_ticks: (u64, u64),
     /// Seconds since Windows was started.
     pub uptime: i64,
+    pub performance: Option<Performance>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -61,6 +89,8 @@ pub struct Stats {
     pub down: f64,
     pub up: f64,
     pub counters: Option<Count>,
+    /// Negotiated receive and transmit rates in bits per second, not traffic.
+    pub link_bps: Option<[u64; 2]>,
     /// The name of the network adapter that was asked for, if it is there.
     pub adapter: String,
     /// The one that stands for all comes first.
@@ -69,9 +99,11 @@ pub struct Stats {
 /// What is wanted besides the load of the processor, the memory and the traffic.
 #[derive(Clone, Debug, Default)]
 pub struct Ask {
+    pub performance: bool,
     pub disks: bool,
     pub disk_activity: bool,
     pub disk_speed: bool,
+    pub disk_temperature: bool,
     /// Query remote space only for a selected drive or while looking at all disks.
     pub remote_space: String,
     /// Which network adapter; empty for the one that leads to the internet.
@@ -90,6 +122,7 @@ pub struct Sampler {
     net_at: Option<Instant>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
+    temperatures: HashMap<u32, (Instant, Option<Arc<DriveHeat>>)>,
     rates: Option<DiskRates>,
     mapped: HashMap<char, RemoteSpace>,
     /// How long each process worked, and its path, for `top()`.
@@ -154,7 +187,7 @@ impl Sampler {
         let time = if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 };
         let cpu = self.utility.as_mut().and_then(Utility::load).unwrap_or(time);
         let (mem_used, mem_total) = memory().unwrap_or_default();
-        let (traffic, adapter) = traffic(&ask.adapter);
+        let (traffic, adapter, link_bps) = traffic(&ask.adapter);
         let now = Instant::now();
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
         let (down, up) = self.net.speed(traffic, secs);
@@ -179,6 +212,16 @@ impl Sampler {
         } else {
             self.rates = None;
         }
+        if ask.disk_activity || ask.disk_temperature {
+            for d in list.iter_mut().filter(|d| !d.network) {
+                d.physical = drive(d.letter);
+            }
+        }
+        if ask.disk_temperature {
+            self.temperatures(&mut list, now, drive_heat);
+        } else {
+            self.temperatures.clear();
+        }
         if ask.disk_activity && !list.is_empty() {
             self.activity(&mut list);
         } else {
@@ -189,7 +232,8 @@ impl Sampler {
         }
         let gpus = if ask.gpu { self.cards.get_or_insert_default().sample(ask.celsius, &ask.graphics_card) } else { vec![] };
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
-        Stats { cpu, cpu_ticks: self.cpu, uptime, mem_used, mem_total, disks: list, down, up, counters: traffic, adapter, gpus }
+        let performance = if ask.performance { performance() } else { None };
+        Stats { cpu, cpu_ticks: self.cpu, uptime, performance, mem_used, mem_total, disks: list, down, up, counters: traffic, adapter, link_bps, gpus }
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
@@ -198,14 +242,25 @@ impl Sampler {
         (self.cards, self.utility) = (None, None);
         self.rates = None;
         self.drives.clear();
+        self.temperatures.clear();
         self.clear_top();
+    }
+
+    /// Share both readings and failed probes across partitions. Don't hammer
+    /// older devices just because they have no temperature property.
+    fn temperatures(&mut self, disks: &mut [Disk], now: Instant, read: impl Fn(u32) -> Option<DriveHeat>) {
+        self.temperatures.retain(|n, (when, _)| now.duration_since(*when) < Duration::from_secs(10) && disks.iter().any(|d| d.physical == Some(*n)));
+        for disk in disks.iter_mut().filter(|d| !d.network) {
+            let Some(n) = disk.physical else { continue };
+            disk.heat = self.temperatures.entry(n).or_insert_with(|| (now, read(n).map(Arc::new))).1.clone();
+        }
     }
 
     /// Partitions of one drive share its activity, as in Task Manager.
     fn activity(&mut self, disks: &mut [Disk]) {
         let mut seen = std::collections::HashMap::new();
         for d in disks.iter_mut().filter(|d| !d.network) {
-            let Some(n) = drive(d.letter) else { continue };
+            let Some(n) = d.physical else { continue };
             let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
             seen.insert(n, now);
             d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, now));
@@ -413,7 +468,7 @@ fn end_one(i: &Instance) -> bool {
 
 /// What one adapter has counted, and its name if it was asked for. All together would count twice: what goes through a
 /// virtual one goes through a real one too.
-fn traffic(adapter: &str) -> (Option<Count>, String) {
+fn traffic(adapter: &str) -> (Option<Count>, String, Option<[u64; 2]>) {
     let mut row = MIB_IF_ROW2::default();
     unsafe {
         let known = if adapter.is_empty() {
@@ -426,7 +481,12 @@ fn traffic(adapter: &str) -> (Option<Count>, String) {
         }
     }
     let name = if adapter.is_empty() { String::new() } else { text(&row.Alias) };
-    (Some(Count { adapter: row.InterfaceIndex, down: row.InOctets, up: row.OutOctets }), name)
+    (Some(Count { adapter: row.InterfaceIndex, down: row.InOctets, up: row.OutOctets }), name, link_rates(&row))
+}
+
+fn link_rates(row: &MIB_IF_ROW2) -> Option<[u64; 2]> {
+    let rates = [row.ReceiveLinkSpeed, row.TransmitLinkSpeed].map(|n| if n == u64::MAX { 0 } else { n });
+    (row.OperStatus == IfOperStatusUp && rates != [0, 0]).then_some(rates)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -480,13 +540,64 @@ fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
         let (mut out, mut n) = (T::default(), 0u32);
         let done = DeviceIoControl(h, code, None, 0, Some(&mut out as *mut T as _), size_of::<T>() as u32, Some(&mut n), None);
         let _ = CloseHandle(h);
-        done.ok().map(|_| out)
+        done.ok().filter(|_| n as usize >= size_of::<T>()).map(|_| out)
     }
 }
 /// The number of the drive a letter is on. A volume over several drives has none.
 fn drive(letter: char) -> Option<u32> {
-    ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
+    let d = ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER)?;
+    (d.DeviceType == FILE_DEVICE_DISK.0 && d.DeviceNumber != u32::MAX).then_some(d.DeviceNumber)
 }
+
+fn drive_heat(n: u32) -> Option<DriveHeat> {
+    let path = HSTRING::from(format!(r"\\.\PhysicalDrive{n}"));
+    let query = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceTemperatureProperty, QueryType: PropertyStandardQuery, ..Default::default() };
+    let mut data = [0u8; 4096];
+    let mut bytes = 0;
+    unsafe {
+        let h = CreateFileW(&path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None).ok()?;
+        let done = DeviceIoControl(
+            h,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            Some(&query as *const _ as _),
+            size_of::<STORAGE_PROPERTY_QUERY>() as _,
+            Some(data.as_mut_ptr().cast()),
+            data.len() as _,
+            Some(&mut bytes),
+            None,
+        );
+        let _ = CloseHandle(h);
+        done.ok()?;
+    }
+    parse_heat(data.get(..bytes as usize)?)
+}
+
+/// The descriptor ends with a variable-length array. Read only the fields
+/// we need, without casting possibly truncated driver output to Rust structs.
+fn parse_heat(data: &[u8]) -> Option<DriveHeat> {
+    use std::mem::offset_of;
+    use STORAGE_TEMPERATURE_DATA_DESCRIPTOR as Header;
+    use STORAGE_TEMPERATURE_INFO as Sensor;
+    let word = |i: usize| data.get(i..i + 2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+    let count = word(offset_of!(Header, InfoCount))? as u16 as usize;
+    let start = offset_of!(Header, TemperatureInfo);
+    if data.len() < start + count * size_of::<Sensor>() {
+        return None;
+    }
+    let mut sensors = Vec::new();
+    for i in 0..count {
+        let base = start + i * size_of::<Sensor>();
+        let t = word(base + offset_of!(Sensor, Temperature))?;
+        if t != STORAGE_TEMPERATURE_VALUE_NOT_REPORTED as i16 {
+            sensors.push((word(base + offset_of!(Sensor, Index))? as u16, t));
+        }
+    }
+    let celsius = sensors.iter().find(|s| s.0 == 0).or_else(|| sensors.iter().max_by_key(|s| s.1))?.1;
+    let warning = word(offset_of!(Header, WarningTemperature)).filter(|t| *t > 0);
+    let critical = word(offset_of!(Header, CriticalTemperature)).filter(|t| *t > 0);
+    Some(DriveHeat { celsius, warning, critical, sensors })
+}
+
 fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
 }
@@ -587,7 +698,23 @@ const FIXED: u32 = 3;
 const REMOTE: u32 = 4;
 
 fn drive_type(letter: char) -> u32 {
-    unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) }
+    let kind = unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) };
+    if kind == FIXED {
+        // WebDAV can present itself as a fixed disk. Treat it like any other
+        // mapped share before asking for space, walking files or opening it.
+        let mut target = [0; 1024];
+        let n = unsafe { QueryDosDeviceW(&HSTRING::from(format!("{letter}:")), Some(&mut target)) };
+        if n > 0 && redirected(&text(&target)) {
+            return REMOTE;
+        }
+    }
+    kind
+}
+
+fn redirected(path: &str) -> bool {
+    [r"\Device\WebDavRedirector", r"\Device\Mup", r"\Device\LanmanRedirector", r"\??\UNC"]
+        .iter()
+        .any(|prefix| path.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix)) && matches!(path.as_bytes().get(prefix.len()), None | Some(b'\\')))
 }
 
 pub(crate) fn fixed_drive(letter: char) -> bool {
@@ -630,6 +757,57 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn redirected_volumes_are_not_local_even_when_advertised_as_fixed() {
+        for path in [r"\Device\WebDavRedirector\;Z:0000\server", r"\DEVICE\MUP\server\share", r"\Device\LanmanRedirector\;Y:", r"\??\UNC\server\dir"] {
+            assert!(redirected(path));
+        }
+        for path in [r"\Device\HarddiskVolume1", r"\??\D:\projects", r"\Device\Mupper", ""] {
+            assert!(!redirected(path));
+        }
+    }
+    #[test]
+    fn storage_descriptor_requires_complete_readings_and_prefers_the_composite() {
+        let mut data = [0u8; 24 + 3 * 16];
+        data[8] = 85;
+        data[10] = 70;
+        data[12] = 3;
+        data[24] = 1;
+        data[26] = 63;
+        data[42] = 51;
+        data[56] = 2;
+        data[59] = 128;
+        let heat = parse_heat(&data).unwrap();
+        assert_eq!((heat.celsius, heat.warning, heat.critical), (51, Some(70), Some(85)));
+        assert_eq!(heat.sensors, [(1, 63), (0, 51)]);
+        for len in 0..data.len() {
+            assert!(parse_heat(&data[..len]).is_none());
+        }
+        data[42..44].copy_from_slice(&i16::MIN.to_le_bytes());
+        assert_eq!(parse_heat(&data).unwrap().celsius, 63);
+        data[26..28].copy_from_slice(&i16::MIN.to_le_bytes());
+        assert!(parse_heat(&data).is_none());
+    }
+
+    #[test]
+    fn temperatures_sample_a_physical_drive_once_and_expire_even_failed_reads() {
+        let mut s = Sampler::default();
+        let mut list = [0, 0, 1, 2].map(|n| Disk { physical: Some(n), network: n == 2, ..Default::default() });
+        let calls = std::cell::Cell::new(0);
+        let read = |n| {
+            calls.set(calls.get() + 1);
+            (n == 0).then(|| DriveHeat { celsius: 41, warning: None, critical: None, sensors: vec![(0, 41)] })
+        };
+        let now = Instant::now();
+        for (elapsed, expected) in [(0, 2), (9, 2), (10, 4)] {
+            s.temperatures(&mut list, now + Duration::from_secs(elapsed), read);
+            assert_eq!(calls.get(), expected);
+            assert!(Arc::ptr_eq(list[0].heat.as_ref().unwrap(), list[1].heat.as_ref().unwrap()));
+            assert!(list[2].heat.is_none() && list[3].heat.is_none());
+        }
+        s.rest();
+        assert!(s.temperatures.is_empty());
+    }
     #[test]
     #[ignore = "requires local Windows logical disk performance counters"]
     fn logical_disk_rates_need_two_samples_and_reset_when_the_meter_closes() {
@@ -682,14 +860,33 @@ mod tests {
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
     }
     #[test]
+    fn negotiated_rates_exclude_disconnected_and_unknown_links() {
+        let mut row = MIB_IF_ROW2 { ReceiveLinkSpeed: 2_500_000_000, TransmitLinkSpeed: 100_000_000, ..Default::default() };
+        assert_eq!(link_rates(&row), None);
+        row.OperStatus = IfOperStatusUp;
+        assert_eq!(link_rates(&row), Some([2_500_000_000, 100_000_000]));
+        row.ReceiveLinkSpeed = u64::MAX;
+        assert_eq!(link_rates(&row), Some([0, 100_000_000]));
+        row.TransmitLinkSpeed = 0;
+        assert_eq!(link_rates(&row), None);
+    }
+    #[test]
     fn every_adapter_to_choose_can_be_measured() {
         for a in adapters() {
-            let (count, name) = traffic(&a.id);
+            let (count, name, _) = traffic(&a.id);
             assert!(count.is_some() && name == a.name, "{}", a.id);
         }
         for gone in ["no adapter", "00000000-0000-0000-0000-000000000001"] {
-            assert_eq!(traffic(gone), (None, String::new()), "never another one instead");
+            assert_eq!(traffic(gone), (None, String::new(), None), "never another one instead");
         }
+    }
+    #[test]
+    fn performance_is_requested_only_for_open_panels_and_reports_bytes() {
+        let mut sampler = Sampler::default();
+        let info = sampler.sample(&Ask { performance: true, ..Default::default() }).performance.unwrap();
+        assert!(info.processes > 0 && info.threads > 0 && info.handles > 0);
+        assert!(info.committed > 0 && info.limit >= info.committed && info.limit >= 1 << 28);
+        assert!(sampler.sample(&Ask::default()).performance.is_none());
     }
     #[test]
     fn process_times_can_advance_before_the_system_clock() {

@@ -14,7 +14,7 @@ use smooth_core::i18n::{plural, span, tr};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
-use smooth_platform::stats::{Disk, Gpu};
+use smooth_platform::stats::{Disk, DriveHeat, Gpu};
 use smooth_platform::tray::{Pace, Progress};
 
 pub const H: f32 = 40.0;
@@ -182,8 +182,55 @@ pub fn curves(st: &State) -> u32 {
 }
 /// The letter of all drives together.
 const ALL: char = '*';
+
+/// Keep a temperature selection independent from the volume used for space
+/// and speed. One physical device may have several local letters.
+pub(super) fn temperature_choices(st: &State) -> Vec<(String, String)> {
+    let mut groups: Vec<Vec<&Disk>> = Vec::new();
+    for d in st.stats.disks.iter().filter(|d| !d.network) {
+        match groups.iter_mut().find(|g| d.physical.is_some() && g[0].physical == d.physical) {
+            Some(g) => g.push(d),
+            None => groups.push(vec![d]),
+        }
+    }
+    let mut choices = vec![(Bar::ALL_DRIVES.into(), tr("Hottest drive").to_owned())];
+    for group in groups {
+        let first = group[0];
+        let selected = group.iter().find(|d| st.cfg.bar.temperature_drive == d.letter.to_string()).copied().unwrap_or(first);
+        let name = if group.len() == 1 { first.name() } else { group.iter().map(|d| format!("{}:", d.letter)).collect::<Vec<_>>().join(" / ") };
+        choices.push((selected.letter.into(), name));
+    }
+    choices
+}
+
+fn thermal_disk(st: &State) -> Option<&Disk> {
+    let target = &st.cfg.bar.temperature_drive;
+    let mut local = st.stats.disks.iter().filter(|d| !d.network);
+    if target == Bar::ALL_DRIVES {
+        local.filter_map(|d| Some((d.heat.as_ref()?.celsius, d))).max_by_key(|(t, d)| (*t, std::cmp::Reverse(d.letter))).map(|(_, d)| d)
+    } else {
+        local.find(|d| target.len() == 1 && target.starts_with(d.letter))
+    }
+}
+
+pub(super) fn temp_color(c: Palette, heat: &DriveHeat) -> Color {
+    if heat.critical.is_some_and(|v| heat.celsius >= v) {
+        c.bad
+    } else if heat.warning.is_some_and(|v| heat.celsius >= v) {
+        c.warn
+    } else {
+        c.text
+    }
+}
+pub(super) fn heat_color(st: &State) -> Color {
+    thermal_disk(st).and_then(|d| d.heat.as_ref()).map_or(st.pal.dim, |t| temp_color(st.pal, t))
+}
+
 /// What the disk island is about. Several drives are as busy as the busiest.
 fn disk(st: &State) -> Option<Disk> {
+    if st.cfg.bar.disk == DiskShows::Temperature {
+        return thermal_disk(st).cloned();
+    }
     let mut all = st.cfg.bar.drives(&st.stats.disks, |d| d.letter).iter().cloned();
     let one = all.next()?;
     Some(all.fold(one, |a, d| Disk {
@@ -218,6 +265,7 @@ fn disk_reading(st: &State) -> (f32, String) {
     match st.cfg.bar.disk {
         DiskShows::Free if d.total > 0 => (1. - part(d.free, d.total), bytes(d.free)),
         DiskShows::Activity if !d.network => (d.busy, percent(d.busy)),
+        DiskShows::Temperature => (0., d.heat.map_or_else(|| "–".into(), |h| format!("{}: {}", d.letter, temperature(st, h.celsius as f32)))),
         DiskShows::Speed => {
             let [read, write] = disk_rates(d.io);
             (0., format!("R {read}  W {write}"))
@@ -230,6 +278,7 @@ fn disk_width(st: &State) -> String {
         // Leave room for the fractional digit even before the first scan.
         DiskShows::Free => bytes(88 * (1 << 30) + (1 << 29)),
         DiskShows::Activity => percent(1.),
+        DiskShows::Temperature => format!("W: {}", temperature(st, 108.)),
         DiskShows::Speed => {
             let wide = rate_text(93.1e6, false);
             format!("R {wide}  W {wide}")
@@ -284,6 +333,7 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
                     + &match st.cfg.bar.disk {
                         DiskShows::Free if d.total > 0 => tr("{} free").replace("{}", &bytes(d.free)),
                         DiskShows::Activity if !d.network => tr("{} active").replace("{}", &percent(d.busy)),
+                        DiskShows::Temperature => d.heat.map_or_else(|| tr("Not available").into(), |h| temperature(st, h.celsius as f32)),
                         DiskShows::Speed if d.io.is_some() => {
                             let [read, write] = disk_rates(d.io);
                             format!("{} {read}, {} {write}", tr("Read"), tr("Write"))
@@ -438,7 +488,7 @@ pub fn limit(ai: &Ai, used: f32) -> String {
 pub fn speed(bar: &Bar, v: f64) -> String {
     rate_text(v, bar.bits)
 }
-fn rate_text(v: f64, bits: bool) -> String {
+pub(super) fn rate_text(v: f64, bits: bool) -> String {
     // Small transfers in opposite directions should not both round to an idle connection.
     let small = |n: f64| if n < 1.0 { "<1".into() } else { format!("{n:.0}") };
     if !bits {
@@ -899,7 +949,7 @@ pub(super) fn meter_gauge(st: &State, i: Island) -> (char, Option<f32>) {
             disk(st).and_then(|d| match st.cfg.bar.disk {
                 DiskShows::Free => (d.total > 0).then(|| 1. - part(d.free, d.total)),
                 DiskShows::Activity => (!d.network).then_some(d.busy),
-                DiskShows::Speed => None,
+                DiskShows::Speed | DiskShows::Temperature => None,
             }),
         ),
         _ => (g::NETWORK, None),
@@ -910,6 +960,9 @@ pub(super) fn meter_text(st: &State, i: Island) -> (String, String) {
     let s = &st.stats;
     if i == Island::Disk && st.cfg.bar.disk == DiskShows::Speed {
         return disk_rates(disk(st).and_then(|d| d.io)).into();
+    }
+    if i == Island::Disk && st.cfg.bar.disk == DiskShows::Temperature {
+        return (disk_reading(st).1, tr("Temperature").into());
     }
     if i == Island::Network {
         return (format!("↓ {}", speed(&st.cfg.bar, s.down)), format!("↑ {}", speed(&st.cfg.bar, s.up)));
@@ -1011,6 +1064,10 @@ fn rings_on_bar(f: &mut Flow, st: &State, ctx: Ctx) {
             compact_network(f, st);
         } else if m == Island::Disk && st.cfg.bar.disk == DiskShows::Speed {
             compact_disk(f, st);
+        } else if m == Island::Disk && st.cfg.bar.disk == DiskShows::Temperature {
+            f.icon(g::DISK, 13., f.c.dim);
+            f.gap(5.);
+            f.sized(&disk_reading(st).1, &disk_width(st), 12., 600, heat_color(st));
         } else {
             let (glyph, load) = meter_gauge(st, m);
             if let Some(v) = load {
@@ -1095,7 +1152,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.add(16.0, |ui, r| sign(ui, glyph, r, 14.0, c.dim));
             f.gap(4.0);
             let like = if m == Island::Disk { disk_width(st) } else { percent(1.0) };
-            f.sized(if value.is_empty() { "–" } else { &value }, &like, 12.5, 600, c.text);
+            let color = if m == Island::Disk && st.cfg.bar.disk == DiskShows::Temperature { heat_color(st) } else { c.text };
+            f.sized(if value.is_empty() { "–" } else { &value }, &like, 12.5, 600, color);
             f.gap(7.0);
             if let Some(ui) = &mut f.ui {
                 let label = super::settings::island_name(m);
@@ -1502,6 +1560,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             (g, _) => busy(f, form, CARD, g.map(|g| g.load), &st.gpu),
         },
+        Island::Disk if st.cfg.bar.disk == DiskShows::Temperature => {
+            if form != Meters::Number {
+                f.icon(g::DISK, 15., c.dim);
+                f.gap(7.);
+            }
+            f.sized(&disk_reading(st).1, &disk_width(st), 13., 600, heat_color(st));
+        }
         Island::Disk if st.cfg.bar.disk == DiskShows::Speed => {
             if form == Meters::Full {
                 f.icon(g::DISK, 15., c.dim);
@@ -3603,9 +3668,40 @@ mod tests {
             st.cfg.bar.drive = drive.into();
             DiskShows::ALL.iter().map(|shows| (st.cfg.bar.disk = *shows, detail(&st, Island::Disk, 0)).1).collect::<Vec<_>>()
         };
-        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active", "A: Not available"]);
-        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active", "D: Not available"]);
-        assert_eq!(says("all"), ["64 GB free", "50% active", "Not available"]);
+        assert_eq!(says(""), ["A: 4 GB free", "A: 50% active", "A: Not available", "Not available"]);
+        assert_eq!(says("D"), ["D: 60 GB free", "D: 25% active", "D: Not available", "Not available"]);
+        assert_eq!(says("all"), ["64 GB free", "50% active", "Not available", "Not available"]);
+    }
+
+    #[test]
+    fn disk_temperatures_follow_physical_devices_and_use_the_configured_units() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let disk = |letter, n, t| Disk {
+            letter,
+            physical: Some(n),
+            network: letter == 'Z',
+            heat: Some(std::sync::Arc::new(DriveHeat { celsius: t, warning: Some(65), critical: Some(80), sensors: vec![(0, t)] })),
+            ..Default::default()
+        };
+        st.stats.disks = vec![disk('C', 0, 50), disk('D', 0, 50), disk('F', 1, 70), disk('Z', 2, 95)];
+        st.cfg.weather.units = smooth_core::config::Units::Celsius;
+        st.cfg.bar.disk = DiskShows::Temperature;
+        assert_eq!(disk_reading(&st).1, "F: 70 °C");
+        assert_eq!(heat_color(&st), st.pal.warn);
+        assert_eq!(meter_gauge(&st, Island::Disk).1, None);
+        st.cfg.bar.temperature_drive = "D".into();
+        let choices = temperature_choices(&st);
+        assert_eq!(choices.len(), 3);
+        assert_eq!(choices[1], ("D".into(), "C: / D:".into()));
+        st.cfg.weather.units = smooth_core::config::Units::Fahrenheit;
+        assert_eq!(detail(&st, Island::Disk, 0), "D: 122 °F");
+        assert_eq!(heat_color(&st), st.pal.text);
+        st.stats.disks.remove(1);
+        assert_eq!(disk_reading(&st).1, "–");
+        st.cfg.bar.temperature_drive = Bar::ALL_DRIVES.into();
+        st.stats.disks.push(disk('X', 3, 80));
+        assert_eq!(heat_color(&st), st.pal.bad);
     }
 
     #[test]
@@ -3627,7 +3723,7 @@ mod tests {
         assert_eq!(disk(&st).unwrap().name(), "Network (Z:)");
         for mode in DiskShows::ALL {
             st.cfg.bar.disk = *mode;
-            assert_eq!(detail(&st, Island::Disk, 0), "Z: Not available");
+            assert_eq!(detail(&st, Island::Disk, 0), if *mode == DiskShows::Temperature { "Not available" } else { "Z: Not available" });
             assert_eq!(meter_gauge(&st, Island::Disk).1, None);
         }
     }

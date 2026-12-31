@@ -1423,6 +1423,10 @@ impl App {
                 self.st.period = period;
                 self.dirty |= topic::LIMITS;
             }
+            Act::ResetTraffic => {
+                self.st.usage.reset_session();
+                self.dirty |= topic::TRAFFIC;
+            }
             Act::Usage => {
                 if self.st.cfg.ai.magpie && !self.st.reporting {
                     self.st.reporting = true;

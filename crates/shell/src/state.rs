@@ -548,6 +548,7 @@ pub enum Act {
     MagpieRoutes,
     ApplyRoute(String, String),
     Usage,
+    ResetTraffic,
     Period(usize),
     FoldPlans(String),
     Trend(u64, bool),
@@ -1518,6 +1519,7 @@ impl State {
     pub fn reset_traffic(&mut self) {
         self.traffic.clear();
         self.stats.counters = None;
+        self.stats.link_bps = None;
         self.stats.adapter.clear();
         (self.stats.down, self.stats.up) = (0., 0.);
     }

@@ -9,7 +9,7 @@ use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{history, seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::stats::{By, Gpu};
+use smooth_platform::stats::{By, Disk, DriveHeat, Gpu};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
@@ -17,6 +17,7 @@ const TOP: usize = 6;
 const PROCESS_ROW: f32 = 38.0;
 const PROCESS_PAD: f32 = 8.0;
 const DISK_ROW: f32 = 92.0;
+const DISK_TEMP_ROW: f32 = 22.;
 const STORAGE_BUTTON: f32 = 34.0;
 const STORAGE_GAP: f32 = 6.0;
 const TRANSPORT: f32 = 44.0;
@@ -121,8 +122,17 @@ fn meter_grid(st: &State, ctx: Ctx) -> (usize, f32) {
     (cols, rows * row_h)
 }
 
+fn disk_row_height(d: &Disk) -> f32 {
+    DISK_ROW + if d.heat.is_some() { DISK_TEMP_ROW } else { 0. }
+}
+
 fn disk_list_height(st: &State) -> f32 {
-    st.stats.disks.len().max(1) as f32 * DISK_ROW
+    st.stats.disks.iter().map(disk_row_height).sum::<f32>().max(DISK_ROW)
+}
+
+fn sensor_tip(st: &State, heat: &DriveHeat) -> Option<String> {
+    let lines = heat.sensors.iter().filter(|(index, _)| *index != 0).map(|(index, t)| format!("{} #{index}: {}", tr("Temperature"), temperature(st, *t as f32))).collect::<Vec<_>>();
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
@@ -150,9 +160,12 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (widths.iter().sum::<f32>() + 2. * sp.padding, height)
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
+            Island::Memory | Island::Cpu => {
+                let extra = if st.stats.performance.is_some_and(|p| *i == Island::Cpu || p.limit > 0) { 66. } else { 0. };
+                (340.0, (PAD * 2.0 + 30.0 + 92.0 + extra + 34.0 + TOP as f32 * PROCESS_ROW).min(max))
+            }
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
-            Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0 + if st.cfg.bar.data_usage { 108.0 } else { 0.0 }),
+            Island::Network => (366_f32.min(ctx.w - 32.), (2. * PAD + 30. + network_height(st)).min(crate::layout::popover_room(st, ctx)).min(max)),
             Island::Disk => {
                 let footer = if st.cfg.bar.storage_button { STORAGE_BUTTON + STORAGE_GAP } else { 0. };
                 (360.0_f32.min(ctx.w - 32.), (PAD * 2.0 + 34.0 + disk_list_height(st) + footer).min(max))
@@ -282,7 +295,8 @@ fn overview_body(ui: &mut Ui) {
             }
             inner.cut_top(6.);
             let val_r = inner.cut_top(28.);
-            ui.text(&value, val_r, 22., 600, c.text);
+            let color = if m == Island::Disk && ui.st.cfg.bar.disk == DiskShows::Temperature { heat_color(ui.st) } else { c.text };
+            ui.text(&value, val_r, 22., 600, color);
 
             inner.cut_top(12.);
             let plot_r = inner.cut_top(44. - (METER_H - row_h));
@@ -322,12 +336,34 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let s = &st.stats;
             meter_title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, part(s.mem_used, s.mem_total), tr("in use"));
+            if let Some(info) = s.performance.filter(|p| p.limit > 0 && a.h >= 160.) {
+                let card = a.cut_top(56.);
+                a.cut_top(10.);
+                ui.card(card);
+                let mut inner = card.inset(12., 10.);
+                let row = inner.cut_top(18.);
+                let summary = format!("{} / {}", bytes(info.committed), bytes(info.limit));
+                ui.text(tr("Committed"), row, 12., 500, c.dim);
+                ui.right(&summary, row, 12., 600, c.text);
+                inner.cut_top(8.);
+                level(ui, inner.cut_top(8.), part(info.committed, info.limit));
+            }
             top(ui, a, By::Memory);
         }
         Island::Cpu => {
             let up = if st.stats.uptime > 0 { tr("Up for {}").replace("{}", &span(st.stats.uptime)) } else { String::new() };
             meter_title(ui, &mut a, tr("Processor"), &up);
             lately(ui, &mut a, st.stats.cpu, &st.cpu);
+            if let Some(info) = st.stats.performance.filter(|_| a.h >= 160.) {
+                let card = a.cut_top(56.);
+                a.cut_top(10.);
+                ui.card(card);
+                let items = [(tr("Processes"), info.processes), (tr("Threads"), info.threads), (tr("Handles"), info.handles)];
+                for (mut col, (label, val)) in card.inset(12., 8.).columns(3, 8.).into_iter().zip(items) {
+                    ui.center(label, col.cut_top(18.), 12., 500, c.dim);
+                    ui.center(&val.to_string(), col, 14., 600, c.text);
+                }
+            }
             top(ui, a, By::Cpu);
         }
         Island::Gpu => {
@@ -349,34 +385,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let bar = &st.cfg.bar;
             let name = if bar.adapter.is_empty() { &st.net.name } else { &st.stats.adapter };
             meter_title(ui, &mut a, tr("Network"), if name.is_empty() { tr("Not connected") } else { name });
-            let r = a.cut_top(138.0);
-            a.cut_top(12.0);
-            ui.card(r);
-            let peak = traffic_chart::<60>(ui, r.inset(12., 16.), 2.);
-            ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
-            for (r, (l, v, col)) in a.cut_top(66.).columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
-                ui.card(r);
-                ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
-                ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
-                ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
-            }
-            if st.cfg.bar.data_usage {
-                a.cut_top(10.);
-                let mut card = a.cut_top(98.);
-                ui.card(card);
-                card.cut_top(7.);
-                let rows = [tr("Today"), tr("This week"), tr("This month")];
-                for (label, (down, up)) in rows.into_iter().zip(st.usage_totals()) {
-                    let mut row = card.cut_top(28.).inset(12., 0.);
-                    let up_r = row.cut_right(88.);
-                    row.cut_right(8.);
-                    let down_r = row.cut_right(88.);
-                    row.cut_right(6.);
-                    ui.text(label, row, 12.5, 600, c.dim);
-                    ui.right(&format!("↓ {}", bytes(down)), down_r, 12.5, 600, c.accent);
-                    ui.right(&format!("↑ {}", bytes(up)), up_r, 12.5, 600, c.good);
-                }
-            }
+            ui.out.body = Some((a, network_height(st)));
         }
         Island::Disk => {
             meter_title(ui, &mut a, tr("Disks"), "");
@@ -1417,7 +1426,113 @@ fn task_progress(ui: &mut Ui) {
     }
 }
 
+fn network_height(st: &State) -> f32 {
+    let mut h = 150. + 66. + 42.;
+    if st.stats.link_bps.is_some() {
+        h += 50.;
+    }
+    if st.cfg.bar.data_usage {
+        h += 136. + 130.;
+    }
+    h
+}
+
+fn link_text([down, up]: [u64; 2]) -> String {
+    let rate = |n| if n == 0 { "–".to_string() } else { rate_text(n as f64 / 8., true) };
+    if down == up {
+        rate(down)
+    } else {
+        format!("↓ {}   ↑ {}", rate(down), rate(up))
+    }
+}
+
+fn network_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let bar = &st.cfg.bar;
+    let mut a = ui.p.area();
+    let r = a.cut_top(138.0);
+    a.cut_top(12.0);
+    ui.card(r);
+    let peak = traffic_chart::<60>(ui, r.inset(12., 16.), 2.);
+    ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
+    for (r, (l, v, col)) in a.cut_top(66.).columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
+        ui.card(r);
+        ui.p.circle(r.x + 17.0, r.y + 21.0, 4.0, col);
+        ui.text(l, rect(r.x + 28.0, r.y + 11.0, r.w - 34.0, 18.0), 12.0, 400, c.dim);
+        ui.text(&speed(bar, v), rect(r.x + 14.0, r.y + 31.0, r.w - 20.0, 22.0), 15.0, 600, c.text);
+    }
+    a.cut_top(10.);
+    let mut speed_row = a.cut_top(32.);
+    let seg_r = speed_row.cut_right(148.);
+    ui.text(tr("Speeds"), speed_row, 12., 500, c.dim);
+    let labels = [format!("{}{}", tr("MB"), tr("/s")), tr("Mbps").into()];
+    let segs = [false, true].map(|bits| (labels[bits as usize].clone(), bar.bits == bits, Act::Set(std::rc::Rc::new(move |cfg| cfg.bar.bits = bits))));
+    ui.segments(seg_r, &segs);
+    if let Some(rates) = st.stats.link_bps {
+        a.cut_top(10.);
+        let card = a.cut_top(40.);
+        ui.card(card);
+        let mut row = card.inset(12., 0.);
+        let link = link_text(rates);
+        let width = (ui.p.measure(&link, 12.5, 600).ceil() + 2.).min(row.w * 0.65);
+        let value = row.cut_right(width);
+        row.cut_right(8.);
+        ui.text(tr("Link speed"), row, 12.5, 500, c.dim);
+        ui.right(&link, value, 12.5, 600, c.text);
+    }
+    if bar.data_usage {
+        a.cut_top(10.);
+        let mut card = a.cut_top(126.);
+        ui.card(card);
+        card.cut_top(7.);
+        let rows = [tr("Today"), tr("This week"), tr("This month")];
+        let items = std::iter::once((tr("Session"), st.usage.session())).chain(rows.into_iter().zip(st.usage_totals()));
+        for (i, (label, (down, up))) in items.enumerate() {
+            let mut row = card.cut_top(28.).inset(12., 0.);
+            if i == 0 {
+                ui.icon_button(row.cut_left(26.), g::REFRESH, tr("Reset session traffic"), Act::ResetTraffic).tip = Some(tr("Reset session traffic").into());
+            }
+            let up_r = row.cut_right(88.);
+            row.cut_right(8.);
+            let down_r = row.cut_right(88.);
+            row.cut_right(6.);
+            ui.text(label, row, 12.5, 600, c.dim);
+            ui.right(&format!("↓ {}", bytes(down)), down_r, 12.5, 600, c.accent);
+            ui.right(&format!("↑ {}", bytes(up)), up_r, 12.5, 600, c.good);
+        }
+        a.cut_top(10.);
+        usage_week(ui, a.cut_top(120.));
+    }
+}
+
+fn usage_week(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    ui.card(r);
+    let mut inner = r.inset(12., 10.);
+    let days = st.usage.week(st.today());
+    let total = days.iter().fold(0u64, |v, &(_, rx, tx)| v.saturating_add(rx).saturating_add(tx));
+    let max_v = days.iter().flat_map(|&(_, rx, tx)| [rx, tx]).max().unwrap_or(1).max(1);
+    let head = inner.cut_top(16.);
+    ui.text(tr("Last 7 days"), head, 12., 500, c.dim);
+    ui.right(&bytes(total), head, 12., 600, c.text);
+    inner.cut_top(8.);
+    for (cell, (day, rx, tx)) in inner.columns(7, 4.).into_iter().zip(days) {
+        let label = format!("{}\n↓ {}  ↑ {}", day.key(), bytes(rx), bytes(tx));
+        ui.spot(cell, &label, 6., Act::None).tip = Some(label.clone());
+        let mut col = cell.inset(2., 2.);
+        let bars = col.cut_top((col.h - 16.).max(0.));
+        for (x, n, color) in [(bars.cx() - 7., rx, c.accent), (bars.cx() + 1., tx, c.good)] {
+            let h = if n > 0 { (part(n, max_v) * bars.h).clamp(3., bars.h) } else { 2. };
+            ui.p.fill(rect(x, bars.bottom() - h, 6., h), 3., if n > 0 { color } else { c.dim });
+        }
+        ui.center(weekday_short(day.weekday()), col, 11., 500, c.dim);
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Widget(Island::Network) {
+        return network_body(ui);
+    }
     if *w == What::Processes {
         return process_body(ui);
     }
@@ -1428,7 +1543,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         let (st, c) = (ui.st, ui.c);
         let mut a = ui.p.area();
         for d in &st.stats.disks {
-            let r = a.cut_top(DISK_ROW).inset(0.0, 4.0);
+            let r = a.cut_top(disk_row_height(d)).inset(0.0, 4.0);
             ui.card(r);
             let mut q = r.inset(14.0, 11.0);
             let name = d.name();
@@ -1449,11 +1564,19 @@ pub fn body(ui: &mut Ui, w: &What) {
                 ui.right(val, cell, 12., 500, c.text);
             }
 
+            let mut detail = format!("{name}, {status}, {} {rd}, {} {wr}", tr("Read"), tr("Write"));
+            if let Some(temp) = &d.heat {
+                let row = q.cut_top(DISK_TEMP_ROW);
+                let text = temperature(st, temp.celsius as f32);
+                ui.text(tr("Temperature"), row, 12., 500, c.dim);
+                ui.right(&text, row, 12., 600, temp_color(c, temp));
+                detail.push_str(&format!(", {} {text}", tr("Temperature")));
+            }
             if d.total > 0 {
                 level(ui, rect(q.x, q.bottom() - 8., q.w, 6.), 1. - part(d.free, d.total));
             }
-            let detail = format!("{name}, {status}, {} {rd}, {} {wr}", tr("Read"), tr("Write"));
-            ui.spot(r, &detail, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            let spot = ui.spot(r, &detail, 16.0, Act::Url(format!("{}:\\", d.letter)));
+            spot.tip = d.heat.as_ref().and_then(|heat| sensor_tip(st, heat));
         }
         return;
     }
@@ -1589,6 +1712,64 @@ mod tests {
     }
 
     #[test]
+    fn network_panel_keeps_reset_reachable_on_small_screens() {
+        let mut st = example();
+        let easel = Easel::new();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 360., h: 430. };
+        let panel = What::Widget(Island::Network);
+        st.stats.link_bps = Some([2_500_000_000, 1_000_000_000]);
+        assert_eq!(link_text([2_500_000_000, 1_000_000_000]), "↓ 2.5 Gbps   ↑ 1 Gbps");
+        assert_eq!(link_text([100_000_000; 2]), "100 Mbps");
+        assert_eq!(link_text([0, 10_000_000]), "↓ –   ↑ 10 Mbps");
+        for enabled in [true, false] {
+            st.cfg.bar.data_usage = enabled;
+            let (view, h) = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel)).body.unwrap();
+            assert!(view.w < ctx.w && view.h > 0.);
+            if enabled {
+                assert!(h > view.h);
+            }
+            let rows = easel.draw(&st, ctx, (view.w, h), |ui| body(ui, &panel));
+            let units: Vec<_> = rows.spots.iter().filter(|s| matches!(s.role, Role::Radio(_))).collect();
+            assert_eq!(units.len(), 2);
+            for (unit, bits) in units.into_iter().zip([false, true]) {
+                let Act::Set(change) = &unit.act else { panic!() };
+                st.cfg.bar.bits = !bits;
+                change(&mut st.cfg);
+                assert_eq!(st.cfg.bar.bits, bits);
+            }
+            let days: Vec<_> = rows.spots.iter().filter(|s| s.tip.as_ref().is_some_and(|t| t.contains("↓ ") && t.contains("↑ "))).collect();
+            assert_eq!(days.len(), if enabled { 7 } else { 0 });
+            for (i, day) in days.iter().enumerate() {
+                assert!(day.r.x >= 0. && day.r.bottom() <= h);
+                assert!(day.tip.as_ref().unwrap().starts_with(&st.today().add(i as i64 - 6).key()));
+            }
+            let reset = rows.spots.iter().find(|s| matches!(s.act, Act::ResetTraffic));
+            assert_eq!(reset.is_some(), enabled);
+            if let Some(spot) = reset {
+                assert!(spot.r.x >= 0. && spot.r.bottom() <= h);
+                assert_eq!(spot.tip.as_deref(), Some(tr("Reset session traffic")));
+            }
+        }
+    }
+    #[test]
+    fn disk_rows_reserve_space_only_for_available_temperatures() {
+        let mut st = example();
+        st.cfg.weather.units = Units::Celsius;
+        let easel = Easel::new();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 800., h: 600. };
+        let panel = What::Widget(Island::Disk);
+        st.stats.disks = ['C', 'D'].map(|letter| Disk { letter, ..Default::default() }).into();
+        let height = size(&st, ctx, &panel).1;
+        st.stats.disks[0].heat = Some(std::sync::Arc::new(DriveHeat { celsius: 47, sensors: vec![(0, 47), (1, 54)], warning: None, critical: None }));
+        assert_eq!(size(&st, ctx, &panel).1, height + DISK_TEMP_ROW);
+        let h = disk_list_height(&st);
+        let rows = easel.draw(&st, ctx, (320., h), |ui| body(ui, &panel)).spots;
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].label.contains("47 °C"));
+        assert!(rows[0].tip.as_deref().unwrap().contains("#1: 54 °C"));
+        assert!(rows[1].tip.is_none() && rows[0].r.bottom() < rows[1].r.y && rows[1].r.bottom() <= h);
+    }
+    #[test]
     fn disk_shortcut_resets_and_drives_scroll_without_moving_the_header_or_footer() {
         let easel = Easel::new();
         let mut st = example();
@@ -1663,6 +1844,18 @@ mod tests {
         st.top = (0..10).map(|i| smooth_platform::stats::Process { exe: format!(r"C:\app{i}.exe"), ..Default::default() }).collect();
         let (a, h) = easel.draw(&st, ctx, size(&st, ctx, &memory), |ui| draw(ui, &memory)).body.unwrap();
         assert_eq!((a.h, h), (6. * PROCESS_ROW, 10. * PROCESS_ROW));
+        let height = size(&st, ctx, &memory).1;
+        st.stats.performance = Some(smooth_platform::stats::Performance { processes: 100, threads: 1000, handles: 2000, committed: 1, limit: 2 });
+        for panel in [&memory, &What::Widget(Island::Cpu)] {
+            let dim = size(&st, ctx, panel);
+            assert_eq!(dim.1, height + 66.);
+            let out = easel.draw(&st, ctx, dim, |ui| draw(ui, panel));
+            if panel == &memory {
+                assert_eq!(out.body.unwrap().0.h, a.h);
+            } else {
+                assert_eq!(out.spots.iter().filter(|s| matches!(s.alt, Act::Open(What::Menu(Menu::Program(_))))).count(), TOP);
+            }
+        }
         let list = easel.draw(&st, ctx, (a.w, h), |ui| body(ui, &memory));
         assert_eq!(list.spots.len(), 10);
         let last = list.spots.last().unwrap();

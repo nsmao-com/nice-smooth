@@ -579,6 +579,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, configure(Island::Desktops), i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
             v
         }
+        Menu::Drive if st.cfg.bar.disk == smooth_core::config::DiskShows::Temperature => super::bar::temperature_choices(st)
+            .into_iter()
+            .map(|(to, name)| {
+                let mark = if st.cfg.bar.temperature_drive == to { g::CHECK } else { NONE };
+                i(mark, &name, Act::Set(std::rc::Rc::new(move |c| c.bar.temperature_drive = to.clone())))
+            })
+            .collect(),
         Menu::Drive => {
             let bar = &st.cfg.bar;
             let line = |to: String, label: &str, now| i(if now { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.bar.drive = to.clone())));
@@ -1161,6 +1168,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn disk_temperature_choice_does_not_change_the_space_drive() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(720.);
+        st.stats.disks = ['C', 'D', 'Z'].map(|letter| smooth_platform::stats::Disk { letter, network: letter == 'Z', ..Default::default() }).into();
+        st.cfg.bar.drive = "Z".into();
+        st.cfg.bar.disk = smooth_core::config::DiskShows::Temperature;
+        let rows = items(&st, ctx, &Menu::Drive);
+        assert_eq!(rows.len(), 3);
+        let Act::Set(select) = &rows[2].as_ref().unwrap().act else { panic!() };
+        select(&mut st.cfg);
+        let mut saved = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!(saved.bar.temperature_drive, "D");
+        saved.bar.disk = smooth_core::config::DiskShows::Speed;
+        assert_eq!(saved.bar.drive, "Z");
+        assert_eq!(saved.reset(&super::super::settings::reset(Page::Islands).1).bar.temperature_drive, Bar::ALL_DRIVES);
+    }
     #[test]
     fn timer_history_keeps_seconds_and_offers_clear_last() {
         let mut st = crate::ui::tests::state();

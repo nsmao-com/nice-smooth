@@ -98,6 +98,7 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
 fn traffic_sample(history: &mut std::collections::VecDeque<(f32, f32)>, last: &stats::Stats, next: &mut stats::Stats, current: bool) {
     if !current {
         next.counters = None;
+        next.link_bps = None;
         next.adapter.clear();
     }
     if !next.counters.zip(last.counters).is_some_and(|(now, was)| now.follows(was)) {
@@ -1635,9 +1636,11 @@ impl App {
                 let (disk, gpu) = (self.shows(|i| i == Island::Disk), self.shows(|i| i == Island::Gpu));
                 let (disks, card) = (widget == Some(Island::Disk), widget == Some(Island::Gpu));
                 let ask = stats::Ask {
+                    performance: matches!(widget, Some(Island::Cpu | Island::Memory)),
                     disks: disks || disk,
                     disk_activity: disks || disk && self.st.cfg.bar.disk == DiskShows::Activity,
                     disk_speed: disks || disk && self.st.cfg.bar.disk == DiskShows::Speed,
+                    disk_temperature: disks || disk && self.st.cfg.bar.disk == DiskShows::Temperature,
                     remote_space: if disks {
                         smooth_core::config::Bar::ALL_DRIVES.into()
                     } else if disk && self.st.cfg.bar.disk == DiskShows::Free {
@@ -2905,6 +2908,13 @@ impl App {
                     st.gpu.clear();
                 }
                 if st.stats.gpus.iter().map(|g| (&g.name, g.celsius.is_some())).ne(s.gpus.iter().map(|g| (&g.name, g.celsius.is_some()))) {
+                    self.dirty |= topic::VIEW;
+                }
+                if st.stats.performance.map(|p| p.limit > 0) != s.performance.map(|p| p.limit > 0) || st.stats.link_bps.is_some() != s.link_bps.is_some() {
+                    self.dirty |= topic::VIEW;
+                }
+                let disk_layout = |d: &stats::Disk| (d.letter, d.physical, d.network, d.heat.is_some());
+                if disks_scanned && st.stats.disks.iter().map(disk_layout).ne(s.disks.iter().map(disk_layout)) {
                     self.dirty |= topic::VIEW;
                 }
                 match s.gpus.first() {
@@ -6913,8 +6923,9 @@ mod tests {
         traffic_sample(&mut history, &offline, &mut last, true);
         assert_eq!(history, [(0., 0.)]);
         let mut late = sample(2, 8);
+        late.link_bps = Some([1_000_000, 1_000_000]);
         traffic_sample(&mut history, &last, &mut late, false);
-        assert!(history.is_empty() && late.counters.is_none());
+        assert!(history.is_empty() && late.counters.is_none() && late.link_bps.is_none());
     }
     #[test]
     fn skipped_disk_scan_preserves_the_reading_but_an_empty_scan_clears_it() {

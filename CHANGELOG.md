@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.73
+
+### Nice Smooth
+
+- Show the hottest disk or choose a physical drive under Islands → Disks → Temperature. Partitions share a reading. Point at a drive for extra sensors where Windows reports them (upstream PR #2464).
+- Smooth now recognises WebDAV and other redirected drives that Windows lists as local, keeping remote lookups off the local disk path (upstream PR #2464).
+- Network shows the adapter’s link speed separately from actual traffic, including different upload and download rates (upstream PR #2450).
+- With data usage enabled, reset the session counter to measure a transfer without losing your daily, weekly or monthly totals.
+- Switch between MB/s and Mbps in the network panel. The bar follows your choice.
+- Compare the last seven days of traffic in Network. Point at a day to see its downloads and uploads.
+- Memory shows how much memory Windows has committed and how close it is to the limit.
+- Processor shows live process, thread and handle counts above the busiest programs.
+- Old search choices gradually lose their influence, so Start adapts when you change apps (upstream PR #2470).
+- After you choose a program by its file name, Start can find it from the first letter even if its display name is in another language. Try `cmd`, then `c`.
+
 ## 0.6.72
 
 ### Nice Smooth

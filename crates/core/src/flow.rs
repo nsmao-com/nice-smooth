@@ -48,6 +48,8 @@ pub struct Usage {
     days: BTreeMap<i64, (u64, u64)>,
     #[serde(skip)]
     flow: Flow,
+    #[serde(skip)]
+    session: (u64, u64),
 }
 impl Usage {
     pub fn observe(&mut self, day: Date, count: Option<Count>) -> bool {
@@ -59,10 +61,28 @@ impl Usage {
         let entry = self.days.entry(today).or_default();
         entry.0 = entry.0.saturating_add(down);
         entry.1 = entry.1.saturating_add(up);
+        self.session.0 = self.session.0.saturating_add(down);
+        self.session.1 = self.session.1.saturating_add(up);
         self.days.retain(|d, _| *d >= today - 30);
         true
     }
 
+    pub fn session(&self) -> (u64, u64) {
+        self.session
+    }
+    /// Leave the adapter baseline intact: resetting the session must not
+    /// lose a sample from the day, week and month.
+    pub fn reset_session(&mut self) {
+        self.session = (0, 0);
+    }
+    /// Today and the previous six calendar days, independent of week boundaries.
+    pub fn week(&self, today: Date) -> [(Date, u64, u64); 7] {
+        std::array::from_fn(|i| {
+            let day = today.add(i as i64 - 6);
+            let (down, up) = self.days.get(&day.days()).copied().unwrap_or_default();
+            (day, down, up)
+        })
+    }
     pub fn totals(&self, today: Date, monday: bool) -> [(u64, u64); 3] {
         [today, today.week_start(monday), Date { d: 1, ..today }]
             .map(|from| self.days.range(from.days()..=today.days()).fold((0u64, 0u64), |(down, up), (_, &(a, b))| (down.saturating_add(a), up.saturating_add(b))))
@@ -91,6 +111,40 @@ mod tests {
         assert_eq!(loaded.totals(sun.add(1), true), [(0, 0), (0, 0), (100, 10)]);
         loaded.observe(sun.add(31), count(2, 99001, 1001));
         assert_eq!(loaded.days.len(), 1);
+    }
+    #[test]
+    fn rolling_week_preserves_gaps_and_excludes_future_or_older_data() {
+        let mut u = Usage::default();
+        let today = Date::new(2027, 1, 2);
+        for (offset, rx, tx) in [(-7, 800, 500), (-6, 123, 40), (0, 120, 23), (1, 600, 120)] {
+            u.days.insert(today.add(offset).days(), (rx, tx));
+        }
+        let week = u.week(today);
+        assert_eq!(week[0], (Date::new(2026, 12, 27), 123, 40));
+        assert_eq!(week[5], (today.add(-1), 0, 0));
+        assert_eq!(week[6], (today, 120, 23));
+        assert_eq!(week.iter().map(|(_, rx, tx)| rx + tx).sum::<u64>(), 306);
+    }
+    #[test]
+    fn session_totals_survive_midnight_but_not_a_reset_or_restart() {
+        let mut u = Usage::default();
+        let day = Date::new(2026, 2, 3);
+        u.observe(day.add(-1), count(1, 300, 20));
+        u.observe(day.add(-1), count(1, 400, 60));
+        u.observe(day, count(1, 500, 90));
+        u.observe(day, None);
+        u.observe(day, count(2, 50000, 5000));
+        assert_eq!(u.session(), (200, 70));
+        u.reset_session();
+        assert_eq!(u.session(), (0, 0));
+        u.observe(day, count(2, 50025, 5010));
+        assert_eq!(u.session(), (25, 10));
+        assert_eq!(u.totals(day, true), [(125, 40), (225, 80), (225, 80)]);
+        let saved = serde_json::to_string(&u).unwrap();
+        assert!(!saved.contains("session"));
+        let loaded: Usage = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.session(), (0, 0));
+        assert_eq!(loaded.totals(day, true), u.totals(day, true));
     }
     #[test]
     fn bytes_between_two_looks() {

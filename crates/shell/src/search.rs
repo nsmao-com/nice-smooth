@@ -218,8 +218,7 @@ pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     h
 }
 
-/// Use the past fortnight already recorded by Smooth. A search choice is worth
-/// at least 60 points, so familiarity alone never gets that much weight.
+/// Familiarity contributes less than a recent explicit search choice.
 fn familiar(st: &State) -> HashMap<&str, i32> {
     let today = st.today();
     let mut seconds = HashMap::<&str, i64>::new();
@@ -311,13 +310,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     // Typed in the other layout by mistake. What was typed right comes first.
     let mistaken = |name: &str| other.as_deref().filter(|o| o.is_ascii() || !name.is_ascii()).and_then(|o| search::score_exact(o, name)).map(|s| s - 90);
     let score = |name: &str| search::score(q, name).max(mistaken(name));
-    let habits = st.habits.lifts(q);
+    let habits = st.habits.lifts_at(q, smooth_platform::util::now());
     let usage = familiar(st);
     let habit = |what: &str| habits.get(what).copied().unwrap_or(0);
     let mut matched = vec![];
     for a in &st.apps {
         let alias = st.cfg.search.aliases.get(&a.id).and_then(|name| score(name));
-        let own = score(&a.name).max(alias).max(search::program_score(q, &a.target));
+        let lift = habit(&a.id);
+        let own = score(&a.name).max(alias).max(search::learned_program_score(q, &a.target, lift > 0));
         let english = (!a.english.is_empty()).then(|| score(&a.english)).flatten().map(|s| s - 1);
         let direct = own.max(english);
         let via_name = || {
@@ -327,7 +327,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if let Some(s) = direct.or_else(via_name) {
             // Something already open or pinned is more likely to be meant.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            let mut h = app_hit(st, a, s + known + habit(&a.id) + usage.get(a.id.as_str()).copied().unwrap_or(0));
+            let mut h = app_hit(st, a, s + known + lift + usage.get(a.id.as_str()).copied().unwrap_or(0));
             h.fallback = direct.is_none();
             if english > own {
                 h.sub.clone_from(&a.english);
@@ -665,7 +665,7 @@ mod tests {
         st.screen.add(today, "notepad", 86_400 * 5);
         assert_eq!(familiar(&st)["notepad"], 55);
         assert_eq!(first(&st, "notion"), "Notion");
-        st.habits.learn("not", "notion", 1);
+        st.habits.learn("not", "notion", smooth_platform::util::now());
         assert_eq!(first(&st, "not"), "Notion");
     }
     #[test]
@@ -690,9 +690,24 @@ mod tests {
         let first = |st: &State, q: &str| results(st, q)[0].title.clone();
         assert_eq!(first(&st, "not"), "Notion");
         let chosen = results(&st, "not").into_iter().find(|h| h.title == "Notepad").unwrap();
-        st.habits.learn("not", habit(&chosen).unwrap(), 1);
+        st.habits.learn("not", habit(&chosen).unwrap(), smooth_platform::util::now());
         assert_eq!((first(&st, "not"), first(&st, "no"), first(&st, "noti")), ("Notepad".into(), "Notepad".into(), "Notion".into()));
         assert!(results(&st, "zzzz").iter().all(|h| habit(h).is_none()), "the web is not remembered");
+    }
+    #[test]
+    fn a_localized_program_can_be_found_by_its_learned_initial() {
+        let mut st = state();
+        let now = smooth_platform::util::now();
+        st.apps.push(App { id: "terminal".into(), name: "命令提示符".into(), target: r"C:\Windows\System32\cmd.exe".into(), ..Default::default() });
+        let first = |st: &State| results(st, "c")[0].title.clone();
+        assert_eq!(first(&st), "Calculator");
+        st.habits.learn("cmd", "terminal", now - 365 * 86400);
+        assert_eq!(first(&st), "Calculator");
+        st.habits.learn("cmd", "terminal", now);
+        assert_eq!(first(&st), "命令提示符");
+        assert_eq!(results(&st, "calc")[0].title, "Calculator");
+        st.apps[4].target = "conhost.exe".into();
+        assert_eq!(first(&st), "Calculator");
     }
     #[test]
     fn settings_answer_to_what_people_call_them() {

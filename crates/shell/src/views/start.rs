@@ -1148,7 +1148,7 @@ mod tests {
         assert!(matches!(out.spots[at].act, Act::Result(n) if n == at));
         assert!(matches!(&out.spots[at].alt, Act::Open(What::Menu(Menu::StartApp(id))) if id == "id17"));
         let chosen = &st.results[at];
-        st.habits.learn("c", search::habit(chosen).unwrap(), 10);
+        st.habits.learn("c", search::habit(chosen).unwrap(), smooth_platform::util::now());
         let ranked = search::results(&st, "c");
         assert_eq!(ranked[0].title, "Choice 17");
         assert_eq!(search::reselect(&ranked, at, Some(chosen)), 0);

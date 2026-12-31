@@ -330,6 +330,12 @@ fn slip(q: &[char], name: &[char], spare: bool) -> bool {
 /// An app by the file of its program, as people know it from elsewhere: `cmd`, `regedit`, `services.msc`. What only starts
 /// other programs says nothing about the app.
 pub fn program_score(query: &str, target: &str) -> Option<i32> {
+    learned_program_score(query, target, false)
+}
+
+/// Let a learned executable prefix work before the localized display name
+/// matches. Never use a generic launcher as an application's name.
+pub fn learned_program_score(query: &str, target: &str, learned: bool) -> Option<i32> {
     const STARTERS: [&str; 11] = ["update", "launcher", "rundll32", "msiexec", "java", "javaw", "wscript", "cscript", "conhost", "chrome_proxy", "msedge_proxy"];
     let file = target.rsplit(['\\', '/']).next()?;
     let (name, end) = file.rsplit_once('.')?;
@@ -340,7 +346,12 @@ pub fn program_score(query: &str, target: &str) -> Option<i32> {
     if one_of(&[name, file], query) {
         return Some(1000);
     }
-    (query.len() > 1 && file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query))).then_some(290)
+    let prefix = file.get(..query.len()).is_some_and(|f| f.eq_ignore_ascii_case(query));
+    if learned && prefix && !query.is_empty() {
+        Some(780)
+    } else {
+        (query.len() > 1 && prefix).then_some(290)
+    }
 }
 
 /// What comes with Windows and does not tell its English name where Windows speaks another language: packages, one of the apps

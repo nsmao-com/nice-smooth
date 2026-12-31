@@ -52,6 +52,10 @@ Choose *Open apps* to filter out background programs, or click a column heading 
 Pause the readings to keep rows still while you inspect them. Select a program to open its
 folder or, where allowed, confirm *End task*. The speedometer opens Task Manager.
 
+Open *Processor* to see how many processes, threads and handles Windows is tracking.
+Open *Memory* to compare physical memory in use with the amount Windows has committed
+and its commit limit. Smooth requests these extra counters only while a panel needs them.
+
 On a taskbar button, *End task* is offered only when Smooth can identify one process.
 Use *Close* or *Close all windows* to give the app a chance to save your work.
 
@@ -60,6 +64,17 @@ Open the disk panel to compare drives. A dash means there is no reading yet, not
 *All together* adds the available readings. Mapped drives are marked *Network*; Windows may not
 provide speed counters for them. Smooth checks their free space in the background only when
 the panel is open or their space is shown on the bar.
+
+Choose *Temperature* to show the hottest local disk, or select one physical drive without
+changing your free-space or speed selection. Partitions share a reading. Point at a disk in the
+panel to see any additional sensors. A dash on the bar means Windows has no reading for that drive.
+
+Open *Network* to compare live transfers with the adapter's negotiated *Link speed*.
+Switch between MB/s and Mbps in the panel to change the units there and on the bar.
+Under *Islands → Network*, turn on *Track data usage* to count downloads and uploads.
+Point at a day in *Last 7 days* to see each direction separately.
+Reset the *Session* row to measure a single transfer without clearing today’s, this week’s or
+this month’s totals. The session counter starts over when Smooth restarts.
 
 Under *Appearance*, *Cycle accent colour* changes the accent every minute. Turn it off to return to your previous colour.
 *Colour from the album cover* tints the music pill independently of that choice.
@@ -120,7 +135,9 @@ For app names, `кило` also finds Kilo and `kilo` finds Кило. Names match
 Type at least two characters of an app name, its Start alias or a window title to find open windows.
 For example, search for `notepad` to switch to a document even if its title only shows the file name.
 Scroll through all matches or use ↑/↓ and Page Up/Page Down. Choosing an app even far down the list teaches Start which
-one you meant by those letters. If Smooth itself runs as administrator, normal launches go through the desktop's Explorer
+one you meant by those letters. The weight of a choice halves every two weeks. After choosing
+Command Prompt for `cmd`, typing just `c` can find it even when Windows calls it 命令提示符.
+If Smooth itself runs as administrator, normal launches go through the desktop's Explorer
 instead of inheriting Smooth's privileges. Choose **Run as administrator** explicitly when you need it.
 Pinned apps can be dragged into order, and onto one another to make a folder.
 

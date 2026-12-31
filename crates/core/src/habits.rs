@@ -8,8 +8,20 @@ struct Pick {
     typed: String,
     what: String,
     times: u32,
+    /// Effective choices at the last pick. Older files only have times.
+    #[serde(default)]
+    weight: Option<f64>,
     /// Unix seconds.
     last: i64,
+}
+
+const HALF_LIFE: i64 = 14 * 86400;
+impl Pick {
+    fn strength(&self, now: i64) -> f64 {
+        let elapsed = now.saturating_sub(self.last).max(0);
+        let weight = self.weight.unwrap_or(self.times as f64).clamp(0., 3.);
+        weight * (-(elapsed as f64) / HALF_LIFE as f64).exp2()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -35,14 +47,23 @@ impl Habits {
         if typed.is_empty() || what.is_empty() || typed.len().max(what.len()) > LONGEST {
             return;
         }
-        // A change of mind should not have to be repeated as often as the old habit was.
-        for p in self.picks.iter_mut().filter(|p| p.typed == typed && p.what != what) {
-            p.times = (p.times / 2).min(2);
+        // Don't revive old clicks at full strength on the first return.
+        let mut found = false;
+        for p in self.picks.iter_mut().filter(|p| p.typed == typed) {
+            let weight = p.strength(now);
+            if p.what == what {
+                found = true;
+                p.weight = Some((weight + 1.).min(3.));
+                p.times = p.times.saturating_add(1);
+            } else {
+                p.weight = Some(weight * 0.5);
+                p.times = p.times.div_ceil(2);
+            }
+            p.last = now;
         }
-        self.picks.retain(|p| p.times > 0);
-        match self.picks.iter_mut().find(|p| p.typed == typed && p.what == what) {
-            Some(p) => (p.times, p.last) = (p.times.saturating_add(1), now),
-            None => self.picks.push(Pick { typed, what: what.into(), times: 1, last: now }),
+        self.picks.retain(|p| p.strength(now) >= 0.05);
+        if !found {
+            self.picks.push(Pick { typed, what: what.into(), times: 1, weight: Some(1.), last: now });
         }
         if self.picks.len() > MOST {
             self.picks.sort_by_key(|p| std::cmp::Reverse(p.last));
@@ -50,24 +71,38 @@ impl Habits {
         }
     }
 
-    /// How much higher things belong in the results for `typed`. Once is enough to win among names that match
-    /// equally well; three times put it above a name that matches better. Half of it while the word is still
-    /// being typed, or was typed further than before.
+    /// Relative to the last recorded choice when no clock is supplied.
     pub fn lifts(&self, typed: &str) -> HashMap<&str, i32> {
+        self.lifts_at(typed, self.picks.iter().map(|p| p.last).max().unwrap_or_default())
+    }
+
+    /// Recent exact choices outweigh partial ones. A longer query is more
+    /// specific, so an old shorter prefix has less say than the reverse.
+    pub fn lifts_at(&self, typed: &str, now: i64) -> HashMap<&str, i32> {
         let typed = same(typed);
         let mut out = HashMap::new();
         if typed.is_empty() {
             return out;
         }
-        // What was once chosen for exactly these letters says more than what was chosen for others.
-        let exact = self.picks.iter().any(|p| p.typed == typed);
+        let len = typed.chars().count() as f64;
+        let exact = self.picks.iter().any(|p| p.typed == typed && p.strength(now) >= 0.5);
         for p in &self.picks {
-            let full = 120 + 90 * (p.times.clamp(1, 3) as i32 - 1);
-            let lift = match p.typed == typed {
-                true => full,
-                false if !exact && (p.typed.starts_with(&typed) || typed.starts_with(&p.typed)) => full / 2,
-                false => continue,
+            let factor = if p.typed == typed {
+                1.
+            } else if exact || p.typed.is_empty() {
+                continue;
+            } else if p.typed.starts_with(&typed) {
+                0.85 * len / p.typed.chars().count() as f64
+            } else if typed.starts_with(&p.typed) {
+                0.3 * (p.typed.chars().count() as f64 / len).powi(2)
+            } else {
+                continue;
             };
+            let weight = p.strength(now);
+            let lift = ((120. * weight).min(30. + 90. * weight) * factor).round() as i32;
+            if lift == 0 {
+                continue;
+            }
             let most = out.entry(p.what.as_str()).or_insert(lift);
             *most = lift.max(*most);
         }
@@ -88,7 +123,7 @@ mod tests {
         h.learn("Google", "chrome", 1);
         assert_eq!((lift(&h, "google", "chrome"), lift(&h, "google", "drive")), (120, 0));
         // Fewer letters or more of them: probably the same wish, but less surely.
-        assert_eq!((lift(&h, "goo", "chrome"), lift(&h, "google c", "chrome"), lift(&h, "gimp", "chrome")), (60, 60, 0));
+        assert_eq!((lift(&h, "goo", "chrome"), lift(&h, "google c", "chrome"), lift(&h, "gimp", "chrome")), (51, 20, 0));
         (2..5).for_each(|t| h.learn(" GOOGLE ", "chrome", t));
         assert_eq!(lift(&h, "google", "chrome"), 300);
     }
@@ -103,6 +138,28 @@ mod tests {
         // What was typed otherwise keeps its own answer.
         h.learn("cod", "code", 13);
         assert!(lift(&h, "cod", "code") > lift(&h, "cod", "comet"));
+    }
+    #[test]
+    fn old_files_fade_and_relearning_does_not_restore_a_stale_lead() {
+        let mut h: Habits = serde_json::from_str(r#"{"picks":[{"typed":"disk","what":"old","times":900,"last":100}]}"#).unwrap();
+        assert_eq!(h.lifts_at("disk", 0)["old"], 300);
+        assert_eq!(h.lifts_at("disk", 100 + HALF_LIFE)["old"], 165);
+        let now = 100 + 12 * HALF_LIFE;
+        assert!(h.lifts_at("disk", now).is_empty());
+        h.learn("disk", "old", now);
+        assert_eq!(h.lifts_at("disk", now)["old"], 120);
+        let loaded: Habits = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+        assert_eq!(loaded.lifts_at("disk", now + HALF_LIFE)["old"], 60);
+    }
+    #[test]
+    fn stale_exact_picks_do_not_hide_current_prefixes() {
+        let mut h = Habits::default();
+        h.learn("音乐", "old", 1);
+        h.learn("音乐播放", "new", 10 * HALF_LIFE);
+        assert_eq!(lift(&h, "音乐", "new"), 51);
+        assert!(lift(&h, "音", "new") < lift(&h, "音乐", "new"));
+        h.learn("音乐", "specific", 10 * HALF_LIFE);
+        assert_eq!(lift(&h, "音乐", "new"), 0);
     }
     #[test]
     fn it_does_not_grow_without_end() {
