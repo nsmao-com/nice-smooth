@@ -545,6 +545,7 @@ mod tests {
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
+        assert!(matches!(&results(&st, "[::1]:3000/app")[0].act, Act::Url(u) if u == "http://[::1]:3000/app"));
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());

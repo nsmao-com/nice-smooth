@@ -412,6 +412,20 @@ pub fn as_url(q: &str) -> Option<String> {
         }
     }
     let host = q.split(['/', '?', '#']).next()?;
+    if let Some(address) = host.strip_prefix('[') {
+        // A colon only introduces a port outside the brackets.
+        let (literal, suffix) = address.split_once(']')?;
+        let ip = literal.parse::<std::net::Ipv6Addr>().ok()?;
+        if !suffix.is_empty() {
+            let port = suffix.strip_prefix(':')?;
+            if !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            port.parse::<u16>().ok()?;
+        }
+        let near = ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local();
+        return Some(format!("{}://{q}", if near { "http" } else { "https" }));
+    }
     let (host, port) = host.split_once(':').unwrap_or((host, "443"));
     port.parse::<u16>().ok()?;
     // Things on this PC or in the house seldom have a certificate.
@@ -605,6 +619,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn ipv6_literals_keep_their_port_path_query_and_fragment() {
+        for address in ["[::1]", "[::1]:3000/app", "[fd12::1]/admin", "[fc00::42]?a=b", "[fe80::1]:8080/#stats"] {
+            assert_eq!(as_url(address), Some(format!("http://{address}")));
+        }
+        assert_eq!(as_url("[2001:db8::1]:443/path").as_deref(), Some("https://[2001:db8::1]:443/path"));
+        for address in ["::1", "[]", "[::1", "[::1]x", "[::1]@example.org", "[::1]:", "[::1]:+80", "[::1]:65536", "[::1]:80:80", "[example.org]", "[127.0.0.1]"] {
+            assert_eq!(as_url(address), None, "{address}");
+        }
+    }
     #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
