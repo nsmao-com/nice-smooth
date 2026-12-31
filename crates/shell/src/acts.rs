@@ -1908,8 +1908,7 @@ impl App {
                 }
             }
             Field::Limits => {
-                // Explorer copies paths in quotes.
-                let from = text.trim().trim_matches('"').to_string();
+                let from = crate::jobs::limit_source(&text);
                 if from.starts_with("http://") {
                     self.say(tr("Only addresses that start with https:// work"), "");
                 } else if from.starts_with("https://") || std::path::Path::new(&from).is_file() {

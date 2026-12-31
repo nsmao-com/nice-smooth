@@ -3,7 +3,7 @@ use super::{moment, percentage, Plan, Value, Window};
 use std::collections::BTreeMap;
 
 // Strip comments as whitespace, preserving slashes and escaped quotes inside strings.
-fn settings(text: &str) -> Option<Value> {
+pub(super) fn jsonc(text: &str) -> Option<Value> {
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
     let mut json = String::with_capacity(text.len());
     let mut comma = None;
@@ -50,7 +50,7 @@ fn settings(text: &str) -> Option<Value> {
 const PROVIDER: &str = "quota-providers";
 
 pub fn plans(config: &str, snapshot: &str, now: i64) -> Option<Vec<Plan>> {
-    let config = settings(config)?;
+    let config = jsonc(config)?;
     let providers = &config["providers"];
     if providers["off"].as_array().is_some_and(|ids| ids.iter().any(|id| id == PROVIDER)) {
         return None;

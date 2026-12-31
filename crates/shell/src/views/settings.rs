@@ -2245,7 +2245,7 @@ fn ai(l: &mut List) {
         let gone = s.clone();
         l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
     }
-    l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
+    l.field(tr("Something else"), tr("A JSON/JSONC file or an https:// address"), Field::Limits, "C:\\…\\limits.jsonc");
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(example_limits(st.today())));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));

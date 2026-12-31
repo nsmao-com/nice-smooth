@@ -431,7 +431,9 @@ pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
 
 /// One of the files in which T3 Code keeps what it knows about a provider.
 pub fn t3(json: &str) -> Option<Plan> {
-    let v: Value = serde_json::from_str(json).ok()?;
+    t3_plan(&serde_json::from_str(json).ok()?)
+}
+fn t3_plan(v: &Value) -> Option<Plan> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
     if v.get("enabled").and_then(Value::as_bool) == Some(false) {
         return None;
@@ -483,10 +485,16 @@ pub fn t3(json: &str) -> Option<Plan> {
 /// `{"name": "…", "windows": [{"label": "…", "used": 42, "of": 100, "resets_at": …, "minutes": 10080}]}`
 /// A formatted balance can accompany or replace windows. A group shares a default bar slot.
 pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
-    if let Some(p) = t3(json) {
+    let local = !from.starts_with("https://");
+    let parsed = if local && std::path::Path::new(from).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc")) {
+        opencode::jsonc(json)
+    } else {
+        serde_json::from_str(if local { json.trim_start_matches('\u{feff}') } else { json }).ok()
+    };
+    let Some(v) = parsed else { return vec![] };
+    if let Some(p) = t3_plan(&v) {
         return vec![p];
     }
-    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
     let list = match v.get("accounts").unwrap_or(&v) {
         Value::Array(a) => a.clone(),
         one => vec![one.clone()],
@@ -559,6 +567,22 @@ mod tests {
         ] {
             assert_eq!(gemini_account(input), None);
         }
+    }
+    #[test]
+    fn local_jsonc_limits_allow_comments_without_changing_remote_json_or_account_identity() {
+        let file = r"C:\AI\plans.JSONC";
+        let json = r#"{"accounts":[/* personal */{"name":"A // B","id":"team","windows":[
+            {"used":1, "of":4,}, // one quarter
+        ],},]}"#;
+        let plans = own(&format!("\u{feff}{json}"), file, 42);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].name, "A // B");
+        assert_eq!(plans[0].id, format!("custom:{file}#team"));
+        assert_eq!(plans[0].windows[0].used, 25.);
+        assert!(own(json, "https://example.org/usage.jsonc", 0).is_empty());
+        assert!(own(json, "plans.json", 0).is_empty());
+        assert!(own(&format!("{json}/*"), file, 0).is_empty());
+        assert_eq!(own(&format!("\u{feff}{T3}"), "plans.json", 0), own(T3, "plans.json", 0));
     }
     #[test]
     fn opencode_uses_readings_not_configured_caps() {

@@ -876,7 +876,20 @@ fn claude_app(f: Dated) -> Option<Plan> {
     usage::claude_app(&kept.as_ref()?.1, os::util::now())
 }
 pub fn opencode_settings(path: &Path) -> bool {
-    path.is_absolute() && path.ends_with("opencode-quota/settings.jsonc")
+    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("settings.jsonc")) && path.parent().is_some_and(opencode_folder)
+}
+
+fn opencode_folder(path: &Path) -> bool {
+    path.is_absolute() && path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("opencode-quota"))
+}
+
+pub fn limit_source(text: &str) -> String {
+    let raw = text.trim().trim_matches('"');
+    let path = Path::new(raw);
+    if opencode_folder(path) && path.is_dir() {
+        return path.join("settings.jsonc").to_string_lossy().into_owned();
+    }
+    raw.to_owned()
 }
 
 fn opencode_cache(file: Option<&Path>) -> Option<Vec<Plan>> {
@@ -1135,6 +1148,10 @@ mod tests {
         let (config, state) = opencode_paths(|key| (key == "USERPROFILE").then(|| PathBuf::from("C:/me"))).unwrap();
         assert_eq!(config, Path::new("C:/me/.config/opencode/opencode-quota/settings.jsonc"));
         assert!(opencode_settings(&config));
+        assert!(opencode_settings(Path::new(r"D:\Tools\OpenCode-Quota\Settings.JSONC")));
+        assert!(!opencode_settings(Path::new(r"D:\Tools\Other\settings.jsonc")));
+        assert!(!opencode_settings(Path::new("opencode-quota/settings.jsonc")));
+        assert_eq!(limit_source(r#" "D:\Tools\My Plans.jsonc" "#), r"D:\Tools\My Plans.jsonc");
         assert!(!opencode_settings(Path::new("https://example.org/opencode-quota/settings.jsonc")));
         assert_eq!(state, Path::new("C:/me/.local/state/opencode/opencode-quota/snapshot-v6.json"));
         let (config, state) = opencode_paths(|key| Some(PathBuf::from(key))).unwrap();

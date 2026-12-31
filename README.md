@@ -341,8 +341,13 @@ History stays in memory by default. Enable **Keep limit history** in AI limits s
 The local `limit-history.json` stores numeric IDs, percentages and times for up to 32 days, without account names or
 source URLs. Switching it off clears the saved history. A new reset period or Codex sign-in starts a new series.
 
-*Settings → AI limits → Something else* takes the path of a JSON file or an `https://` address. Whatever can write this
-can put a limit on the bar:
+**OpenCode Quota:** Enable it under *Settings → AI limits* or paste the full path of the
+`opencode-quota` folder or its `settings.jsonc` file into *Something else*. Smooth pairs enabled
+local estimates with the plugin’s v6 snapshot. Run OpenCode first if the snapshot has no readings.
+
+*Settings → AI limits → Something else* accepts a local JSON or JSONC file or an `https://` address.
+Local `.jsonc` files can contain comments and trailing commas. HTTPS responses must be JSON.
+For example, write this to a file and paste its path:
 
 ```json
 {
