@@ -35,9 +35,12 @@ enum WindowClick {
     RestoreGroupOrBring(isize),
 }
 
-/// A request to bring a window across screens must never minimise it.
-fn window_click(windows: &[isize], active: Option<isize>, several: Several, bring: impl FnOnce(isize) -> bool) -> WindowClick {
+/// A modal question takes precedence even over cycling or hiding a group.
+fn app_click(windows: &[isize], active: Option<isize>, several: Several, needs_answer: impl FnOnce(isize) -> bool, bring: impl FnOnce(isize) -> bool) -> WindowClick {
     let active = active.filter(|h| windows.contains(h));
+    if let Some(h) = active.filter(|h| needs_answer(*h)) {
+        return WindowClick::Bring(h);
+    }
     let group = several == Several::Minimize;
     let target = match active {
         Some(h) if group => h,
@@ -60,7 +63,20 @@ fn window_click(windows: &[isize], active: Option<isize>, several: Several, brin
 }
 
 #[test]
+fn a_pending_question_never_hides_or_moves_the_active_owner() {
+    for mode in [Several::Next, Several::Minimize, Several::Apart, Several::Show] {
+        for list in [&[8][..], &[7, 8, 9]] {
+            assert_eq!(app_click(list, Some(8), mode, |h| h == 8, |_| panic!()), WindowClick::Bring(8));
+        }
+    }
+    assert_eq!(app_click(&[7], Some(8), Several::Next, |_| panic!(), |_| false), WindowClick::Bring(7));
+}
+
+#[test]
 fn clicked_screen_brings_an_active_window_instead_of_minimising_it() {
+    fn window_click(windows: &[isize], active: Option<isize>, several: Several, bring: impl FnOnce(isize) -> bool) -> WindowClick {
+        app_click(windows, active, several, |_| false, bring)
+    }
     for mode in [Several::Next, Several::Minimize, Several::Apart, Several::Show] {
         assert_eq!(window_click(&[7], Some(7), mode, |_| true), WindowClick::Bring(7));
         assert_eq!(window_click(&[7], Some(7), mode, |_| false), WindowClick::Minimize(7));
@@ -1442,7 +1458,7 @@ impl App {
     /// The same for some windows, front to back, and the picture they share.
     fn turn_to(&mut self, id: &str, w: &[isize], monitor: isize, several: Several) {
         let active = Some(self.st.active).filter(|h| w.contains(h) && !wins::minimized(*h));
-        let click = window_click(w, active, several, |h| self.move_clicked(h, monitor));
+        let click = app_click(w, active, several, wins::needs_answer, |h| self.move_clicked(h, monitor));
         if matches!(click, WindowClick::MinimizeGroup | WindowClick::RestoreGroupOrBring(_)) && !self.run.hands_off {
             let minimize = click == WindowClick::MinimizeGroup;
             self.end_peek();

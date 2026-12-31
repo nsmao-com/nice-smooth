@@ -4603,7 +4603,12 @@ impl App {
     pub(crate) fn activate_choice(&mut self, h: isize) {
         self.end_peek();
         if !self.run.hands_off {
-            self.check_choice_later(wins::Activation::choose(h));
+            if let Some(choice) = wins::Activation::select(h) {
+                self.check_choice_later(choice);
+            } else {
+                self.choice = None;
+                self.cancel(Tick::CheckChoice);
+            }
         }
     }
 

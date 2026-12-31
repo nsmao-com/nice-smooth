@@ -417,26 +417,43 @@ pub fn activate(h: isize) {
     }
     front(h);
 }
-fn usable_popup(ex: WINDOW_EX_STYLE, modal: bool) -> bool {
-    !ex.contains(WS_EX_NOACTIVATE) && !click_through(ex) && (modal || (ex & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW)).0 == 0)
+fn open_with(name: &str) -> bool {
+    name == "ImmersiveOpenWithFlyout"
+}
+
+fn usable_popup(ex: WINDOW_EX_STYLE, modal: bool, picker: bool) -> bool {
+    !ex.contains(WS_EX_NOACTIVATE) && !click_through(ex) && (modal || picker || (ex & (WS_EX_TOOLWINDOW | WS_EX_APPWINDOW)).0 == 0)
 }
 
 fn activation_target(main: HWND) -> HWND {
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     unsafe {
         let popup = GetLastActivePopup(main);
-        if popup.is_invalid() || popup == main || !IsWindowVisible(popup).as_bool() || !IsWindowEnabled(popup).as_bool() || IsIconic(popup).as_bool() || cloaked(popup) {
+        if popup.is_invalid() || popup == main || !IsWindowVisible(popup).as_bool() || !IsWindowEnabled(popup).as_bool() || cloaked(popup) {
             return main;
         }
-        // A toolbar or a separate app window must not steal this choice. A
-        // modal dialog, however, may be the only window that accepts input.
+        // Open With can be an app window of its own even though it needs
+        // an answer. Never follow an unrelated top-level window.
+        let picker = open_with(&class(popup));
+        if !picker && IsIconic(popup).as_bool() {
+            return main;
+        }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(popup, GWL_EXSTYLE) as u32);
-        if usable_popup(ex, !IsWindowEnabled(main).as_bool()) && GetAncestor(popup, GA_ROOTOWNER) == GetAncestor(main, GA_ROOTOWNER) {
+        if usable_popup(ex, !IsWindowEnabled(main).as_bool(), picker) && GetAncestor(popup, GA_ROOTOWNER) == GetAncestor(main, GA_ROOTOWNER) {
             popup
         } else {
             main
         }
     }
+}
+
+/// The active task button can represent a disabled owner, not the dialog
+/// with the keyboard. A second click should reveal the question, not hide it.
+pub fn needs_answer(h: isize) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    let main = hwnd(h);
+    let target = activation_target(main);
+    open_with(&class(target)) || (target != main && !unsafe { IsWindowEnabled(main) }.as_bool())
 }
 
 /// Give it the keyboard, whatever state it is in.
@@ -456,6 +473,18 @@ fn ordinary(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 impl Activation {
+    /// Only for an explicit window selection, not a background launch.
+    pub fn select(window: isize) -> Option<Self> {
+        let target = activation_target(hwnd(window));
+        if open_with(&class(target)) {
+            // One Windows switch, including restore, with no synthetic mouse
+            // input or subsequent attempt to raise the owner over its picker.
+            unsafe { SwitchToThisWindow(target, true) };
+            return None;
+        }
+        Some(Self::choose(window))
+    }
+
     /// Remember an app that took focus on its own, without asking for it a second time.
     pub fn observe(window: isize) -> Self {
         Self { window, process: pid(hwnd(window)) }
@@ -1375,13 +1404,17 @@ mod tests {
     }
     #[test]
     fn only_a_usable_dialog_can_take_a_window_choice() {
-        assert!(usable_popup(WINDOW_EX_STYLE(0), false));
+        assert!(usable_popup(WINDOW_EX_STYLE(0), false, false));
+        assert!(open_with("ImmersiveOpenWithFlyout"));
+        assert!(!open_with("Shell_SystemDialogProxy"));
         for style in [WS_EX_TOOLWINDOW, WS_EX_APPWINDOW] {
-            assert!(!usable_popup(style, false));
-            assert!(usable_popup(style, true));
+            assert!(!usable_popup(style, false, false));
+            assert!(usable_popup(style, true, false));
+            assert!(usable_popup(style, false, true));
         }
         for style in [WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
-            assert!(!usable_popup(style, false) && !usable_popup(style, true));
+            assert!(!usable_popup(style, false, false) && !usable_popup(style, true, false));
+            assert!(!usable_popup(style, true, true));
         }
     }
 
