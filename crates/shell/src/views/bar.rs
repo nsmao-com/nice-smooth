@@ -479,10 +479,18 @@ fn gauge(f: &mut Flow, v: f32, glyph: char) {
         sign(ui, glyph, r, 10.0, c.dim);
     });
 }
-/// The last `n` loads.
-pub fn curve(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, n: usize, width: f32) {
+/// Fixed-size meter history, newest on the right, even before the queue fills.
+pub(super) fn samples<const N: usize>(values: impl DoubleEndedIterator<Item = f32>) -> [f32; N] {
+    let mut line = [0.; N];
+    for (point, value) in line.iter_mut().rev().zip(values.rev()) {
+        *point = value;
+    }
+    line
+}
+
+pub fn curve<const N: usize>(ui: &Ui, r: Rect, loads: &std::collections::VecDeque<f32>, width: f32) {
     let last = loads.back().copied().unwrap_or(0.0);
-    let all: Vec<f32> = std::iter::repeat_n(0.0, n.saturating_sub(loads.len())).chain(loads.iter().skip(loads.len().saturating_sub(n)).copied()).collect();
+    let all = samples::<N>(loads.iter().copied());
     ui.p.chart(r, &all, width, load_color(&ui.c, last), true);
 }
 
@@ -831,7 +839,7 @@ fn busy(f: &mut Flow, form: Meters, glyph: char, load: Option<f32>, lately: &std
     f.gap(7.0);
     f.sized(&says, &percent(1.0), 13.0, 600, c.text);
     f.gap(8.0);
-    f.add(52.0, |ui, r| curve(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 30, 1.6));
+    f.add(52.0, |ui, r| curve::<30>(ui, rect(r.x, 11.0, r.w, r.h - 22.0), lately, 1.6));
 }
 
 pub const SHIELD_WIDTH: f32 = 34.0;
@@ -1393,7 +1401,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if form == Meters::Full {
                 f.gap(8.0);
                 f.add(48.0, |ui, r| {
-                    super::widgets::traffic_chart(ui, r.center(48., 20.), 30, 1.5);
+                    super::widgets::traffic_chart::<30>(ui, r.center(48., 20.), 1.5);
                 });
             }
         }
@@ -3196,6 +3204,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn meter_samples_keep_the_latest_values_on_the_right_after_wrapping() {
+        use super::samples;
+        let mut q = std::collections::VecDeque::with_capacity(60);
+        for i in 0..180 {
+            let check = |line: &[f32]| {
+                for (age, value) in line.iter().rev().enumerate() {
+                    assert_eq!(*value, (i - age as i32).max(0) as f32);
+                }
+            };
+            check(&samples::<30>(q.iter().copied()));
+            check(&samples::<60>(q.iter().copied()));
+            if q.len() == 60 {
+                q.pop_front();
+            }
+            q.push_back((i + 1) as f32);
+        }
+    }
     #[test]
     fn a_meter_is_painted_again_only_when_it_says_something_else() {
         use super::*;

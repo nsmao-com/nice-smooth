@@ -171,13 +171,12 @@ fn meter_title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     *a = rect(a.x, t.y, a.w, t.h);
 }
 
-pub(super) fn traffic_chart(ui: &Ui, r: Rect, count: usize, width: f32) -> f32 {
+pub(super) fn traffic_chart<const N: usize>(ui: &Ui, r: Rect, width: f32) -> f32 {
     let (st, c) = (ui.st, ui.c);
-    let samples = st.traffic.iter().skip(st.traffic.len().saturating_sub(count));
-    let peak = samples.clone().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
+    let recent = st.traffic.iter().skip(st.traffic.len().saturating_sub(N));
+    let peak = recent.clone().flat_map(|t| [t.0, t.1]).fold(64.0 * 1024.0, f32::max);
     for (k, col) in [(0, c.accent), (1, c.good)] {
-        let mut h = vec![0.; count - samples.len()];
-        h.extend(samples.clone().map(|t| if k == 0 { t.0 } else { t.1 } / peak));
+        let h = samples::<N>(recent.clone().map(|t| if k == 0 { t.0 } else { t.1 } / peak));
         ui.p.chart(r, &h, width, col, k == 0);
     }
     peak
@@ -186,12 +185,12 @@ pub(super) fn traffic_chart(ui: &Ui, r: Rect, count: usize, width: f32) -> f32 {
 fn meter_plot(ui: &Ui, m: Island, r: Rect) {
     let st = ui.st;
     match m {
-        Island::Cpu => curve(ui, r, &st.cpu, 60, 2.0),
+        Island::Cpu => curve::<60>(ui, r, &st.cpu, 2.0),
         Island::Gpu if meter_gauge(st, m).1.is_some() && !gpu_memory(st) => {
-            curve(ui, r, &st.gpu, 60, 2.0);
+            curve::<60>(ui, r, &st.gpu, 2.0);
         }
         Island::Network => {
-            traffic_chart(ui, r, 60, 2.);
+            traffic_chart::<60>(ui, r, 2.);
         }
         _ => {
             let (_, load) = meter_gauge(st, m);
@@ -326,7 +325,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let r = a.cut_top(138.0);
             a.cut_top(12.0);
             ui.card(r);
-            let peak = traffic_chart(ui, r.inset(12., 16.), 60, 2.);
+            let peak = traffic_chart::<60>(ui, r.inset(12., 16.), 2.);
             ui.right(&speed(bar, peak as f64), rect(r.x, r.y + 5.0, r.w - 10.0, 14.0), 10.5, 400, c.faint);
             for (r, (l, v, col)) in a.cut_top(66.).columns(2, 10.0).into_iter().zip([(tr("Download"), st.stats.down, c.accent), (tr("Upload"), st.stats.up, c.good)]) {
                 ui.card(r);
@@ -460,7 +459,7 @@ fn lately(ui: &mut Ui, a: &mut Rect, load: f32, loads: &std::collections::VecDeq
     ui.card(r);
     r = r.inset(14.0, 12.0);
     ui.text(&percent(load), r.cut_left(86.0), 26.0, 600, ui.c.text);
-    curve(ui, r, loads, 60, 2.0);
+    curve::<60>(ui, r, loads, 2.0);
 }
 fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let c = ui.c;
