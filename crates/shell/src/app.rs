@@ -13,7 +13,7 @@ use smooth_core::agents::{Agent, Phase};
 use smooth_core::config::{
     Agents, AppsAs, Backing, BackingStyle, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
 };
-use smooth_core::config::{HotAction, Tool};
+use smooth_core::config::{BatteryPlace, DeviceAlerts, HotAction, Tool};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{self, Song};
@@ -751,6 +751,7 @@ pub struct App {
     /// How many times in a row the screens could not be set up.
     failed: u32,
     sleep_handoff: SleepHandoff,
+    charge_cycle: ChargeCycle,
     /// How often in a row not everything could be painted.
     unpainted: u32,
     pub tray_click: Option<(tray::IconId, Instant)>,
@@ -805,6 +806,27 @@ fn written(path: &Path) -> Option<SystemTime> {
     path.metadata().ok()?.modified().ok()
 }
 
+#[derive(Default)]
+struct ChargeCycle {
+    reached_full: bool,
+    resumed: Option<Instant>,
+}
+
+impl ChargeCycle {
+    fn update(&mut self, previous: Option<BatteryNews>, before: Option<power::Battery>, after: Option<power::Battery>) -> Option<BatteryNews> {
+        let next = BatteryNews::updated(previous, before, after);
+        let b = after?;
+        // A maintenance top-up is not a second charge. Missing samples do not
+        // reset the latch; only an actual unplug starts another cycle.
+        let already_full = self.reached_full;
+        self.reached_full = b.plugged && (already_full || b.percent == 100);
+        next.filter(|n| n.change != BatteryChange::Full || !already_full || Some(*n) == previous)
+    }
+    fn quiet_after_wake(&self, now: Instant) -> bool {
+        self.resumed.is_some_and(|t| now.duration_since(t) < Duration::from_secs(4))
+    }
+}
+
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
@@ -828,7 +850,7 @@ fn shared(apps: &[os::apps::App]) -> Vec<&str> {
 }
 
 impl App {
-    pub fn new(run: Run) -> Result<App> {
+    pub fn new(run: Run, keep_taskbar: bool) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let config_at = written(&file(CONFIG));
         let cfg = Config::load(&file(CONFIG));
@@ -840,6 +862,7 @@ impl App {
         let gfx = initial_graphics(Gfx::new, std::thread::sleep)?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.keep_taskbar = keep_taskbar;
         jobs::user_name(&link, util::user_name);
         st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
@@ -977,6 +1000,7 @@ impl App {
             said: None,
             failed: 0,
             sleep_handoff: SleepHandoff::default(),
+            charge_cycle: ChargeCycle::default(),
             unpainted: 0,
             tray_click: None,
             launch_click: None,
@@ -1737,7 +1761,11 @@ impl App {
                 }
                 self.after(Tick::Look, self.pause());
             }
-            Tick::Cover | Tick::CoverAfterDrop => taskbar::cover_again(),
+            Tick::Cover | Tick::CoverAfterDrop => {
+                if self.replacing() {
+                    taskbar::cover_again();
+                }
+            }
             Tick::CheckCover => self.check_taskbar(self.dropping),
             Tick::Tip => self.show_tip(),
             Tick::LeaveMorePreview => {
@@ -2060,7 +2088,7 @@ impl App {
             Ev::Suspend => {
                 self.reset_shortcuts();
                 self.cancel(Tick::SettleDisplay);
-                let enabled = self.st.cfg.general.release_on_sleep && !self.run.trial && !self.run.hands_off && self.st.cfg.replaces_taskbar() && !util::win11();
+                let enabled = self.st.cfg.general.release_on_sleep && self.replacing() && !self.run.hands_off && !util::win11();
                 if self.sleep_handoff.suspend(enabled) {
                     self.release_for_sleep();
                 } else if self.power() {
@@ -2069,6 +2097,7 @@ impl App {
             }
             Ev::Resumed => {
                 self.reset_shortcuts();
+                self.charge_cycle.resumed = Some(Instant::now());
                 self.sleep_handoff.wake(Instant::now());
                 self.after(Tick::Display, 800);
                 self.later(Tick::WakeDisplay, 5000);
@@ -2102,6 +2131,7 @@ impl App {
                     if returning {
                         self.to.notes(notify::Cmd::Look);
                         let now = Instant::now();
+                        self.charge_cycle.resumed = Some(now);
                         if self.st.resume_notices(now) && !self.quiet() {
                             // Windows may only show its matching banner now.
                             self.banner.told(now);
@@ -2175,14 +2205,14 @@ impl App {
                 }
                 smooth_platform::indicator::wake();
                 // A new taskbar knows nothing about the old one, nor about our strips.
-                if !self.run.trial {
+                if self.replacing() {
                     taskbar::cover_again();
+                    self.after(Tick::Cover, 1500);
                 }
                 for s in &mut self.screens {
                     s.forget_strip();
                 }
                 self.reserve();
-                self.after(Tick::Cover, 1500);
             }
             Ev::Strip => {
                 for s in &mut self.screens {
@@ -2304,7 +2334,7 @@ impl App {
     /// Defer a low-device warning briefly rather than replacing a code or notification.
     fn device_notices(&mut self) {
         let cfg = &self.st.cfg;
-        let enabled = cfg.status.battery_news && (cfg.status.devices || cfg.bar.zone(Island::Batteries).is_some());
+        let enabled = cfg.status.warn_devices(cfg.bar.zone(Island::Batteries).is_some());
         let expired = self.devices.changed.is_some_and(|at| at.elapsed() >= Duration::from_secs(30));
         if !expired && enabled && (self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting()) {
             return;
@@ -2313,7 +2343,8 @@ impl App {
         if !enabled {
             return;
         }
-        let low = self.devices.low.observe(&self.st.net.devices);
+        let hub = if self.st.hub_enabled() { &self.st.hub.devices[..] } else { &[] };
+        let low = self.devices.low.observe_all(&self.st.net.devices, hub, &cfg.status.muted_devices);
         if expired || low.is_empty() || !self.visible || self.game || self.quiet() {
             return;
         }
@@ -2336,7 +2367,9 @@ impl App {
             && !self.game
             && !self.run.trial
             && !self.run.hands_off
-            && (self.shows(|i| matches!(i, Island::Status | Island::Batteries)) || matches!(self.panel(), Some(What::Quick(Quick::Bluetooth) | What::Settings(Page::Islands))))
+            && (self.st.cfg.status.device_alerts == DeviceAlerts::On
+                || self.shows(|i| matches!(i, Island::Status | Island::Batteries))
+                || matches!(self.panel(), Some(What::Quick(Quick::Bluetooth) | What::Settings(Page::Islands))))
     }
     pub fn refresh_hub(&mut self) {
         if !self.hub_visible() || self.st.hub.busy {
@@ -2348,14 +2381,14 @@ impl App {
             self.dirty |= topic::NET;
         }
     }
-    /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
+    /// Explicit warnings also need fresh readings when the rings are hidden.
     fn look_at_devices(&mut self) {
-        let on = (self.st.cfg.status.devices || self.st.cfg.bar.zone(Island::Batteries).is_some()) && self.visible;
+        let on = self.st.cfg.status.watch_batteries(self.st.cfg.bar.zone(Island::Batteries).is_some()) && self.visible;
         if on != self.devices.watched {
             (self.devices.watched, self.devices.next) = (on, Instant::now());
             let _ = self.to.net.send(net::Cmd::WatchDevices(on));
         }
-        if on && self.shows(|i| matches!(i, Island::Status | Island::Batteries)) && !self.game {
+        if on && (self.st.cfg.status.device_alerts == DeviceAlerts::On || self.shows(|i| matches!(i, Island::Status | Island::Batteries))) && !self.game {
             self.at(Tick::Devices, self.devices.next);
         } else {
             self.cancel(Tick::Devices);
@@ -2491,7 +2524,7 @@ impl App {
     }
     /// Tell Windows where the icons of the windows are, so that they go there when they are minimised.
     fn aim(&self) {
-        let ours = self.st.cfg.replaces_taskbar() && !self.run.trial && self.visible && !self.game;
+        let ours = self.replacing() && self.visible && !self.game;
         let at = |w: &wins::Win| {
             let monitor = if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main };
             let icon = self.screens.iter().find(|s| s.m.id == monitor)?.icon(&self.st.stands_in(self.st.owner.get(&w.hwnd)?))?;
@@ -2727,6 +2760,9 @@ impl App {
             }
             Msg::BatteryHub(path, result) => {
                 if st.cfg.tools.chosen(Tool::BatteryHub) == Some(path.as_str()) {
+                    if result.as_ref().is_ok_and(|readings| readings != &st.hub.devices) {
+                        self.devices.changed = Some(Instant::now());
+                    }
                     st.hub.finish(result);
                 } else {
                     st.hub.busy = false;
@@ -2821,7 +2857,7 @@ impl App {
             }
             Msg::Tray(e) => self.tray(e),
             Msg::TaskbarSpace(bars) => {
-                if st.cfg.replaces_taskbar() && st.cfg.bar.effective_backing() != Backing::Off {
+                if st.replaces_taskbar() && !self.run.trial && st.cfg.bar.effective_backing() != Backing::Off {
                     let kept = bars
                         .into_iter()
                         .filter_map(|b| {
@@ -2889,7 +2925,7 @@ impl App {
                 }
             }
             Msg::Windows(wins::Change::Taskbar) => {
-                if !self.run.trial {
+                if self.replacing() {
                     // The WinEvent thread has already hidden any opaque bars.
                     self.after(Tick::Cover, 300);
                 }
@@ -3831,10 +3867,13 @@ impl App {
             keys::stop();
         }
     }
+    pub fn replacing(&self) -> bool {
+        !self.run.trial && self.st.replaces_taskbar()
+    }
     /// Explorer can bring its bar forward during an OLE drag without sending
     /// a SHOW event. Keep checking while the pointer rests over a drop target.
     pub fn check_taskbar(&mut self, again: bool) {
-        if self.visible && !self.game && !self.run.trial && self.st.cfg.replaces_taskbar() {
+        if self.visible && !self.game && self.replacing() {
             self.last_cover_check = Instant::now();
             let post = (self.st.cfg.bar.effective_backing() != Backing::Off).then(|| self.link.post(Msg::TaskbarSpace));
             taskbar::check_cover_with_space(post);
@@ -3849,14 +3888,13 @@ impl App {
             return;
         }
         self.take_keys();
-        let on = !self.run.trial;
-        if on && self.st.cfg.replaces_taskbar() {
+        if self.replacing() {
             taskbar::hide_with_edge(self.bar_toggle.native_edge(&self.st, self.st.cfg.bar.reserve_space && !self.xbox));
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
             taskbar::finish(Duration::from_millis(300));
             tray::start(self.link.post(Msg::Tray));
-        } else if on {
+        } else if !self.run.trial {
             tray::stop();
             self.tray_hover.end();
             taskbar::give_back(Duration::ZERO);
@@ -3865,7 +3903,7 @@ impl App {
             self.st.progress.clear();
         }
         self.reserve();
-        if self.st.cfg.bar.effective_backing() == Backing::Off || !self.st.cfg.replaces_taskbar() {
+        if self.st.cfg.bar.effective_backing() == Backing::Off || !self.replacing() {
             self.st.kept.clear();
         } else {
             self.check_taskbar(false);
@@ -3882,8 +3920,8 @@ impl App {
             Hide::Never => self.bar_toggle.hidden.contains(&id) && self.st.edge_for(id, Island::Apps) == Edge::Top,
         };
         wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || c.bar.effective_style().samples() || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
-        let on = c.bar.reserve_space && c.replaces_taskbar() && !self.run.trial && !self.xbox;
-        if !self.run.trial && c.replaces_taskbar() {
+        let on = c.bar.reserve_space && self.replacing() && !self.xbox;
+        if self.replacing() {
             taskbar::update_edge(self.bar_toggle.native_edge(&self.st, on));
         }
         for s in &mut self.screens {
@@ -4535,11 +4573,18 @@ impl App {
     fn present_battery(&mut self) {
         let Some(news) = self.st.battery_news else { return };
         let status = &self.st.cfg.status;
-        let next = if !status.battery_news || !status.shows(Symbol::Battery) || self.st.battery.is_none() {
+        let now = Instant::now();
+        let disabled = !status.battery_news
+            || self.st.battery.is_none()
+            || match status.battery_place {
+                BatteryPlace::Pill => !self.st.cfg.pill.visible,
+                _ => !status.shows(Symbol::Battery),
+            };
+        let next = if disabled || !news.change.low() && self.charge_cycle.quiet_after_wake(now) {
             None
         } else {
             let spot = self.battery_spot(news);
-            news.present(Instant::now(), spot)
+            news.present(now, spot, status.battery_seconds)
         };
         if next != Some(news) {
             self.st.battery_news = next;
@@ -4558,8 +4603,12 @@ impl App {
             return None;
         }
         let away = full || self.bar_toggle.away(id, self.normally_hidden(id)) && self.revealed != Some(id);
-        if !away && screen.island(Island::Status).is_some() {
+        let place = st.cfg.status.battery_place;
+        if place != BatteryPlace::Pill && !away && screen.island(Island::Status).is_some() {
             return Some(BatterySpot::Status(id));
+        }
+        if place == BatteryPlace::Status {
+            return None;
         }
         // Leave volume, brightness and other direct input feedback in place.
         let busy = matches!(st.pill(id), Pill::Volume | Pill::Light | Pill::Hint | Pill::Keyboard);
@@ -4574,7 +4623,7 @@ impl App {
             }
         }
         if b != before {
-            self.st.battery_news = BatteryNews::updated(self.st.battery_news, before, b);
+            self.st.battery_news = self.charge_cycle.update(self.st.battery_news, before, b);
             self.st.battery = b;
             self.dirty |= topic::POWER | topic::PILL;
         }
@@ -5938,6 +5987,10 @@ impl App {
             self.st.hub = BatteryHub { busy: self.st.hub.busy, ..Default::default() };
             self.cancel(Tick::BatteryHub);
         }
+        let alerts = |c: &Config| c.status.warn_devices(c.bar.zone(Island::Batteries).is_some());
+        if alerts(&now) && (!alerts(&was) || now.status.muted_devices != was.status.muted_devices) {
+            self.devices.changed = Some(Instant::now());
+        }
         if was.general.run_key && !now.general.run_key {
             self.st.run_history.clear();
         }
@@ -5945,7 +5998,7 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.bar_key, g.run_key);
-            (hides, c.replaces_taskbar(), keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, !self.st.keep_taskbar && c.replaces_taskbar(), keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
             self.bar_toggle = BarToggle::default();
@@ -6356,14 +6409,14 @@ fn initial_graphics<T>(mut make: impl FnMut() -> Result<T>, mut wait: impl FnMut
 }
 
 /// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+pub fn start(run: Run, keep_taskbar: bool) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
+    App::new(run, keep_taskbar)?.main_loop();
     Ok(())
 }
 
@@ -7203,6 +7256,27 @@ mod tests {
     }
 
     #[test]
+    fn maintenance_top_ups_and_wake_do_not_repeat_charge_notices() {
+        let ac = |n| Some(bat(n, n < 100, true, false, None));
+        let dc = Some(bat(99, false, false, false, None));
+        let mut cycle = ChargeCycle::default();
+        let full = cycle.update(None, ac(99), ac(100));
+        assert_eq!(full.unwrap().change, BatteryChange::Full);
+        assert_eq!(cycle.update(full, ac(100), ac(100)), full);
+        assert!(cycle.update(full, ac(100), ac(99)).is_none());
+        assert!(cycle.update(None, ac(99), None).is_none());
+        assert!(cycle.update(None, ac(99), ac(100)).is_none());
+        assert_eq!(cycle.update(None, ac(100), dc).unwrap().change, BatteryChange::Unplugged);
+        assert_eq!(cycle.update(None, dc, ac(99)).unwrap().change, BatteryChange::Plugged);
+        assert_eq!(cycle.update(None, ac(99), ac(100)), full);
+        let t = Instant::now();
+        assert!(!cycle.quiet_after_wake(t));
+        cycle.resumed = Some(t);
+        assert!(cycle.quiet_after_wake(t + Duration::from_millis(3999)));
+        assert!(!cycle.quiet_after_wake(t + Duration::from_secs(4)));
+    }
+
+    #[test]
     fn battery_news_tracks_crossings_not_every_percentage_point() {
         use BatteryChange::*;
         let dc = |n| Some(bat(n, false, false, false, None));
@@ -7230,20 +7304,26 @@ mod tests {
         let low = Some(bat(19, false, false, false, None));
         let saver = Some(bat(19, false, false, true, None));
         let plug = BatteryNews::updated(None, low, ac).unwrap();
-        assert_eq!(plug.present(t, None), None);
+        assert_eq!(plug.present(t, None, 0), None);
         let bar = Some(BatterySpot::Status(1));
         let pill = Some(BatterySpot::Pill(1));
-        let quick = plug.present(t, bar).unwrap();
-        assert_eq!(quick.present(t + Duration::from_millis(2500), bar), None);
+        let quick = plug.present(t, bar, 0).unwrap();
+        assert_eq!(quick.present(t + Duration::from_millis(2500), bar, 0), None);
+        for seconds in [4, 6, 10, 20] {
+            let end = t + Duration::from_secs(seconds.into());
+            let shown = plug.present(t, pill, seconds).unwrap();
+            assert_eq!(shown.shown, Some((BatterySpot::Pill(1), end)));
+            assert_eq!(shown.present(end, bar, seconds), None);
+        }
         let pending = BatteryNews::updated(None, ac, low).unwrap();
-        assert_eq!(pending.present(t, None), Some(pending));
+        assert_eq!(pending.present(t, None, 0), Some(pending));
         assert_eq!(BatteryNews::updated(Some(pending), low, ac), Some(plug));
         assert_eq!(BatteryNews::updated(Some(pending), low, saver), Some(pending));
         assert_eq!(BatteryNews::updated(Some(pending), low, None), None);
         let wake = t + Duration::from_secs(45);
-        let shown = pending.present(wake, pill).unwrap();
-        assert_eq!(shown.present(wake + Duration::from_secs(5), bar).unwrap().shown, Some((BatterySpot::Status(1), wake + Duration::from_secs(6))));
-        assert_eq!(shown.present(wake + Duration::from_secs(6), pill), None);
+        let shown = pending.present(wake, pill, 0).unwrap();
+        assert_eq!(shown.present(wake + Duration::from_secs(5), bar, 0).unwrap().shown, Some((BatterySpot::Status(1), wake + Duration::from_secs(6))));
+        assert_eq!(shown.present(wake + Duration::from_secs(6), pill, 0), None);
     }
 
     #[test]

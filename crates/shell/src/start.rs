@@ -74,12 +74,12 @@ enum NativeStart {
     Replace,
 }
 
-fn native_start(run: crate::app::Run, cfg: &smooth_core::config::Config) -> NativeStart {
+fn native_start(run: crate::app::Run, st: &crate::state::State) -> NativeStart {
     if run.trial || run.hands_off {
         NativeStart::Leave
-    } else if cfg.takes_start_key() {
+    } else if st.cfg.takes_start_key() {
         NativeStart::Replace
-    } else if cfg.replaces_taskbar() {
+    } else if st.replaces_taskbar() {
         NativeStart::CoverBar
     } else {
         NativeStart::Leave
@@ -89,7 +89,7 @@ fn native_start(run: crate::app::Run, cfg: &smooth_core::config::Config) -> Nati
 impl App {
     /// Another window came to the front, or it is time for another look.
     pub fn replace_start(&mut self) {
-        let policy = native_start(self.run, &self.st.cfg);
+        let policy = native_start(self.run, &self.st);
         if policy != NativeStart::Replace {
             (self.theirs.next, self.theirs.tries) = (None, 0);
             if policy == NativeStart::CoverBar && wins::start_host(wins::foreground()) {
@@ -126,7 +126,7 @@ impl App {
             if open && self.theirs.next.is_none() {
                 self.theirs.next = Some(Next { ours: !meant_to_close(self.theirs.ours()), panel_turn: self.panel_turn, _right: keys::Right::earn() });
                 taskbar::close_start();
-                if self.st.cfg.replaces_taskbar() {
+                if self.replacing() {
                     taskbar::cover();
                 }
             }
@@ -142,26 +142,30 @@ mod tests {
     #[test]
     fn native_start_and_taskbar_can_be_chosen_independently() {
         let run = crate::app::Run::default();
-        let mut cfg = smooth_core::config::Config::default();
+        let mut st = crate::ui::tests::state();
         for win in [true, false] {
-            cfg.general.win_key = win;
-            cfg.search.windows_start = true;
-            cfg.general.replace_taskbar = true;
-            assert_eq!(native_start(run, &cfg), NativeStart::CoverBar);
+            st.cfg.general.win_key = win;
+            st.cfg.search.windows_start = true;
+            st.cfg.general.replace_taskbar = true;
+            assert_eq!(native_start(run, &st), NativeStart::CoverBar);
             for safe in [crate::app::Run { trial: true, ..run }, crate::app::Run { hands_off: true, ..run }] {
-                assert_eq!(native_start(safe, &cfg), NativeStart::Leave);
+                assert_eq!(native_start(safe, &st), NativeStart::Leave);
             }
-            cfg.general.replace_taskbar = false;
-            assert_eq!(native_start(run, &cfg), NativeStart::Leave);
-            cfg.search.windows_start = false;
-            assert_eq!(native_start(run, &cfg), if win { NativeStart::Replace } else { NativeStart::Leave });
+            st.keep_taskbar = true;
+            assert_eq!(native_start(run, &st), NativeStart::Leave);
+            st.cfg.search.windows_start = false;
+            assert_eq!(native_start(run, &st), if win { NativeStart::Replace } else { NativeStart::Leave });
+            assert!(st.cfg.general.replace_taskbar && !st.replaces_taskbar());
+            st.keep_taskbar = false;
+            st.cfg.general.replace_taskbar = false;
+            assert_eq!(native_start(run, &st), if win { NativeStart::Replace } else { NativeStart::Leave });
         }
-        cfg.general.win_key = true;
-        cfg.general.toggle_pass_through(smooth_core::config::WinShortcut::Start);
-        assert_eq!(native_start(run, &cfg), NativeStart::Leave);
-        cfg.general.replace_taskbar = true;
-        assert_eq!(native_start(run, &cfg), NativeStart::CoverBar);
-        assert!(!cfg.search.windows_start, "the bar button still opens Smooth Start");
+        st.cfg.general.win_key = true;
+        st.cfg.general.toggle_pass_through(smooth_core::config::WinShortcut::Start);
+        assert_eq!(native_start(run, &st), NativeStart::Leave);
+        st.cfg.general.replace_taskbar = true;
+        assert_eq!(native_start(run, &st), NativeStart::CoverBar);
+        assert!(!st.cfg.search.windows_start, "the bar button still opens Smooth Start");
     }
     #[test]
     fn a_delayed_native_close_keeps_search_and_respects_a_new_panel() {

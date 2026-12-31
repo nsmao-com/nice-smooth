@@ -1,5 +1,5 @@
 //! Quick settings: what the status island grows into.
-use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
+use super::bar::{battery_color, device_color, device_glyph, draw_battery, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Island, SoundPreset, Theme, Tile, TrayDrop};
@@ -331,7 +331,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Tray => {
             let mut a = a;
             let mut header = a;
-            if ui.st.cfg.replaces_taskbar() {
+            if ui.st.replaces_taskbar() {
                 let mut top = header;
                 let mut top = top.cut_top(36.0);
                 if ui.st.tray_refreshing {
@@ -910,7 +910,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     if let Some(b) = &st.battery {
         let mut hit = foot;
-        ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
+        draw_battery(ui, foot.cut_left(24.0), 18.0, b, battery_color(b, &c, c.text));
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
         let text = smooth_core::i18n::percent(b.percent) + &left;
@@ -1875,6 +1875,9 @@ mod tests {
         };
         st.cfg.general.replace_taskbar = true;
         assert!(button(&st));
+        st.keep_taskbar = true;
+        assert!(!button(&st));
+        st.keep_taskbar = false;
         st.tray_refreshing = true;
         assert!(!button(&st));
         st.tray_refreshing = false;

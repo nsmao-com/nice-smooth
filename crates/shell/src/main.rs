@@ -34,6 +34,7 @@ const HELP: &str = "smooth [--data-dir FOLDER] [option]
   --print-data-dir   print the selected folder without starting Smooth
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --keep-taskbar  keep the Windows taskbar for this session, with configured shortcuts
   --quit        end the running copy
   --agent-event [claude|codex]  relay one JSON event from stdin to the running copy
   --restore     bring the Windows taskbar back
@@ -44,6 +45,15 @@ const HELP: &str = "smooth [--data-dir FOLDER] [option]
 
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
+const KEEP_TASKBAR: &str = "--keep-taskbar";
+
+fn restart_arg(trial: bool, keep_taskbar: bool) -> Option<&'static str> {
+    if trial {
+        Some("--try")
+    } else {
+        keep_taskbar.then_some(KEEP_TASKBAR)
+    }
+}
 
 fn profile(args: &[String]) -> Result<(Option<std::path::PathBuf>, &[String]), &'static str> {
     let Some(first) = args.first() else { return Ok((None, args)) };
@@ -70,8 +80,16 @@ fn profile(args: &[String]) -> Result<(Option<std::path::PathBuf>, &[String]), &
 }
 
 #[test]
+fn restarting_keeps_the_session_policy() {
+    assert_eq!(restart_arg(false, false), None);
+    assert_eq!(restart_arg(false, true), Some(KEEP_TASKBAR));
+    assert_eq!(restart_arg(true, false), Some("--try"));
+    assert_eq!(restart_arg(true, true), Some("--try"));
+}
+
+#[test]
 fn profile_is_resolved_before_action_dispatch() {
-    for action in ["--try", "--quit", "--restore", "--install", "--uninstall", "--agent-event", "--print-data-dir"] {
+    for action in ["--try", KEEP_TASKBAR, "--quit", "--restore", "--install", "--uninstall", "--agent-event", "--print-data-dir"] {
         let args = ["--data-dir", r".\My Smooth\资料", action].map(String::from);
         let (path, rest) = profile(&args).unwrap();
         assert_eq!(path.unwrap(), std::env::current_dir().unwrap().join(r"My Smooth\资料"));
@@ -130,15 +148,17 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "--print-data-dir" => println!("{}", util::data_dir().display()),
-        "" | "--try" => run(first == "--try"),
+        "" | "--try" => run(first == "--try", false),
+        KEEP_TASKBAR if args.len() == 2 && arg(1) == "--try" => run(true, false),
+        KEEP_TASKBAR if args.len() == 1 => run(false, true),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
         }
-        "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
-        "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
+        "--guard" => guard::detach(arg(1).parse().unwrap_or(0), arg(2) == KEEP_TASKBAR),
+        "--watch" => guard::watch(arg(1).parse().unwrap_or(0), arg(2) == KEEP_TASKBAR),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => guard::give_back(),
         "--quit" => {
@@ -160,7 +180,7 @@ fn main() {
     }
 }
 
-fn run(trial: bool) {
+fn run(trial: bool, keep_taskbar: bool) {
     if std::env::var_os("SMOOTH_HOME").is_some() {
         let dir = util::data_dir();
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -180,12 +200,12 @@ fn run(trial: bool) {
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
     let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
     if !trial {
-        if !how.hands_off && smooth_platform::stats::running_mydock().is_some_and(|names| !install::allow_dock(&names)) {
+        if !keep_taskbar && !how.hands_off && smooth_platform::stats::running_mydock().is_some_and(|names| !install::allow_dock(&names)) {
             return;
         }
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
-        guard::start();
+        guard::start(keep_taskbar);
         if !how.hands_off {
             install::mend_autostart();
         }
@@ -197,7 +217,7 @@ fn run(trial: bool) {
         before(p);
         panicked()
     }));
-    if let Err(e) = app::start(how) {
+    if let Err(e) = app::start(how, keep_taskbar) {
         taskbar::give_back(PATIENCE);
         install::failed(&e);
         std::process::exit(1);

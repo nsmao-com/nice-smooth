@@ -2384,9 +2384,10 @@ impl App {
         if system {
             self.cancel(Tick::PowerMenu);
         }
-        if let Some(p) = self.shown.flyout.as_ref().or(self.shown.menu.as_ref()).filter(|p| p.what == What::Menu(Menu::PowerKeys)) {
+        let power = self.shown.flyout.as_ref().or(self.shown.menu.as_ref()).filter(|p| p.what == What::Menu(Menu::PowerKeys));
+        let modified = (system || power.is_some()) && (ctrl || shift || win::held(VK_MENU) || win::held(VK_LWIN) || win::held(VK_RWIN));
+        if let Some(p) = power {
             let Some((ctx, input)) = self.screen(p.monitor).map(|s| (s.ctx, s.input)) else { return };
-            let modified = ctrl || shift || win::held(VK_MENU) || win::held(VK_LWIN) || win::held(VK_RWIN);
             if let Some(session) = crate::views::menu::power_key(&self.st, ctx, &p.what, k.0, repeat, modified) {
                 self.key_used = true;
                 if wins::foreground() == input && !self.run.hands_off {
@@ -2400,7 +2401,7 @@ impl App {
                 return;
             }
         }
-        if system && !repeat && !ctrl && !win::held(VK_MENU) && self.shown.flyout.is_none() && self.system_key(k.0) {
+        if system && system_access(self.shown.flyout.as_ref().map(|p| &p.what), repeat, modified) && self.system_key(k.0) {
             // Do not send the matching character into a newly opened search field.
             self.key_used = true;
             return;
@@ -2750,9 +2751,10 @@ impl App {
     }
     /// Invoke the actual rendered row. Optional system tools may be missing.
     fn system_key(&mut self, key: u16) -> bool {
-        let Some((n, Slot::Menu)) = self.front() else { return false };
+        let Some((n, Slot::Menu | Slot::Flyout)) = self.front() else { return false };
         let Some(menu) = self.screens[n].surface(Slot::Menu).filter(|s| s.what == What::Menu(Menu::System)) else { return false };
         let Some(i) = menu.page.out.spots.iter().position(|s| s.access_key.is_some_and(|k| k as u16 == key)) else { return false };
+        self.close_flyout();
         let place = Place::Chrome(i);
         if let Some((_, row)) = self.power_row(self.screens[n].input, place) {
             if !self.expand_power(n, row, Menu::PowerKeys) {
@@ -3460,11 +3462,13 @@ impl App {
 
     fn finish_file_drag(&mut self) {
         self.dropping = false;
-        taskbar::cover();
-        self.check_taskbar(true);
-        // Explorer can finish its hand-off after DragLeave. A pending cover
-        // for another reason must not swallow this trailing check.
-        self.later(Tick::CoverAfterDrop, 700);
+        if self.replacing() {
+            taskbar::cover();
+            self.check_taskbar(true);
+            // Explorer can finish its hand-off after DragLeave. A pending cover
+            // for another reason must not swallow this trailing check.
+            self.later(Tick::CoverAfterDrop, 700);
+        }
         self.after(Tick::Unhover, 350);
     }
 
@@ -3484,8 +3488,10 @@ impl App {
                     // Explorer may briefly put its native taskbar back above the OLE
                     // drag target without sending a SHOW event. Cover it before the
                     // asynchronous work-area check starts polling.
-                    taskbar::cover();
-                    self.check_taskbar(true);
+                    if self.replacing() {
+                        taskbar::cover();
+                        self.check_taskbar(true);
+                    }
                 }
                 self.last = (sx, sy);
                 self.at_the_edge(n, true);
@@ -3783,6 +3789,12 @@ fn search_step(n: usize, at: usize, key: VIRTUAL_KEY, page: usize) -> Option<usi
         VK_NEXT => Some((at + page).min(last)),
         _ => None,
     }
+}
+
+// Hover only reveals the power options. The first U still belongs to the
+// parent, and only a subsequent key press can select a power action.
+fn system_access(flyout: Option<&What>, repeat: bool, modified: bool) -> bool {
+    !repeat && !modified && matches!(flyout, None | Some(What::Menu(Menu::Power)))
 }
 
 fn power_delay(open: bool, on_row: bool, in_child: bool) -> Option<u64> {
@@ -4241,6 +4253,17 @@ mod tests {
         assert_ne!(preview_control(&Act::Minimize(7, 43)), Some(minimize));
         assert_ne!(preview_control(&Act::Topmost(7, 42, true)), preview_control(&Act::Topmost(7, 45, true)));
         assert_ne!(preview_control(&Act::Window(7)), preview_control(&Act::Window(8)));
+    }
+
+    #[test]
+    fn hovering_power_does_not_swallow_or_arm_system_shortcuts() {
+        for child in [None, Some(&What::Menu(Menu::Power))] {
+            assert!(system_access(child, false, false));
+            assert!(!system_access(child, true, false));
+            assert!(!system_access(child, false, true));
+        }
+        assert!(!system_access(Some(&What::Menu(Menu::PowerKeys)), false, false));
+        assert!(!system_access(Some(&What::Menu(Menu::Letters)), false, false));
     }
 
     #[test]

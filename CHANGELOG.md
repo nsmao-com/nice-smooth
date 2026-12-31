@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.76
+
+### Nice Smooth
+
+- Start with `--keep-taskbar` to keep Windows taskbar widgets and your Smooth shortcuts for this session. Quit the running copy first. Updates and crash restarts keep the choice; ordinary launches use your saved settings (#2315, #2406).
+- Hovering over Shut down or sign out no longer swallows Win+X shortcuts. The first U opens the keyboard menu; a second, separate U selects Shut down (#2481, #2460).
+- Left-to-right previews keep windows on vertically stacked monitors together, even when both screens start at the same horizontal position (#2258, #2311).
+- Choose a classic, capsule, segmented or upright battery in Islands → Power and devices. The new styles distinguish charging from being plugged in without charging on the bar and in Quick settings (#2483).
+- Show power changes beside the battery or in the pill for 4, 6, 10 or 20 seconds. Automatic keeps the old timing and placement. Choose the pill to see alerts without a battery icon on the bar (#2425).
+- A battery that cycles between 99% and 100% while plugged in reports full only once per charge (#2425).
+- Waking or unlocking no longer replays routine power changes in the first four seconds. Low-battery warnings still come through (#2425).
+- Get low-battery warnings for 2.4 GHz receivers through your configured BatteryHub reader. Sleeping and charging devices do not trigger them (#819).
+- Mute a single mouse, headset or controller without hiding its level. Bluetooth and receiver devices with the same name have separate switches (#819).
+- Set Low device battery to On to keep watching for low levels without showing the rings, or Off to keep the rings without warnings (#819).
+
 ## 0.6.75
 
 ### Nice Smooth

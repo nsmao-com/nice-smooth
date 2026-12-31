@@ -163,26 +163,40 @@ pub fn devices(paired: Vec<Paired>, levels: &[Level], sound: &[(u128, bool)]) ->
     all
 }
 
+impl Bluetooth {
+    pub fn alert_key(&self) -> String {
+        if self.container == 0 {
+            format!("name:{}", self.name.to_lowercase())
+        } else {
+            format!("bt:{:032x}", self.container)
+        }
+    }
+}
+
 /// Do not report every percentage point, reconnect or transient missing reading.
 #[derive(Default)]
-pub struct LowBatteries(std::collections::HashSet<(u128, String)>);
+pub struct LowBatteries(std::collections::HashSet<String>);
 
 impl LowBatteries {
     pub fn forget(&mut self, id: u128) {
         if id != 0 {
-            self.0.remove(&(id, String::new()));
+            self.0.remove(&format!("bt:{id:032x}"));
         }
     }
 
     pub fn observe<'a>(&mut self, devices: &'a [Bluetooth]) -> Vec<(&'a str, u8)> {
+        self.observe_all(devices, &[], &[])
+    }
+
+    pub fn observe_all<'a>(&mut self, devices: &'a [Bluetooth], hub: &'a [Receiver], muted: &[String]) -> Vec<(&'a str, u8)> {
         let mut low = vec![];
-        for d in devices.iter().filter(|d| d.connected) {
-            let Some(value) = d.battery.filter(|v| *v <= 100) else { continue };
-            let key = (d.container, if d.container == 0 { d.name.to_lowercase() } else { String::new() });
+        let native = devices.iter().filter(|d| d.connected).filter_map(|d| Some((d.alert_key(), d.name.as_str(), d.battery?, false)));
+        let receivers = hub.iter().filter(|d| !d.asleep).map(|d| (d.alert_key.clone(), d.name.as_str(), d.percent, d.charging));
+        for (key, name, value, charging) in native.chain(receivers).filter(|(_, _, v, _)| *v <= 100) {
             if value > crate::config::Status::LOW + 5 {
                 self.0.remove(&key);
-            } else if value <= crate::config::Status::LOW && self.0.insert(key) {
-                low.push((d.name.as_str(), value));
+            } else if !charging && value <= crate::config::Status::LOW && !muted.contains(&key) && self.0.insert(key) {
+                low.push((name, value));
             }
         }
         low.sort_by_key(|(_, v)| *v);
@@ -193,6 +207,7 @@ impl LowBatteries {
 /// BatteryHub receivers are readings, not paired devices: no connect or unpair action.
 #[derive(Debug, PartialEq)]
 pub struct Receiver {
+    pub alert_key: String,
     pub name: String,
     pub via: String,
     pub kind: DeviceKind,
@@ -228,6 +243,7 @@ pub fn receivers(bytes: &[u8], now: i64) -> Option<Vec<Receiver>> {
         };
         let stale = measured_at.zip(row["graceSec"].as_i64()).is_some_and(|(t, grace)| grace > 0 && now - t > grace);
         out.push(Receiver {
+            alert_key: format!("hub:{key}"),
             name: name.split_whitespace().collect::<Vec<_>>().join(" "),
             via: via.into(),
             kind,
@@ -293,6 +309,18 @@ mod tests {
         let native = [Bluetooth { connected: true, battery: Some(40), ..Default::default() }];
         assert_eq!(combined(&native, &hub).iter().map(|r| r.percent).collect::<Vec<_>>(), [40, 70, 5]);
         assert!(receivers(data, 1901).unwrap()[0].asleep);
+        let mut low = LowBatteries::default();
+        let pad = Bluetooth { name: "8BitDo".into(), connected: true, battery: Some(14), container: 23, ..Default::default() };
+        assert_eq!(low.observe_all(std::slice::from_ref(&pad), &hub, &[pad.alert_key()]), [("8BitDo", 5)]);
+        assert_eq!(low.observe_all(&[pad], &hub, &[]), [("8BitDo", 14)]);
+        let mut hub = hub;
+        hub[1].percent = 27;
+        hub[1].charging = true;
+        assert!(low.observe_all(&[], &hub, &[]).is_empty());
+        hub[1].percent = 4;
+        hub[1].charging = false;
+        assert!(low.observe_all(&[], &hub, &["hub:pad".into()]).is_empty());
+        assert_eq!(low.observe_all(&[], &hub, &[]), [("8BitDo", 4)]);
         assert!(receivers(b"[]", 100).unwrap().is_empty());
         assert!(receivers(b"not json", 100).is_none());
     }

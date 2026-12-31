@@ -343,13 +343,23 @@ Replacing a part of the system is only acceptable if it can never leave you with
 Download `smooth.exe` from the [latest release](https://github.com/nsmao-com/nice-smooth/releases/latest), or `smooth-arm64.exe` for a PC with
 an ARM processor. It is one file:
 
-```
-smooth.exe --try        beside the Windows taskbar, no keys taken
-smooth.exe              the real thing
-smooth.exe --install    copies it to your programs, with a shortcut
+```powershell
+$ErrorActionPreference = 'Stop'
+# Choose one:
+.\smooth.exe --try           # beside the Windows taskbar, no keys taken
+.\smooth.exe --keep-taskbar  # keep the Windows taskbar and use your Smooth shortcuts
+.\smooth.exe                 # use saved settings
+.\smooth.exe --install       # copy to your programs, with a shortcut
 ```
 
 The last one is also a button under *Settings → General* while Smooth is not installed.
+
+For native taskbar widgets, quit the running copy first and start with `--keep-taskbar`.
+Windows keeps the tray. Put Smooth on the opposite edge so the bars do not overlap.
+This choice survives an in-app update or crash restart but does not change your saved
+preference for normal launches or sign-in. With both switches, `--try` takes precedence.
+For a separate profile, put `--data-dir "D:\My Smooth"` before the switch. Use the same
+folder with `--quit` to close that copy.
 
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.

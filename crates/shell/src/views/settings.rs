@@ -538,7 +538,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
+            "status.battery_icon",
             "status.battery_news",
+            "status.battery_place",
+            "status.battery_seconds",
+            "status.device_alerts",
+            "status.muted_devices",
             "status.devices",
             "tools.battery_hub",
             "status.keyboard",
@@ -803,7 +808,8 @@ fn general(l: &mut List) {
         l.button(tr("Install Smooth"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
     }
     l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
-    l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
+    let replace_sub = if st.keep_taskbar { tr("Applies next launch without --keep-taskbar") } else { tr("The Windows taskbar hides while this runs") };
+    l.toggle(tr("Replace the taskbar"), replace_sub, cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
     l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
     stand_ins(l);
 }
@@ -1118,7 +1124,7 @@ fn bar(l: &mut List) {
     }
     if cfg.bar.split || cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
-        if cfg.replaces_taskbar() && cfg.bar.reserve_space {
+        if st.replaces_taskbar() && cfg.bar.reserve_space {
             l.toggle(tr("Avoid the white line under maximised windows"), tr("Keep Windows taskbar space when every screen has a fixed bottom bar"), cfg.bar.native_edge, |c| c.bar.native_edge ^= true);
         }
         if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
@@ -1209,7 +1215,8 @@ fn mark_source(l: &mut List, top: f32) {
 /// labels against the rendered tabs, including groups generated from islands.
 pub(super) fn island_settings(island: Island) -> Option<(Page, usize, &'static str)> {
     Some(match island {
-        Island::Status | Island::Clock | Island::Batteries => (Page::Islands, 6, tr("Clock and status")),
+        Island::Status | Island::Clock => (Page::Islands, 6, tr("Clock and status")),
+        Island::Batteries => (Page::Islands, 11, tr("Power and devices")),
         Island::Pill => (Page::Islands, 7, tr("Dynamic Island")),
         Island::Music => (Page::Islands, 8, tr("Music")),
         Island::Tray => (Page::Islands, 5, tr("Tray icons")),
@@ -1453,30 +1460,6 @@ fn islands(l: &mut List) {
     }
     symbol(l, tr("Network"), Symbol::Network);
     symbol(l, tr("Sound"), Symbol::Sound);
-    if st.battery.is_some() {
-        symbol(l, tr("Battery"), Symbol::Battery);
-        if cfg.status.shows(Symbol::Battery) {
-            l.pick(
-                tr("Battery percentage"),
-                &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
-                picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
-            );
-            l.toggle(tr("Monochrome battery icon"), "", cfg.status.monochrome_battery, |c| c.status.monochrome_battery ^= true);
-            l.toggle(tr("Show battery changes"), tr("Power connection, charge level and battery saver"), cfg.status.battery_news, |c| c.status.battery_news ^= true);
-        }
-    }
-    if st.net.bluetooth.is_some() {
-        l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
-    }
-    match cfg.tools.chosen(Tool::BatteryHub) {
-        Some(path) => {
-            l.button("BatteryHub", path, tr("Reset"), Act::Set(Rc::new(|c| c.tools.battery_hub.clear())));
-            if let Some(reason) = st.hub.error {
-                l.note(tr(reason));
-            }
-        }
-        None => l.button("BatteryHub", tr("Choose batteryhub-json.exe for 2.4 GHz devices"), tr("Choose"), Act::ChooseTool(Tool::BatteryHub)),
-    }
     if !super::bar::opens_quick(st) {
         l.note(tr("Right-click the bar to open the quick settings."));
     }
@@ -1494,6 +1477,86 @@ fn islands(l: &mut List) {
         l.toggle(tr("Name it in the pill"), tr("Briefly show language and input mode changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
     }
     pill(l);
+
+    l.group(tr("Power and devices"));
+    if st.battery.is_some() {
+        l.section(tr("Battery"));
+        symbol(l, tr("Battery"), Symbol::Battery);
+        l.pick(
+            tr("Battery icon"),
+            "",
+            picks!(
+                cfg.status.battery_icon, status.battery_icon;
+                tr("Classic battery") => BatteryIcon::Classic,
+                tr("Capsule") => BatteryIcon::Capsule,
+                tr("Segmented") => BatteryIcon::Segmented,
+                tr("Upright") => BatteryIcon::Upright,
+            ),
+        );
+        if cfg.status.shows(Symbol::Battery) {
+            l.pick(
+                tr("Battery percentage"),
+                &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
+                picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
+            );
+            l.toggle(tr("Monochrome battery icon"), "", cfg.status.monochrome_battery, |c| c.status.monochrome_battery ^= true);
+        }
+        l.toggle(tr("Show battery changes"), tr("Power connection, charge level and battery saver"), cfg.status.battery_news, |c| c.status.battery_news ^= true);
+        if cfg.status.battery_news {
+            l.pick(
+                tr("Battery alerts"),
+                "",
+                picks!(
+                    cfg.status.battery_place, status.battery_place;
+                    tr("Automatic") => BatteryPlace::Auto,
+                    tr("Battery icon") => BatteryPlace::Status,
+                    tr("Pill") => BatteryPlace::Pill
+                ),
+            );
+            l.pick(
+                tr("For how long"),
+                "",
+                picks!(
+                    cfg.status.battery_seconds, status.battery_seconds;
+                    tr("Automatic") => 0,
+                    tr("4 s") => 4,
+                    tr("6 s") => 6,
+                    tr("10 s") => 10,
+                    tr("20 s") => 20
+                ),
+            );
+        }
+    }
+
+    l.section(tr("Batteries of devices"));
+    if st.net.bluetooth.is_some() {
+        l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
+    }
+    match cfg.tools.chosen(Tool::BatteryHub) {
+        Some(path) => {
+            l.button("BatteryHub", path, tr("Reset"), Act::Set(Rc::new(|c| c.tools.battery_hub.clear())));
+            if let Some(reason) = st.hub.error {
+                l.note(tr(reason));
+            }
+        }
+        None => l.button("BatteryHub", tr("Choose batteryhub-json.exe for 2.4 GHz devices"), tr("Choose"), Act::ChooseTool(Tool::BatteryHub)),
+    }
+    l.pick(
+        tr("Low device battery"),
+        tr("Automatic follows Bluetooth rings and battery alerts"),
+        picks!(
+            cfg.status.device_alerts, status.device_alerts;
+            tr("Automatic") => DeviceAlerts::Auto,
+            tr("On") => DeviceAlerts::On,
+            tr("Off") => DeviceAlerts::Off
+        ),
+    );
+    if !l.hidden && cfg.status.warn_devices(cfg.bar.zone(Island::Batteries).is_some()) {
+        for (key, name, detail) in st.battery_alert_rows() {
+            let on = !cfg.status.muted_devices.contains(&key);
+            l.switch(&name, &detail, on, Act::Set(Rc::new(move |c| c.status.toggle_device_alert(&key))));
+        }
+    }
 }
 
 fn pill(l: &mut List) {
@@ -2656,7 +2719,7 @@ mod tests {
             let out = easel.draw(&st, screen(900.), (w, h), |ui| draw(ui, Page::Islands));
             let (area, _) = out.body.unwrap();
             let groups = out.spots.iter().filter(|s| matches!(s.act, Act::SettingsGroup(_))).collect::<Vec<_>>();
-            assert_eq!(groups.len(), 11);
+            assert_eq!(groups.len(), 12);
             assert!(area.w >= 611.);
             for s in groups {
                 assert!(s.r.x >= NAV && s.r.right() <= w && s.r.bottom() <= h);
@@ -2713,7 +2776,7 @@ mod tests {
             (Page::Home, "Water reminder", "Timer and focus"),
             (Page::Islands, "Smaller music text", "Music"),
             (Page::Islands, "Compact status icons", "Clock and status"),
-            (Page::Islands, "Monochrome battery icon", "Clock and status"),
+            (Page::Islands, "Monochrome battery icon", "Power and devices"),
             (Page::Look, "Slide hover highlight", "Motion"),
         ] {
             st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new(title));
@@ -2734,7 +2797,15 @@ mod tests {
             let Act::Set(apply) = &item.act else { panic!() };
             apply(&mut st.cfg);
         }
+        st.settings_group = island_settings(Island::Batteries).unwrap().1;
+        let power = rows(&st, Page::Islands);
+        for label in ["Upright", "Pill", "10 s"] {
+            let spot = power.iter().find(|s| s.label == tr(label)).unwrap_or_else(|| panic!("{label}"));
+            let Act::Set(apply) = &spot.act else { panic!() };
+            apply(&mut st.cfg);
+        }
         let saved = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!((saved.status.battery_icon, saved.status.battery_place, saved.status.battery_seconds), (BatteryIcon::Upright, BatteryPlace::Pill, 10));
         assert_eq!(saved.home.water_minutes, 45);
         assert!(saved.status.compact_icons && saved.pill.small_text);
         assert!(!saved.look.slide_hover && saved.status.monochrome_battery);
@@ -2742,6 +2813,30 @@ mod tests {
         assert_eq!(saved.reset(keys_of(Page::Home)).home.water_minutes, 0);
         let reset = saved.reset(keys_of(Page::Islands));
         assert!(!reset.status.compact_icons && !reset.pill.small_text && !reset.status.monochrome_battery);
+        assert_eq!((reset.status.battery_icon, reset.status.battery_place, reset.status.battery_seconds), (BatteryIcon::Classic, BatteryPlace::Auto, 0));
+    }
+    #[test]
+    fn device_switches_control_alerts_even_without_a_battery_or_rings() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e) = (state(), Easel::new());
+        st.settings_group = island_settings(Island::Batteries).unwrap().1;
+        st.battery = None;
+        st.cfg.status.devices = false;
+        st.cfg.status.device_alerts = DeviceAlerts::Off;
+        st.net.devices.push(smooth_platform::net::Bluetooth { name: "Mouse".into(), container: 17, battery: Some(12), connected: true, ..Default::default() });
+        let rows = |st: &State| e.draw(st, screen(900.), (612., 1800.), |ui| body(ui, Page::Islands)).spots;
+        let off = rows(&st);
+        assert!(!off.iter().any(|s| s.label == "Mouse" || s.detail == tr("Battery icon")));
+        let on = off.iter().find(|s| s.detail == tr("Low device battery") && s.label == tr("On")).unwrap();
+        let Act::Set(enable) = &on.act else { panic!() };
+        enable(&mut st.cfg);
+        let enabled = rows(&st);
+        let mouse = enabled.iter().find(|s| s.label == "Mouse").unwrap();
+        let Act::Set(mute) = &mouse.act else { panic!() };
+        mute(&mut st.cfg);
+        assert_eq!(st.cfg.status.muted_devices, [st.net.devices.last().unwrap().alert_key()]);
+        assert!(rows(&st).iter().any(|s| s.label == "Mouse" && matches!(s.role, Role::Toggle(false))));
+        assert!(st.cfg.reset(keys_of(Page::Islands)).status.muted_devices.is_empty());
     }
     #[test]
     fn settings_tabs_isolate_rows_but_search_reaches_other_groups() {

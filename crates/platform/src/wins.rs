@@ -1047,6 +1047,15 @@ fn seen(w: HWND) -> Option<RECT> {
 /// Sort by screen, then by the visible top-left corner. Iconic windows have
 /// off-desktop coordinates, so use their restored position instead.
 pub fn preview_position(window: &Win) -> Option<(i32, i32, i32)> {
+    preview_location(window).map(|(left, _, x, y)| (left, x, y))
+}
+
+/// Screen left and top, then window left and top, in desktop pixels.
+pub type PreviewLocation = (i32, i32, i32, i32);
+
+/// Stacked displays can have the same left edge. Keep each display's windows
+/// together even if a lower display's window is farther to the left.
+pub fn preview_location(window: &Win) -> Option<PreviewLocation> {
     let w = hwnd(window.hwnd);
     let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe {
@@ -1065,7 +1074,7 @@ pub fn preview_position(window: &Win) -> Option<(i32, i32, i32)> {
                 (r.left + dx, r.top + dy)
             }
         };
-        Some((m.rcMonitor.left, x, y))
+        Some((m.rcMonitor.left, m.rcMonitor.top, x, y))
     }
 }
 

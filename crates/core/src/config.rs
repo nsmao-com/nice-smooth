@@ -160,6 +160,9 @@ choice!(
     /// When the battery has its percentage next to it.
     Percentage { Always, Low, Never }
 );
+choice!(BatteryIcon { Classic, Capsule, Segmented, Upright });
+choice!(BatteryPlace { Auto, Status, Pill });
+choice!(DeviceAlerts { Auto, On, Off });
 choice!(
     /// Date on the bar, independent of the calendars shown in the flyout.
     DateShows { Day, Windows, Full, Lunar, Hijri, Bangla, Off }
@@ -1634,8 +1637,14 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
+    pub battery_icon: BatteryIcon,
     pub monochrome_battery: bool,
     pub battery_news: bool,
+    pub battery_place: BatteryPlace,
+    /// Zero keeps short power updates and longer low-battery warnings.
+    pub battery_seconds: u8,
+    pub device_alerts: DeviceAlerts,
+    pub muted_devices: Vec<String>,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
     pub keyboard: Shows,
@@ -1649,6 +1658,23 @@ pub struct Status {
 impl Status {
     /// With so much left a battery is low.
     pub const LOW: u8 = 20;
+    pub fn toggle_device_alert(&mut self, key: &str) {
+        if self.muted_devices.iter().any(|d| d == key) {
+            self.muted_devices.retain(|d| d != key);
+        } else {
+            self.muted_devices.push(key.into());
+        }
+    }
+    pub fn watch_batteries(&self, standalone: bool) -> bool {
+        self.devices || standalone || self.device_alerts == DeviceAlerts::On
+    }
+    pub fn warn_devices(&self, standalone: bool) -> bool {
+        match self.device_alerts {
+            DeviceAlerts::Auto => self.battery_news && (self.devices || standalone),
+            DeviceAlerts::On => true,
+            DeviceAlerts::Off => false,
+        }
+    }
     pub fn shows(&self, s: Symbol) -> bool {
         !self.hidden.contains(&s)
     }
@@ -2223,7 +2249,12 @@ impl Default for Status {
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
+            battery_icon: BatteryIcon::Classic,
             battery_news: true,
+            battery_place: BatteryPlace::Auto,
+            battery_seconds: 0,
+            device_alerts: DeviceAlerts::Auto,
+            muted_devices: vec![],
             devices: false,
             keyboard: Shows::Auto,
             keyboard_case: false,
@@ -2686,6 +2717,9 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        if !matches!(self.status.battery_seconds, 0 | 4 | 6 | 10 | 20) {
+            self.status.battery_seconds = 0;
+        }
         self.pill.lyric_offset = self.pill.lyric_offset.clamp(-3000, 3000);
         self.search.start_y = self.search.start_y.clamp(-100, 100);
         if self.search.start_height != 0 {
@@ -2953,6 +2987,30 @@ resized = ["hotspot","unknown","hotspot"]"#,
             assert_eq!(Tool::of(other, false), None, "{other}");
         }
     }
+    #[test]
+    fn device_alerts_can_run_without_rings_and_survive_a_restart() {
+        let mut cfg = Config::parse("[status]\ndevices = false\nbattery_seconds = 255");
+        let s = &mut cfg.status;
+        assert_eq!(s.battery_seconds, 0);
+        assert!(!s.watch_batteries(false) && !s.warn_devices(false));
+        assert!(s.watch_batteries(true) && s.warn_devices(true));
+        s.battery_news = false;
+        assert!(!s.warn_devices(true));
+        s.device_alerts = DeviceAlerts::On;
+        s.battery_icon = BatteryIcon::Segmented;
+        s.battery_seconds = 10;
+        s.battery_place = BatteryPlace::Pill;
+        s.toggle_device_alert("hub:pad");
+        assert!(s.watch_batteries(false) && s.warn_devices(false));
+        let mut saved = Config::parse(&cfg.text().unwrap()).status;
+        assert_eq!(saved, cfg.status);
+        saved.toggle_device_alert("hub:pad");
+        assert!(saved.muted_devices.is_empty());
+        saved.device_alerts = DeviceAlerts::Off;
+        saved.devices = true;
+        assert!(saved.watch_batteries(false) && !saved.warn_devices(false));
+    }
+
     #[test]
     fn one_thing_is_changed_and_the_rest_stays() {
         let c = Config::default().with("status.date = \"full\"").unwrap();

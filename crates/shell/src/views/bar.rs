@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, PillWidth, Several, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, BatteryIcon, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, PillWidth, Several, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::folders;
@@ -694,6 +694,93 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum BatteryMark {
+    None,
+    Bolt,
+    Plug,
+}
+
+fn battery_mark(b: &smooth_platform::power::Battery) -> BatteryMark {
+    if b.charging {
+        BatteryMark::Bolt
+    } else if b.plugged {
+        BatteryMark::Plug
+    } else {
+        BatteryMark::None
+    }
+}
+
+pub fn draw_battery(ui: &Ui, r: Rect, size: f32, b: &smooth_platform::power::Battery, col: Color) {
+    let style = ui.st.cfg.status.battery_icon;
+
+    let (cx, cy) = (r.cx(), r.cy());
+    let pct = (b.percent.min(100) as f32) * 0.01;
+    let dim = col.alpha(0.3);
+    let border = col.alpha(0.85);
+    let mark = battery_mark(b);
+    let has_mark = !matches!(mark, BatteryMark::None);
+
+    match style {
+        BatteryIcon::Classic => return ui.p.icon(battery_glyph(b), r, size, col),
+        BatteryIcon::Capsule => {
+            let oy = if has_mark { -0.8 } else { 0.0 };
+            let (bx, by, bw, bh) = (cx - 8.8, cy + oy - 4.5, 15.4, 9.0);
+            ui.p.fill(rect(bx, by, bw, bh), 4.5, col.alpha(0.14));
+            ui.p.stroke(rect(bx, by, bw, bh), 4.5, 1.25, border);
+            ui.p.fill(rect(bx + bw + 0.5, cy + oy - 1.8, 1.4, 3.6), 0.7, if b.percent >= 95 { col } else { dim });
+            if b.percent > 0 {
+                let (ix, iw, ih) = (bx + 1.7, bw - 3.4, bh - 3.4);
+                let fw = (iw * pct).max(2.0);
+                let fh = if fw < ih { (ih * (fw / ih).sqrt()).max(2.2) } else { ih };
+                ui.p.fill(rect(ix, cy + oy - fh * 0.5, fw, fh), (fh * 0.5).min(fw * 0.5), col);
+            }
+        }
+        BatteryIcon::Segmented => {
+            let oy = if has_mark { -0.8 } else { 0.0 };
+            let (bx, by, bw, bh) = (cx - 8.8, cy + oy - 4.5, 15.4, 9.0);
+            ui.p.stroke(rect(bx, by, bw, bh), 2.0, 1.2, border);
+            ui.p.fill(rect(bx + bw + 0.5, cy + oy - 1.8, 1.4, 3.6), 0.7, if b.percent >= 88 { col } else { dim });
+            let (ix, iy, ih) = (bx + 1.7, by + 1.7, bh - 3.4);
+            for (i, th) in [1u8, 26, 51, 76].into_iter().enumerate() {
+                let sx = ix + i as f32 * 3.2;
+                let scol = if b.percent >= th { col } else { col.alpha(0.18) };
+                ui.p.fill(rect(sx, iy, 2.4, ih), 0.6, scol);
+            }
+        }
+        BatteryIcon::Upright => {
+            let ox = if has_mark { -1.6 } else { 0.0 };
+            let (bx, by, bw, bh) = (cx + ox - 4.7, cy - 6.6, 9.4, 15.0);
+            ui.p.fill(rect(cx + ox - 2.1, cy - 8.4, 4.2, 1.6), 0.7, if b.percent >= 95 { col } else { dim });
+            ui.p.fill(rect(bx, by, bw, bh), 2.1, col.alpha(0.14));
+            ui.p.stroke(rect(bx, by, bw, bh), 2.1, 1.25, border);
+            if b.percent > 0 {
+                let (ix, iw, max_h) = (bx + 1.7, bw - 3.4, bh - 3.4);
+                let fh = (max_h * pct).max(1.8);
+                ui.p.fill(rect(ix, by + bh - 1.7 - fh, iw, fh), 0.9, col);
+            }
+        }
+    }
+
+    let (mx, my) = (cx + 4.9, cy + 4.6);
+    let bg = if col.luminance() > 0.45 { Color::BLACK.alpha(0.84) } else { Color::WHITE.alpha(0.88) };
+    match mark {
+        BatteryMark::Bolt => {
+            ui.p.circle(mx, my, 4.5, bg);
+            ui.p.icon(g::BOLT, rect(mx - 4.5, my - 4.5, 9.0, 9.0), 9.5, col);
+        }
+        BatteryMark::Plug => {
+            ui.p.circle(mx, my, 4.5, bg);
+            ui.p.fill(rect(mx - 1.9, my - 3.7, 1.1, 2.1), 0.4, col);
+            ui.p.fill(rect(mx + 0.8, my - 3.7, 1.1, 2.1), 0.4, col);
+            ui.p.fill(rect(mx - 3.0, my - 1.7, 6.0, 1.2), 0.5, col);
+            ui.p.fill(rect(mx - 2.4, my - 1.0, 4.8, 2.8), 1.3, col);
+            ui.p.fill(rect(mx - 0.65, my + 1.6, 1.3, 2.1), 0.5, col);
+        }
+        BatteryMark::None => {}
+    }
+}
+
 /// What stands out about a battery. `rest` is for one that is simply there.
 pub fn battery_color(b: &smooth_platform::power::Battery, c: &Palette, rest: Color) -> Color {
     if b.percent <= 10 && !b.plugged {
@@ -1357,7 +1444,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                 (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                                 (Symbol::Battery, Some(b)) => {
                                     let col = if st.cfg.status.monochrome_battery { c.text } else { battery_color(b, &c, c.text) };
-                                    f.icon(battery_glyph(b), 17.0, col);
+                                    f.add(19.0, |ui, r| draw_battery(ui, r, 17.0, b, col));
                                     let low = b.percent <= Status::LOW && !b.plugged;
                                     let number = match st.cfg.status.battery_percent {
                                         Percentage::Always => true,
@@ -4257,6 +4344,20 @@ mod tests {
         let out = e.draw(&st, ctx, size(&st, &fonts, ctx, Island::Pill), |ui| draw(ui, Island::Pill));
         assert!(out.spots.iter().any(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Power))) && s.label.contains('8')));
     }
+    #[test]
+    fn charge_limit_and_full_do_not_mean_charging() {
+        use super::*;
+        let mut b = smooth_platform::power::Battery { percent: 80, charging: false, plugged: true, saver: false, minutes: None };
+        assert_eq!(battery_mark(&b), BatteryMark::Plug);
+        b.percent = 100;
+        assert_eq!(battery_mark(&b), BatteryMark::Plug);
+        b.plugged = false;
+        assert_eq!(battery_mark(&b), BatteryMark::None);
+        b.charging = true;
+        b.plugged = true;
+        assert_eq!(battery_mark(&b), BatteryMark::Bolt);
+    }
+
     #[test]
     fn a_battery_stands_out_when_something_is_up() {
         use super::*;

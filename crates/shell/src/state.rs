@@ -961,14 +961,19 @@ impl BatteryNews {
         }
         previous.filter(|n| !n.change.low() && (n.change != BatteryChange::Full || after.percent == 100))
     }
-    pub fn present(self, now: Instant, spot: Option<BatterySpot>) -> Option<Self> {
+    pub fn present(self, now: Instant, spot: Option<BatterySpot>, seconds: u8) -> Option<Self> {
         if self.shown.is_some_and(|(_, end)| end <= now) {
             return None;
         }
         let Some(spot) = spot else {
             return (self.change.low() && self.shown.is_none()).then_some(self);
         };
-        let until = self.shown.map_or_else(|| now + Duration::from_millis(if self.change.low() { 6000 } else { 2500 }), |(_, end)| end);
+        let duration = match seconds {
+            0 if self.change.low() => Duration::from_secs(6),
+            0 => Duration::from_millis(2500),
+            n => Duration::from_secs(n.into()),
+        };
+        let until = self.shown.map_or(now + duration, |(_, end)| end);
         Some(Self { change: self.change, shown: Some((spot, until)) })
     }
 }
@@ -1197,6 +1202,8 @@ pub struct CliCheck {
 
 pub struct State {
     pub cfg: Config,
+    /// Session policy, independent of configuration reloads and saved preferences.
+    pub keep_taskbar: bool,
     pub look: os::util::SystemLook,
     /// While a contrast theme is on in Windows, its colours are the ones to use.
     pub contrast: Option<Contrast>,
@@ -1572,6 +1579,10 @@ impl State {
         self.reading_limits || self.refreshing_magpie || self.cli_limits.values().any(|check| check.busy)
     }
 
+    pub fn replaces_taskbar(&self) -> bool {
+        !self.keep_taskbar && self.cfg.replaces_taskbar()
+    }
+
     pub fn palette(&self) -> Palette {
         use smooth_core::color::{readable, rgb};
         use smooth_core::config::Theme;
@@ -1599,6 +1610,7 @@ impl State {
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
+            keep_taskbar: false,
             look,
             contrast: None,
             cleartype: false,
@@ -2226,6 +2238,19 @@ impl State {
     pub fn hub_enabled(&self) -> bool {
         self.cfg.tools.chosen(Tool::BatteryHub).is_some()
     }
+    pub fn battery_alert_rows(&self) -> Vec<(String, String, String)> {
+        let mut rows = Vec::new();
+        for d in &self.net.devices {
+            let Some(percent) = d.battery.filter(|v| *v <= 100) else { continue };
+            rows.push((d.alert_key(), d.name.clone(), format!("Bluetooth · {}", smooth_core::i18n::percent(percent))));
+        }
+        if self.hub_enabled() {
+            for d in &self.hub.devices {
+                rows.push((d.alert_key.clone(), d.name.clone(), format!("BatteryHub · {}", smooth_core::i18n::percent(d.percent))));
+            }
+        }
+        rows
+    }
     pub fn battery_rings(&self, standalone: bool) -> Vec<smooth_core::bluetooth::Charge<'_>> {
         let native = if standalone || self.cfg.status.devices { &self.net.devices[..] } else { &[] };
         let hub = if self.hub_enabled() { &self.hub.devices[..] } else { &[] };
@@ -2752,9 +2777,9 @@ impl State {
         list
     }
     fn ordered_windows(&self, id: &str, monitor: isize, order: PreviewOrder) -> Vec<&os::wins::Win> {
-        self.ordered_by(id, monitor, order, os::wins::preview_position)
+        self.ordered_by(id, monitor, order, os::wins::preview_location)
     }
-    fn ordered_by(&self, id: &str, monitor: isize, order: PreviewOrder, position: impl Fn(&os::wins::Win) -> Option<(i32, i32, i32)>) -> Vec<&os::wins::Win> {
+    fn ordered_by(&self, id: &str, monitor: isize, order: PreviewOrder, position: impl Fn(&os::wins::Win) -> Option<os::wins::PreviewLocation>) -> Vec<&os::wins::Win> {
         let mut windows = self.windows_on(id, monitor);
         if order == PreviewOrder::Front && windows.len() > 1 {
             // The task list can briefly arrive in creation order after a
@@ -3237,7 +3262,7 @@ impl State {
     /// Reports belong to windows, not apps. Follow taskbar order rather than
     /// sorting by percent: a row must not move underneath an incoming click.
     pub fn progress_rows(&self, monitor: isize) -> Vec<(&os::wins::Win, &str, os::tray::Progress)> {
-        if self.progress.is_empty() || !self.cfg.replaces_taskbar() {
+        if self.progress.is_empty() || !self.replaces_taskbar() {
             return Vec::new();
         }
         let own = self.own_only(monitor);
@@ -4095,9 +4120,17 @@ pub mod tests {
         assert_eq!(previews(&st), [1, 2, 3]);
         st.cfg.bar.preview_order = PreviewOrder::Newest;
         assert_eq!(previews(&st), [3, 2, 1]);
-        let spatial = |st: &State, point: fn(isize) -> Option<(i32, i32, i32)>| st.ordered_by("a", 1, PreviewOrder::Position, |w| point(w.hwnd)).iter().map(|w| w.hwnd).collect::<Vec<_>>();
-        assert_eq!(spatial(&st, |h| Some(if h == 3 { (-1920, -100, 0) } else { (0, 0, 0) })), [3, 1, 2]);
-        assert_eq!(spatial(&st, |h| (h != 1).then_some((0, 20, -(h as i32)))), [3, 2, 1]);
+        let spatial = |st: &State, point: fn(isize) -> Option<os::wins::PreviewLocation>| st.ordered_by("a", 1, PreviewOrder::Position, |w| point(w.hwnd)).iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        assert_eq!(spatial(&st, |h| Some(if h == 3 { (-1920, 0, -100, 0) } else { (0, 0, 0, 0) })), [3, 1, 2]);
+        assert_eq!(spatial(&st, |h| (h != 1).then_some((0, 0, 20, -(h as i32)))), [3, 2, 1]);
+        assert_eq!(
+            spatial(&st, |h| Some(match h {
+                1 => (0, 0, 50, 20),
+                2 => (0, -1080, 600, -900),
+                _ => (0, -1080, 300, -800),
+            })),
+            [3, 2, 1]
+        );
         assert_eq!(st.windows_on("a", 1)[0].hwnd, 2);
         (st.main, st.bars, st.cfg.bar.apps_on) = (1, vec![1, 2], AppsOn::Own);
         assert_eq!(previews(&st), [3, 1]);

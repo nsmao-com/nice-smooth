@@ -59,7 +59,12 @@ pub fn draw(ui: &mut Ui, step: u8) {
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
             let rows: [Row; 3] = [
-                (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
+                (
+                    tr("Replace the taskbar"),
+                    if st.keep_taskbar { tr("Applies next launch without --keep-taskbar") } else { tr("The Windows taskbar hides while this runs") },
+                    g.replace_taskbar,
+                    Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true)),
+                ),
                 (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))

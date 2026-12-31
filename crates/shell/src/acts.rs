@@ -1307,7 +1307,7 @@ impl App {
             }
 
             Act::RefreshTray => {
-                if !self.st.tray_refreshing && self.st.cfg.replaces_taskbar() {
+                if !self.st.tray_refreshing && self.st.replaces_taskbar() {
                     if tray::refresh(self.st.tray.clone()) {
                         self.st.tray_refreshing = true;
                         self.later(Tick::TrayRefresh, 2500);
@@ -1559,7 +1559,7 @@ impl App {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
                     self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
+                    crate::update::fetch(&self.link, r, crate::restart_arg(self.run.trial, self.st.keep_taskbar));
                 }
             }
             Act::ColorPicker => {

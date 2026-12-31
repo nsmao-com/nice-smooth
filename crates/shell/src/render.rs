@@ -51,6 +51,17 @@ pub fn run(args: &[String]) -> Result<()> {
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         st.settings_group = val("group").and_then(|s| s.parse().ok()).unwrap_or(0);
         st.hide_user = has("hide-user");
+        st.keep_taskbar = has("keep-taskbar");
+        if let Some(b) = &mut st.battery {
+            if let Some(level) = val("charge").and_then(|s| s.parse::<u8>().ok()) {
+                b.percent = level.min(100);
+            }
+            b.charging = has("charging");
+            b.plugged = b.charging || has("plugged");
+            if b.plugged {
+                b.minutes = None;
+            }
+        }
         if let Some(text) = val("todo-text") {
             st.tab = Tab::Todo;
             st.todos[0].text = text.into();
