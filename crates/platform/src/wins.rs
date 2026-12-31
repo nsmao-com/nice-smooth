@@ -512,6 +512,38 @@ pub struct Landing {
 fn from(r: RECT) -> Rect {
     rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
+
+/// WINDOWPLACEMENT uses workspace coordinates for ordinary top-level windows;
+/// SetWindowPos and preview ordering use screen coordinates.
+fn workspace_offset(w: HWND) -> (i32, i32) {
+    unsafe {
+        if WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_TOOLWINDOW) {
+            return (0, 0);
+        }
+        let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTONEAREST);
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(primary, &mut m).as_bool() {
+            return (0, 0);
+        }
+        (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top)
+    }
+}
+
+fn workspace_rect(r: Rect, (x, y): (i32, i32)) -> RECT {
+    RECT { left: r.x as i32 - x, top: r.y as i32 - y, right: r.right() as i32 - x, bottom: r.bottom() as i32 - y }
+}
+
+/// An explicit app click is not a drag: leave fullscreen windows alone and
+/// never reposition an app already on the requested screen.
+pub fn move_to_monitor(window: &Win, target: &crate::util::Monitor) -> bool {
+    let h = window.hwnd;
+    if h == 0 || pid(hwnd(h)) != window.pid || monitor_of(h) == target.id || is_consent(h) || fullscreen(h).is_some() {
+        return false;
+    }
+    let Some(to) = landing(h, target.x + target.w / 2, target.y + target.h / 2) else { return false };
+    to.monitor == target.id && move_to(h, &to)
+}
+
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size unless dropped at the left or right edge to take half the work area.
@@ -572,7 +604,7 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
                 length: size_of::<WINDOWPLACEMENT>() as u32,
                 flags: WPF_ASYNCWINDOWPLACEMENT,
                 showCmd: SW_SHOWNOACTIVATE.0 as u32,
-                rcNormalPosition: RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 },
+                rcNormalPosition: workspace_rect(r, workspace_offset(w)),
                 ..Default::default()
             };
             if SetWindowPlacement(w, &p).is_err() {
@@ -888,10 +920,9 @@ pub fn preview_position(window: &Win) -> Option<(i32, i32, i32)> {
             let r = p.rcNormalPosition;
             if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
                 (m.rcWork.left, m.rcWork.top)
-            } else if WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32).contains(WS_EX_TOOLWINDOW) {
-                (r.left, r.top)
             } else {
-                (r.left + (m.rcWork.left - m.rcMonitor.left), r.top + (m.rcWork.top - m.rcMonitor.top))
+                let (dx, dy) = workspace_offset(w);
+                (r.left + dx, r.top + dy)
             }
         };
         Some((m.rcMonitor.left, x, y))
@@ -1274,6 +1305,35 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicked_screen_moves_only_our_hidden_window_to_a_different_display() {
+        let screens = crate::util::monitors();
+        let Some(first) = screens.first() else { return };
+        let w = unsafe { CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), None, WS_POPUP, first.x + 50, first.y + 50, 150, 100, None, None, None, None) }.unwrap();
+        let mut win = Win { hwnd: id(w), title: String::new(), aumid: String::new(), exe: String::new(), pid: pid(w), topmost: false, minimized: false, monitor: first.id };
+        let same = move_to_monitor(&win, first);
+        let other = screens.get(1).map(|target| {
+            win.pid = 0;
+            let stale = move_to_monitor(&win, target);
+            win.pid = pid(w);
+            let moved = move_to_monitor(&win, target);
+            (stale, moved, monitor_of(win.hwnd) == target.id)
+        });
+        unsafe { DestroyWindow(w) }.unwrap();
+        assert!(!same);
+        if let Some(result) = other {
+            assert_eq!(result, (false, true, true));
+        }
+    }
+    #[test]
+    fn restore_rect_on_another_screen_accounts_for_the_primary_bar_once() {
+        let r = rect(-1200., -60., 800., 600.);
+        for (dx, dy) in [(0, 0), (0, 60), (48, 0)] {
+            let work = workspace_rect(r, (dx, dy));
+            assert_eq!(from(work).offset(dx as f32, dy as f32), r);
+        }
+    }
 
     #[test]
     fn untitled_main_windows_need_a_real_frame_or_explicit_taskbar_style() {

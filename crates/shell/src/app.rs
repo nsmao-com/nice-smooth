@@ -339,10 +339,31 @@ pub struct Unsaved {
 
 struct Placement {
     id: String,
+    exe: Option<String>,
+    extended: bool,
     monitor: isize,
     known: Vec<(isize, u32)>,
     since: Instant,
     launched: bool,
+}
+
+fn placement_exe(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_absolute()
+        && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        && p.file_name().is_some_and(|name| !["update.exe", "consent.exe", "rundll32.exe", "applicationframehost.exe"].iter().any(|s| name.eq_ignore_ascii_case(s)))
+}
+
+impl Placement {
+    fn fresh(&self, now: Instant) -> bool {
+        now.duration_since(self.since) < Duration::from_secs(if self.extended { 12 } else { 8 })
+    }
+    fn matches(&self, id: &str, exe: &str) -> bool {
+        if !self.id.is_empty() && self.id == id {
+            return true;
+        }
+        self.extended && (smooth_core::tasks::is_profile(id, &self.id) || self.exe.as_ref().is_some_and(|hint| hint.eq_ignore_ascii_case(exe)))
+    }
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -2135,11 +2156,22 @@ impl App {
         self.later(Tick::Passing, if ours { 15_000 } else { 5000 });
         wins::let_forward();
     }
-    pub fn expect_on(&mut self, id: &str, monitor: isize) -> Instant {
+    pub fn expect_on(&mut self, id: &str, monitor: isize, bar: bool) -> Option<Instant> {
+        let extended = self.st.route_launch(id, monitor);
+        if self.run.hands_off || !(extended || bar && self.st.launch_here(id, monitor)) {
+            return None;
+        }
+        let exe = if extended && self.st.profile(id).is_none() {
+            let target = self.st.app(id).filter(|a| !a.shared).map_or(id, |a| a.target.as_str());
+            placement_exe(target).then(|| target.to_owned())
+        } else {
+            None
+        };
         let since = Instant::now();
         let known = self.st.wins.iter().map(|w| (w.hwnd, w.pid)).collect();
-        self.placements.push(Placement { id: id.into(), monitor, known, since, launched: false });
-        since
+        self.placements.retain(|p| p.fresh(since));
+        self.placements.push(Placement { id: id.into(), exe, extended, monitor, known, since, launched: false });
+        Some(since)
     }
     fn place_launches(&mut self) {
         if self.placements.is_empty() {
@@ -2147,19 +2179,27 @@ impl App {
         }
         let now = Instant::now();
         let st = &self.st;
-        self.placements.retain(|p| now.duration_since(p.since) < Duration::from_secs(8) && st.launch_here(&p.id, p.monitor));
+        self.placements.retain(|p| {
+            // A single bar can follow focus to a different monitor during startup.
+            let enabled = if p.extended { st.cfg.bar.open_on_screen != smooth_core::config::OpenOnScreen::Off } else { st.launch_here(&p.id, p.monitor) };
+            p.fresh(now) && enabled
+        });
         for w in st.wins.iter().rev() {
+            if self.placements.is_empty() {
+                break;
+            }
             let Some(id) = st.owner.get(&w.hwnd) else { continue };
-            if st.away.contains(&w.hwnd) {
+            if st.away.contains(&w.hwnd) || w.minimized && wins::is_consent(w.hwnd) {
                 continue;
             }
-            let Some(monitor) = take_placement(&mut self.placements, id, (w.hwnd, w.pid)) else { continue };
+            let Some(monitor) = take_placement(&mut self.placements, id, &w.exe, (w.hwnd, w.pid)) else { continue };
             if w.monitor == monitor || w.minimized || self.run.hands_off {
                 continue;
             }
-            let Some(s) = self.screen(monitor) else { continue };
-            if let Some(to) = wins::landing(w.hwnd, s.m.x + s.m.w / 2, s.m.y + s.m.h / 2).filter(|l| l.monitor == monitor) {
-                wins::move_to(w.hwnd, &to);
+            if let Some(s) = self.screen(monitor) {
+                wins::move_to_monitor(w, &s.m);
+            } else if let Some(target) = util::monitors().iter().find(|m| m.id == monitor) {
+                wins::move_to_monitor(w, target);
             }
         }
     }
@@ -2597,10 +2637,13 @@ impl App {
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
-            Msg::LaunchResult(request, opened) => {
+            Msg::LaunchResult(request, opened, program) => {
                 if let Some(i) = self.placements.iter().position(|p| p.since == request) {
                     if opened {
                         self.placements[i].launched = true;
+                        if let Some(exe) = program.filter(|path| placement_exe(path)) {
+                            self.placements[i].exe = Some(exe);
+                        }
                     } else {
                         self.placements.remove(i);
                     }
@@ -5285,6 +5328,9 @@ impl App {
         if was.bar.screens != now.bar.screens {
             self.sync_preview_privacy(private);
         }
+        if was.bar.open_on_screen != now.bar.open_on_screen || was.bar.open_here != now.bar.open_here {
+            self.placements.clear();
+        }
         // Also update the work area after resetting the page or reloading a hand-edited gap.
         if was.bar.backing == now.bar.backing && was.bar.clearance() != now.bar.clearance() {
             self.later(Tick::Settled, 300);
@@ -5720,13 +5766,16 @@ pub fn start(run: Run) -> Result<()> {
 
 /// A reused or restored existing window is not a new launch. Two rapid
 /// launches must not both claim the same window on successive refreshes.
-fn take_placement(requests: &mut Vec<Placement>, id: &str, key: (isize, u32)) -> Option<isize> {
-    let i = requests.iter().position(|p| p.id == id && !p.known.contains(&key))?;
+fn take_placement(requests: &mut Vec<Placement>, id: &str, exe: &str, key: (isize, u32)) -> Option<isize> {
+    if Path::new(exe).file_name().is_some_and(|name| name.eq_ignore_ascii_case("consent.exe")) {
+        return None;
+    }
+    let i = requests.iter().enumerate().filter(|(_, p)| !p.known.contains(&key) && p.matches(id, exe)).min_by_key(|(_, p)| p.id != id)?.0;
     if !requests[i].launched {
         return None;
     }
     let monitor = requests.remove(i).monitor;
-    for p in requests.iter_mut().filter(|p| p.id == id) {
+    for p in requests {
         p.known.push(key);
     }
     Some(monitor)
@@ -5879,18 +5928,41 @@ mod tests {
         assert!(!avoids_window(Hide::Active, 11, [10].into_iter(), |_| true));
     }
     #[test]
+    fn clicked_screen_matches_the_intended_launch_once() {
+        let now = Instant::now();
+        let request = |id: &str, monitor| Placement { id: id.into(), exe: None, extended: true, monitor, known: vec![(1, 9)], since: now, launched: true };
+        let mut browser = request("Browser", 2);
+        assert!(browser.fresh(now + Duration::from_secs(11)));
+        assert!(!browser.fresh(now + Duration::from_secs(12)));
+        assert!(browser.matches("Browser.Work", ""));
+        assert!(!browser.matches("BrowserOther", ""));
+        let exe = r"C:\Apps\Browser.exe";
+        assert!(placement_exe(exe));
+        for unsafe_hint in ["Browser.exe", r"C:\Installer\Update.exe", r"C:\Windows\System32\consent.exe", r"C:\Docs\test.txt"] {
+            assert!(!placement_exe(unsafe_hint));
+        }
+        browser.exe = Some(exe.into());
+        let mut pending = vec![browser, request("Browser.Work", 1)];
+        assert_eq!(take_placement(&mut pending, "Browser.Work", exe, (1, 9)), None);
+        assert_eq!(take_placement(&mut pending, "Browser.Work", r"C:\Windows\System32\Consent.exe", (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "Browser.Work", exe, (2, 9)), Some(1));
+        assert_eq!(take_placement(&mut pending, "Browser.Work", exe, (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "alias", r"D:\Apps\Browser.exe", (3, 9)), None);
+        assert_eq!(take_placement(&mut pending, "alias", r"c:\apps\BROWSER.EXE", (3, 9)), Some(2));
+    }
+    #[test]
     fn only_new_windows_can_fulfil_launch_requests() {
         let mut pending = vec![];
         for monitor in [2, 1] {
-            pending.push(Placement { id: "editor".into(), monitor, known: vec![(1, 9)], since: Instant::now(), launched: monitor == 1 });
+            pending.push(Placement { id: "editor".into(), exe: None, extended: false, monitor, known: vec![(1, 9)], since: Instant::now(), launched: monitor == 1 });
         }
-        assert_eq!(take_placement(&mut pending, "other", (2, 9)), None);
-        assert_eq!(take_placement(&mut pending, "editor", (1, 9)), None);
-        assert_eq!(take_placement(&mut pending, "editor", (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "other", "", (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "editor", "", (1, 9)), None);
+        assert_eq!(take_placement(&mut pending, "editor", "", (2, 9)), None);
         pending[0].launched = true;
-        assert_eq!(take_placement(&mut pending, "editor", (2, 9)), Some(2));
-        assert_eq!(take_placement(&mut pending, "editor", (2, 9)), None);
-        assert_eq!(take_placement(&mut pending, "editor", (1, 10)), Some(1));
+        assert_eq!(take_placement(&mut pending, "editor", "", (2, 9)), Some(2));
+        assert_eq!(take_placement(&mut pending, "editor", "", (2, 9)), None);
+        assert_eq!(take_placement(&mut pending, "editor", "", (1, 10)), Some(1));
         assert!(pending.is_empty());
     }
     #[test]

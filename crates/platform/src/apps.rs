@@ -852,6 +852,22 @@ fn forget(dir: &Path, path: &str) {
         let _ = std::fs::remove_file(f);
     }
 }
+/// Only a hint for matching the resulting window. The shell still opens the
+/// document with its default verb; never run this program ourselves.
+pub fn document_program(path: &str) -> Option<String> {
+    let extension = Path::new(path).extension()?.to_str()?;
+    let assoc = HSTRING::from(format!(".{extension}"));
+    let mut buf = vec![0u16; 32768];
+    let mut len = buf.len() as u32;
+    unsafe {
+        if AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &assoc, PCWSTR::null(), Some(PWSTR(buf.as_mut_ptr())), &mut len) != S_OK {
+            return None;
+        }
+    }
+    let value = buf.get(..len as usize)?.strip_suffix(&[0])?;
+    String::from_utf16(value).ok().filter(|s| !s.is_empty())
+}
+
 /// Recently used documents, newest first: name and full path.
 pub fn recent(max: usize) -> Vec<(String, String)> {
     let Some(dir) = recent_dir() else { return vec![] };

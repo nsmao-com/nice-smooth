@@ -18,6 +18,7 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(OpenOnScreen { Off, New, All });
 choice!(LevelAt { Pill, Top, Bottom, Left, Right });
 choice!(ProfileKey { Off, F9, F10, F11 });
 choice!(HotAction { Off, Desktop, Peek, Start, Notes, Quick, TaskView, Previous, Next });
@@ -636,6 +637,8 @@ pub struct Bar {
     pub apps_on: AppsOn,
     /// Prefer a new window on the clicked bar over switching to another screen.
     pub open_here: bool,
+    /// Where launches and explicit window selections should land.
+    pub open_on_screen: OpenOnScreen,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -1869,6 +1872,7 @@ impl Default for Bar {
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
             open_here: false,
+            open_on_screen: OpenOnScreen::Off,
             floating_panels: false,
             hide: Hide::Never,
             hide_delay: 0,
@@ -2683,6 +2687,18 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert!(saved.bar.folders.is_empty());
         assert_eq!(saved.bar.pins.unwrap(), ["a", "b"]);
         assert_eq!(saved.bar.start_pins.unwrap(), start);
+    }
+    #[test]
+    fn clicked_screen_policy_is_opt_in_and_independent_of_open_here() {
+        let old = Config::parse("[bar]\nopen_here = true");
+        assert_eq!(old.bar.open_on_screen, OpenOnScreen::Off);
+        for (name, policy) in [("off", OpenOnScreen::Off), ("new", OpenOnScreen::New), ("all", OpenOnScreen::All)] {
+            let c = old.with(&format!("bar.open_on_screen='{name}'")).unwrap();
+            assert_eq!(c.bar.open_on_screen, policy);
+            assert!(c.bar.open_here);
+            assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
+            assert_eq!(c.reset(&["bar.open_on_screen"]), old);
+        }
     }
     #[test]
     fn round_trip() {

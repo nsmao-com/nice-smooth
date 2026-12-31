@@ -94,7 +94,7 @@ pub enum Msg {
     Taken(bool),
     /// An app with that name could not open what was dropped on it.
     NotOpened(String),
-    LaunchResult(Instant, bool),
+    LaunchResult(Instant, bool, Option<String>),
     /// To be pinned to the bar behind that app, or first of all.
     Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>, Option<String>),
     /// A file that could not be written.

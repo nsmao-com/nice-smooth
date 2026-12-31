@@ -3339,7 +3339,12 @@ impl App {
         self.dragged(h, load, None);
         match goal.filter(|_| !files.is_empty()) {
             Some(Goal::Bin) => return self.recycle(files),
-            Some(Goal::Open(id)) => return self.open_files(id, files),
+            Some(Goal::Open(id)) => {
+                if let Some(n) = self.index(h) {
+                    self.open_files(id, files, self.screens[n].m.id);
+                }
+                return;
+            }
             Some(Goal::Pin(after, screen)) => {
                 let link = self.link.clone();
                 util::thread("shortcuts", move || link.send(Msg::Dropped(files.iter().map(|f| apps::shortcut(f)).collect(), after, screen)));

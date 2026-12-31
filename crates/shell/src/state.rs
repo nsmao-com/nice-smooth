@@ -2356,11 +2356,15 @@ impl State {
             Previews::Never => false,
         }
     }
+    /// Unlike open_here, placing windows works with a single bar on a multi-screen desktop.
+    pub fn route_launch(&self, id: &str, monitor: isize) -> bool {
+        self.cfg.bar.open_on_screen != smooth_core::config::OpenOnScreen::Off && self.displays.len() > 1 && self.bars.contains(&monitor) && !id.starts_with("steam:")
+    }
     pub fn launch_here(&self, id: &str, monitor: isize) -> bool {
         self.cfg.bar.open_here && self.bars.len() > 1 && self.bars.contains(&monitor) && !id.starts_with("steam:")
     }
     pub fn opens_here(&self, id: &str, monitor: isize) -> bool {
-        if !self.launch_here(id, monitor) {
+        if !self.launch_here(id, monitor) || self.cfg.bar.open_on_screen == smooth_core::config::OpenOnScreen::All {
             return false;
         }
         let windows = self.windows_on(id, monitor);
@@ -3602,6 +3606,14 @@ pub mod tests {
         assert!(st.opens_here("b", 2));
         assert!(!st.opens_here("a", 2) && !st.opens_here("b", 1));
         assert!(!st.launch_here("steam:1", 2) && !st.launch_here("b", 3));
+        use smooth_core::config::OpenOnScreen;
+        assert!(!st.route_launch("b", 2));
+        st.cfg.bar.open_on_screen = OpenOnScreen::New;
+        assert!(st.route_launch("b", 2) && st.opens_here("b", 2));
+        st.cfg.bar.open_on_screen = OpenOnScreen::All;
+        assert!(st.route_launch("b", 2) && !st.opens_here("b", 2));
+        assert!(!st.route_launch("steam:1", 2) && !st.route_launch("b", 3));
+        st.cfg.bar.open_on_screen = OpenOnScreen::Off;
         st.away.push(12);
         assert!(!st.opens_here("b", 2));
         st.away.clear();

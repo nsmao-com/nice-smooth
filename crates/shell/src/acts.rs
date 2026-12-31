@@ -22,8 +22,27 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 #[derive(PartialEq)]
 enum Launch {
     App,
+    Start(isize),
     Bar(isize),
     Admin,
+}
+
+/// An active app with several windows cycles to the back. Only a second
+/// click on a single window can minimise it, never a request to bring it over.
+fn window_click(windows: &[isize], active: Option<isize>, bring: impl FnOnce(isize) -> bool) -> (isize, bool) {
+    let front = active.is_some_and(|h| windows.contains(&h));
+    let target = if front { windows[windows.len() - 1] } else { windows[0] };
+    let across = bring(target);
+    (target, front && windows.len() == 1 && !across)
+}
+
+#[test]
+fn clicked_screen_brings_an_active_window_instead_of_minimising_it() {
+    assert_eq!(window_click(&[7], Some(7), |_| true), (7, false));
+    assert_eq!(window_click(&[7], Some(7), |_| false), (7, true));
+    assert_eq!(window_click(&[7], None, |_| false), (7, false));
+    assert_eq!(window_click(&[7, 8, 9], Some(7), |h| h == 9), (9, false));
+    assert_eq!(window_click(&[7, 8, 9], Some(2), |_| false), (7, false));
 }
 
 fn desk_target(now: isize, by: isize, count: isize, wrap: bool) -> isize {
@@ -126,14 +145,16 @@ fn custom_file_manager_gets_the_real_start_path() {
 
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
 pub fn launch(tools: &Tools, target: &str) {
+    open_target(tools, target);
+}
+fn open_target(tools: &Tools, target: &str) -> bool {
     if let Some((t, words)) = launch_tool(tools, target) {
         // One that is gone leaves the work to Windows again.
         if let Some(p) = tools.chosen(t).filter(|p| std::path::Path::new(p).is_file()) {
-            util::run(p, &words, false);
-            return;
+            return util::run(p, &words, false);
         }
     }
-    util::open(target);
+    util::open(target)
 }
 
 /// Whether an entry of a menu is done at once, without a window or a panel that would want the keyboard.
@@ -209,6 +230,10 @@ impl App {
             return;
         }
         // A menu is gone once something was chosen from it.
+        let jump_app = match (&a, self.shown.menu.as_ref().map(|p| &p.what)) {
+            (Act::Jump(..), Some(What::Menu(Menu::App(id)))) => Some(id.clone()),
+            _ => None,
+        };
         let chosen = matches!(at.slot, Slot::Menu | Slot::Flyout) && !matches!(a, Act::RefreshFonts | Act::Field(Field::Font));
         if chosen {
             self.close_menu();
@@ -301,15 +326,20 @@ impl App {
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
                 self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
             }
-            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w]),
+            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w], at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, Launch::App),
+            Act::Launch(id) => self.launch(id, Launch::Start(at.monitor)),
             Act::Admin(id) => self.launch(id, Launch::Admin),
             Act::Jump(exe, args) => {
+                let placement = jump_app.and_then(|id| self.expect_on(&id, at.monitor, false));
+                let link = self.link.clone();
                 self.expect();
                 self.close(false);
                 util::thread("launch", move || {
-                    util::run(&exe, &args, false);
+                    let opened = util::run(&exe, &args, false);
+                    if let Some(request) = placement {
+                        link.send(jobs::Msg::LaunchResult(request, opened, Some(exe)));
+                    }
                 });
             }
             Act::NewWindow(id) => self.launch(id, Launch::Bar(at.monitor)),
@@ -336,7 +366,7 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
-            Act::StartTile(Tile::App(id)) => self.launch(id, Launch::App),
+            Act::StartTile(Tile::App(id)) => self.launch(id, Launch::Start(at.monitor)),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             Act::RenameApp(id) => {
                 self.show_folder(None);
@@ -482,6 +512,9 @@ impl App {
                 self.later(Tick::Stats, 200);
             }
             Act::Window(h) => {
+                if self.shown.window_preview(&self.st).is_some_and(|(_, m, slot)| m == at.monitor && slot == at.slot) {
+                    self.move_clicked(h, at.monitor);
+                }
                 self.activate_choice(h);
                 self.close(false);
             }
@@ -1105,6 +1138,8 @@ impl App {
                 });
             }
             Act::Url(u) => {
+                let placement = if self.panel() == Some(&What::Start) && self.st.recent.iter().any(|(_, path)| path == &u) { self.expect_on("", at.monitor, false) } else { None };
+                let link = self.link.clone();
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
@@ -1114,7 +1149,11 @@ impl App {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    launch(&tools, &u);
+                    let opened = open_target(&tools, &u);
+                    if let Some(request) = placement {
+                        let program = apps::document_program(&u);
+                        link.send(jobs::Msg::LaunchResult(request, opened && program.is_some(), program));
+                    }
                 });
             }
             Act::Unlist(p) => {
@@ -1281,6 +1320,9 @@ impl App {
                 let icons = self.st.tray.iter().enumerate().filter(|(_, i)| i.available() && tray::reachable(i));
                 let owners = icons.filter_map(|(index, i)| Some((index, util::process_path(tray::owner_pid(i))?)));
                 if let Some(index) = chat_icon(target, owners) {
+                    if let Some(request) = self.expect_on(id, at.monitor, false) {
+                        self.link.send(jobs::Msg::LaunchResult(request, true, None));
+                    }
                     self.close(false);
                     self.poke(id, Poke::Hop(STEP));
                     return self.tray_icon(index, at, tray::Click::Double);
@@ -1288,29 +1330,36 @@ impl App {
             }
             return self.launch(id.to_string(), Launch::Bar(at.monitor));
         }
-        self.turn_to(id, &w);
+        self.turn_to(id, &w, at.monitor);
+    }
+    /// Even if Windows refuses a move, a click on another screen should not
+    /// minimise the very window the user is asking to bring over.
+    fn move_clicked(&self, h: isize, monitor: isize) -> bool {
+        if self.run.hands_off || self.st.cfg.bar.open_on_screen != smooth_core::config::OpenOnScreen::All {
+            return false;
+        }
+        let Some(id) = self.st.owner.get(&h) else { return false };
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h) else { return false };
+        if !self.st.route_launch(id, monitor) || wins::monitor_of(h) == monitor {
+            return false;
+        }
+        if let Some(screen) = self.screen(monitor) {
+            wins::move_to_monitor(w, &screen.m);
+        }
+        true
     }
     /// The same for some windows, front to back, and the picture they share.
-    fn turn_to(&mut self, id: &str, w: &[isize]) {
-        let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| wins::minimized(w[i]));
-        match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
-                self.close(false);
-                self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
-            }
-            Some(_) => {
-                // The one at the very back comes next, so clicking again goes through all of them.
-                self.activate_choice(*w.last().unwrap());
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-            }
-            None => {
-                self.activate_choice(w[0]);
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-            }
+    fn turn_to(&mut self, id: &str, w: &[isize], monitor: isize) {
+        let active = Some(self.st.active).filter(|h| w.contains(h) && !wins::minimized(*h));
+        let (target, minimize) = window_click(w, active, |h| self.move_clicked(h, monitor));
+        if minimize {
+            self.close(false);
+            self.poke(id, Poke::Dip);
+            wins::minimize(target);
+        } else {
+            self.activate_choice(target);
+            self.close(false);
+            self.poke(id, Poke::Hop(STEP));
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
@@ -1340,7 +1389,8 @@ impl App {
         let profile = self.st.profile(&id).cloned();
         let (link, name) = (self.link.clone(), self.st.app_name(&id));
         let placement = match how {
-            Launch::Bar(monitor) if self.st.launch_here(&id, monitor) => Some(self.expect_on(&id, monitor)),
+            Launch::Bar(monitor) => self.expect_on(&id, monitor, true),
+            Launch::Start(monitor) => self.expect_on(&id, monitor, false),
             _ => None,
         };
         // Keep the desktop shell's environment and privilege boundary, including
@@ -1354,7 +1404,7 @@ impl App {
                 apps::launch(&target, admin)
             };
             if let Some(request) = placement {
-                link.send(jobs::Msg::LaunchResult(request, opened));
+                link.send(jobs::Msg::LaunchResult(request, opened, None));
             }
             if !opened && !admin {
                 link.send(jobs::Msg::NotOpened(name));
@@ -1362,7 +1412,8 @@ impl App {
         });
     }
     /// Files were dropped on an app: it opens them.
-    pub fn open_files(&mut self, id: String, files: Vec<String>) {
+    pub fn open_files(&mut self, id: String, files: Vec<String>, monitor: isize) {
+        let placement = self.expect_on(&id, monitor, false);
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -1372,6 +1423,9 @@ impl App {
         util::thread("open", move || {
             let opened =
                 if let Some((program, own)) = profile.map(|p| p.start()) { util::run(&program, &smooth_core::tasks::arguments(&own, &files), false) } else { apps::open_files(&target, &exe, &files) };
+            if let Some(request) = placement {
+                link.send(jobs::Msg::LaunchResult(request, opened, None));
+            }
             if !opened {
                 link.send(crate::jobs::Msg::NotOpened(name));
             }

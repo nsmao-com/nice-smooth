@@ -503,6 +503,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.recycle_bin",
             "bar.middle_click_closes",
             "bar.double_click_launch",
+            "bar.open_on_screen",
             "bar.several",
             "bar.wheel",
             "bar.marks",
@@ -949,7 +950,9 @@ fn bar(l: &mut List) {
             tr("On the bar of each screen"),
             picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
         );
-        l.toggle(tr("New window on this screen"), tr("A click opens one when an app is only open on other screens"), cfg.bar.open_here, |c| c.bar.open_here ^= true);
+        if cfg.bar.open_on_screen != OpenOnScreen::All {
+            l.toggle(tr("New window on this screen"), tr("A click opens one when an app is only open on other screens"), cfg.bar.open_here, |c| c.bar.open_here ^= true);
+        }
     } else {
         l.toggle(tr("Follow the active window"), tr("Show one bar on the screen you are using"), cfg.bar.follow_active, |c| c.bar.follow_active ^= true);
     }
@@ -1375,6 +1378,11 @@ fn apps(l: &mut List) {
     l.section(tr("On the bar"));
     l.toggle(tr("Separate pinned and running apps"), "", cfg.bar.separate_pins, |c| c.bar.separate_pins ^= true);
     l.toggle(tr("Double-click to launch apps"), tr("Open windows still respond to one click"), cfg.bar.double_click_launch, |c| c.bar.double_click_launch ^= true);
+    l.pick(
+        tr("Open on the clicked screen"),
+        "",
+        picks!(cfg.bar.open_on_screen, bar.open_on_screen; tr("Off") => OpenOnScreen::Off, tr("New windows") => OpenOnScreen::New, tr("All windows") => OpenOnScreen::All),
+    );
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
     l.pick(tr("Several windows of an app"), "", picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("An icon each") => Several::Apart));
     if cfg.bar.several == Several::Apart {
@@ -2286,6 +2294,22 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::BorderWidth))));
         let reset = st.cfg.reset(keys_of(Page::Look));
         assert_eq!((reset.look, reset.bar.island_gap), (Look::default(), 8));
+    }
+    #[test]
+    fn clicked_screen_choices_change_only_the_placement_policy() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.bar.open_here = true;
+        let spots = easel.draw(&st, screen(900.), (612., 3400.), |ui| body(ui, Page::Apps)).spots;
+        for (label, expected) in [("New windows", OpenOnScreen::New), ("All windows", OpenOnScreen::All), ("Off", OpenOnScreen::Off)] {
+            let choice = spots.iter().find(|s| s.detail == tr("Open on the clicked screen") && s.label == tr(label)).unwrap();
+            let Act::Set(set) = &choice.act else { panic!() };
+            set(&mut st.cfg);
+            assert_eq!(st.cfg.bar.open_on_screen, expected);
+            let reset = st.cfg.reset(keys_of(Page::Apps));
+            assert_eq!(reset.bar.open_on_screen, OpenOnScreen::Off);
+            assert!(reset.bar.open_here);
+        }
     }
     #[test]
     fn profile_shortcut_round_trips_and_resets_without_switching_layouts() {
