@@ -1161,7 +1161,13 @@ fn wording(i: &Icon, msg: u32, x: i32, y: i32) -> (WPARAM, LPARAM) {
 }
 fn tell(i: &Icon, msg: u32, x: i32, y: i32) {
     let (w, l) = wording(i, msg, x, y);
-    let _ = unsafe { SendNotifyMessageW(hwnd(i.hwnd), i.callback, w, l) };
+    // Legacy callbacks carry an id instead of a point. Queue the whole sequence
+    // so GetMessagePos sees this event rather than the owner's previous input.
+    if i.version < 4 {
+        let _ = unsafe { PostMessageW(Some(hwnd(i.hwnd)), i.callback, w, l) };
+    } else {
+        let _ = unsafe { SendNotifyMessageW(hwnd(i.hwnd), i.callback, w, l) };
+    }
 }
 pub fn reachable(i: &Icon) -> bool {
     i.callback != 0 && crate::wins::exists(i.hwnd)
@@ -1727,6 +1733,15 @@ mod tests {
         hover.to(&i, 5, 6, place);
         hover.rest();
         hover.end();
+        i.version = 3;
+        click(&i, Click::Right, -30, 20, place);
+        assert_eq!(GOT.with_borrow(Vec::len), 5);
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, Some(h), CALLBACK, CALLBACK, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
         i.version = 4;
         click(&i, Click::Right, 5, 6, place);
         let _ = unsafe { DestroyWindow(h) };
@@ -1736,9 +1751,27 @@ mod tests {
         let said: Vec<u32> = got.iter().map(|g| g.1 as u32).collect();
         assert_eq!(
             said,
-            [WM_MOUSEMOVE, WM_MOUSEHOVER, NIN_POPUPOPEN, WM_MOUSELEAVE, NIN_POPUPCLOSE, WM_MOUSEMOVE, WM_MOUSEHOVER, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU]
+            [
+                WM_MOUSEMOVE,
+                WM_MOUSEHOVER,
+                NIN_POPUPOPEN,
+                WM_MOUSELEAVE,
+                NIN_POPUPCLOSE,
+                WM_MOUSEMOVE,
+                WM_MOUSEHOVER,
+                WM_MOUSELEAVE,
+                WM_MOUSEMOVE,
+                WM_RBUTTONDOWN,
+                WM_RBUTTONUP,
+                WM_CONTEXTMENU,
+                WM_MOUSEMOVE,
+                WM_RBUTTONDOWN,
+                WM_RBUTTONUP,
+                WM_CONTEXTMENU
+            ]
         );
-        assert_eq!(got[5].0, 3);
+        assert!(got[5..12].iter().all(|g| g.0 == 3));
+        assert_eq!(got[15].0, 0x0006_0005);
     }
     #[test]
     fn badges_come_change_and_go() {

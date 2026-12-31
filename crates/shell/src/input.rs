@@ -161,6 +161,15 @@ fn hover_start(search: &SearchCfg, slot: Slot, act: &Act) -> bool {
     search.start_on_hover && !search.windows_start && matches!(slot, Slot::Bar(Island::Apps | Island::Start)) && matches!(act, Act::Toggle(What::Start))
 }
 
+// Keep the chosen delay for entry, but switch before the previous preview's leave timer fires.
+fn preview_wait(delay: u64, switching: bool) -> u64 {
+    if switching {
+        delay.min(60)
+    } else {
+        delay
+    }
+}
+
 fn quick_hover(st: &State, slot: Slot, act: &Act) -> bool {
     st.cfg.quick.hover && slot == Slot::Bar(Island::Status) && matches!(act, Act::Toggle(What::Quick(Quick::Main)))
 }
@@ -826,6 +835,7 @@ impl App {
         }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
+        let delay = u64::from(self.st.cfg.bar.preview_delay);
         if more && self.shown.menu.is_none() && self.finger.is_none() {
             self.cancel(Tick::Unhover);
             if let Some((act, _)) = &spot {
@@ -834,7 +844,7 @@ impl App {
                 }
                 if let Some(monitor) = self.shown.panel.as_ref().map(|p| p.monitor) {
                     if self.st.preview_target(act, monitor).is_some() {
-                        self.after(Tick::Tip, u64::from(self.st.cfg.bar.preview_delay));
+                        self.after(Tick::Tip, preview_wait(delay, self.st.more_preview.is_some()));
                         return;
                     }
                     self.deferred_preview = matches!(act, Act::App(_) | Act::One(..));
@@ -851,7 +861,6 @@ impl App {
             self.deferred_preview = matches!(hit, Some((_, Slot::Bar(Island::Apps), _))) && matches!(&spot, Some((Act::App(_) | Act::One(..), _))) && (windows.is_none() || !self.allows_preview());
         }
         // The pictures of its windows are what one points at an app for.
-        let delay = u64::from(self.st.cfg.bar.preview_delay);
         let rest = match (calling, windows) {
             (true, _) => 1000,
             (_, Some(_)) => delay,
@@ -870,7 +879,7 @@ impl App {
                 // Crossing from another hover panel (e.g. a screenshot) must also arm
                 // the preview: closing it won't generate another pointer movement.
                 (Some(_), panel) => {
-                    let wait = if matches!(panel, Some(What::Windows(_))) { delay.min(60) } else { rest };
+                    let wait = if matches!(panel, Some(What::Windows(_))) { preview_wait(delay, true) } else { rest };
                     self.cancel(Tick::Unhover);
                     self.after(Tick::Tip, wait);
                 }
@@ -3699,6 +3708,13 @@ mod tests {
         assert!(!hover_start(&search, Slot::Bar(Island::Start), &start));
     }
 
+    #[test]
+    fn preview_transfers_beat_the_leave_timer_without_delaying_fast_settings() {
+        for delay in [0, 30, 250, 1000] {
+            assert_eq!(preview_wait(delay, false), delay);
+            assert_eq!(preview_wait(delay, true), delay.min(60));
+        }
+    }
     #[test]
     fn previews_can_park_settings_but_not_an_edit_or_an_open_panel() {
         let settings = What::Settings(Page::Apps);
