@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::{Align, TextStyle};
 use smooth_core::config::{Count, DiskShows, Island, Seat, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
@@ -136,6 +137,10 @@ fn sensor_tip(st: &State, heat: &DriveHeat) -> Option<String> {
 }
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
+    size_with(st, None, ctx, w)
+}
+
+pub fn size_with(st: &State, sh: Option<&smooth_compose::painter::Shared>, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Processes => (480_f32.min(ctx.w - 32.), (2. * PAD + 112. + 10. * PROCESS_ROW).min(crate::layout::popover_room(st, ctx)).min(max)),
@@ -170,7 +175,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
                 let footer = if st.cfg.bar.storage_button { STORAGE_BUTTON + STORAGE_GAP } else { 0. };
                 (360.0_f32.min(ctx.w - 32.), (PAD * 2.0 + 34.0 + disk_list_height(st) + footer).min(max))
             }
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if limits_empty(st) { 210.0 } else { plans_height(st) }).min(max)),
+            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if limits_empty(st) { 210.0 } else { plans_height(st, sh) }).min(max)),
             Island::Github => (400.0, 260.0),
             Island::Progress => {
                 let rows = st.progress_rows(ctx.monitor).len();
@@ -749,13 +754,24 @@ fn plan_height(st: &State, p: &Plan, now: i64) -> f32 {
     26.0 + HEAD + (p.windows.len() + p.extras.len()) as f32 * LIMIT + lines as f32 * LINE + if expanded { TREND } else { 0. }
 }
 enum PlanRow<'a> {
-    Session(&'a smooth_core::agents::SessionEvent),
+    Sessions(&'a str, usize, bool),
+    Session(&'a smooth_core::agents::Session),
     Suggest(String),
     Group(&'a str, usize, bool),
     Account(&'a Plan, Vec<(Date, Option<f64>)>),
 }
 // Measuring and painting use the same visible rows, even for a collapsed group.
-fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
+fn session_height(sh: Option<&smooth_compose::painter::Shared>, width: f32, message: &str) -> f32 {
+    if message.trim().is_empty() {
+        return 62.;
+    }
+    let text_w = (width - 94.).max(1.);
+    let text_h =
+        sh.map_or_else(|| message.lines().map(|line| (line.chars().count() as f32 / 42.).ceil().max(1.)).sum::<f32>() * 15., |shared| shared.measure(message, 12., 400, Some(text_w)).1.ceil());
+    (62. + text_h + 10.).min(220.)
+}
+
+fn plan_rows<'a>(st: &'a State, sh: Option<&smooth_compose::painter::Shared>) -> Vec<(f32, PlanRow<'a>)> {
     let now = utc(st);
     let mut groups: Vec<(&str, Vec<&Plan>)> = vec![];
     for p in plans(st) {
@@ -770,9 +786,9 @@ fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
     if count > 0 {
         let name = tr("Local AI sessions");
         let open = !st.folded.contains(name);
-        rows.push((34., PlanRow::Group(name, count, open)));
+        rows.push((34., PlanRow::Sessions(name, count, open)));
         if open {
-            rows.extend(st.sessions.list().map(|e| (62., PlanRow::Session(e))));
+            rows.extend(st.sessions.entries().map(|s| (session_height(sh, 404., &s.event.message), PlanRow::Session(s))));
         }
     }
     for (name, list) in groups {
@@ -803,8 +819,8 @@ fn plan_rows(st: &State) -> Vec<(f32, PlanRow<'_>)> {
     }
     rows
 }
-fn plans_height(st: &State) -> f32 {
-    plan_rows(st).iter().enumerate().map(|(i, (h, _))| h + if i == 0 { 0. } else { GAP }).sum()
+fn plans_height(st: &State, sh: Option<&smooth_compose::painter::Shared>) -> f32 {
+    plan_rows(st, sh).iter().enumerate().map(|(i, (h, _))| h + if i == 0 { 0. } else { GAP }).sum()
 }
 
 fn limits_empty(st: &State) -> bool {
@@ -844,7 +860,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.out.body = Some((a, plans_height(st, Some(ui.p.shared()))));
 }
 /// Reuse the installed app's icon, or a compact initial for a custom provider.
 pub(super) fn provider_icon(ui: &mut Ui, maker: &str, icon: Rect) {
@@ -857,21 +873,31 @@ pub(super) fn provider_icon(ui: &mut Ui, maker: &str, icon: Rect) {
     }
 }
 
-fn session_row(ui: &mut Ui, r: Rect, e: &smooth_core::agents::SessionEvent) {
+fn session_row(ui: &mut Ui, r: Rect, session: &smooth_core::agents::Session) {
     use smooth_core::agents::Phase;
+    let e = &session.event;
+    let id = session.id;
     ui.card(r);
     provider_icon(ui, &e.agent, rect(r.x + 14., r.cy() - 14., 28., 28.));
     let mut hit = r;
-    if ui.st.sessions.unread(e) {
-        hit.w = (hit.w - 38.).max(0.);
-        ui.icon_button(rect(r.right() - 36., r.cy() - 14., 28., 28.), g::CHECK, tr("Mark as read"), Act::ReadSession(e.key(), e.status, e.timestamp));
+    let has_copy = !e.message.is_empty();
+    if session.unread || has_copy {
+        hit.cut_right(6.);
+    }
+    let check_btn = session.unread.then(|| hit.cut_right(32.).center(28., 28.));
+    let copy_btn = has_copy.then(|| hit.cut_right(32.).center(28., 28.));
+    if let Some(btn) = copy_btn {
+        ui.icon_button(btn, g::COPY, tr("Copy message"), Act::CopySession(id));
+    }
+    if let Some(btn) = check_btn {
+        ui.icon_button(btn, g::CHECK, tr("Mark as read"), Act::ReadSession(id));
     }
     let can_open = ui.st.session_target(e).is_some();
     if can_open {
         ui.p.icon(g::RIGHT, rect(hit.right() - 28., hit.cy() - 7., 14., 14.), 14., ui.c.dim);
     }
     let x = hit.x + 54.;
-    let width = hit.right() - x - if can_open { 36. } else { 14. };
+    let width = (hit.right() - x - if can_open { 36. } else { 14. }).max(0.);
     let heading = e.heading();
     let status = super::bar::doing(e.status);
     let color = match e.status {
@@ -883,10 +909,12 @@ fn session_row(ui: &mut Ui, r: Rect, e: &smooth_core::agents::SessionEvent) {
     };
     ui.text(&heading, rect(x, r.y + 11., width, 20.), 13.5, 600, ui.c.text);
     ui.p.fill(rect(x, r.y + 39., 6., 6.), 3., color);
-    let sub = if e.message.is_empty() { status.to_owned() } else { format!("{status} · {}", e.message) };
-    ui.text(&sub, rect(x + 12., r.y + 33., width - 12., 18.), 12., 400, ui.c.dim);
-    let label = format!("{heading} · {sub}");
-    let act = if can_open { Act::LocalSession(e.key()) } else { Act::None };
+    ui.text(status, rect(x + 12., r.y + 33., (width - 12.).max(0.), 18.), 12., 400, ui.c.dim);
+    if !e.message.trim().is_empty() {
+        ui.p.text(&e.message, rect(x + 12., r.y + 51., (width - 12.).max(0.), (r.h - 56.).max(1.)), TextStyle { size: 12., weight: 400, align: Align::Left, color: ui.c.dim, wrap: true });
+    }
+    let label = if e.message.is_empty() { format!("{heading} · {status}") } else { format!("{heading} · {status} · {}", e.message) };
+    let act = if can_open { Act::LocalSession(id) } else { Act::None };
     let spot = ui.spot(hit, &label, 12., act);
     spot.tip = Some(label);
     if !can_open {
@@ -1610,15 +1638,24 @@ pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
-        for (i, (h, row)) in plan_rows(st).into_iter().enumerate() {
+        for (i, (h, row)) in plan_rows(st, Some(ui.p.shared())).into_iter().enumerate() {
             if i > 0 {
                 a.cut_top(GAP);
             }
             let r = a.cut_top(h);
             match row {
                 PlanRow::Suggest(label) => ui.text(&label, r, 13., 600, ui.c.accent),
-                PlanRow::Group(name, count, open) => {
-                    ui.button(r, Some(if open { g::UP } else { g::DOWN }), &format!("{name} ({count})"), Kind::Normal, Act::FoldPlans(name.into()));
+                PlanRow::Group(name, count, open) | PlanRow::Sessions(name, count, open) => {
+                    let mut header = r;
+                    if open && matches!(row, PlanRow::Sessions(..)) {
+                        let ids = ui.st.sessions.unread_ids();
+                        if ids.len() > 1 {
+                            let btn = header.cut_right(34.);
+                            header.cut_right(4.);
+                            ui.icon_button(btn, g::CHECK, tr("Mark all as read"), Act::ReadSessions(ids));
+                        }
+                    }
+                    ui.button(header, Some(if open { g::UP } else { g::DOWN }), &format!("{name} ({count})"), Kind::Normal, Act::FoldPlans(name.into()));
                 }
                 PlanRow::Account(p, days) => plan(ui, r, p, &days),
                 PlanRow::Session(e) => session_row(ui, r, e),
@@ -1955,11 +1992,64 @@ mod tests {
         assert!(!st.visible_islands(ctx.monitor).any(|i| i == Island::Memory));
     }
     #[test]
+    fn session_controls_do_not_intercept_each_other_or_later_turns() {
+        use smooth_core::{agents::SessionEvent, config::Agents};
+        let (mut st, easel) = (example(), Easel::new());
+        let mut event = SessionEvent::parse(br#"{"agent":"Codex","session_id":"12345678-abcd-4321-9a10-1234567890ab","status":"completed","message":"full text"}"#, "", 100).unwrap();
+        assert!(st.session_target(&event).is_none());
+        st.apps.push(smooth_platform::apps::App { id: "OpenAI.Codex_2p2nqsd0c76g0!App".into(), name: "Codex".into(), ..Default::default() });
+        let add = |st: &mut State, event: &SessionEvent| st.sessions.update(event.clone(), Agents::All, 100);
+        add(&mut st, &event);
+        event.session_id.replace_range(35.., "c");
+        add(&mut st, &event);
+        let paint = |st: &State| easel.draw(st, crate::ui::tests::screen(800.), (320., plans_height(st, None)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
+        let spots = paint(&st);
+        let mut links = vec![];
+        let mut batch = vec![];
+        let mut copies = 0;
+        for button in &spots {
+            match &button.act {
+                Act::ReadSessions(ids) => batch = ids.clone(),
+                Act::LocalSession(id) => {
+                    let Some(Act::Url(url)) = st.session_target(st.sessions.get(*id).unwrap()) else { panic!("missing thread") };
+                    links.push(url);
+                }
+                Act::CopySession(id) => {
+                    assert_eq!(st.sessions.get(*id).unwrap().message, "full text");
+                    copies += 1;
+                }
+                Act::ReadSession(_) => {}
+                _ => continue,
+            }
+            assert_eq!(spots.iter().filter(|s| s.r.contains(button.r.cx(), button.r.cy())).count(), 1);
+        }
+        assert_eq!(links, ["codex://threads/12345678-abcd-4321-9a10-1234567890ac", "codex://threads/12345678-abcd-4321-9a10-1234567890ab"]);
+        assert_eq!((copies, batch.len()), (2, 2));
+        st.folded.insert(tr("Local AI sessions").into());
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ReadSessions(_) | Act::CopySession(_))));
+        st.folded.clear();
+        event.status = smooth_core::agents::Phase::Working;
+        add(&mut st, &event);
+        event.status = smooth_core::agents::Phase::Done;
+        add(&mut st, &event);
+        st.toast = Some(Toast::local(st.sessions.next_alert(Agents::All, 100).unwrap(), 60, 100));
+        st.read_sessions(&batch);
+        assert_eq!(st.sessions.unread_ids().len(), 1);
+        assert!(st.toast.is_some());
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ReadSessions(_))));
+    }
+    #[test]
+    fn long_session_messages_get_a_wrapped_card_instead_of_being_clipped() {
+        assert_eq!(session_height(None, 404., ""), 62.);
+        assert!(session_height(None, 404., &"详细错误信息 ".repeat(40)) > 62.);
+        assert!(session_height(None, 404., &"详细错误信息 ".repeat(200)) <= 220.);
+    }
+    #[test]
     fn only_unread_results_offer_a_read_receipt() {
         use smooth_core::{agents::SessionEvent, config::Agents};
         let (mut st, easel) = (example(), Easel::new());
         let ctx = crate::ui::tests::screen(800.);
-        let paint = |st: &State| easel.draw(st, ctx, (360., plans_height(st)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
+        let paint = |st: &State| easel.draw(st, ctx, (360., plans_height(st, None)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
         for status in ["waiting_approval", "failed", "working"] {
             let raw = format!(r#"{{"agent":"Editor","session_id":"{status}","status":"{status}"}}"#);
             st.sessions.update(SessionEvent::parse(raw.as_bytes(), "", 100).unwrap(), Agents::All, 100);
@@ -1969,8 +2059,8 @@ mod tests {
         let button = actions.next().unwrap();
         assert!(actions.next().is_none());
         assert_eq!(spots.iter().filter(|s| s.r.contains(button.r.cx(), button.r.cy())).count(), 1);
-        let Act::ReadSession(key, phase, at) = &button.act else { unreachable!() };
-        assert!(st.sessions.mark_read(key, *phase, *at));
+        let Act::ReadSession(id) = button.act else { unreachable!() };
+        assert!(st.sessions.mark_read(id));
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ReadSession(..))));
         assert_eq!(st.sessions.list().count(), 3);
     }
@@ -1988,8 +2078,8 @@ mod tests {
         st.limit_history.observe(&p, now, None);
         st.accounts.push(p);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1440., h: 540. };
-        let paint = |st: &State| easel.draw(st, ctx, (340., plans_height(st)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
-        let height = plans_height(&st);
+        let paint = |st: &State| easel.draw(st, ctx, (340., plans_height(st, None)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
+        let height = plans_height(&st, None);
         assert_eq!(paint(&st).iter().filter(|s| matches!(s.act, Act::Trend(_, false))).count(), 2);
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::OpenLimit(_))));
         st.cfg.ai.open.insert("A".into(), "https://example.org/billing?tab=usage".into());
@@ -1998,7 +2088,7 @@ mod tests {
         assert_eq!(link.tip.as_deref(), Some("https://example.org/billing"));
         assert!(spots.iter().filter(|s| matches!(s.act, Act::Trend(..))).all(|s| s.r.y >= link.r.bottom()));
         st.trend = Some((key, false));
-        assert_eq!(plans_height(&st), height + TREND);
+        assert_eq!(plans_height(&st, None), height + TREND);
         let open = paint(&st);
         let toggle = open.iter().find(|s| matches!(s.act,Act::Trend(k,true) if k==key)).unwrap();
         assert!(open.iter().any(|s| matches!(s.act,Act::Trend(k,false) if k!=key) && s.r.y >= toggle.r.bottom()));
@@ -2051,8 +2141,8 @@ mod tests {
         );
         let panel = What::Widget(Island::Ai);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1440., h: 540. };
-        let draw = |st: &State| easel.draw(st, ctx, (340., plans_height(st)), |ui| body(ui, &panel)).spots;
-        let height = plans_height(&st);
+        let draw = |st: &State| easel.draw(st, ctx, (340., plans_height(st, None)), |ui| body(ui, &panel)).spots;
+        let height = plans_height(&st, None);
         let spots = draw(&st);
         let bars = spots.iter().filter(|s| matches!(s.role, Role::Progress)).collect::<Vec<_>>();
         assert_eq!(bars.len(), 3);
@@ -2066,7 +2156,7 @@ mod tests {
         assert_eq!(draw(&st).len(), 1);
         st.folded.clear();
         st.now += 14 * DAY;
-        assert_eq!(plans_height(&st), height - 92.);
+        assert_eq!(plans_height(&st, None), height - 92.);
     }
     #[test]
     fn limits_fit_the_last_warning_and_scroll_only_at_the_screen_edge() {
@@ -2078,13 +2168,13 @@ mod tests {
             let w = Window { seen: 0, label: String::new(), used: 87.0, resets_at: utc(&st) + 4000, length: 7200 };
             st.accounts.push(Plan { id: i.to_string(), windows: vec![w], spare: 1, ..Default::default() });
             let cards = i as f32 * (26.0 + HEAD + LIMIT + 2.0 * LINE) + (i - 1) as f32 * GAP;
-            assert_eq!(plans_height(&st), cards);
+            assert_eq!(plans_height(&st, None), cards);
             assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + cards);
         }
         assert_eq!(size(&st, Ctx { h: 520.0, ..ctx }, &panel).1, 430.0);
         st.cfg.ai.accounts.insert("5".into(), Seat::Hidden);
         assert_eq!(plans(&st).count(), 4);
-        assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st));
+        assert_eq!(size(&st, ctx, &panel).1, PAD * 2.0 + 34.0 + plans_height(&st, None));
     }
 
     #[test]
@@ -2472,11 +2562,11 @@ mod tests {
         st.last_provider = Some("magpie:0".into());
         st.cfg.ai.accounts.insert("magpie:3".into(), Seat::Hidden);
         st.folded.insert("Magpie".into());
-        let rows = plan_rows(&st);
+        let rows = plan_rows(&st, None);
         assert!(matches!(rows.as_slice(),[(_,PlanRow::Suggest(s)),(_,PlanRow::Group("Magpie",3,false))] if s.contains("P1")));
-        assert_eq!(plans_height(&st), 24. + GAP + 34.);
+        assert_eq!(plans_height(&st, None), 24. + GAP + 34.);
         st.folded.clear();
-        assert_eq!(plan_rows(&st).len(), 5);
+        assert_eq!(plan_rows(&st, None).len(), 5);
     }
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {

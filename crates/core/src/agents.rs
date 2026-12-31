@@ -135,29 +135,53 @@ impl SessionEvent {
     pub fn heading(&self) -> String {
         [self.agent.as_str(), &self.harness, &self.project].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
     }
+    /// Only a local Codex thread ID can supply the variable part of the link.
+    /// Custom harnesses and explicit window targets keep their original handling.
+    pub fn codex_thread(&self) -> Option<String> {
+        let id = &self.session_id;
+        if self.agent != "Codex" || !self.harness.is_empty() || self.window_pid.is_some() || id.len() != 36 {
+            return None;
+        }
+        let valid = id.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        });
+        valid.then(|| format!("codex://threads/{id}"))
+    }
 }
 
+/// A click belongs to the rendered turn. Two turns can finish in the same second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionId(u64);
+
 #[derive(Debug)]
-struct Session {
-    event: SessionEvent,
+pub struct Session {
+    pub id: SessionId,
+    pub event: SessionEvent,
     pending: Option<i64>,
     /// A toast expiring or being suppressed is not a read receipt.
-    unread: bool,
+    pub unread: bool,
 }
 
 #[derive(Default, Debug)]
 pub struct Sessions(Vec<Session>);
 
 impl Sessions {
-    pub fn list(&self) -> impl Iterator<Item = &SessionEvent> {
-        self.0.iter().map(|s| &s.event).filter(|e| e.status != Phase::Idle)
+    pub fn entries(&self) -> impl Iterator<Item = &Session> {
+        self.0.iter().filter(|s| s.event.status != Phase::Idle)
     }
-    pub fn unread(&self, event: &SessionEvent) -> bool {
-        self.0.iter().any(|s| s.unread && &s.event == event)
+    pub fn get(&self, id: SessionId) -> Option<&SessionEvent> {
+        self.entries().find(|s| s.id == id).map(|s| &s.event)
+    }
+    pub fn list(&self) -> impl Iterator<Item = &SessionEvent> {
+        self.entries().map(|s| &s.event)
+    }
+    pub fn unread_ids(&self) -> Vec<SessionId> {
+        self.entries().filter(|s| s.unread).map(|s| s.id).collect()
     }
     /// An old click must not acknowledge a later result or a permission request.
-    pub fn mark_read(&mut self, key: &SessionKey, phase: Phase, at: Option<i64>) -> bool {
-        let Some(s) = self.0.iter_mut().find(|s| s.unread && s.event.status == phase && s.event.timestamp == at && &s.event.key() == key) else { return false };
+    pub fn mark_read(&mut self, id: SessionId) -> bool {
+        let Some(s) = self.0.iter_mut().find(|s| s.unread && s.id == id) else { return false };
         s.unread = false;
         s.pending = None;
         true
@@ -171,7 +195,8 @@ impl Sessions {
             (n > 0).then_some((phase, n))
         })
     }
-    pub fn expire(&mut self, now: i64) {
+    pub fn expire(&mut self, now: i64) -> bool {
+        let before = self.0.len();
         self.0.retain(|s| {
             let ttl = match s.event.status {
                 Phase::Idle => 120,
@@ -180,6 +205,7 @@ impl Sessions {
             };
             now.saturating_sub(s.event.timestamp.unwrap_or_default()) < ttl
         });
+        self.0.len() != before
     }
     /// Return true only on a phase change. Keep brief idle tombstones for delayed events.
     pub fn update(&mut self, e: SessionEvent, by: Agents, now: i64) -> bool {
@@ -189,34 +215,47 @@ impl Sessions {
         self.expire(now);
         let previous = self.0.iter().position(|s| s.event.agent == e.agent && s.event.harness == e.harness && s.event.session_id == e.session_id);
         let mut pending = None;
+        let mut existing = None;
         let mut unread = matches!(e.status, Phase::Done | Phase::Failed) && e.status.wanted(by);
         let mut changed = true;
         if let Some(i) = previous {
             if self.0[i].event.timestamp > e.timestamp {
                 return false;
             }
-            let was = self.0.remove(i);
+            let mut was = self.0.remove(i);
             changed = was.event.status != e.status;
             if !changed {
                 pending = was.pending;
                 unread = was.unread;
+                was.event.timestamp = e.timestamp;
+                if was.event == e {
+                    existing = Some(was.id);
+                }
             }
         }
         if changed && e.status.wanted(by) {
             pending = Some(now);
         }
-        self.0.insert(0, Session { event: e, pending, unread });
-        self.0.sort_by_key(|s| (!s.event.status.waits(), s.event.status == Phase::Idle));
-        self.0.truncate(24);
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = existing.unwrap_or_else(|| SessionId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        self.0.insert(0, Session { id, event: e, pending, unread });
+        // A burst of progress updates must not evict requests or unread results.
+        // Keep a separate bounded tail of tombstones to reject delayed packets.
+        self.0.sort_by_key(|s| (s.event.status == Phase::Idle, !s.event.status.waits(), !s.unread));
+        let live = self.entries().count();
+        if live > 24 {
+            self.0.drain(24..live);
+        }
+        self.0.truncate(live.min(24) + 24);
         changed
     }
     pub fn waiting(&self) -> bool {
         self.0.iter().any(|s| s.pending.is_some())
     }
-    pub fn next_alert(&mut self, by: Agents, now: i64) -> Option<&SessionEvent> {
+    pub fn next_alert(&mut self, by: Agents, now: i64) -> Option<&Session> {
         for s in &mut self.0 {
             if s.pending.take().is_some_and(|t| (0..30).contains(&now.saturating_sub(t))) && s.event.status.wanted(by) {
-                return Some(&s.event);
+                return Some(s);
             }
         }
         None
@@ -348,35 +387,77 @@ mod tests {
         }
     }
     #[test]
+    fn a_codex_link_cannot_name_a_different_resource() {
+        let mut event = SessionEvent::parse(br#"{"session_id":"12345678-abcd-4321-9a10-1234567890ab","hook_event_name":"Stop"}"#, "codex", 100).unwrap();
+        assert_eq!(event.codex_thread().as_deref(), Some("codex://threads/12345678-abcd-4321-9a10-1234567890ab"));
+        event.window_pid = Some(10);
+        assert!(event.codex_thread().is_none());
+        event.window_pid = None;
+        event.harness = "IDE".into();
+        assert!(event.codex_thread().is_none());
+        event.harness.clear();
+        event.agent = "Claude Code".into();
+        assert!(event.codex_thread().is_none());
+        event.agent = "Codex".into();
+        for bad in ["", "../other", "12345678-abcd-4321-9a10-1234567890a?", "12345678-abcd-4321-9a10-1234567890ab#extra", "12345678aabcd-4321-9a10-1234567890ab"] {
+            event.session_id = bad.into();
+            assert!(event.codex_thread().is_none());
+        }
+    }
+    #[test]
     fn session_attention_outlives_banners_but_not_a_new_turn() {
         let mut book = Sessions::default();
         let mut e = SessionEvent::parse(br#"{"agent":"a","session_id":"s","status":"completed"}"#, "", 100).unwrap();
         book.update(e.clone(), Agents::All, 100);
         book.silence();
-        assert!(book.unread(&e));
+        let id = book.unread_ids()[0];
         assert_eq!(book.attention(Agents::Needed).count(), 0);
         let mut other = e.clone();
         other.session_id = "other".into();
         other.status = Phase::Approval;
         book.update(other.clone(), Agents::All, 100);
         assert_eq!(book.attention(Agents::All).collect::<Vec<_>>(), [(Phase::Approval, 1), (Phase::Done, 1)]);
-        assert!(!book.mark_read(&other.key(), other.status, other.timestamp));
-        assert!(book.mark_read(&e.key(), e.status, e.timestamp));
+        let approval = book.entries().next().unwrap().id;
+        assert!(!book.mark_read(approval));
+        assert!(book.mark_read(id));
         book.update(e.clone(), Agents::All, 101);
-        assert!(!book.unread(&e));
+        assert!(book.unread_ids().is_empty());
         for phase in [Phase::Working, Phase::Done] {
             e.status = phase;
-            e.timestamp = Some(102);
-            book.update(e.clone(), Agents::All, 102);
+            book.update(e.clone(), Agents::All, 101);
         }
-        assert!(!book.mark_read(&e.key(), Phase::Done, Some(100)));
-        assert!(book.unread(&e));
+        assert!(!book.mark_read(id));
+        assert!(book.get(id).is_none());
+        assert_eq!(book.unread_ids().len(), 1);
         book.expire(1002);
         assert_eq!(book.attention(Agents::All).collect::<Vec<_>>(), [(Phase::Approval, 1)]);
         other.status = Phase::Working;
         other.timestamp = Some(1003);
         book.update(other, Agents::All, 1003);
         assert_eq!(book.attention(Agents::All).count(), 0);
+    }
+    #[test]
+    fn busy_sessions_cannot_push_out_results_or_revive_closed_tasks() {
+        let mut book = Sessions::default();
+        let mut e = SessionEvent::parse(br#"{"agent":"tool","session_id":"s","status":"failed"}"#, "", 100).unwrap();
+        book.update(e.clone(), Agents::All, 100);
+        let result = book.unread_ids()[0];
+        e.status = Phase::Working;
+        for n in 0..40 {
+            e.session_id = n.to_string();
+            book.update(e.clone(), Agents::All, 100);
+        }
+        assert_eq!(book.list().count(), 24);
+        assert_eq!(book.unread_ids(), [result]);
+        let mut close = e.clone();
+        close.status = Phase::Idle;
+        close.timestamp = Some(101);
+        book.update(close, Agents::All, 101);
+        e.session_id = "new".into();
+        book.update(e.clone(), Agents::All, 102);
+        e.session_id = "39".into();
+        assert!(!book.update(e, Agents::All, 103));
+        assert!(!book.list().any(|event| event.session_id == "39"));
     }
     #[test]
     fn local_sessions_prioritize_waits_and_supersede_stale_alerts() {
@@ -389,7 +470,7 @@ mod tests {
         e.status = Phase::Question;
         book.update(e.clone(), Agents::All, 100);
         assert_eq!(book.list().count(), 2);
-        assert_eq!(book.next_alert(Agents::All, 101).unwrap().status, Phase::Question);
+        assert_eq!(book.next_alert(Agents::All, 101).unwrap().event.status, Phase::Question);
         assert!(!book.update(e.clone(), Agents::All, 102));
         assert!(book.next_alert(Agents::Needed, 103).is_none());
         e.status = Phase::Failed;

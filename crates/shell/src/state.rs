@@ -1,7 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::ui::Badge;
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Phase, SessionId};
 use smooth_core::color::{Color, Contrast, Palette};
 use smooth_core::config::SoundPreset;
 use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Config, Corner, DateShows, Hide, Island, PreviewOrder, Previews, Profile, Saving, Several, Tool, TrayDrop};
@@ -451,9 +451,11 @@ pub enum Act {
     CopyNote(u64),
     /// Show a thread of T3 Code.
     Agent(String),
-    LocalSession(smooth_core::agents::SessionKey),
-    CloseSessionNotice(smooth_core::agents::SessionKey),
-    ReadSession(smooth_core::agents::SessionKey, Phase, Option<i64>),
+    LocalSession(SessionId),
+    CloseSessionNotice(SessionId),
+    ReadSession(SessionId),
+    ReadSessions(Vec<SessionId>),
+    CopySession(SessionId),
     OpenSessions,
     NoteDismiss(u64),
     NotesDismiss(Vec<u64>),
@@ -731,7 +733,8 @@ impl Toast {
         }
         None
     }
-    pub fn local(e: &smooth_core::agents::SessionEvent, seconds: u32, now: i64) -> Self {
+    pub fn local(session: &smooth_core::agents::Session, seconds: u32, now: i64) -> Self {
+        let e = &session.event;
         let note = os::notify::Note {
             id: 0,
             app: smooth_core::i18n::tr("Local AI sessions").into(),
@@ -745,7 +748,7 @@ impl Toast {
             tray: None,
             asks: false,
         };
-        Self::new(note, Instant::now() + Duration::from_secs(seconds.into()), To::LocalSession(e.key()))
+        Self::new(note, Instant::now() + Duration::from_secs(seconds.into()), To::LocalSession(session.id))
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -757,7 +760,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     DeviceBattery,
-    LocalSession(smooth_core::agents::SessionKey),
+    LocalSession(SessionId),
     /// A file that was downloaded.
     File(String),
     Update,
@@ -3077,11 +3080,21 @@ impl State {
         let by = if self.private_previews(monitor) { Agents::Off } else { self.cfg.alerts.local_agents };
         self.sessions.attention(by)
     }
-    pub fn session_target(&self, e: &smooth_core::agents::SessionEvent) -> Option<isize> {
+    pub fn read_sessions(&mut self, ids: &[SessionId]) {
+        for &id in ids {
+            if self.sessions.mark_read(id) {
+                self.toast.take_if(|t| t.to == To::LocalSession(id));
+            }
+        }
+    }
+    pub fn session_target(&self, e: &smooth_core::agents::SessionEvent) -> Option<Act> {
+        if let Some(link) = e.codex_thread() {
+            return self.app("OpenAI.Codex_2p2nqsd0c76g0!App").map(|_| Act::Url(link));
+        }
         let pid = e.window_pid?;
         let mut choices = self.wins.iter().filter(|w| w.pid == pid && e.window_handle.is_none_or(|h| h == w.hwnd));
         let h = choices.next()?.hwnd;
-        (choices.next().is_none() && os::wins::pid(os::util::hwnd(h)) == pid).then_some(h)
+        (choices.next().is_none() && os::wins::pid(os::util::hwnd(h)) == pid).then_some(Act::Window(h))
     }
     pub fn notice_corner(&self) -> Corner {
         if matches!(self.toast.as_ref().map(|t| &t.to), Some(To::LocalSession(_))) {
@@ -4763,7 +4776,8 @@ pub mod tests {
         let mut st = with(vec![]);
         st.cfg.alerts.card = Corner::Off;
         let e = smooth_core::agents::SessionEvent::parse(br#"{"agent":"tool","session_id":"1","status":"failed","message":"private"}"#, "", 50).unwrap();
-        st.toast = Some(Toast::local(&e, 60, 50));
+        st.sessions.update(e, Agents::All, 50);
+        st.toast = Some(Toast::local(st.sessions.next_alert(Agents::All, 50).unwrap(), 60, 50));
         assert_eq!(st.card(1), Some(Corner::TopIsland));
         assert!(st.pill(1) != Pill::Toast);
         st.displays = vec![Display { monitor: 1, key: "one".into(), name: String::new(), mirrors: vec![] }];

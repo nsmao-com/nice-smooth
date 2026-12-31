@@ -1572,7 +1572,9 @@ impl App {
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
                 let now = SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                self.st.sessions.expire(now.as_secs() as i64);
+                if self.st.sessions.expire(now.as_secs() as i64) {
+                    self.dirty |= topic::LIMITS;
+                }
                 self.st.now = util::to_local(now.as_secs() as i64);
                 self.after(Tick::Minute, next_minute(self.st.now, now.subsec_millis()));
                 // Reuse the clock wakeup. Never move a target under the pointer or during a drag.
@@ -2225,11 +2227,7 @@ impl App {
                 self.save_now();
             }
             Ev::LocalSession(e) => {
-                let key = e.key();
-                if self.st.sessions.update(*e, self.st.cfg.alerts.local_agents, util::now()) {
-                    self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
-                    self.dirty |= topic::NOTES;
-                }
+                self.st.sessions.update(*e, self.st.cfg.alerts.local_agents, util::now());
                 self.dirty |= topic::LIMITS;
             }
             Ev::Call(Call::Quit) => self.quit(),
@@ -5663,8 +5661,11 @@ impl App {
         }
     }
     fn local_notices(&mut self) {
+        if self.st.toast.take_if(|t| matches!(t.to, To::LocalSession(id) if self.st.sessions.get(id).is_none())).is_some() {
+            self.dirty |= topic::NOTES;
+        }
         let busy = self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting();
-        let quiet = self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none());
+        let quiet = self.st.quiet_mode();
         if quiet || !self.visible || self.game && !self.st.cfg.alerts.over_full || !busy && self.shared() {
             self.st.sessions.silence();
             if self.st.toast.take_if(|t| matches!(t.to, To::LocalSession(_))).is_some() {

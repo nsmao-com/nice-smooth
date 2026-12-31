@@ -37,7 +37,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
         To::Sender | To::Timer(..) | To::BreakDone | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::DeviceBattery => Act::Open(What::Quick(Quick::Bluetooth)),
-        To::LocalSession(key) => Act::LocalSession(key.clone()),
+        To::LocalSession(id) => Act::LocalSession(*id),
         To::File(p) if smooth_core::downloads::starts_something(p) => Act::Reveal(p.clone()),
         To::File(p) => Act::Url(p.clone()),
         To::Update => Act::Open(What::Update),
@@ -179,7 +179,7 @@ pub(super) fn sender_menu(t: &Toast) -> Option<Menu> {
 fn dismiss(t: &Toast) -> Act {
     match &t.to {
         To::Preview => Act::EndPreview,
-        To::LocalSession(k) => Act::CloseSessionNotice(k.clone()),
+        To::LocalSession(id) => Act::CloseSessionNotice(*id),
         _ => Act::NoteDismiss(t.note.id),
     }
 }

@@ -42,13 +42,18 @@ SELECT t.thread_id, t.title,
   r.run_id, r.status,
   EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q WHERE q.thread_id = t.thread_id AND q.status = 'queued'),
   (SELECT q.kind FROM orchestration_v2_projection_runtime_requests q
-    WHERE q.thread_id = t.thread_id AND q.status = 'pending' ORDER BY q.created_at DESC LIMIT 1),
+    WHERE q.thread_id = t.thread_id AND q.status = 'pending' AND q.kind <> 'auth_refresh'
+    ORDER BY q.created_at DESC LIMIT 1),
   (SELECT json_extract(p.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads p
     WHERE p.provider_thread_id = t.active_provider_thread_id)
 FROM orchestration_v2_projection_threads t
 LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
   SELECT l.run_id FROM orchestration_v2_projection_runs l
-  WHERE l.thread_id = t.thread_id AND l.status <> 'queued' ORDER BY l.ordinal DESC LIMIT 1)
+  WHERE l.thread_id = t.thread_id AND l.status <> 'queued'
+    -- Cancelling a message still in the queue does not stop the active run.
+    AND CASE WHEN l.status = 'cancelled' AND json_valid(l.payload_json)
+             THEN json_extract(l.payload_json, '$.startedAt') IS NOT NULL ELSE 1 END
+  ORDER BY l.ordinal DESC LIMIT 1)
 WHERE t.updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?1 || ' days')
   AND t.archived_at IS NULL AND t.deleted_at IS NULL";
 
@@ -268,6 +273,39 @@ pub fn magpie_panel() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_runs_that_took_their_turn_can_replace_a_running_task() {
+        // Project just the columns read by THREADS, without opening a user's database.
+        let sample = r#"WITH
+            projection_projects(project_id, title) AS (VALUES ('p','Project')),
+            orchestration_v2_projection_threads(thread_id, title, project_id, payload_json, active_provider_thread_id, updated_at, archived_at, deleted_at) AS (
+                SELECT column1, column1, 'p', '{}', '', '9999', NULL, NULL FROM (VALUES ('live'),('stopped'),('empty'),('waiting'))
+            ),
+            orchestration_v2_projection_runs(run_id, thread_id, ordinal, status, payload_json) AS (VALUES
+                ('a','live',1,'running','{"startedAt":"T1"}'),
+                ('b','live',2,'cancelled','{"startedAt":null}'),
+                ('c','live',3,'cancelled','{}'),
+                ('d','stopped',1,'completed','{"startedAt":"T1"}'),
+                ('e','stopped',2,'cancelled','{"startedAt":"T2"}'),
+                ('f','empty',1,'cancelled','{"startedAt":null}'),
+                ('g','waiting',1,'running','{"startedAt":"T1"}'),
+                ('h','waiting',2,'queued','{}')
+            ),
+            orchestration_v2_projection_runtime_requests(thread_id, kind, status, created_at) AS (VALUES
+                ('waiting','user_input','pending',1), ('waiting','auth_refresh','pending',2)
+            ),
+            orchestration_v2_projection_provider_threads(provider_thread_id, payload_json) AS (VALUES ('p','{}'))
+        "#;
+        let query = std::ffi::CString::new([sample, THREADS.to_str().unwrap()].concat()).unwrap();
+        let rows = Db::open(Path::new(":memory:")).unwrap().rows(&query, 2).unwrap();
+        let run = |id| &rows.iter().find(|r| r[0] == id).unwrap()[4..8];
+        assert_eq!(run("live"), ["a", "running", "0", ""]);
+        assert_eq!(run("stopped"), ["e", "cancelled", "0", ""]);
+        assert_eq!(run("empty"), ["", "", "0", ""]);
+        assert_eq!(run("waiting"), ["g", "running", "1", "user_input"]);
+    }
+
     #[test]
     #[ignore = "needs a running Magpie instance with cached quotas and routing groups"]
     fn local_magpie() {

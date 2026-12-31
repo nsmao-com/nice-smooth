@@ -924,26 +924,30 @@ impl App {
                 self.st.folded.remove(tr("Local AI sessions"));
                 self.open(What::Widget(Island::Ai), Some(at.monitor), None);
             }
-            Act::ReadSession(key, phase, at) => {
-                if self.st.sessions.mark_read(&key, phase, at) {
-                    self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
-                    self.dirty |= topic::NOTES | topic::LIMITS;
+            Act::ReadSession(id) => {
+                self.st.read_sessions(&[id]);
+                self.dirty |= topic::NOTES | topic::LIMITS;
+            }
+            Act::ReadSessions(ids) => {
+                self.st.read_sessions(&ids);
+                self.dirty |= topic::NOTES | topic::LIMITS;
+            }
+            Act::CopySession(id) => {
+                if let Some(event) = self.st.sessions.get(id).filter(|e| !e.message.is_empty()) {
+                    let copied = self.copy_code(&event.message);
+                    self.say(if copied { tr("Copied") } else { tr("That did not work") }, "");
                 }
             }
             Act::CloseSessionNotice(key) => {
                 self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
                 self.dirty |= topic::NOTES;
             }
-            Act::LocalSession(key) => {
-                self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
+            Act::LocalSession(id) => {
+                let Some(event) = self.st.sessions.get(id) else { return };
+                let target = self.st.session_target(event).unwrap_or(Act::OpenSessions);
+                self.st.toast.take_if(|t| t.to == To::LocalSession(id));
                 self.dirty |= topic::NOTES;
-                let target = self.st.sessions.list().find(|e| e.key() == key).and_then(|e| self.st.session_target(e));
-                if let Some(h) = target {
-                    self.activate_choice(h);
-                    self.close(false);
-                } else {
-                    self.act(Act::OpenSessions, at);
-                }
+                self.act(target, at);
             }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {

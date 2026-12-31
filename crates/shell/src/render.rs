@@ -188,6 +188,22 @@ pub fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
+        if let Some(message) = val("query").filter(|_| name == "sessions") {
+            let now = os::util::now();
+            let event = smooth_core::agents::SessionEvent {
+                agent: "Codex".into(),
+                session_id: "12345678-abcd-4321-9a10-1234567890ab".into(),
+                project: "docs".into(),
+                status: Phase::Failed,
+                timestamp: Some(now),
+                message: message.into(),
+                window_pid: None,
+                window_handle: None,
+                harness: String::new(),
+            };
+            st.apps.push(os::apps::App { id: "OpenAI.Codex_2p2nqsd0c76g0!App".into(), name: "Codex".into(), ..Default::default() });
+            st.sessions.update(event, Agents::All, now);
+        }
         if name == "clips-emoji" {
             st.drafts.insert(Field::Emoji, TextBox::new(val("query").unwrap_or_default()));
             st.emoji.group = val("group").and_then(|v| v.parse().ok()).filter(|&i| i < smooth_core::emoji::GROUPS.len()).unwrap_or(0);
