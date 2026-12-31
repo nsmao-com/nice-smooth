@@ -635,7 +635,9 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 }
                 for (id, d) in there {
                     if let Ok(v) = d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
-                        let _ = v.RegisterControlChangeNotify(&on_volume);
+                        if listen {
+                            let _ = v.RegisterControlChangeNotify(&on_volume);
+                        }
                         inputs.push((id, v));
                     }
                 }
@@ -656,6 +658,11 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 states = muted();
             }
             let quiet = states.as_deref().and_then(out);
+            // Preset confirmation is a single read, not a subscription. The
+            // next command may be hours away when the mixer is closed.
+            if !listen {
+                inputs.clear();
+            }
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, ..Default::default() };
             if watch || matches!(next, Cmd::Session(..) | Cmd::SessionMute(..) | Cmd::SessionStep(..) | Cmd::PlayerStep(..)) {
                 let all = render_controls(&e, open.as_ref().map(|o| &o.0), &now.device);

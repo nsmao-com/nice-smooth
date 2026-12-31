@@ -175,18 +175,32 @@ impl Microphone {
         // Each subscription owns its event. A late callback cannot signal the next one.
         let event = Arc::new(Event::new()?);
         let ears = sessions.then(|| Ears::new(signal(event.clone())).ok()).flatten();
-        let records = if ears.is_none() { WatchKey::open(&format!(r"{STORE}\microphone"), KEY_NOTIFY) } else { None };
-        Some(Self { ears, records, event })
+        Some(Self { ears, records: None, event })
+    }
+    /// On a fresh profile the first microphone use can create the key. In
+    /// that case only watch for new capabilities until the key exists.
+    fn watch_records(&self) -> Option<WatchKey> {
+        let path = format!(r"{STORE}\microphone");
+        let arm = |key: &WatchKey, subtree: bool| unsafe {
+            let changes = if subtree { REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET } else { REG_NOTIFY_CHANGE_NAME };
+            RegNotifyChangeKeyValue(key.0, subtree, changes, Some(self.event.0), true).is_ok()
+        };
+        if let Some(key) = WatchKey::open(&path, KEY_NOTIFY) {
+            return arm(&key, true).then_some(key);
+        }
+        let parent = WatchKey::open(STORE, KEY_NOTIFY).filter(|key| arm(key, false))?;
+        // Creation may have raced the parent subscription. Closing the parent
+        // signals its outstanding notification, so recheck on the next wake.
+        if WatchKey::open(&path, KEY_NOTIFY).is_some() {
+            return None;
+        }
+        Some(parent)
     }
     fn active(&mut self) -> Vec<String> {
         if let Some(ears) = &mut self.ears {
             return ears.recording();
         }
-        let Some(key) = &self.records else { return vec![] };
-        let armed = unsafe { RegNotifyChangeKeyValue(key.0, true, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(self.event.0), true) };
-        if armed.is_err() {
-            return vec![];
-        }
+        self.records = self.watch_records();
         using("microphone")
     }
 }
@@ -202,13 +216,13 @@ pub fn watch_with_sessions(post: Post<InUse>, enabled: bool) -> Option<Arc<Sessi
     crate::util::thread("privacy", move || unsafe {
         let Some(cam) = Event::new().map(Arc::new) else { return };
         let Some(mut mic) = Microphone::new(mode.enabled.load(Ordering::Acquire)) else { return };
-        // Not every version of Windows writes down who uses the microphone or a camera, so we ask those who know.
+        // Camera monitoring is independent of the microphone preference.
         let eyes = Eyes::new(signal(cam.clone())).ok();
         // Next to it is written down who asks for the place and much else, all the time.
         let store = [format!(r"{STORE}\webcam"), STORE.into()];
         let listed = if eyes.is_none() { store.iter().find_map(|p| WatchKey::open(p, KEY_NOTIFY | KEY_READ)) } else { None };
         let (mut now, mut last) = (InUse::default(), InUse::default());
-        // What has changed since the last look. The microphones are only opened when they have something to say.
+        // A camera update must not refresh or reopen microphone sessions.
         let (mut seen, mut heard) = (true, true);
         loop {
             if seen {
@@ -249,7 +263,8 @@ mod tests {
 
     #[test]
     fn records_only_never_opens_capture_sessions() {
-        let mic = Microphone::new(false).unwrap();
+        let mut mic = Microphone::new(false).unwrap();
+        let _ = mic.active();
         assert!(mic.ears.is_none());
         let control = Sessions { enabled: AtomicBool::new(false), changed: Event::new().unwrap() };
         control.set(false);

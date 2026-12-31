@@ -2857,9 +2857,11 @@ mod tests {
         st.cfg.feeds.clipboard = false;
         let page = Easel::new().draw(&st, screen(900.), (612., 1100.), |ui| body(ui, Page::Privacy));
         let Act::Set(toggle) = &page.spots.iter().find(|s| s.label == tr("Check microphone sessions")).unwrap().act else { panic!() };
-        toggle(&mut st.cfg);
         assert!(!st.cfg.feeds.mic_sessions);
-        assert!(st.cfg.reset(&reset(Page::Privacy).1).feeds.mic_sessions);
+        toggle(&mut st.cfg);
+        assert!(st.cfg.feeds.mic_sessions);
+        assert!(!st.cfg.feeds.clipboard);
+        assert!(!st.cfg.reset(&reset(Page::Privacy).1).feeds.mic_sessions);
     }
     #[test]
     fn clipboard_exclusions_are_removable_by_name_and_survive_a_settings_reset() {

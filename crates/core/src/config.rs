@@ -1818,7 +1818,7 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub calendar_colours: BTreeMap<String, String>,
-    /// Use audio sessions for the privacy indicator, not only Windows activity records.
+    /// Opt in to opening input sessions instead of reading Windows activity records.
     pub mic_sessions: bool,
     pub clipboard: bool,
     /// Executable names only; do not export private installation paths.
@@ -2237,7 +2237,7 @@ impl Default for Feeds {
             github: String::new(),
             calendars: vec![],
             calendar_colours: BTreeMap::new(),
-            mic_sessions: true,
+            mic_sessions: false,
             clipboard: true,
             clipboard_exclusions: vec![],
             copy_hint: false,
@@ -2546,6 +2546,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn microphone_sessions_require_a_saved_choice() {
+        for text in ["", "[feeds]\nclipboard = false", "[feeds]\nmic_sessions = 'yes'", "[feeds]\nmic_sessions = false"] {
+            assert!(!Config::parse(text).feeds.mic_sessions);
+        }
+        let config = Config::parse("[feeds]\nmic_sessions = true\nclipboard = false");
+        let saved = Config::parse(&config.text().unwrap());
+        assert!(saved.feeds.mic_sessions);
+        assert!(!saved.feeds.clipboard);
+    }
+
     #[test]
     fn sound_presets_keep_the_endpoint_and_never_coerce_bad_volume() {
         let mut c = Config::parse("[quick]\npercent = true");
