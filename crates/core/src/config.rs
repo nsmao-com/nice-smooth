@@ -734,6 +734,8 @@ pub struct Bar {
     pub jumps: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
+    /// App-reported progress on task buttons, separate from unread badges and the progress island.
+    pub progress_marks: bool,
     /// Preserve the system preference unless explicitly overridden here.
     pub follow_badges: bool,
     pub window_counts: bool,
@@ -1624,6 +1626,8 @@ pub struct SoundPreset {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickCfg {
+    /// Anchor Quick settings and its subpages to the pill rather than the status icons.
+    pub at_pill: bool,
     /// Pointing at the status icons can open the panel without taking focus.
     pub hover: bool,
     /// Those that are shown, in their order.
@@ -1753,6 +1757,8 @@ pub struct SearchCfg {
     /// Scale shortcut art without changing the grid or the button on the taskbar.
     pub icon_size: StartSize,
     pub pinned: bool,
+    /// Until Start has its own layout, use taskbar pins as its initial set.
+    pub bar_pins: bool,
     pub recent: bool,
     pub recent_apps: bool,
     /// Buttons for the user's own folders at the bottom of Start.
@@ -2006,6 +2012,7 @@ impl Default for Bar {
             labels: true,
             jumps: true,
             badges: true,
+            progress_marks: true,
             follow_badges: true,
             window_counts: false,
             native_restore: false,
@@ -2055,6 +2062,7 @@ impl Default for QuickCfg {
         use Tile::*;
         Self {
             hover: false,
+            at_pill: false,
             shortcuts: vec![],
             sound_presets: vec![],
             tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
@@ -2188,6 +2196,7 @@ impl Default for SearchCfg {
             fixed_start: false,
             icon_size: StartSize::Normal,
             pinned: true,
+            bar_pins: true,
             recent: true,
             recent_apps: false,
             places: false,

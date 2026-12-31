@@ -2111,8 +2111,15 @@ impl State {
         let tasks = self.apps_on(monitor);
         folder.apps.iter().filter_map(|a| tasks.iter().find(|t| t.id == *a).cloned()).collect()
     }
+    pub fn initial_start_pins(&self) -> &[String] {
+        if self.cfg.search.bar_pins {
+            self.pins()
+        } else {
+            &[]
+        }
+    }
     pub fn start_pins(&self) -> StartPins {
-        self.cfg.bar.start_pins.clone().unwrap_or_else(|| StartPins::from_bar(self.pins()))
+        self.cfg.bar.start_pins.clone().unwrap_or_else(|| StartPins::from_bar(self.initial_start_pins()))
     }
     pub fn start_folder(&self) -> Option<&Folder> {
         self.cfg.bar.start_pins.as_ref()?.folder(self.start_folder?)
@@ -2901,7 +2908,10 @@ impl State {
     }
     /// How far an app is with something; of several windows the one that will take longest.
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
-        t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
+        if !self.cfg.bar.badges || !self.cfg.bar.progress_marks {
+            return None;
+        }
+        t.windows.iter().filter_map(|w| self.progress.get(w)).min_by_key(|p| p.percent).copied()
     }
     /// Reports belong to windows, not apps. Follow taskbar order rather than
     /// sorting by percent: a row must not move underneath an incoming click.

@@ -592,6 +592,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.labels",
             "bar.jumps",
             "bar.badges",
+            "bar.progress_marks",
             "bar.follow_badges",
             "bar.window_counts",
             "bar.native_restore",
@@ -630,7 +631,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.pause_on_exit",
             "home.timer_history",
         ],
-        Page::Quick => &["quick.hover", "quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
+        Page::Quick => &["quick.hover", "quick.at_pill", "quick.tiles", "quick.resized", "quick.shortcuts", "quick.percent", "quick.all_screens", "quick.chime"],
         Page::Search => &[
             "search.engine",
             "search.files",
@@ -645,6 +646,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.fixed_start",
             "search.icon_size",
             "search.pinned",
+            "search.bar_pins",
             "search.recent_apps",
             "search.recent",
             "search.places",
@@ -1620,6 +1622,7 @@ fn apps(l: &mut List) {
     l.toggle(tr("What apps offer in their menu"), tr("Recent folders and the like, on a right click"), cfg.bar.jumps, |c| c.bar.jumps ^= true);
     l.toggle(tr("Show badges on apps"), tr("Such as unread messages, or how far a copy is"), cfg.bar.badges, |c| c.bar.badges ^= true);
     if cfg.bar.badges {
+        l.toggle(tr("Progress bars under app icons"), "", cfg.bar.progress_marks, |c| c.bar.progress_marks ^= true);
         let system = format!("Windows: {}", if st.windows_badges { tr("On") } else { tr("Off") });
         l.toggle(tr("Follow Windows badge settings"), &system, cfg.bar.follow_badges, |c| c.bar.follow_badges ^= true);
     }
@@ -1747,6 +1750,7 @@ fn quick(l: &mut List) {
     let st = l.ui.st;
     l.group(tr("Basics"));
     l.toggle(tr("Open Quick settings on hover"), tr("Point to the network, sound or battery icons"), st.cfg.quick.hover, |c| c.quick.hover ^= true);
+    l.toggle(tr("Open Quick settings at the pill"), "", st.cfg.quick.at_pill, |c| c.quick.at_pill ^= true);
     if st.cfg.quick.shortcuts.len() < 4 {
         l.field(tr("Add shortcut"), tr("Program or folder"), Field::Shortcut, r"C:\…");
     }
@@ -1904,6 +1908,9 @@ fn search(l: &mut List) {
     l.group(tr("Apps"));
     l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
     if cfg.search.pinned {
+        if cfg.bar.start_pins.is_none() {
+            l.toggle(tr("Use taskbar pins in Start"), "", cfg.search.bar_pins, |c| c.search.bar_pins ^= true);
+        }
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
     }
     l.toggle(tr("Recently used apps"), "", cfg.search.recent_apps, |c| c.search.recent_apps ^= true);

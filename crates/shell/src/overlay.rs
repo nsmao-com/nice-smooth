@@ -55,10 +55,20 @@ pub struct Cargo {
     pub to: Option<Landing>,
 }
 
+/// Keep the same origin from Win+A through each Quick settings subpage.
+pub fn quick_origin(st: &State, monitor: isize) -> Island {
+    if st.cfg.quick.at_pill && st.islands_on(monitor).any(|i| i == Island::Pill) {
+        Island::Pill
+    } else {
+        Island::Status
+    }
+}
+
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What, monitor: isize) -> Option<Island> {
     if !st.cfg.bar.panels_float() {
         let separate = match w {
+            What::Quick(_) => Some(quick_origin(st, monitor)),
             What::Start if st.cfg.search.start_at == StartAt::Apps => Some(Island::Apps),
             What::Calendar => Some(Island::Clock),
             What::Clips => Some(Island::Clipboard),
@@ -771,8 +781,9 @@ impl Overlay {
         }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
-            if let Some(x) = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == *what).map(|s| s.rect.x) {
-                layout::hold(st, self.ctx, &mut places, Island::Status, x);
+            let island = quick_origin(st, monitor);
+            if let Some(x) = self.surface(Slot::Bar(island)).filter(|s| s.what == *what).map(|s| s.rect.x) {
+                layout::hold(st, self.ctx, &mut places, island, x);
             }
         }
         if self.alone {
@@ -2975,6 +2986,23 @@ mod tests {
         // If the preview device is lost (`shown == false`), a refresh schedules recovery immediately.
         assert_eq!(plan_thumbs(&a, false, None, &[], t0 + Duration::from_secs(5), delay), ThumbPlan::Wait(t0 + Duration::from_secs(5) + delay));
         assert_eq!(plan_thumbs(&[], false, Some(t0 + delay), &a, t0, delay), ThumbPlan::Clear);
+    }
+    #[test]
+    fn quick_origin_follows_pill_without_moving_start_or_weather() {
+        let mut st = crate::ui::tests::state();
+        st.cfg.quick.at_pill = true;
+        st.cfg.search.start_at = StartAt::Apps;
+        for page in [Quick::Main, Quick::Sound, Quick::Wifi, Quick::Tray] {
+            assert_eq!(grows_from(&st, &What::Quick(page), 1), Some(Island::Pill));
+        }
+        assert_eq!(grows_from(&st, &What::Weather, 1), Some(Island::Status));
+        assert_eq!(grows_from(&st, &What::Start, 1), Some(Island::Apps));
+        st.cfg.bar.split = true;
+        assert_eq!(grows_from(&st, &What::Quick(Quick::Main), 1), None);
+        assert_eq!(quick_origin(&st, 1), Island::Pill);
+        st.cfg.bar.split = false;
+        st.cfg.bar.put(Island::Pill, None);
+        assert_eq!(quick_origin(&st, 1), Island::Status);
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {

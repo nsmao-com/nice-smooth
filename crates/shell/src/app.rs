@@ -4356,14 +4356,21 @@ impl App {
             What::Widget(i) => *i,
             What::Calendar if self.st.islands_on(monitor).any(|i| i == Island::Clock) => Island::Clock,
             What::Clips if self.st.islands_on(monitor).any(|i| i == Island::Clipboard) => Island::Clipboard,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+            What::Weather | What::Calendar => Island::Status,
+            What::Quick(_) => crate::overlay::quick_origin(&self.st, monitor),
             What::Start => crate::overlay::grows_from(&self.st, &what, monitor).unwrap_or(if self.st.separate_start(monitor) { Island::Start } else { Island::Apps }),
             What::Windows(_) | What::BarFolder(_) => Island::Apps,
             _ => Island::Pill,
         };
         let button = if let What::BarFolder(id) = &what { self.folder_button(*id, monitor) } else { None };
-        let from = from.or(button).or_else(|| {
+        // The status icon can launch the same panel as Win+A. In pill mode
+        // its click rectangle must not pull a floating panel back to Status.
+        let at_pill = matches!(what, What::Quick(_)) && island == Island::Pill;
+        let from = from.filter(|_| !at_pill).or(button).or_else(|| {
             let s = self.screen(monitor)?;
+            if at_pill {
+                return Some(s.island(Island::Pill).unwrap_or_else(|| s.anchor(&self.st)));
+            }
             if !floats(&self.st, &what) {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
             }
@@ -5707,7 +5714,7 @@ impl App {
         {
             self.windows();
         }
-        if pins_changed || scope_changed || was.bar.start_pins != now.bar.start_pins {
+        if pins_changed || scope_changed || was.bar.start_pins != now.bar.start_pins || was.search.bar_pins != now.search.bar_pins {
             crate::search::pins_changed(&mut self.st);
         }
         if was.search.aliases != now.search.aliases {

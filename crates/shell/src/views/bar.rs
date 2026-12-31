@@ -3587,6 +3587,12 @@ mod tests {
         let out = paint(&st);
         assert!(out.sprites.iter().any(|s| s.key == "line:notes"));
         assert!(!out.sprites.iter().any(|s| s.key == "mark1:notes"));
+        st.cfg.bar.progress_marks = false;
+        assert!(!paint(&st).sprites.iter().any(|s| matches!(s.draw, Drawn::Dot(_))));
+        st.cfg.bar.marks = Marks::Dots;
+        let dots = paint(&st);
+        assert!(dots.sprites.iter().any(|s| s.key == "dot:notes"));
+        assert!(!dots.sprites.iter().any(|s| s.key == "line:notes"));
     }
     #[test]
     fn separate_console_buttons_get_their_own_bitmaps() {
