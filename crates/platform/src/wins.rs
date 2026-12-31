@@ -450,17 +450,22 @@ fn ordinary(ex: WINDOW_EX_STYLE) -> bool {
 }
 
 impl Activation {
+    /// Remember an app that took focus on its own, without asking for it a second time.
+    pub fn observe(window: isize) -> Self {
+        Self { window, process: pid(hwnd(window)) }
+    }
+
     pub fn choose(window: isize) -> Self {
-        let process = pid(hwnd(window));
+        let choice = Self::observe(window);
         activate(window);
-        Self { window, process }
+        choice
     }
 
     fn still_chosen(&self, front: isize, process: u32) -> bool {
         self.window == front && self.process != 0 && self.process == process
     }
 
-    /// One check after the switcher has gone. Never retry focus, change the
+    /// One check after a switch or launch. Never retry focus, change the
     /// topmost band, or raise a parent over a dialog that needs an answer.
     pub fn check(self) {
         let w = hwnd(self.window);

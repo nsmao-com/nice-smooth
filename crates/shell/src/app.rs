@@ -415,6 +415,30 @@ struct Passing {
     known: Vec<isize>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Handoff {
+    Leave,
+    Activate,
+    Choose,
+    Observe,
+}
+
+impl Passing {
+    /// A flash can also come from an unrelated, already open app. Only check
+    /// stacking for a newly visible task, not for every request for attention.
+    fn handoff(&self, h: isize, front: isize, new_task: bool) -> Handoff {
+        if h == 0 || h == self.holder {
+            return Handoff::Leave;
+        }
+        match (front == self.holder, new_task) {
+            (true, true) => Handoff::Choose,
+            (true, false) => Handoff::Activate,
+            (false, true) if front == h => Handoff::Observe,
+            _ => Handoff::Leave,
+        }
+    }
+}
+
 /// Replace the pictures of the screens. Returns whether any of them changed.
 fn replace_pictures(have: &mut HashMap<isize, Rc<Bitmap>>, new: Vec<(isize, os::image::Pixels)>) -> bool {
     let same = new.len() == have.len() && new.iter().all(|(id, p)| have.get(id).is_some_and(|b| (b.w, b.h) == (p.w, p.h) && b.bgra == p.bgra));
@@ -2041,7 +2065,7 @@ impl App {
         if code == LANGUAGE {
             return self.check_keyboard(true);
         }
-        if code == FLASH && self.pass_to(h) {
+        if code == FLASH && self.pass_to(h, false) {
             return;
         }
         if code == FLASH {
@@ -2253,15 +2277,22 @@ impl App {
         }
     }
     /// This is the window that was started, or one that wants to come forward and may not.
-    fn pass_to(&mut self, h: isize) -> bool {
+    fn pass_to(&mut self, h: isize, new_task: bool) -> bool {
         let Some(p) = self.passing.take() else { return false };
         self.cancel(Tick::Passing);
-        // Somebody else has the keyboard by now, most likely the right one.
-        let still = wins::foreground() == p.holder && h != p.holder;
-        if still {
-            wins::activate(h);
+        if self.run.hands_off {
+            return false;
         }
-        still
+        match p.handoff(h, wins::foreground(), new_task) {
+            Handoff::Leave => return false,
+            Handoff::Observe => {
+                self.check_choice_later(wins::Activation::observe(h));
+                return false;
+            }
+            Handoff::Activate => wins::activate(h),
+            Handoff::Choose => self.check_choice_later(wins::Activation::choose(h)),
+        }
+        true
     }
     /// Tell Windows where the icons of the windows are, so that they go there when they are minimised.
     fn aim(&self) {
@@ -3769,9 +3800,10 @@ impl App {
         if let Some(p) = &self.passing {
             // The question of Windows about an administrator belongs to what was started, and may wait minimized.
             let asks = |w: &&wins::Win| if w.minimized { wins::is_consent(w.hwnd) } else { !p.known.contains(&w.hwnd) };
-            let h = self.st.wins.iter().find(asks).map(|w| w.hwnd);
-            if let Some(h) = h {
-                self.pass_to(h);
+            let front = wins::foreground();
+            let focused = self.st.wins.iter().find(|w| w.hwnd == front && asks(w));
+            if let Some(w) = focused.or_else(|| self.st.wins.iter().find(asks)) {
+                self.pass_to(w.hwnd, !w.minimized);
             }
         }
     }
@@ -4568,9 +4600,13 @@ impl App {
     pub(crate) fn activate_choice(&mut self, h: isize) {
         self.end_peek();
         if !self.run.hands_off {
-            self.choice = Some(wins::Activation::choose(h));
-            self.later(Tick::CheckChoice, 100);
+            self.check_choice_later(wins::Activation::choose(h));
         }
+    }
+
+    fn check_choice_later(&mut self, choice: wins::Activation) {
+        self.choice = Some(choice);
+        self.later(Tick::CheckChoice, 100);
     }
 
     /// Close what is open. `back`: return the keyboard to whoever had it.
@@ -6007,6 +6043,18 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launches_check_stacking_without_reclaiming_focus() {
+        let p = Passing { holder: 1, before: 0, known: vec![1, 2] };
+        assert_eq!(p.handoff(3, 1, true), Handoff::Choose);
+        assert_eq!(p.handoff(3, 3, true), Handoff::Observe);
+        assert_eq!(p.handoff(3, 2, true), Handoff::Leave);
+        assert_eq!(p.handoff(1, 1, true), Handoff::Leave);
+        assert_eq!(p.handoff(0, 1, true), Handoff::Leave);
+        assert_eq!(p.handoff(2, 1, false), Handoff::Activate);
+        assert_eq!(p.handoff(2, 2, false), Handoff::Leave);
+    }
 
     #[test]
     fn background_overlap_only_counts_when_avoiding_all_windows() {
