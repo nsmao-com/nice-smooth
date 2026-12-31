@@ -479,9 +479,9 @@ pub enum Act {
     AskUnpair(Option<u128>),
     Unpair(u128),
     Connect(String, bool),
-    /// Shows what can be done with the network in use, or hides it.
+    /// Shows what can be done with a saved or connected network.
     Network(String),
-    Disconnect,
+    Disconnect(String, String),
     /// Shows the password that is being typed, or hides it again.
     ShowPassword,
     /// Asks whether to forget this network, or stops asking.
@@ -1162,6 +1162,13 @@ pub struct ProcessList {
     pub sort: ProcessSort,
 }
 
+#[derive(Default)]
+pub struct CliCheck {
+    pub busy: bool,
+    pub checked: Option<Instant>,
+    pub error: Option<&'static str>,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -1339,9 +1346,7 @@ pub struct State {
     pub magpie_total: Option<usize>,
     pub last_provider: Option<String>,
     pub refreshing_magpie: bool,
-    pub refreshing_go: bool,
-    pub go_checked: Option<Instant>,
-    pub go_error: Option<&'static str>,
+    pub cli_limits: HashMap<Tool, CliCheck>,
     pub reading_limits: bool,
     pub routes: Option<Vec<smooth_core::usage::magpie::Route>>,
     pub live: Option<String>,
@@ -1411,7 +1416,7 @@ pub struct State {
     pub wifi_ask: Option<String>,
     /// Whether that password can be read while it is typed.
     pub wifi_show: bool,
-    /// The network in use, when it was clicked.
+    /// The saved or connected network with its actions expanded.
     pub wifi_open: Option<String>,
     /// The network that is forgotten if somebody says yes.
     pub wifi_forget: Option<String>,
@@ -1512,8 +1517,27 @@ impl State {
         (self.stats.down, self.stats.up) = (0., 0.);
     }
 
+    /// Expand a failed saved network once. Subsequent scans must respect a
+    /// manual collapse and never transfer a confirmation to another profile.
+    pub fn sync_wifi_actions(&mut self, next: &os::net::Net) {
+        if let Some(ssid) = &self.wifi_open {
+            let same = self
+                .net
+                .networks
+                .iter()
+                .find(|w| &w.ssid == ssid)
+                .is_some_and(|old| next.networks.iter().any(|w| &w.ssid == ssid && (w.known || w.connected) && w.known == old.known && w.profile == old.profile));
+            if !same {
+                (self.wifi_open, self.wifi_forget) = (None, None);
+            }
+        }
+        if !next.blocked && self.net.failed != next.failed && self.wifi_ask.is_none() && self.wifi_open.is_none() {
+            self.wifi_open = next.failed.clone().filter(|id| next.networks.iter().any(|w| w.known && !w.connected && &w.ssid == id));
+        }
+    }
+
     pub fn limits_busy(&self) -> bool {
-        self.reading_limits || self.refreshing_magpie || self.refreshing_go
+        self.reading_limits || self.refreshing_magpie || self.cli_limits.values().any(|check| check.busy)
     }
 
     pub fn palette(&self) -> Palette {
@@ -1672,9 +1696,7 @@ impl State {
             last_provider: None,
             refreshing_magpie: false,
             reading_limits: false,
-            refreshing_go: false,
-            go_checked: None,
-            go_error: None,
+            cli_limits: HashMap::new(),
             routes: None,
             live: None,
             live_loading: false,

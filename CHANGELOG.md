@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.70
+
+### Nice Smooth
+
+- Open an app’s own tray menu directly by right-clicking its taskbar button. Enable this in Apps and windows; Shift+right-click still opens Smooth’s menu. Smooth keeps its own menu when it cannot identify a single owner (#2453).
+- Open the Windows network list from Wi-Fi for Phone Link’s Instant Hotspot, even while scanning. The phone button opens pairing settings (#2454).
+- Right-click a saved Wi-Fi network to see its actions without connecting. Manage saved networks from the same row (upstream PR #2318).
+- Wi-Fi actions now stay tied to the network and profile you pressed, even if the list reorders before you release.
+- A delayed Disconnect request no longer disconnects a different network you just joined.
+- When two Wi-Fi profiles share a name, the connected profile supplies the signal strength and actions, even if another signal is stronger.
+- Choose a signed-in Muse Code CLI under AI limits to track session and weekly usage and reset times. This stays off until you choose the program (upstream PR #2455).
+- Smooth yields to screenshot tools such as Snow Shot when they reuse a capture window below the taskbar (#2370, upstream PR #2448).
+- Tray apps that request their own hover panel no longer get a Smooth tooltip over it. Apps that request a standard tooltip keep it (#2457).
+- If a tray icon changes owners or its callback changes under a stationary pointer, hover now follows the new registration without waiting for another mouse move.
+
 ## 0.6.69
 
 ### Nice Smooth

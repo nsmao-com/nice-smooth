@@ -143,7 +143,7 @@ impl Window {
 impl Plan {
     /// A cached gateway window past its reset is unknown, not a full allowance.
     pub fn available(&self, w: &Window, now: i64) -> bool {
-        w.resets_at == 0 || w.resets_at > now || !["magpie:", "gemini:", "opencode:", "opencode-go:"].iter().any(|prefix| self.id.starts_with(prefix))
+        w.resets_at == 0 || w.resets_at > now || !["magpie:", "gemini:", "opencode:", "opencode-go:", "muse:"].iter().any(|prefix| self.id.starts_with(prefix))
     }
 
     /// The one number that stands for the whole plan.
@@ -358,6 +358,42 @@ pub fn gemini(json: &str, id: &str, modified: i64) -> Option<Plan> {
     }
     let seen = windows.iter().map(|w| w.seen).max()?;
     Some(Plan { id: format!("gemini:{id}"), name: "Gemini".into(), maker: "Gemini".into(), windows, seen, ..Default::default() })
+}
+
+/// Muse reports percentages already, but uses milliseconds for both timestamps.
+pub fn muse(bytes: &[u8], now: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    if v["schemaVersion"] != 1 {
+        return None;
+    }
+    let a = v.get("allowance")?;
+    let seen = a["asOfMs"].as_i64().map(|t| t / 1000).filter(|t| *t > 0).unwrap_or(now).min(now);
+    let read = |key: &str, default| {
+        let w = a.get(key)?;
+        let used = w["usedPercent"].as_f64().filter(|u| (0.0..=100.0).contains(u))? as f32;
+        let resets_at = w["resetsAtMs"].as_i64()? / 1000;
+        let length = w["windowDurationMins"].as_i64().filter(|n| *n > 0).and_then(|n| n.checked_mul(60)).unwrap_or(default);
+        (resets_at > now).then(|| Window { seen, label: String::new(), used, resets_at, length })
+    };
+    let windows: Vec<_> = [read("window", 5 * 3600), read("weekly", 7 * DAY)].into_iter().flatten().collect();
+    (!windows.is_empty()).then(|| Plan { id: "muse:cli".into(), name: "Muse Code".into(), maker: "Muse".into(), windows, seen, ..Default::default() })
+}
+
+#[test]
+fn muse_windows_expire_independently() {
+    let json = br#"{"schemaVersion":1,"allowance":{"asOfMs":600000,"window":{"usedPercent":12,"resetsAtMs":700000},"weekly":{"usedPercent":3.5,"resetsAtMs":900000000}}}"#;
+    let p = muse(json, 600).unwrap();
+    assert_eq!(p.seen, 600);
+    let session = p.main(Number::Session, 600).unwrap();
+    assert_eq!((session.used, session.resets_at, session.length), (12., 700, 18000));
+    assert_eq!(p.main(Number::Week, 600).unwrap().used, 3.5);
+    assert_eq!(p.main(Number::Fullest, 700).unwrap().used, 3.5);
+    assert!(p.main(Number::Fullest, 900000).is_none());
+    assert!(muse(json, 900000).is_none());
+    let partial = br#"{"schemaVersion":1,"allowance":{"asOfMs":800000,"window":{"usedPercent":101,"resetsAtMs":700000},"weekly":{"usedPercent":0,"resetsAtMs":900000000,"windowDurationMins":60}}}"#;
+    let p = muse(partial, 600).unwrap();
+    assert_eq!((p.windows.len(), p.windows[0].length, p.seen), (1, 3600, 600));
+    assert!(muse(br#"{"schemaVersion":1,"allowance":{"window":{"usedPercent":22}}}"#, 600).is_none());
 }
 
 /// What Claude Code passes to a status line command on stdin.

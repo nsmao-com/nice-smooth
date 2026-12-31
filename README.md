@@ -382,7 +382,7 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
-| AI plan limits | the `https://` addresses you add and, if enabled, OpenCode Go through your selected CLI |
+| AI plan limits | the `https://` addresses you add and, if enabled, OpenCode Go and Muse Code through your selected CLIs |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
@@ -415,6 +415,12 @@ in the background to show the workspace's five-hour, weekly and monthly limits.
 The CLI handles authentication. Automatic queries run at most once every five minutes;
 **Refresh** queries immediately. **Reset** stops queries and removes the current reading.
 This is off by default and independent of the OpenCode Quota plugin.
+
+**Muse Code:** In *Settings → AI limits → Accounts*, select a trusted `muse.exe`
+(1.4.13 or later) after signing in to the CLI. Smooth runs `muse usage --json`
+to read session and weekly usage and reset times without starting a model turn.
+This is off by default. Automatic checks run at most every five minutes, independently
+of OpenCode Go. Use **Refresh** to check now or **Reset** to stop checking.
 
 **OpenCode Quota:** Enable it under *Settings → AI limits* or paste the full path of the
 `opencode-quota` folder or its `settings.jsonc` file into *Something else*. Smooth pairs enabled

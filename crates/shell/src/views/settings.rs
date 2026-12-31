@@ -600,6 +600,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.titles",
             "bar.labels",
             "bar.jumps",
+            "bar.right_click_tray",
             "bar.badges",
             "bar.progress_marks",
             "bar.follow_badges",
@@ -705,9 +706,23 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.search_key",
             "switcher.same_app",
         ],
-        Page::Ai => {
-            &["ai.t3", "ai.claude", "ai.codex", "ai.gemini", "ai.opencode", "tools.opencode_go", "ai.magpie", "ai.live", "ai.recover", "ai.number", "ai.count", "ai.detail", "ai.warn", "ai.history"]
-        }
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.gemini",
+            "ai.opencode",
+            "tools.opencode_go",
+            "tools.muse",
+            "ai.magpie",
+            "ai.live",
+            "ai.recover",
+            "ai.number",
+            "ai.count",
+            "ai.detail",
+            "ai.warn",
+            "ai.history",
+        ],
         Page::Feeds => &["weather.units", "weather.air", "weather.model"],
         Page::Privacy => &["feeds.mic_sessions", "feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1645,6 +1660,7 @@ fn apps(l: &mut List) {
         picks!(cfg.bar.open_on_screen, bar.open_on_screen; tr("Off") => OpenOnScreen::Off, tr("New windows") => OpenOnScreen::New, tr("All windows") => OpenOnScreen::All),
     );
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
+    l.toggle(tr("Right-click for the tray menu"), tr("Shift + right-click opens the Smooth menu"), cfg.bar.right_click_tray, |c| c.bar.right_click_tray ^= true);
     l.pick(
         tr("Several windows of an app"),
         "",
@@ -2278,14 +2294,16 @@ fn ai(l: &mut List) {
         cfg.ai.opencode,
         |c| c.ai.opencode ^= true,
     );
-    match cfg.tools.chosen(Tool::OpenCodeGo) {
-        Some(path) => {
-            l.button("OpenCode Go", path, tr("Reset"), Act::Set(Rc::new(|c| c.tools.opencode_go.clear())));
-            if let Some(error) = st.go_error {
-                l.note(tr(error));
+    for (tool, label, hint) in [(Tool::OpenCodeGo, "OpenCode Go", "Choose opencode.exe or opencode-cli.exe to query your limits"), (Tool::Muse, "Muse Code", "Choose muse.exe to query your limits")] {
+        match cfg.tools.chosen(tool) {
+            Some(path) => {
+                l.button(label, path, tr("Reset"), Act::Set(Rc::new(move |c| c.tools.slot(tool).clear())));
+                if let Some(error) = st.cli_limits.get(&tool).and_then(|s| s.error) {
+                    l.note(tr(error));
+                }
             }
+            None => l.button(label, tr(hint), tr("Choose"), Act::ChooseTool(tool)),
         }
-        None => l.button("OpenCode Go", tr("Choose opencode.exe or opencode-cli.exe to query your limits"), tr("Choose"), Act::ChooseTool(Tool::OpenCodeGo)),
     }
     for s in &cfg.ai.sources {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

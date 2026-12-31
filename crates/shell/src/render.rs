@@ -710,7 +710,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "wifi-forget" => {
             st.net.networks[1].known = true;
-            (st.wifi_ask, st.wifi_open, st.wifi_forget) = (None, Some("Lighthouse".into()), Some("Harbour Guest".into()));
+            (st.wifi_ask, st.wifi_open, st.wifi_forget) = (None, Some("Harbour Guest".into()), Some("Harbour Guest".into()));
             What::Quick(Quick::Wifi)
         }
         "wifi-joining" => {

@@ -1760,9 +1760,11 @@ mod tests {
         st.refreshing_magpie = true;
         assert!(!refresh(&st));
         st.refreshing_magpie = false;
-        st.refreshing_go = true;
-        assert!(!refresh(&st));
-        st.refreshing_go = false;
+        for cli in &crate::jobs::LIMIT_CLIS {
+            st.cli_limits.entry(cli.tool).or_default().busy = true;
+            assert!(!refresh(&st));
+            st.cli_limits.remove(&cli.tool);
+        }
         assert!(refresh(&st));
     }
 

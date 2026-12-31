@@ -38,6 +38,7 @@ pub struct Icon {
     missing_picture: bool,
     callback: u32,
     version: u32,
+    show_tip: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +343,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
+            }
+            if r.what == ADD || r.flags & (NIF_TIP.0 | NIF_SHOWTIP.0) != 0 {
+                o.show_tip = r.flags & NIF_SHOWTIP.0 != 0;
             }
             if r.flags & NIF_ICON.0 != 0 {
                 // A chat client may alternate real and empty pictures indefinitely.
@@ -1290,10 +1294,15 @@ pub struct Hover {
     over: Option<(Icon, (i32, i32), bool)>,
 }
 impl Hover {
+    /// A repaint may put a new owner under an unmoving pointer. Text and
+    /// picture updates alone must not restart a live popup's hover timer.
+    pub fn changed(&self, next: Option<&Icon>) -> bool {
+        let key = |i: &Icon| (i.hwnd, i.uid, i.guid, i.callback, i.version, i.show_tip);
+        self.over.as_ref().is_some_and(|(old, ..)| next.map(key) != Some(key(old)))
+    }
+
     pub fn to(&mut self, i: &Icon, x: i32, y: i32, place: RECT) {
-        // The picture, the text and the place in the list may change meanwhile.
-        let same = |o: &Icon| (o.hwnd, o.uid, o.guid, o.callback, o.version) == (i.hwnd, i.uid, i.guid, i.callback, i.version);
-        if !self.over.as_ref().is_some_and(|o| same(&o.0)) {
+        if self.over.is_none() || self.changed(Some(i)) {
             self.end();
             if !reachable(i) {
                 return;
@@ -1312,21 +1321,23 @@ impl Hover {
             tell(i, WM_MOUSEMOVE, x, y);
         }
     }
-    /// The pointer has rested there for as long as it takes to show a tooltip.
-    pub fn rest(&mut self) {
+    /// Version 4 owners supply their own popup unless they request NIF_SHOWTIP.
+    /// Return whether the shell should leave the text bubble out.
+    pub fn rest(&mut self) -> bool {
         if let Some((i, (x, y), rested @ false)) = &mut self.over {
             *rested = true;
             tell(i, WM_MOUSEHOVER, *x, *y);
-            if i.version >= 4 {
+            if i.version >= 4 && !i.show_tip {
                 tell(i, NIN_POPUPOPEN, *x, *y);
             }
         }
+        self.over.as_ref().is_some_and(|(i, ..)| i.version >= 4 && !i.show_tip && reachable(i))
     }
     pub fn end(&mut self) {
         let Some((i, (x, y), rested)) = self.over.take() else { return };
         PLACES.lock().unwrap().hovered = None;
         tell(&i, WM_MOUSELEAVE, x, y);
-        if rested && i.version >= 4 {
+        if rested && i.version >= 4 && !i.show_tip {
             tell(&i, NIN_POPUPCLOSE, x, y);
         }
     }
@@ -1960,20 +1971,37 @@ mod tests {
         hover.to(&i, -30, 20, place);
         assert_eq!(PLACES.lock().unwrap().hovered.map(|l| l.place), Some(place));
         i.tip = "new".into();
+        assert!(!hover.changed(Some(&i)));
+        let mut updated = i.clone();
+        updated.callback += 1;
+        assert!(hover.changed(Some(&updated)));
+        updated = i.clone();
+        updated.uid += 1;
+        assert!(hover.changed(Some(&updated)));
+        assert!(hover.changed(None));
         hover.to(&i, -30, 20, place);
-        hover.rest();
-        hover.rest();
+        assert!(hover.rest());
+        assert!(hover.rest());
         hover.end();
         hover.end();
         assert!(PLACES.lock().unwrap().hovered.is_none());
         assert_eq!(PLACES.lock().unwrap().find(0, i.hwnd, i.uid).unwrap().place, place);
+        let mut icons = vec![i.clone()];
+        request.what = MODIFY;
+        request.flags = NIF_TIP.0 | NIF_SHOWTIP.0;
+        apply(&mut icons, &request, |_| None, drop).unwrap();
+        request.flags = NIF_ICON.0;
+        apply(&mut icons, &request, |_| None, drop).unwrap();
+        hover.to(&icons[0], 5, 6, place);
+        assert!(!hover.rest());
+        hover.end();
         i.version = 0;
         hover.to(&i, 5, 6, place);
-        hover.rest();
+        assert!(!hover.rest());
         hover.end();
         i.version = 3;
         click(&i, Click::Right, -30, 20, place);
-        assert_eq!(GOT.with_borrow(Vec::len), 5);
+        assert_eq!(GOT.with_borrow(Vec::len), 8);
         unsafe {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, Some(h), CALLBACK, CALLBACK, PM_REMOVE).as_bool() {
@@ -1999,6 +2027,9 @@ mod tests {
                 WM_MOUSEHOVER,
                 WM_MOUSELEAVE,
                 WM_MOUSEMOVE,
+                WM_MOUSEHOVER,
+                WM_MOUSELEAVE,
+                WM_MOUSEMOVE,
                 WM_RBUTTONDOWN,
                 WM_RBUTTONUP,
                 WM_CONTEXTMENU,
@@ -2008,8 +2039,10 @@ mod tests {
                 WM_CONTEXTMENU
             ]
         );
-        assert!(got[5..12].iter().all(|g| g.0 == 3));
-        assert_eq!(got[15].0, 0x0006_0005);
+        // Both v4 hover modes carry coordinates. Legacy hover and clicks carry the id.
+        assert!(got[5..8].iter().all(|g| g.0 == 0x0006_0005));
+        assert!(got[8..15].iter().all(|g| g.0 == 3));
+        assert!(got[15..].iter().all(|g| g.0 == 0x0006_0005));
     }
     #[test]
     fn badges_come_change_and_go() {

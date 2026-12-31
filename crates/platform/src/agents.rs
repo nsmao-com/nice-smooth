@@ -152,9 +152,27 @@ fn bounded_output(c: &mut Command, timeout: Duration, most: u64) -> Option<Vec<u
     None
 }
 
-pub fn opencode_cli(path: &str) -> bool {
+fn local_cli(path: &str, names: &[&str]) -> bool {
     let p = Path::new(path);
-    p.is_absolute() && !path.starts_with(['\\', '/']) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("opencode.exe") || n.eq_ignore_ascii_case("opencode-cli.exe"))
+    p.is_absolute() && !path.starts_with(['\\', '/']) && p.file_name().is_some_and(|n| names.iter().any(|name| n.eq_ignore_ascii_case(name)))
+}
+
+pub fn opencode_cli(path: &str) -> bool {
+    local_cli(path, &["opencode.exe", "opencode-cli.exe"])
+}
+
+pub fn muse_cli(path: &str) -> bool {
+    local_cli(path, &["muse.exe"])
+}
+
+pub fn muse(path: &str) -> Result<smooth_core::usage::Plan, &'static str> {
+    if !muse_cli(path) || !Path::new(path).is_file() {
+        return Err("Choose muse.exe to query your limits");
+    }
+    let mut cmd = Command::new(path);
+    cmd.current_dir(system("")).args(["usage", "--json"]);
+    let bytes = bounded_output(&mut cmd, Duration::from_secs(10), 256 << 10).ok_or("Could not query Muse Code. Check the CLI and sign-in.")?;
+    smooth_core::usage::muse(&bytes, crate::util::now()).ok_or("No limits in there")
 }
 
 pub fn opencode_go(path: &str) -> Result<smooth_core::usage::Plan, &'static str> {
@@ -169,7 +187,11 @@ pub fn opencode_go(path: &str) -> Result<smooth_core::usage::Plan, &'static str>
 }
 
 #[test]
-fn go_requires_an_explicit_local_cli() {
+fn limits_require_an_explicit_local_cli() {
+    assert!(muse_cli(r"C:\Program Files\Muse.exe"));
+    for path in ["muse.exe", r"\\host\share\muse.exe", "D:/muse.exe usage", "D:/muse.cmd", "D:/opencode.exe"] {
+        assert!(!muse_cli(path));
+    }
     for path in [r"C:\Program Files\OpenCode.exe", r"D:\Tools\opencode-cli.EXE"] {
         assert!(opencode_cli(path));
     }

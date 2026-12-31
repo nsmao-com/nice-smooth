@@ -14,6 +14,11 @@ const W: f32 = 384.0;
 const PAD: f32 = 16.0;
 // Let the network redirect the user's browser. Never probe in the background.
 const PORTAL: &str = "http://www.msftconnecttest.com/redirect";
+// Phone Link's Instant Hotspot is offered by Windows, not by the WLAN scan.
+const WINDOWS_WIFI: &str = "ms-availablenetworks:";
+const PHONE_LINK: &str = "ms-settings:mobile-devices-addphone-direct";
+const WIFI_SETTINGS: &str = "ms-settings:network-wifi";
+const KNOWN_WIFI: &str = "ms-settings:network-wifisettings";
 const TRAY_COLS: usize = 8;
 const PRIVACY_ROW: f32 = 60.0;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
@@ -197,10 +202,24 @@ fn one_click_does_not_cut_the_connection() {
     assert!(!st.masked(Field::WifiPassword));
 
     // One that could not be joined can be forgotten, if there is something to forget.
-    (st.net.joining, st.net.failed) = (None, Some("other".into()));
+    (st.net.joining, st.wifi_open) = (None, None);
     assert!(!opened(&st, &other));
     let saved = Wifi { known: true, ..other };
+    let mut next = st.net.clone();
+    next.failed = Some("other".into());
+    next.networks = vec![saved.clone()];
+    st.sync_wifi_actions(&next);
     assert!(opened(&st, &saved));
+    st.net = next.clone();
+    st.wifi_open = None;
+    st.sync_wifi_actions(&next);
+    assert!(!opened(&st, &saved));
+    st.wifi_open = Some("other".into());
+    st.wifi_forget = st.wifi_open.clone();
+    next.networks[0].profile = "replacement".into();
+    st.sync_wifi_actions(&next);
+    assert!(st.wifi_open.is_none() && st.wifi_forget.is_none());
+    st.wifi_open = Some("other".into());
     st.net.joining = Some("other".into());
     assert!(!opened(&st, &saved));
 }
@@ -938,16 +957,24 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
     let on = st.net.wifi.unwrap_or(false);
     head(ui, &mut a, "Wi-Fi", st.net.wifi.map(|on| (on, Act::Wifi(!on))));
     let mut foot = a.cut_bottom(36.0);
-    if on && st.net.blocked {
-        ui.icon_button(foot.cut_left(36.0), g::REFRESH, tr("Refresh"), Act::RefreshWifi);
+    if on {
+        let refresh = foot.cut_left(36.);
         foot.cut_left(8.0);
-        let half = (foot.w - 8.0) * 0.5;
-        ui.button(foot.cut_left(half), None, tr("Windows networks"), Kind::Normal, Act::Url("ms-availablenetworks:".into()));
-        foot.cut_left(8.0);
-    } else if on {
-        refresh_button(ui, &mut foot, st.net.scanning, Act::RefreshWifi);
+        if st.net.scanning {
+            ui.icon_button(refresh, g::REFRESH, tr("Refreshing…"), Act::None).glow = None;
+        } else {
+            ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshWifi);
+        }
+        let settings = foot.cut_right(36.);
+        foot.cut_right(8.);
+        let phone = foot.cut_right(36.);
+        foot.cut_right(8.);
+        ui.button(foot, Some(g::HOTSPOT), tr("Windows networks"), Kind::Normal, Act::Url(WINDOWS_WIFI.into())).tip = Some(tr("Phone Link instant hotspot").into());
+        ui.icon_button(phone, g::PHONE, "Phone Link", Act::Url(PHONE_LINK.into()));
+        ui.icon_button(settings, g::SETTINGS, tr("Network settings"), Act::Url(WIFI_SETTINGS.into()));
+    } else {
+        ui.button(foot, Some(g::SETTINGS), tr("Network settings"), Kind::Normal, Act::Url(WIFI_SETTINGS.into()));
     }
-    ui.button(foot, None, tr("Network settings"), Kind::Normal, Act::Url("ms-settings:network-wifi".into()));
     a.cut_bottom(10.0);
     if !on {
         ui.empty(a, g::WIFI[0], tr("Wi-Fi is off"), "");
@@ -979,11 +1006,10 @@ fn device(st: &State, d: &Bluetooth) -> Option<Act> {
     }
 }
 
-/// Whether there are buttons under a network: when the one in use was clicked, and when a saved one could not be joined.
-/// Its password may have changed, and Windows asks for the new one only after the old one is forgotten.
+/// Saved rows can be expanded without joining. A failed join still offers Forget.
 fn opened(st: &State, w: &Wifi) -> bool {
     let is = |n: &Option<String>| n.as_deref() == Some(&w.ssid);
-    !is(&st.net.joining) && if w.connected || st.net.blocked { is(&st.wifi_open) } else { w.known && is(&st.net.failed) }
+    !is(&st.net.joining) && (w.connected || w.known) && is(&st.wifi_open)
 }
 
 fn wifi_extra_rows(st: &State) -> usize {
@@ -1160,6 +1186,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 };
                 if let Some(act) = act {
                     let spot = ui.spot(r, &w.ssid, 12.0, act);
+                    spot.alt = if w.known || w.connected { Act::Network(w.ssid.clone()) } else { Act::Url(WIFI_SETTINGS.into()) };
                     spot.role = Role::Radio(w.connected);
                     if let Some(message) = warning {
                         spot.detail = message.into();
@@ -1206,11 +1233,15 @@ pub fn body(ui: &mut Ui, q: Quick) {
                         f.cut_left(12.0);
                         ui.text(tr("Forget this network?"), f, 13.0, 400, c.text);
                     } else {
+                        let settings = f.cut_right(36.);
+                        f.cut_right(8.);
+                        let (label, url) = if w.known { (tr("Saved networks"), KNOWN_WIFI) } else { (tr("Network settings"), WIFI_SETTINGS) };
+                        ui.icon_button(settings, g::SETTINGS, label, Act::Url(url.into()));
                         if w.connected {
                             let half = if w.known { (f.w - 8.0) / 2.0 } else { f.w };
-                            ui.button(f.cut_left(half), None, tr("Disconnect"), Kind::Normal, Act::Disconnect);
+                            ui.button(f.cut_left(half), None, tr("Disconnect"), Kind::Normal, Act::Disconnect(w.ssid.clone(), w.profile.clone()));
                             f.cut_left(8.0);
-                        } else if st.net.blocked {
+                        } else if w.known {
                             let half = (f.w - 8.0) * 0.5;
                             ui.button(f.cut_left(half), None, tr("Connect"), Kind::Primary, Act::Connect(w.ssid.clone(), false));
                             f.cut_left(8.0);
@@ -1617,6 +1648,41 @@ mod tests {
         assert!(hits(&st).iter().find(login).is_none());
     }
     #[test]
+    fn wifi_actions_keep_the_native_list_and_saved_profile_controls_separate() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e, ctx) = (state(), Easel::new(), screen(540.));
+        st.net.wifi = Some(true);
+        st.net.networks = ["home", "work", "guest"].map(|ssid| Wifi { ssid: ssid.into(), known: ssid != "guest", connected: ssid == "home", secure: true, ..Default::default() }).into();
+        let panel = |st: &State| e.draw(st, ctx, size(st, ctx, Quick::Wifi), |ui| draw(ui, Quick::Wifi));
+        let rows = |st: &State| {
+            let (area, height) = panel(st).body.unwrap();
+            let page = e.draw(st, ctx, (area.w, height), |ui| body(ui, Quick::Wifi));
+            assert!(page.spots.iter().all(|s| s.r.bottom() <= height && s.r.right() <= area.w));
+            page.spots
+        };
+        for scanning in [true, false] {
+            st.net.scanning = scanning;
+            let p = panel(&st);
+            for link in [WINDOWS_WIFI, PHONE_LINK, WIFI_SETTINGS] {
+                assert!(p.spots.iter().any(|s| matches!(&s.act, Act::Url(u) if u == link)));
+            }
+            assert_eq!(p.spots.iter().any(|s| matches!(s.act, Act::RefreshWifi)), !scanning);
+            assert!(!p.spots.iter().any(|s| matches!(s.act, Act::Hotspot(_))));
+        }
+        let buttons = rows(&st);
+        let saved = buttons.iter().find(|s| s.label == "work").unwrap();
+        assert!(matches!(&saved.act, Act::Connect(id, false) if id == "work"));
+        assert!(matches!(&saved.alt, Act::Network(id) if id == "work"));
+        assert!(buttons.iter().any(|s| s.label == "guest" && matches!(&s.alt, Act::Url(u) if u == WIFI_SETTINGS)));
+        st.wifi_open = Some("work".into());
+        let expanded = rows(&st);
+        assert!(expanded.iter().any(|s| matches!(&s.act, Act::Url(u) if u == KNOWN_WIFI)));
+        assert!(expanded.iter().any(|s| matches!(&s.act, Act::AskForget(Some(id)) if id == "work")));
+        assert!(!expanded.iter().any(|s| matches!(s.act, Act::Forget(_) | Act::Disconnect(..))));
+        st.net.joining = st.wifi_open.clone();
+        assert!(!rows(&st).iter().any(|s| s.label == "work" || matches!(s.act, Act::AskForget(_))));
+    }
+    #[test]
     fn saved_wifi_rows_are_actionable_without_nearby_access() {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, easel, ctx) = (state(), Easel::new(), screen(440.));
@@ -1640,11 +1706,11 @@ mod tests {
         assert_eq!(rows(&st).iter().filter(|s| matches!(s.act, Act::Network(_))).count(), 2);
         st.wifi_open = Some("other".into());
         assert!(rows(&st).iter().any(|s| matches!(&s.act, Act::Connect(name, false) if name == "other")));
-        assert!(!rows(&st).iter().any(|s| matches!(s.act, Act::Disconnect | Act::Forget(_))));
+        assert!(!rows(&st).iter().any(|s| matches!(s.act, Act::Disconnect(..) | Act::Forget(_))));
         st.wifi_forget = st.wifi_open.clone();
         assert!(rows(&st).iter().any(|s| matches!(&s.act, Act::Forget(name) if name == "other")));
         st.wifi_open = Some("current".into());
-        assert!(rows(&st).iter().any(|s| matches!(s.act, Act::Disconnect)));
+        assert!(rows(&st).iter().any(|s| matches!(&s.act, Act::Disconnect(id, profile) if id == "current" && profile == id)));
         st.net.wifi = Some(false);
         assert!(panel(&st).body.is_none());
     }

@@ -681,6 +681,16 @@ pub fn raise(h: isize) {
         let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
+/// Keep both layers in the topmost band. Unlike below(), this must not
+/// demote the bar when the other window is hidden after a snip.
+pub fn behind_capture(h: isize, capture: isize) {
+    unsafe {
+        if GetWindowLongW(hwnd(h), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 && GetWindowLongW(hwnd(capture), GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+            let _ = SetWindowPos(hwnd(h), Some(hwnd(capture)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+}
+
 /// Right below a window of another program, which then has nothing of ours in front of it. If that one stays on top by itself,
 /// not being on top is enough. Some do so for a moment only, and to follow them there would be to end up in front again.
 pub fn below(h: isize, other: isize) {

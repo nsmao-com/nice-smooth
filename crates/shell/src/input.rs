@@ -1072,8 +1072,8 @@ impl App {
         if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
-        if matches!(s.act, Act::Tray(_)) {
-            self.tray_hover.rest();
+        if matches!(s.act, Act::Tray(_)) && self.tray_hover.rest() {
+            return;
         }
         // An open panel says more than the bubble of an island, which would lie on top of it. One that has grown out of its
         // island is in the place of that, and what is in it still has something to say.
@@ -1332,6 +1332,7 @@ impl App {
                             self.dirty |= topic::SEARCH;
                         }
                         let act = match (&spot.alt, slot) {
+                            (_, Slot::Bar(Island::Apps)) if self.st.cfg.bar.right_click_tray && !shift && !matches!(spot.alt, Act::None) => app_right_click(spot.alt, |id| self.live_tray(id, None)),
                             (Act::None, Slot::Bar(i)) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::BarIsland(i))),
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
@@ -2905,7 +2906,11 @@ impl App {
             if let Some(n) = self.index(w) {
                 let over = self.hover;
                 let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (w, s, p));
-                if hit == over && (before.hover != after.hover || before.app != after.app) {
+                let tray = hit.and_then(|(_, slot, place)| match self.screens[n].spot(slot, place?)?.0.act {
+                    Act::Tray(i) => self.st.tray.get(i),
+                    _ => None,
+                });
+                if hit == over && (before.hover != after.hover || before.app != after.app || self.tray_hover.changed(tray)) {
                     self.hover = None;
                     self.point(n, Some((x, y)));
                 } else if hit == over {
@@ -3805,6 +3810,7 @@ pub(crate) enum PressTarget {
     Launch(String, String),
     Program(String, Vec<smooth_core::stats::Instance>),
     Tray(smooth_platform::tray::IconId),
+    Wifi(String, String, &'static str),
     Notice(u64, String),
     Emoji(usize),
     Label(String),
@@ -3813,6 +3819,25 @@ pub(crate) enum PressTarget {
 fn wait_for_launch(st: &State, act: &Act, monitor: isize, click: Click, previous: Option<&(isize, String)>) -> bool {
     let Act::App(id) = act else { return false };
     st.cfg.bar.double_click_launch && click != Click::Tap && !(click == Click::Double && previous.is_some_and(|(m, app)| *m == monitor && app == id)) && st.windows_on(id, monitor).is_empty()
+}
+
+fn app_right_click(menu: Act, live: impl FnOnce(&str) -> Option<usize>) -> Act {
+    if let Act::Open(What::Menu(Menu::App(id) | Menu::One(id, _))) = &menu {
+        if let Some(i) = live(id) {
+            return Act::TrayMenu(i);
+        }
+    }
+    menu
+}
+
+#[test]
+fn direct_tray_click_preserves_the_window_menu_when_no_owner_matches() {
+    for m in [Menu::App("Steam".into()), Menu::One("Steam".into(), 8)] {
+        let menu = Act::Open(What::Menu(m));
+        assert!(matches!(app_right_click(menu.clone(), |id| (id == "Steam").then_some(3)), Act::TrayMenu(3)));
+        assert!(matches!(app_right_click(menu, |_| None), Act::Open(What::Menu(Menu::App(_) | Menu::One(_, 8)))));
+    }
+    assert!(matches!(app_right_click(Act::Open(What::Menu(Menu::System)), |_| panic!()), Act::Open(What::Menu(Menu::System))));
 }
 
 fn admin_click(st: &State, act: &Act) -> Option<Act> {
@@ -3863,6 +3888,18 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
         }
     }
     match act {
+        Act::Disconnect(ssid, profile) => return PressTarget::Wifi(ssid.clone(), profile.clone(), "disconnect"),
+        Act::Connect(ssid, _) | Act::Network(ssid) | Act::AskForget(Some(ssid)) | Act::Forget(ssid) => {
+            let action = match act {
+                Act::Connect(_, true) => "password",
+                Act::Connect(_, false) => "connect",
+                Act::Network(_) => "expand",
+                Act::AskForget(_) => "confirm",
+                _ => "forget",
+            };
+            let row = st.net.networks.iter().find(|w| w.ssid == *ssid);
+            return PressTarget::Wifi(ssid.clone(), row.map(|w| w.profile.clone()).unwrap_or_default(), action);
+        }
         Act::Toggle(What::BarFolder(id)) => return PressTarget::App(folders::key(*id), None),
         Act::NoteOpen(id) | Act::NoteDismiss(id) | Act::ReadNote(Some(id)) => return PressTarget::Notice(*id, label.into()),
         Act::InsertEmoji(id) => return PressTarget::Emoji(*id),
@@ -3887,6 +3924,17 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
     PressTarget::Label(label.to_owned())
 }
 
+#[test]
+fn refreshing_wifi_cannot_transfer_a_press_to_another_profile_or_action() {
+    let mut st = crate::ui::tests::state();
+    st.net.networks = vec![smooth_platform::net::Wifi { ssid: "home".into(), profile: "home 1".into(), known: true, ..Default::default() }];
+    let ask = Act::AskForget(Some("home".into()));
+    let target = press_target(&st, &ask, "Forget");
+    assert!(target != press_target(&st, &Act::Forget("home".into()), "Forget"));
+    assert!(target != press_target(&st, &Act::AskForget(Some("office".into())), "Forget"));
+    st.net.networks[0].profile = "home 2".into();
+    assert!(target != press_target(&st, &ask, "Forget"));
+}
 #[test]
 fn start_drag_keeps_the_pressed_identity_and_leaves_pins_alone() {
     let mut st = crate::ui::tests::state();

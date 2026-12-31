@@ -39,7 +39,25 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static MAGPIE: Turn = Turn(AtomicU64::new(0));
-pub static OPENCODE_GO: Turn = Turn(AtomicU64::new(0));
+pub struct LimitCli {
+    pub tool: Tool,
+    pub prefix: &'static str,
+    pub turn: Turn,
+    name: &'static str,
+    query: fn(&str) -> Result<Plan, &'static str>,
+}
+pub static LIMIT_CLIS: [LimitCli; 2] = [
+    LimitCli { tool: Tool::OpenCodeGo, prefix: "opencode-go:", turn: Turn(AtomicU64::new(0)), name: "OpenCode Go", query: os::agents::opencode_go },
+    LimitCli { tool: Tool::Muse, prefix: "muse:", turn: Turn(AtomicU64::new(0)), name: "Muse Code", query: os::agents::muse },
+];
+
+/// Keep CLI accounts after file readings and before Magpie, regardless of arrival order.
+pub fn limit_order(id: &str) -> usize {
+    if id.starts_with("magpie:") {
+        return LIMIT_CLIS.len() + 1;
+    }
+    LIMIT_CLIS.iter().position(|cli| id.starts_with(cli.prefix)).map_or(0, |i| i + 1)
+}
 pub static LIMITS: Turn = Turn(AtomicU64::new(0));
 pub static ROUTES: Turn = Turn(AtomicU64::new(0));
 pub static LIVE: Turn = Turn(AtomicU64::new(0));
@@ -128,7 +146,7 @@ pub enum Msg {
     Github(u64, Vec<(Date, u8, u32)>),
     Limits(u64, Option<(Vec<Plan>, Found)>),
     Magpie(u64, Option<usage::magpie::Reading>),
-    OpenCodeGo(u64, Result<Plan, &'static str>),
+    CliLimits(&'static LimitCli, u64, Result<Plan, &'static str>),
     Routes(u64, Vec<usage::magpie::Route>),
     Applied(u64, bool),
     Live(u64, Option<usage::magpie::Activity>),
@@ -746,14 +764,14 @@ pub fn unpair(link: &Link, device: u128) {
     thread("unpair", move || link.send(Msg::Unpaired(device, os::net::unpair(device).unwrap_or(false))));
 }
 
-pub fn opencode_go(link: &Link, path: String) {
-    let (send, turn) = (link.clone(), OPENCODE_GO.next());
-    if !os::util::try_thread("OpenCode Go", move || {
-        if OPENCODE_GO.counts(turn) {
-            send.send(Msg::OpenCodeGo(turn, os::agents::opencode_go(&path)));
+pub fn cli_limits(link: &Link, cli: &'static LimitCli, path: String) {
+    let (send, turn) = (link.clone(), cli.turn.next());
+    if !os::util::try_thread(cli.name, move || {
+        if cli.turn.counts(turn) {
+            send.send(Msg::CliLimits(cli, turn, (cli.query)(&path)));
         }
     }) {
-        link.send(Msg::OpenCodeGo(turn, Err("Could not query OpenCode Go. Check the CLI and sign-in.")));
+        link.send(Msg::CliLimits(cli, turn, Err("That did not work")));
     }
 }
 

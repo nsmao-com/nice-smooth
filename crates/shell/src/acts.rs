@@ -1107,10 +1107,10 @@ impl App {
                 self.st.wifi_open = open;
                 self.dirty |= topic::VIEW;
             }
-            Act::Disconnect => {
+            Act::Disconnect(ssid, profile) => {
                 self.st.wifi_open = None;
                 self.dirty |= topic::VIEW;
-                let _ = self.to.net.send(net::Cmd::Disconnect);
+                let _ = self.to.net.send(net::Cmd::Disconnect(ssid, profile));
             }
             Act::ShowPassword => {
                 self.st.wifi_show ^= true;
@@ -1240,16 +1240,16 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => {
+                if at.slot == Slot::Bar(Island::Apps) {
+                    self.close(false);
+                }
                 self.tray_icon(i, at, tray::Click::Right);
             }
             Act::AppTrayMenu(id, expected) => {
                 // The list may have been reordered, or the window reused, since the menu opened.
-                if let Some(index) = self.st.app_tray_index(&id).filter(|_| !self.run.hands_off) {
-                    let icon = &self.st.tray[index];
-                    if icon.id() == expected && tray::reachable(icon) && util::process_path(tray::owner_pid(icon)).is_some_and(|path| path.eq_ignore_ascii_case(&icon.owner_exe)) {
-                        self.tray_icon(index, at, tray::Click::Right);
-                        return;
-                    }
+                if let Some(index) = self.live_tray(&id, Some(expected)) {
+                    self.tray_icon(index, at, tray::Click::Right);
+                    return;
                 }
                 // The target went away, so no native menu will take the keyboard.
                 self.leave_menu();
@@ -1677,6 +1677,14 @@ impl App {
         }
         self.dirty |= topic::NOTES;
     }
+    pub(crate) fn live_tray(&self, id: &str, expected: Option<tray::IconId>) -> Option<usize> {
+        let index = self.st.app_tray_index(id).filter(|_| !self.run.hands_off)?;
+        let icon = &self.st.tray[index];
+        if expected.is_some_and(|e| icon.id() != e) || !tray::reachable(icon) {
+            return None;
+        }
+        util::process_path(tray::owner_pid(icon))?.eq_ignore_ascii_case(&icon.owner_exe).then_some(index)
+    }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         if c != tray::Click::Left {
             self.tray_click = None;
@@ -1685,8 +1693,9 @@ impl App {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             // An open overflow panel may share the tray island's surface.
-            let edge = self.st.edge_for(at.monitor, Island::Tray);
-            let on_bar = screen.surface(at.slot).is_some_and(|s| s.what == What::Island(Island::Tray));
+            let island = if at.slot == Slot::Bar(Island::Apps) { Island::Apps } else { Island::Tray };
+            let edge = self.st.edge_for(at.monitor, island);
+            let on_bar = screen.surface(at.slot).is_some_and(|s| s.what == What::Island(island));
             let point = tray_anchor((at.x, at.y), on_bar.then_some(edge), screen.ctx.h, crate::layout::band(&self.st, at.monitor, edge));
             let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.

@@ -917,12 +917,23 @@ pub fn capture_above(show: isize, m: &crate::util::Monitor) -> bool {
     if show == 0 {
         return false;
     }
-    let screen = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
     let above = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDPREV).ok() };
     // Bound the walk in case the Z order changes underneath us.
-    std::iter::successors(Some(hwnd(show)), above).skip(1).take(128).any(|w| unsafe {
+    std::iter::successors(Some(hwnd(show)), above).skip(1).take(128).any(|w| capture_on(id(w), m))
+}
+
+fn capture_style(ex: WINDOW_EX_STYLE) -> bool {
+    ex.contains(WS_EX_TOPMOST) && !ex.contains(WS_EX_TRANSPARENT)
+}
+
+/// A capture tool can reuse an existing topmost window below Smooth.
+/// Recheck the actual frame, visibility and owner after dispatch.
+pub fn capture_on(h: isize, m: &crate::util::Monitor) -> bool {
+    let w = hwnd(h);
+    let screen = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
+    unsafe {
         let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
-        if !ex.contains(WS_EX_TOPMOST) || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+        if !capture_style(ex) || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
             return false;
         }
         let mut frame = RECT::default();
@@ -934,7 +945,7 @@ pub fn capture_above(show: isize, m: &crate::util::Monitor) -> bool {
             return false;
         }
         capture_covers(screen, visible_bounds(w, frame, Some(frame), ex), || process_path(owner))
-    })
+    }
 }
 
 fn capture_covers(screen: RECT, visible: Option<RECT>, program: impl FnOnce() -> Option<String>) -> bool {
@@ -1211,6 +1222,8 @@ pub fn hide_bubble(h: isize) {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    /// A topmost window was shown, possibly a reused snipping overlay.
+    Capture(isize),
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
     List,
     /// Another process took the foreground.
@@ -1325,6 +1338,7 @@ pub fn watch(post: Post<Change>) {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     _ if ev == EVENT_OBJECT_UNCLOAKED => return tell(Change::List),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    _ if capture_style(WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32)) && unsafe { GetAncestor(h, GA_ROOT) } == h => return tell(Change::Capture(id(h))),
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -1671,6 +1685,11 @@ mod tests {
         let main = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
         let snip = || Some(r"C:\Windows\System32\SnippingTool.exe".into());
         assert!(capture_covers(left, Some(left), snip));
+        assert!(capture_covers(main, Some(main), || Some("snow_shot.exe".into())));
+        let tool = WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+        assert!(capture_style(tool | WS_EX_TOPMOST));
+        assert!(!capture_style(tool | WS_EX_TOPMOST | WS_EX_TRANSPARENT));
+        assert!(!capture_style(tool));
         assert!(capture_covers(main, Some(RECT { left: -1920, top: -180, ..main }), || Some("ScreenClippingHost.exe".into())));
         for other in [Some(main), None, Some(RECT { top: 0, ..left })] {
             assert!(!capture_covers(left, other, || panic!("no process lookup for a partial picture")));

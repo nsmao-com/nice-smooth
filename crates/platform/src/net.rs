@@ -197,7 +197,8 @@ pub enum Cmd {
     ConnectProfile(String),
     /// See whether joining this network has worked; so many looks are left, whether to forget on failure, and which attempt it was.
     Check(String, u8, bool, u32),
-    Disconnect,
+    /// Only disconnect the network that was on the selected row.
+    Disconnect(String, String),
     /// Drop what Windows has saved about this network, and leave it.
     Forget(String, String),
 }
@@ -252,6 +253,30 @@ struct Entry {
     wifi: Wifi,
     auth: DOT11_AUTH_ALGORITHM,
     cipher: DOT11_CIPHER_ALGORITHM,
+}
+impl Entry {
+    /// Windows can list several profiles for one SSID. A stronger neighbour
+    /// must not supply the profile for actions on the active connection.
+    fn merge(&mut self, next: Entry) {
+        if next.wifi.connected {
+            *self = next;
+        } else if !self.wifi.connected {
+            let w = &mut self.wifi;
+            if (!w.secure && next.wifi.secure) || (w.secure == next.wifi.secure && next.wifi.signal > w.signal) {
+                self.auth = next.auth;
+                self.cipher = next.cipher;
+            }
+            w.signal = w.signal.max(next.wifi.signal);
+            w.known |= next.wifi.known;
+            w.secure |= next.wifi.secure;
+            if w.profile.is_empty() {
+                w.profile = next.wifi.profile;
+            }
+        }
+    }
+}
+fn still_connected(rows: &[Wifi], ssid: &str, profile: &str) -> bool {
+    rows.iter().any(|w| w.connected && w.ssid == ssid && w.profile == profile)
 }
 fn profile_rows(names: impl IntoIterator<Item = String>, current: Option<&str>) -> Vec<Wifi> {
     let mut rows = Vec::new();
@@ -318,22 +343,10 @@ impl Wlan {
                     connected: n.dwFlags & 1 != 0,
                     profile: crate::util::text(&n.strProfileName),
                 };
-                match out.iter_mut().find(|o| o.wifi.ssid == w.ssid) {
-                    Some(o) => {
-                        if (!o.wifi.secure && w.secure) || (w.secure == o.wifi.secure && w.signal > o.wifi.signal) {
-                            o.auth = n.dot11DefaultAuthAlgorithm;
-                            o.cipher = n.dot11DefaultCipherAlgorithm;
-                        }
-                        o.wifi.signal = o.wifi.signal.max(w.signal);
-                        o.wifi.known |= w.known;
-                        // Two different ones can have the same name. Better to ask for a password in vain.
-                        o.wifi.secure |= w.secure;
-                        if o.wifi.profile.is_empty() {
-                            o.wifi.profile = w.profile;
-                        }
-                        o.wifi.connected |= w.connected;
-                    }
-                    None => out.push(Entry { wifi: w, auth: n.dot11DefaultAuthAlgorithm, cipher: n.dot11DefaultCipherAlgorithm }),
+                let entry = Entry { wifi: w, auth: n.dot11DefaultAuthAlgorithm, cipher: n.dot11DefaultCipherAlgorithm };
+                match out.iter_mut().find(|o| o.wifi.ssid == entry.wifi.ssid) {
+                    Some(o) => o.merge(entry),
+                    None => out.push(entry),
                 }
             }
             WlanFreeMemory(l as _);
@@ -365,6 +378,14 @@ impl Wlan {
             let rows = profile_rows(profiles.iter().map(|p| crate::util::text(&p.strProfileName)), current.as_deref());
             WlanFreeMemory(list.cast());
             rows
+        }
+    }
+    // Never act on an entry retained for display after it vanished from Windows.
+    fn action_rows(&self) -> Vec<Wifi> {
+        match self.entries() {
+            Ok(list) => list.into_iter().map(|e| e.wifi).collect(),
+            Err(e) if e == ERROR_ACCESS_DENIED.0 => self.saved(),
+            Err(_) => vec![],
         }
     }
     fn read(&self, net: &mut Net, seen: &mut Seen) {
@@ -873,24 +894,20 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
                         net.joined(&ssid, false);
                     }
                 }
-                Cmd::Disconnect => {
-                    if let Some(w) = Wlan::open() {
+                Cmd::Disconnect(ssid, profile) => {
+                    if let Some(w) = Wlan::open().filter(|w| still_connected(&w.action_rows(), &ssid, &profile)) {
                         unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                     }
                     later(&own, 1000, Cmd::Scan);
                 }
                 Cmd::Forget(ssid, profile) => {
                     if let Some(w) = Wlan::open() {
-                        let current = match w.entries() {
-                            Ok(list) => list.into_iter().map(|e| e.wifi).collect(),
-                            Err(e) if e == ERROR_ACCESS_DENIED.0 => w.saved(),
-                            Err(_) => vec![],
-                        };
+                        let current = w.action_rows();
                         if let Some(n) = current.iter().find(|n| n.ssid == ssid && n.known && !profile.is_empty() && n.profile == profile) {
                             if w.forget(&profile) {
                                 net.forgotten(&ssid);
                                 seen.forgotten(&ssid);
-                                if n.connected {
+                                if n.connected && w.current_profile().as_deref() == Some(&profile) {
                                     unsafe { WlanDisconnect(w.handle, &w.interface, None) };
                                 }
                             }
@@ -1033,8 +1050,8 @@ mod tests {
     #[test]
     fn a_missing_notification_leaves_other_requests_free_and_still_updates_the_list() {
         let (tx, rx) = channel();
-        tx.send(Cmd::Disconnect).unwrap();
-        assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect)));
+        tx.send(Cmd::Disconnect("Cafe".into(), "Cafe 2".into())).unwrap();
+        assert!(matches!(Scan::next(&rx, Some(Instant::now() + Duration::from_secs(4))), Some(Cmd::Disconnect(..))));
         let until = Instant::now();
         assert!(matches!(Scan::next(&rx, Some(until)), Some(Cmd::Scanned(t)) if t == until));
     }
@@ -1109,6 +1126,24 @@ mod tests {
         assert!(net.online && net.issue.is_none());
         net.connectivity(None);
         assert!(!net.online && net.issue.is_none());
+    }
+    #[test]
+    fn active_profile_wins_regardless_of_scan_order_and_stale_disconnects_do_nothing() {
+        let entry = |connected| Entry {
+            wifi: Wifi { ssid: "Cafe".into(), profile: if connected { "Cafe 2" } else { "Cafe" }.into(), connected, known: true, signal: if connected { 42 } else { 98 }, ..Default::default() },
+            auth: DOT11_AUTH_ALGO_RSNA_PSK,
+            cipher: DOT11_CIPHER_ALGO_CCMP,
+        };
+        for first in [true, false] {
+            let mut e = entry(first);
+            e.merge(entry(!first));
+            assert_eq!(e.wifi, entry(true).wifi);
+            let rows = [e.wifi];
+            assert!(still_connected(&rows, "Cafe", "Cafe 2"));
+            assert!(!still_connected(&rows, "Cafe", "Cafe"));
+            assert!(!still_connected(&rows, "other", "Cafe 2"));
+            assert!(!still_connected(&[entry(false).wifi], "Cafe", "Cafe"));
+        }
     }
     #[test]
     fn saved_networks_keep_exact_profile_names_and_do_not_claim_a_signal() {

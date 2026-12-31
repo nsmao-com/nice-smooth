@@ -444,7 +444,7 @@ pub struct Config {
 }
 
 /// Something of Windows another program can stand in for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
     TaskManager,
     Files,
@@ -452,6 +452,7 @@ pub enum Tool {
     Search,
     BatteryHub,
     OpenCodeGo,
+    Muse,
 }
 /// Those programs. Empty is the one of Windows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -467,6 +468,7 @@ pub struct Tools {
     pub battery_hub: String,
     /// Opt-in CLI. Imported settings may not select an executable.
     pub opencode_go: String,
+    pub muse: String,
 }
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
@@ -477,6 +479,7 @@ impl Tools {
             Tool::Settings => &mut self.settings,
             Tool::BatteryHub => &mut self.battery_hub,
             Tool::OpenCodeGo => &mut self.opencode_go,
+            Tool::Muse => &mut self.muse,
         }
     }
     /// The path of the program that was chosen. "Copy as path" puts quotes around it.
@@ -488,6 +491,7 @@ impl Tools {
             Tool::Settings => &self.settings,
             Tool::BatteryHub => &self.battery_hub,
             Tool::OpenCodeGo => &self.opencode_go,
+            Tool::Muse => &self.muse,
         };
         Some(p.trim().trim_matches('"').trim()).filter(|p| !p.is_empty())
     }
@@ -776,6 +780,8 @@ pub struct Bar {
     pub labels: bool,
     /// The menu of an app has what the app offers there: recent folders, things to do.
     pub jumps: bool,
+    /// Prefer the app's native tray menu on a taskbar right-click.
+    pub right_click_tray: bool,
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     /// App-reported progress on task buttons, separate from unread badges and the progress island.
@@ -2120,6 +2126,7 @@ impl Default for Bar {
             titles: false,
             labels: true,
             jumps: true,
+            right_click_tray: false,
             badges: true,
             progress_marks: true,
             follow_badges: true,
@@ -2858,6 +2865,9 @@ resized = ["hotspot","unknown","hotspot"]"#,
         *c.tools.slot(Tool::Settings) = r"D:\Set.exe".into();
         assert_eq!(c.tools.chosen(Tool::Search), None);
         assert_eq!(c.tools.chosen(Tool::OpenCodeGo), None);
+        assert_eq!(c.tools.chosen(Tool::Muse), None);
+        *c.tools.slot(Tool::Muse) = r"C:\Tools\muse.exe".into();
+        assert_eq!(c.tools.chosen(Tool::Muse), Some(r"C:\Tools\muse.exe"));
         *c.tools.slot(Tool::OpenCodeGo) = r"C:\Tools\opencode.exe".into();
         assert_eq!(c.tools.chosen(Tool::OpenCodeGo), Some(r"C:\Tools\opencode.exe"));
         assert_eq!(c.bar.zone(Island::SearchButton), None);
@@ -2901,6 +2911,8 @@ resized = ["hotspot","unknown","hotspot"]"#,
     fn app_buttons_keep_the_old_defaults_and_remember_the_choices() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
+        assert!(!c.bar.right_click_tray);
+        c.bar.right_click_tray = true;
         assert!(!c.bar.double_click_launch && c.bar.hover_background);
         assert_eq!(c.bar.hover_strength(), 100);
         assert_eq!(Config::parse("[bar]\nhover_background = false").bar.hover_strength(), 0);
@@ -2912,6 +2924,7 @@ resized = ["hotspot","unknown","hotspot"]"#,
         c.bar.set_hover_strength(0);
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
+        assert!(saved.bar.right_click_tray);
         assert!(saved.bar.double_click_launch && !saved.bar.hover_background);
         assert_eq!(saved.bar.hover_strength(), 0);
         assert_eq!(saved.bar.hover_opacity, 35);

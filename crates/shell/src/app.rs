@@ -2731,12 +2731,7 @@ impl App {
                 }
                 if st.net != n {
                     let changed_list = st.net.blocked != n.blocked;
-                    if st.wifi_forget.as_ref().is_some_and(|ssid| {
-                        let profile = |net: &net::Net| net.networks.iter().find(|w| w.known && &w.ssid == ssid).map(|w| w.profile.clone());
-                        profile(&st.net) != profile(&n)
-                    }) {
-                        st.wifi_forget = None;
-                    }
+                    st.sync_wifi_actions(&n);
                     if st.net.devices != n.devices {
                         self.devices.changed = Some(Instant::now());
                     }
@@ -2840,6 +2835,14 @@ impl App {
             }
             Msg::NotSaved(p) => self.not_saved(&p),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::Capture(h)) => {
+                for s in &self.screens {
+                    if wins::capture_on(h, &s.m) {
+                        win::behind_capture(s.show, h);
+                        win::behind_capture(s.input, h);
+                    }
+                }
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.yield_to_switcher();
                 self.tray_foreground(false);
@@ -3194,17 +3197,19 @@ impl App {
                 }
             }
             Msg::PanelFailed => self.say("Magpie", tr("Magpie unavailable")),
-            Msg::OpenCodeGo(turn, result) => {
-                if jobs::OPENCODE_GO.counts(turn) && st.cfg.tools.chosen(Tool::OpenCodeGo).is_some() {
-                    st.refreshing_go = false;
-                    st.accounts.retain(|p| !p.id.starts_with("opencode-go:"));
+            Msg::CliLimits(cli, turn, result) => {
+                if cli.turn.counts(turn) && st.cfg.tools.chosen(cli.tool).is_some() {
+                    let check = st.cli_limits.entry(cli.tool).or_default();
+                    check.busy = false;
+                    st.accounts.retain(|p| !p.id.starts_with(cli.prefix));
                     match result {
                         Ok(plan) => {
-                            st.go_error = None;
-                            let at = st.accounts.iter().position(|p| p.id.starts_with("magpie:")).unwrap_or(st.accounts.len());
+                            check.error = None;
+                            let order = jobs::limit_order(cli.prefix);
+                            let at = st.accounts.iter().position(|p| jobs::limit_order(&p.id) > order).unwrap_or(st.accounts.len());
                             st.accounts.insert(at, plan);
                         }
-                        Err(error) => st.go_error = Some(error),
+                        Err(error) => check.error = Some(error),
                     }
                     self.dirty |= topic::LIMITS;
                     self.limits();
@@ -3230,7 +3235,7 @@ impl App {
                     self.after(Tick::Limits, 0);
                     return;
                 };
-                accounts.extend(st.accounts.iter().filter(|p| p.id.starts_with("magpie:") || p.id.starts_with("opencode-go:")).cloned());
+                accounts.extend(st.accounts.iter().filter(|p| jobs::limit_order(&p.id) > 0).cloned());
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
@@ -3322,6 +3327,7 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
+            Msg::ChosenTool(Tool::Muse, path) if !os::agents::muse_cli(&path) => self.say("Muse Code", tr("Choose muse.exe to query your limits")),
             Msg::ChosenTool(Tool::OpenCodeGo, path) if !os::agents::opencode_cli(&path) => self.say("OpenCode Go", tr("Choose opencode.exe or opencode-cli.exe to query your limits")),
             Msg::ChosenTool(Tool::BatteryHub, path) if !os::agents::battery_reader(&path) => self.say("BatteryHub", tr("Choose batteryhub-json.exe for 2.4 GHz devices")),
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
@@ -5496,11 +5502,13 @@ impl App {
         if self.st.cfg.ai.magpie && !self.st.refreshing_magpie {
             self.st.refreshing_magpie = jobs::magpie(&self.link);
         }
-        if !self.st.refreshing_go && (manual || self.st.go_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(300))) {
-            if let Some(path) = self.st.cfg.tools.chosen(Tool::OpenCodeGo) {
-                self.st.refreshing_go = true;
-                self.st.go_checked = Some(Instant::now());
-                jobs::opencode_go(&self.link, path.into());
+        for cli in &jobs::LIMIT_CLIS {
+            let Some(path) = self.st.cfg.tools.chosen(cli.tool) else { continue };
+            let check = self.st.cli_limits.entry(cli.tool).or_default();
+            if !check.busy && (manual || check.checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(300))) {
+                check.busy = true;
+                check.checked = Some(Instant::now());
+                jobs::cli_limits(&self.link, cli, path.into());
             }
         }
         self.dirty |= topic::LIMITS;
@@ -6044,15 +6052,16 @@ impl App {
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
-        if was.tools.opencode_go != now.tools.opencode_go {
-            jobs::OPENCODE_GO.next();
-            self.st.refreshing_go = false;
-            self.st.go_error = None;
-            self.st.go_checked = None;
-            self.st.accounts.retain(|p| !p.id.starts_with("opencode-go:"));
-            self.used_up.retain(|(id, _, _), _| !id.starts_with("opencode-go:"));
+        for cli in &jobs::LIMIT_CLIS {
+            if was.tools.chosen(cli.tool) == now.tools.chosen(cli.tool) {
+                continue;
+            }
+            cli.turn.next();
+            self.st.cli_limits.remove(&cli.tool);
+            self.st.accounts.retain(|p| !p.id.starts_with(cli.prefix));
+            self.used_up.retain(|(id, _, _), _| !id.starts_with(cli.prefix));
             self.dirty |= topic::LIMITS;
-            if now.tools.chosen(Tool::OpenCodeGo).is_some() {
+            if now.tools.chosen(cli.tool).is_some() {
                 self.after(Tick::Limits, 0);
             }
         }
