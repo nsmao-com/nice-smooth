@@ -371,6 +371,15 @@ pub struct Overlay {
     out: bool,
 }
 
+/// Start the maximised background just inside the strip. Its glass moves,
+/// not the islands, their hit areas or the space reserved for windows.
+fn folded_band(shape: Shape, scale: f32) -> Shape {
+    let r = shape.rect;
+    let inset = (r.w * 0.12).min(164. * scale);
+    let (w, h) = (r.w - inset * 2., r.h * 0.75);
+    Shape { rect: r.center(w, h), radius: w.min(h) * 0.5 }
+}
+
 impl Overlay {
     /// `covered`: something is full screen there, so it starts out of sight. `game`: as after `vanish`.
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool) -> Result<Overlay> {
@@ -657,7 +666,16 @@ impl Overlay {
                         0.
                     };
                     b.background(1., shadow, Duration::ZERO)?;
-                    b.move_to(shape, None)?;
+                    if st.cfg.bar.effective_backing() == Backing::Filled && self.side == Side::Here && !motion.reduced {
+                        let folded = folded_band(shape, self.scale);
+                        if visible && !b.visible() && !b.leaving() {
+                            b.move_to(folded, None)?;
+                        }
+                        // A quick restore/maximise reverses the current spring in place.
+                        b.move_to(if visible { shape } else { folded }, motion.retreat())?;
+                    } else {
+                        b.move_to(shape, None)?;
+                    }
                 }
                 match (visible, b.visible()) {
                     (true, false) => b.fade_in(time)?,
@@ -2375,6 +2393,40 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn maximised_background_unfolds_without_moving_the_bar() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.backing = Backing::Filled;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        s.keep_off(&st, false);
+        let motion = Motion::default();
+        st.filled.insert(1);
+        s.unite(&st, motion, None)?;
+        let band = s.bands[0].as_ref().unwrap();
+        let full = band.target();
+        let folded = folded_band(full, s.scale);
+        assert!(band.visible() && full.rect.w >= m.w as f32 && full.radius == 0.);
+        assert!(folded.rect.w < full.rect.w && folded.radius > 0.);
+        assert!((full.rect.cx() - folded.rect.cx()).abs() < 0.01);
+        st.filled.clear();
+        s.unite(&st, motion, None)?;
+        let band = s.bands[0].as_ref().unwrap();
+        assert!(band.leaving() && (band.target().rect.w - folded.rect.w).abs() < 0.01);
+        st.filled.insert(1);
+        s.unite(&st, Motion { reduced: true, ..motion }, None)?;
+        let band = s.bands[0].as_ref().unwrap();
+        assert!(band.visible() && !band.leaving());
+        assert_eq!(band.shape(Instant::now()).rect.w, full.rect.w);
+        Ok(())
+    }
+
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
     fn detached_pill_has_its_own_hit_area_and_anchor() -> Result<()> {
