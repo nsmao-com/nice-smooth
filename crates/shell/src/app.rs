@@ -2881,6 +2881,12 @@ impl App {
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
             Msg::AppsChanged => {
+                // A shortcut/executable can keep the same id while its icon
+                // resource changes. Invalidate the old bitmap before the
+                // asynchronous catalogue scan repopulates the app list.
+                if st.invalidate_app_icons() {
+                    self.dirty |= topic::ICONS;
+                }
                 self.apps_changed(1200);
             }
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),

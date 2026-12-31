@@ -2413,6 +2413,21 @@ impl State {
             icons.insert(format!("tray:{i}"), b);
         }
     }
+
+    /// Drop cached pictures for installed apps before a shortcut/icon rescan.
+    /// Windows can change an executable's icon resource without changing its
+    /// AppUserModelId, so keeping the old bitmap here makes the bar look stale
+    /// until Smooth is restarted. Tray, notification and clipboard pictures do
+    /// not belong to the app catalogue and stay cached.
+    pub fn invalidate_app_icons(&self) -> bool {
+        let ids: Vec<&str> = self.apps.iter().map(|a| a.id.as_str()).collect();
+        let before = self.icons.borrow().len();
+        self.icons.borrow_mut().retain(|key, _| {
+            let app = crate::icons::window_source(key).map(|(_, _, id)| id).unwrap_or(key.as_str());
+            !ids.iter().any(|id| *id == app)
+        });
+        before != self.icons.borrow().len()
+    }
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {
         let mut bar = std::borrow::Cow::Borrowed(&self.cfg.bar);
@@ -2522,7 +2537,15 @@ impl State {
     }
     fn ordered_by(&self, id: &str, monitor: isize, order: PreviewOrder, position: impl Fn(&os::wins::Win) -> Option<(i32, i32, i32)>) -> Vec<&os::wins::Win> {
         let mut windows = self.windows_on(id, monitor);
-        if order != PreviewOrder::Front && windows.len() > 1 {
+        if order == PreviewOrder::Front && windows.len() > 1 {
+            // The task list can briefly arrive in creation order after a
+            // foreground event. Make "Front first" mean the window that was
+            // actually clicked, not whichever order that snapshot happened to
+            // use, while preserving the existing order for the remaining cards.
+            if let Some(at) = windows.iter().position(|w| w.hwnd == self.active) {
+                windows.rotate_left(at);
+            }
+        } else if order != PreviewOrder::Front && windows.len() > 1 {
             // Read each position once per list. Equal positions (e.g. maximized
             // windows) stay in opening order even when activation changes z-order.
             windows.sort_by_cached_key(|w| {
@@ -3515,6 +3538,18 @@ pub mod tests {
         }
     }
     #[test]
+    fn app_rescan_invalidates_stale_catalogue_icons_but_keeps_tray_pictures() {
+        let mut st = with(vec![os::apps::App { id: "editor".into(), ..Default::default() }]);
+        st.icons.borrow_mut().insert("editor".into(), Some(Bitmap::new(1, 1, vec![1; 4])));
+        st.icons.borrow_mut().insert("window:7:11:editor".into(), Some(Bitmap::new(1, 1, vec![2; 4])));
+        st.icons.borrow_mut().insert("tray:0".into(), Some(Bitmap::new(1, 1, vec![3; 4])));
+        assert!(st.invalidate_app_icons());
+        assert!(!st.icons.borrow().contains_key("editor"));
+        assert!(!st.icons.borrow().contains_key("window:7:11:editor"));
+        assert!(st.icons.borrow().contains_key("tray:0"));
+        assert!(!st.invalidate_app_icons());
+    }
+    #[test]
     fn a_program_is_not_taken_for_an_app_without_one() {
         let app = |id: &str, target: &str| os::apps::App { id: id.into(), target: target.into(), ..Default::default() };
         let st = with(vec![app("Store!App", ""), app("Maker.Game", r"C:\Game\GameLauncher.exe")]);
@@ -3649,6 +3684,8 @@ pub mod tests {
         update(&mut st, &[(3, 1), (2, 1), (1, 1)]);
         update(&mut st, &[(2, 1), (3, 1), (1, 1)]);
         assert_eq!(previews(&st), [2, 3, 1]);
+        st.active = 1;
+        assert_eq!(previews(&st), [1, 2, 3], "front-first follows the foreground window");
         let one = Act::One("a".into(), 3);
         assert_eq!(st.preview_target(&one, 1), Some(("a", Some(3))));
         st.preview_one = Some(3);

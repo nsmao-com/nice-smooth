@@ -3373,6 +3373,10 @@ impl App {
                 self.dropping = false;
                 taskbar::cover();
                 self.check_taskbar(true);
+                // Explorer can finish its OLE drag hand-off after DragLeave.
+                // Run one delayed cover pass so the native taskbar cannot stay
+                // visible after a file was dropped on Smooth.
+                self.after(Tick::Cover, 700);
                 self.after(Tick::Unhover, 350)
             }
         }
