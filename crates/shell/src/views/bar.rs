@@ -2540,7 +2540,9 @@ pub fn level_tip(st: &State, monitor: isize) -> Option<What> {
 }
 /// A line that shows how much, and the number.
 fn level_spacing(wide: f32) -> (f32, f32) {
-    if wide < 170. {
+    if wide < 110. {
+        (8., 6.)
+    } else if wide < 170. {
         (11., 8.)
     } else {
         (16., 12.)
@@ -2556,32 +2558,42 @@ fn level(f: &mut Flow, v: f32, wide: f32, slide: Option<Slide>, label: &str) {
     // The mute target extends four pixels past its icon on either side.
     let gap = step * f.spacing;
     let (ext_l, ext_r) = ((gap - 4.0).clamp(0.0, 6.0), gap.clamp(0.0, 6.0));
-    f.add(if room < 42.0 { 62.0 } else { room }, |ui, r| {
+    // Stack the number above the track before widening the island. Even
+    // the smallest layout keeps a 50 px slider separate from the mute target.
+    let compact = room < 42.;
+    let width = if compact { (wide - f.x - pad * f.spacing).max(42.) } else { room };
+    let size = (if compact { 12. } else { 13. }) * f.text_scale;
+    let interactive = slide.is_some();
+    f.add(width, |ui, r| {
+        let hit = rect(r.x - ext_l, r.cy() - 13.0, r.w + ext_l + ext_r, 26.0);
         if let Some(slide) = slide {
-            let hit = rect(r.x - ext_l, r.cy() - 13.0, r.w + ext_l + ext_r, 26.0);
             let s = ui.spot(hit, label, 0.0, Act::Slide(slide));
             s.role = Role::Slider;
             s.glow = None;
             s.value = v;
             s.alt = Act::Open(What::Menu(Menu::BarIsland(Island::Pill)));
-
-            let t = v.clamp(0.0, 1.0);
-            let b = rect(hit.x + 13.0, hit.cy() - 3.0, (hit.w - 26.0).max(6.0), 6.0);
-            let x = b.x + b.w * t;
-            ui.p.fill(b, 3.0, c.track);
-            if t > 0.0 {
-                ui.p.fill(rect(b.x, b.y, (b.w * t).max(6.0).min(b.w), b.h), 3.0, c.accent);
-            }
-            ui.p.circle(x, r.cy(), 7.0, c.accent);
+        }
+        let (bx, bw) = if interactive { (hit.x + 13., hit.w - 26.) } else { (r.x, r.w) };
+        let (by, bh, knob) = if compact {
+            ui.center(&number, rect(r.x, r.cy() - 14., r.w, 17.), size, 600, c.text);
+            (r.cy() + 8., 4., 4.5)
         } else {
-            let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-            ui.p.fill(b, 3.0, c.track);
-            ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+            (r.cy(), 6., 7.)
+        };
+        let bar = rect(bx, by - bh * 0.5, bw, bh);
+        ui.p.fill(bar, bh * 0.5, c.track);
+        let fw = bw * v.clamp(0., 1.);
+        if fw > 0. {
+            ui.p.fill(rect(bar.x, bar.y, fw.max(bh).min(bw), bh), bh * 0.5, c.accent);
+        }
+        if interactive {
+            ui.p.circle(bx + fw, by, knob, c.accent);
         }
     });
-    f.gap(step);
-    let size = 13.0 * f.text_scale;
-    f.add(w, |ui, r| ui.right(&number, r, size, 600, c.text));
+    if !compact {
+        f.gap(step);
+        f.add(w, |ui, r| ui.right(&number, r, size, 600, c.text));
+    }
     f.gap(pad);
 }
 
@@ -3350,7 +3362,7 @@ mod tests {
         let gfx = smooth_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         let wide = |st: &State| size(st, &gfx, crate::ui::tests::screen(1080.0), Island::Pill).0;
-        for name in ["Ada", "Quick controls", "A name that takes a good deal more room"] {
+        for name in ["Ada", "Volume", "Quick controls", "A name that takes a good deal more room"] {
             st.cfg.pill.words = name.into();
             st.cfg.pill.at_rest = AtRest::Words;
             let rest = wide(&st);
@@ -3362,7 +3374,7 @@ mod tests {
                     assert_eq!(wide(&st), rest, "{name}: {v}");
                 }
             } else {
-                assert!(wide(&st) < 180.);
+                assert_eq!(wide(&st), rest.max(82.));
             }
             st.volume_until = None;
             st.light = Some((0.75, std::time::Instant::now() + std::time::Duration::from_secs(60)));

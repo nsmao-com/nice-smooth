@@ -2664,40 +2664,42 @@ mod tests {
         let slot = Slot::Bar(Island::Pill);
         st.screens = vec![smooth_platform::power::Screen { monitor: 2, level: 0.5, panel: true }];
         st.cfg.pill.at_rest = smooth_core::config::AtRest::Words;
-        st.cfg.pill.words = "Quick controls".into();
-        for edge in [Edge::Top, Edge::Bottom] {
-            st.cfg.bar.edge = edge;
-            let mut previous = None;
-            for light in [false, true] {
-                st.volume_until = (!light).then_some(until);
-                st.light = light.then_some((0.5, until));
-                st.sound.volume = 0.5;
-                st.sound.muted = false;
-                refresh(&mut s, &st)?;
-                let pill = s.surface(slot).unwrap();
-                if let Some(r) = previous {
-                    assert_eq!(pill.rect, r);
-                }
-                previous = Some(pill.rect);
-                let spots = &pill.page.out.spots;
-                assert!(matches!(spots[0].act, Act::None));
-                assert_eq!(spots.iter().any(|p| matches!(p.act, Act::Mute)), !light);
-                let slider = spots.iter().find(|p| p.role == Role::Slider).unwrap();
-                assert_eq!(slider.value, 0.5);
-                assert_eq!(slider.r.h, 26.);
-                assert!(slider.r.w >= 48.);
-                if let Some(mute) = spots.iter().find(|p| matches!(p.act, Act::Mute)) {
-                    assert!(mute.r.right() <= slider.r.x);
-                }
-                for spot in &spots[1..] {
-                    let r = spot.r.offset(pill.rect.x, pill.rect.y);
-                    let Some((hit, Some(place))) = s.hit(&st, r.cx(), r.cy()) else { panic!() };
-                    assert_eq!(hit, slot);
-                    let actual = s.spot(hit, place).unwrap().0;
-                    match spot.role {
-                        Role::Slider if light => assert!(matches!(actual.act, Act::Slide(Slide::Brightness(2)))),
-                        Role::Slider => assert!(matches!(actual.act, Act::Slide(Slide::Volume))),
-                        _ => assert!(matches!(actual.act, Act::Mute)),
+        for words in ["Quick controls", "Hi"] {
+            st.cfg.pill.words = words.into();
+            for edge in [Edge::Top, Edge::Bottom] {
+                st.cfg.bar.edge = edge;
+                let mut previous = None;
+                for light in [false, true] {
+                    st.volume_until = (!light).then_some(until);
+                    st.light = light.then_some((0.5, until));
+                    st.sound.volume = 0.5;
+                    st.sound.muted = false;
+                    refresh(&mut s, &st)?;
+                    let pill = s.surface(slot).unwrap();
+                    if let Some(r) = previous {
+                        assert_eq!(pill.rect, r);
+                    }
+                    previous = Some(pill.rect);
+                    let spots = &pill.page.out.spots;
+                    assert!(matches!(spots[0].act, Act::None));
+                    assert_eq!(spots.iter().any(|p| matches!(p.act, Act::Mute)), !light);
+                    let slider = spots.iter().find(|p| p.role == Role::Slider).unwrap();
+                    assert_eq!(slider.value, 0.5);
+                    assert_eq!(slider.r.h, 26.);
+                    assert!(slider.r.w >= 48.);
+                    if let Some(mute) = spots.iter().find(|p| matches!(p.act, Act::Mute)) {
+                        assert!(mute.r.right() <= slider.r.x);
+                    }
+                    for spot in &spots[1..] {
+                        let r = spot.r.offset(pill.rect.x, pill.rect.y);
+                        let Some((hit, Some(place))) = s.hit(&st, r.cx(), r.cy()) else { panic!() };
+                        assert_eq!(hit, slot);
+                        let actual = s.spot(hit, place).unwrap().0;
+                        match spot.role {
+                            Role::Slider if light => assert!(matches!(actual.act, Act::Slide(Slide::Brightness(2)))),
+                            Role::Slider => assert!(matches!(actual.act, Act::Slide(Slide::Volume))),
+                            _ => assert!(matches!(actual.act, Act::Mute)),
+                        }
                     }
                 }
             }

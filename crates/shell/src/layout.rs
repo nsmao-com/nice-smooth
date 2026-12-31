@@ -893,15 +893,20 @@ mod tests {
         assert_eq!(width(&st), greeting);
         st.cfg.pill.words = "Hi".into();
         assert!(width(&st) < greeting);
-        st.cfg.pill.words = "Quick controls".into();
-        for edge in [Edge::Bottom, Edge::Top] {
-            let mut ctx = ctx;
-            st.cfg.bar.edge = edge;
-            let before = islands(&st, &sh, &mut ctx, None);
-            assert!(before.iter().any(|(i, _)| *i == Island::Apps));
-            st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
-            assert_eq!(islands(&st, &sh, &mut ctx, None), before);
-            st.volume_until = None;
+        for words in ["Quick controls", "Volume"] {
+            st.cfg.pill.words = words.into();
+            for edge in [Edge::Bottom, Edge::Top] {
+                let mut ctx = ctx;
+                st.cfg.bar.edge = edge;
+                let before = islands(&st, &sh, &mut ctx, None);
+                assert!(before.iter().any(|(i, _)| *i == Island::Apps));
+                st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                st.volume_until = None;
+                st.light = Some((0.75, std::time::Instant::now() + std::time::Duration::from_secs(60)));
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                st.light = None;
+            }
         }
         st.cfg.pill.words = "word ".repeat(200);
         assert!(width(&st) < 400.0);
