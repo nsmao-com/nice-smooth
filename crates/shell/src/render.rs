@@ -651,6 +651,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Quick(Quick::Tray),
             }
         }
+        "wifi-limited" | "wifi-local" | "quick-limited" => {
+            st.wifi_ask = None;
+            st.net.online = false;
+            st.net.issue = Some(if name == "wifi-local" { os::net::AccessIssue::LocalOnly } else { os::net::AccessIssue::Constrained });
+            What::Quick(if name == "quick-limited" { Quick::Main } else { Quick::Wifi })
+        }
         "wifi" | "wifi-refreshing" => {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)

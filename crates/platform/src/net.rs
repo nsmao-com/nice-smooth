@@ -37,9 +37,17 @@ pub struct Asked {
     /// It has not done it.
     pub failed: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessIssue {
+    LocalOnly,
+    /// Windows detected limited access. A portal is possible, not certain.
+    Constrained,
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
     pub online: bool,
+    pub issue: Option<AccessIssue>,
     /// Name of the connection; the network's name on Wi-Fi.
     pub name: String,
     pub wireless: bool,
@@ -76,6 +84,20 @@ pub struct Net {
     pub switched: u32,
 }
 impl Net {
+    fn connectivity(&mut self, level: Option<NetworkConnectivityLevel>) {
+        self.online = level == Some(NetworkConnectivityLevel::InternetAccess);
+        self.issue = match level {
+            Some(NetworkConnectivityLevel::ConstrainedInternetAccess) => Some(AccessIssue::Constrained),
+            Some(NetworkConnectivityLevel::LocalAccess) => Some(AccessIssue::LocalOnly),
+            _ => None,
+        };
+    }
+    /// The default route may be Ethernet or a VPN. Never offer a login
+    /// for a stale scan result or a different wireless profile.
+    pub fn wifi_issue(&self, w: &Wifi) -> Option<AccessIssue> {
+        let profile = if w.profile.is_empty() { &w.ssid } else { &w.profile };
+        self.issue.filter(|_| self.wireless && w.connected && !self.name.is_empty() && self.name == *profile)
+    }
     /// Leave the switches as they are shown, because this was read before one of them was used.
     pub fn keep_switches(&mut self, shown: &Net) {
         (self.wifi, self.bluetooth) = (shown.wifi, shown.bluetooth);
@@ -215,9 +237,12 @@ fn watch_airplane(tx: Sender<Cmd>) {
 }
 
 fn status(n: &mut Net) {
-    (n.online, n.name, n.wireless, n.bars) = (false, String::new(), false, 0);
-    let Ok(p) = NetworkInformation::GetInternetConnectionProfile() else { return };
-    n.online = p.GetNetworkConnectivityLevel().is_ok_and(|l| l == NetworkConnectivityLevel::InternetAccess);
+    let profile = NetworkInformation::GetInternetConnectionProfile().ok();
+    n.connectivity(profile.as_ref().and_then(|p| p.GetNetworkConnectivityLevel().ok()));
+    let Some(p) = profile else {
+        (n.name, n.wireless, n.bars) = (String::new(), false, 0);
+        return;
+    };
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
@@ -1065,6 +1090,25 @@ mod tests {
         }
         // There a password can have any length, and Windows refuses anything else.
         assert_eq!(kind(&key, DOT11_AUTH_ALGO_WPA3_SAE), "passPhrase");
+    }
+    #[test]
+    fn limited_access_follows_the_default_profile_and_clears_on_login() {
+        let mut net = Net { name: "Guest 2".into(), wireless: true, ..Default::default() };
+        let mut row = Wifi { ssid: "Guest".into(), profile: net.name.clone(), connected: true, ..Default::default() };
+        net.connectivity(Some(NetworkConnectivityLevel::ConstrainedInternetAccess));
+        assert_eq!(net.wifi_issue(&row), Some(AccessIssue::Constrained));
+        assert!(!net.online);
+        net.wireless = false;
+        assert_eq!(net.wifi_issue(&row), None);
+        net.wireless = true;
+        row.profile = "Guest".into();
+        assert_eq!(net.wifi_issue(&row), None);
+        net.connectivity(Some(NetworkConnectivityLevel::LocalAccess));
+        assert_eq!(net.issue, Some(AccessIssue::LocalOnly));
+        net.connectivity(Some(NetworkConnectivityLevel::InternetAccess));
+        assert!(net.online && net.issue.is_none());
+        net.connectivity(None);
+        assert!(!net.online && net.issue.is_none());
     }
     #[test]
     fn saved_networks_keep_exact_profile_names_and_do_not_claim_a_signal() {

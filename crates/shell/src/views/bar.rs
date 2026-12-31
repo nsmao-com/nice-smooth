@@ -566,9 +566,15 @@ pub fn degrees(st: &State, t: f32) -> String {
     let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
     format!("{}°", t.round() as i32)
 }
+pub(super) fn access_label(issue: smooth_platform::net::AccessIssue) -> &'static str {
+    match issue {
+        smooth_platform::net::AccessIssue::LocalOnly => tr("No internet"),
+        smooth_platform::net::AccessIssue::Constrained => tr("Limited access"),
+    }
+}
 pub fn net_glyph(st: &State) -> char {
     let n = &st.net;
-    if n.name.is_empty() {
+    if n.name.is_empty() || n.issue.is_some() {
         g::OFFLINE
     } else if n.wireless {
         g::WIFI[n.bars.min(4) as usize]
@@ -668,6 +674,10 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(format!("{}: {}", tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
+        Symbol::Network if st.net.issue.is_some() => {
+            let label = access_label(st.net.issue?);
+            Some(if st.net.name.is_empty() { label.into() } else { format!("{} · {label}", st.net.name) })
+        }
         Symbol::Network if st.net.name.is_empty() => Some(tr("Not connected").to_string()),
         Symbol::Network => Some(st.net.name.clone()),
         Symbol::Sound if st.sound.muted => Some(tr("Muted").to_string()),
@@ -1156,6 +1166,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                 (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
                                 // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
                                 (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+                                (Symbol::Network, _) if st.net.issue.is_some() => f.icon(g::OFFLINE, 15.0, c.warn),
                                 (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                                 (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                                 (Symbol::Battery, Some(b)) => {
@@ -3661,6 +3672,12 @@ mod tests {
         st.net.name = "Lighthouse".into();
         st.cfg.status.show(Symbol::Sound, false);
         assert_eq!((says(&st), opens_quick(&st)), ("Lighthouse".into(), true));
+        st.net.issue = Some(smooth_platform::net::AccessIssue::LocalOnly);
+        assert_eq!(says(&st), "Lighthouse · No internet");
+        st.net.issue = Some(smooth_platform::net::AccessIssue::Constrained);
+        assert_eq!(says(&st), "Lighthouse · Limited access");
+        assert_eq!(net_glyph(&st), g::OFFLINE);
+        st.net.issue = None;
         st.net.flight = true;
         assert_eq!(says(&st), "Airplane mode Lighthouse");
         st.cfg.status.show(Symbol::Network, false);

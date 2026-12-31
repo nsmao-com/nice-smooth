@@ -5,13 +5,15 @@ use crate::ui::*;
 use smooth_core::config::{SoundPreset, Theme, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
-use smooth_platform::net::{Bluetooth, Wifi};
+use smooth_platform::net::{AccessIssue, Bluetooth, Wifi};
 use smooth_platform::power::Mode;
 use smooth_platform::vpn;
 use std::rc::Rc;
 
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
+// Let the network redirect the user's browser. Never probe in the background.
+const PORTAL: &str = "http://www.msftconnecttest.com/redirect";
 const TRAY_COLS: usize = 8;
 const PRIVACY_ROW: f32 = 60.0;
 /// Where Windows has its Bluetooth devices, and pairs new ones.
@@ -594,7 +596,11 @@ fn draw_tile(ui: &mut Ui, r: Rect, t: Tile) {
     let open = |q: Quick| Act::Open(What::Quick(q));
     match t {
         Tile::Network => {
-            let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
+            let name = match n.issue {
+                Some(issue) => super::bar::access_label(issue),
+                None if n.name.is_empty() => tr("Not connected"),
+                None => &n.name,
+            };
             match n.wifi {
                 Some(on) if n.wireless || n.name.is_empty() => {
                     face(ui, r, t, if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, Some(on), Act::Wifi(!on), Some(open(Quick::Wifi)))
@@ -1101,11 +1107,26 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Wifi => {
             for w in &st.net.networks {
-                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let mut r = a.cut_top(48.0).inset(0.0, 2.0);
                 let act = click(st, w);
                 let joining = act.is_none();
+                let warning = match st.net.wifi_issue(w) {
+                    Some(AccessIssue::Constrained) if !joining => {
+                        let bw = (ui.p.measure(tr("Sign in"), 12.0, 600) + 28.0).min(116.0);
+                        let br = rect(r.right() - 6.0 - bw, r.cy() - 15.0, bw, 30.0);
+                        r.cut_right(bw + 10.0);
+                        ui.button(br, None, tr("Sign in"), Kind::Normal, Act::Url(PORTAL.into()));
+                        Some(tr("Sign-in may be needed"))
+                    }
+                    Some(issue) if !joining => Some(super::bar::access_label(issue)),
+                    _ => None,
+                };
                 if let Some(act) = act {
-                    ui.spot(r, &w.ssid, 12.0, act).role = Role::Radio(w.connected);
+                    let spot = ui.spot(r, &w.ssid, 12.0, act);
+                    spot.role = Role::Radio(w.connected);
+                    if let Some(message) = warning {
+                        spot.detail = message.into();
+                    }
                 }
                 let mut r = r.inset(12.0, 0.0);
                 let icon = if st.net.blocked {
@@ -1127,7 +1148,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     ui.text(tr("Connecting…"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
                 } else if w.connected {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                    let (sub, col) = match warning {
+                        Some(msg) => (msg, c.warn),
+                        None => (tr("Connected"), c.dim),
+                    };
+                    ui.text(sub, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
                 } else if st.net.failed.as_deref() == Some(&w.ssid) {
                     ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
                     ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
@@ -1484,6 +1509,31 @@ mod tests {
         assert_eq!(height(&st), 142.);
         st.net.networks.pop();
         assert_eq!(height(&st), 48.);
+    }
+    #[test]
+    fn only_the_active_limited_wifi_has_a_separate_login_target() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.net.wifi = Some(true);
+        st.net.wireless = true;
+        st.net.name = "Hotel".into();
+        st.net.networks = vec![Wifi { connected: true, ssid: "Hotel".into(), ..Default::default() }];
+        let hits = |st: &State| easel.draw(st, screen(480.), (342., 48.), |ui| body(ui, Quick::Wifi)).spots;
+        let login = |s: &&crate::ui::Spot| matches!(&s.act, Act::Url(url) if url == PORTAL);
+        st.net.issue = Some(AccessIssue::Constrained);
+        let rows = hits(&st);
+        let button = rows.iter().find(login).unwrap();
+        let row = rows.iter().find(|s| matches!(s.act, Act::Network(_))).unwrap();
+        assert!(row.r.right() <= button.r.x && button.r.right() <= 342.);
+        assert_eq!(row.detail, tr("Sign-in may be needed"));
+        st.net.wireless = false;
+        assert!(hits(&st).iter().find(login).is_none());
+        st.net.wireless = true;
+        st.net.issue = Some(AccessIssue::LocalOnly);
+        assert!(hits(&st).iter().any(|s| s.detail == tr("No internet")));
+        assert!(hits(&st).iter().find(login).is_none());
+        st.net.issue = None;
+        assert!(hits(&st).iter().find(login).is_none());
     }
     #[test]
     fn saved_wifi_rows_are_actionable_without_nearby_access() {
