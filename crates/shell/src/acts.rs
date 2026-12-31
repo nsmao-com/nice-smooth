@@ -117,6 +117,15 @@ pub(crate) fn wechat(target: &str) -> bool {
     path.is_absolute() && path.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("Weixin.exe") || name.eq_ignore_ascii_case("WeChat.exe"))
 }
 
+pub(crate) fn chat_target<'a>(st: &'a State, id: &'a str) -> Option<&'a str> {
+    let target = match st.app(id) {
+        Some(app) if app.shared || app.uninstall_only => return None,
+        Some(app) if !app.target.is_empty() => &app.target,
+        _ => id,
+    };
+    (wechat(target) && st.profile(id).is_none()).then_some(target)
+}
+
 /// A normal click on WeChat should reopen its background instance, not start a new login.
 /// Never guess an account from the icon's title or from a matching file name alone.
 fn chat_icon(target: &str, icons: impl Iterator<Item = (usize, String)>) -> Option<usize> {
@@ -405,7 +414,7 @@ impl App {
             }
             Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w], at.monitor, Several::Apart),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
-            Act::Launch(id) => self.launch(id, Launch::Start(at.monitor)),
+            Act::Launch(id) | Act::StartTile(Tile::App(id)) => self.open_from_start(id, at),
             Act::Admin(id) => self.launch(id, Launch::Admin),
             Act::Jump(exe, args) => {
                 let placement = jump_app.and_then(|id| self.expect_on(&id, at.monitor, false));
@@ -443,7 +452,6 @@ impl App {
             Act::StartPin(id, on) => {
                 self.arrange(|p| p.set_pin(&id, on));
             }
-            Act::StartTile(Tile::App(id)) => self.launch(id, Launch::Start(at.monitor)),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
             Act::RenameApp(id) => {
                 self.show_folder(None);
@@ -1440,21 +1448,40 @@ impl App {
     pub fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
+    fn open_from_start(&mut self, id: String, at: At) {
+        if let Some(target) = chat_target(&self.st, &id) {
+            let windows = self.windows_of(&id, at.monitor);
+            if let Some(w) = smooth_core::tasks::to_show(&windows, self.st.active) {
+                return self.bring(&id, Some(w));
+            }
+            if let Some(index) = self.chat_tray(&id, target) {
+                return self.restore_chat(&id, at, index);
+            }
+        }
+        self.launch(id, Launch::Start(at.monitor));
+    }
+    fn chat_tray(&self, id: &str, target: &str) -> Option<usize> {
+        if self.run.hands_off || self.st.owner.values().any(|o| o == id) {
+            return None;
+        }
+        let icons = self.st.tray.iter().enumerate().filter(|(_, i)| i.available() && tray::reachable(i));
+        chat_icon(target, icons.filter_map(|(index, i)| Some((index, util::process_path(tray::owner_pid(i))?))))
+    }
+    fn restore_chat(&mut self, id: &str, at: At, index: usize) {
+        if let Some(request) = self.expect_on(id, at.monitor, false) {
+            self.link.send(jobs::Msg::LaunchResult(request, true, None));
+        }
+        self.close(false);
+        self.poke(id, Poke::Hop(STEP));
+        self.tray_icon(index, at, tray::Click::Double);
+    }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, at: At) {
         let w = self.windows_of(id, at.monitor);
         if w.is_empty() {
-            if at.slot == Slot::Bar(Island::Apps) && !self.run.hands_off && !self.st.owner.values().any(|o| o == id) {
-                let target = self.st.app(id).filter(|a| !a.shared).map_or(id, |a| &a.target);
-                let icons = self.st.tray.iter().enumerate().filter(|(_, i)| i.available() && tray::reachable(i));
-                let owners = icons.filter_map(|(index, i)| Some((index, util::process_path(tray::owner_pid(i))?)));
-                if let Some(index) = chat_icon(target, owners) {
-                    if let Some(request) = self.expect_on(id, at.monitor, false) {
-                        self.link.send(jobs::Msg::LaunchResult(request, true, None));
-                    }
-                    self.close(false);
-                    self.poke(id, Poke::Hop(STEP));
-                    return self.tray_icon(index, at, tray::Click::Double);
+            if at.slot == Slot::Bar(Island::Apps) {
+                if let Some(index) = chat_target(&self.st, id).and_then(|target| self.chat_tray(id, target)) {
+                    return self.restore_chat(id, at, index);
                 }
             }
             return self.launch(id.to_string(), Launch::Bar(at.monitor));

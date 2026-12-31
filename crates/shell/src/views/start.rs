@@ -1324,6 +1324,22 @@ mod tests {
         assert_eq!(headings(&st), ['W', 'Z', 'ま', 'ㅁ']);
     }
     #[test]
+    fn recent_wechat_resolves_the_executable_not_the_start_shortcut_id() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        st.cfg.search.all_apps = false;
+        st.cfg.search.recent_apps = true;
+        st.cfg.search.pinned = false;
+        let exe = r"C:\Tencent\Weixin.exe";
+        st.apps = vec![smooth_platform::apps::App { id: "Tencent.Chat".into(), name: "微信".into(), target: exe.into(), ..Default::default() }];
+        st.screen.visit("Tencent.Chat");
+        let out = Easel::new().draw(&st, Ctx { monitor: 1, ..screen(800.) }, (640., list_height(&st, desktop(1))), body);
+        let Act::Launch(id) = &out.spots.iter().find(|s| s.label == "微信").unwrap().act else { panic!() };
+        assert_eq!(crate::acts::chat_target(&st, id), Some(exe));
+        st.apps[0].shared = true;
+        assert_eq!(crate::acts::chat_target(&st, id), None);
+    }
+    #[test]
     fn recent_apps_skip_visible_pins_open_and_hidden_apps_and_share_the_files_heading() {
         use crate::ui::tests::{screen, Easel};
         let mut st = state(Config::default());
