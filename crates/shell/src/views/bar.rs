@@ -124,6 +124,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::Progress => Some(format!("{} · {}", s.label, s.detail)),
             Island::TaskView | Island::Switcher | Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
+            Island::SearchButton => Some(s.label.clone()),
             Island::RecycleBin => Some(bin_tip(st)),
             Island::Pill if st.pill(ctx.monitor) == Pill::Live => Some(s.label.clone()),
             Island::Pill if matches!(s.act, Act::RestoreOutput(_)) => Some(s.label.clone()),
@@ -380,6 +381,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::RecycleBin => Some((tr("Recycle Bin").into(), Act::Url(BIN.into()))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::TaskView => Some((tr("Task View").into(), Act::TaskView)),
+        Island::SearchButton => Some((tr("Search").into(), Act::SearchButton)),
         Island::Switcher => Some((tr("Switch windows").into(), Act::SwitchWindows)),
         Island::Status | Island::Start | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -1039,6 +1041,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::Apps => return apps(f, st, ctx),
         Island::Start => return start_button(f, st, true),
+        Island::SearchButton => return f.add(H, |ui, r| ui.p.icon(g::SEARCH, r, 18.0, c.text)),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
         Island::TaskView => {
@@ -3140,6 +3143,14 @@ mod tests {
         assert!(matches!(spot.act, Act::TaskView));
         assert!(matches!(spot.alt, Act::Open(What::Menu(Menu::Desktops))));
         assert_eq!(spot.tip.as_deref(), Some(tr("Task View")));
+        let dims = size(&st, &e.gfx.shared, ctx, Island::SearchButton);
+        assert_eq!(dims, (H, H));
+        let out = e.draw(&st, ctx, dims, |ui| draw(ui, Island::SearchButton));
+        assert_eq!(out.spots.len(), 1);
+        let spot = &out.spots[0];
+        assert!(matches!(spot.act, Act::SearchButton));
+        assert!(matches!(spot.alt, Act::Open(What::Menu(Menu::BarIsland(Island::SearchButton)))));
+        assert_eq!(spot.tip.as_deref(), Some(tr("Search")));
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

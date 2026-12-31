@@ -289,6 +289,7 @@ pub enum Island {
     Microphone,
     TouchKeyboard,
     Start,
+    SearchButton,
 }
 
 impl Island {
@@ -305,6 +306,7 @@ impl Island {
         Island::Batteries,
         Island::Pill,
         Island::Start,
+        Island::SearchButton,
         Island::TaskView,
         Island::Switcher,
         Island::Apps,
@@ -419,6 +421,7 @@ pub enum Tool {
     TaskManager,
     Files,
     Settings,
+    Search,
 }
 /// Those programs. Empty is the one of Windows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -426,6 +429,8 @@ pub enum Tool {
 pub struct Tools {
     pub task_manager: String,
     pub file_manager: String,
+    /// Launcher for the optional Search button, independent of Win+S.
+    pub search: String,
     /// Gets the address of the page, such as `ms-settings:display`.
     pub settings: String,
 }
@@ -434,6 +439,7 @@ impl Tools {
         match t {
             Tool::TaskManager => &mut self.task_manager,
             Tool::Files => &mut self.file_manager,
+            Tool::Search => &mut self.search,
             Tool::Settings => &mut self.settings,
         }
     }
@@ -442,6 +448,7 @@ impl Tools {
         let p = match t {
             Tool::TaskManager => &self.task_manager,
             Tool::Files => &self.file_manager,
+            Tool::Search => &self.search,
             Tool::Settings => &self.settings,
         };
         Some(p.trim().trim_matches('"').trim()).filter(|p| !p.is_empty())
@@ -942,7 +949,7 @@ impl Bar {
             return self.edge;
         }
         match island {
-            Island::Apps | Island::Start | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
+            Island::Apps | Island::Start | Island::SearchButton | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
             _ => Edge::Top,
         }
     }
@@ -1187,8 +1194,8 @@ impl Bar {
         };
         let before = SavedLayout { layout: other, rows: Self::ZONES.map(|z| self.row(z).clone()) };
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Start | TaskView | Switcher | RecycleBin | ShowDesktop));
-        let apps = [Start, TaskView, Switcher, Apps].into_iter().filter(is);
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | Start | SearchButton | TaskView | Switcher | RecycleBin | ShowDesktop));
+        let apps = [Start, SearchButton, TaskView, Switcher, Apps].into_iter().filter(is);
         let status = [Tray, Status].into_iter().filter(is);
         let corner = [RecycleBin, ShowDesktop].into_iter().filter(is);
         (self.left, self.order, self.right) = match to {
@@ -2604,6 +2611,11 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let mut c = Config::parse("[tools]\ntask_manager = ' \"C:\\Tools\\Tasks.exe\" '\nfile_manager = '\"\"'\nsettings = 5");
         assert_eq!(all.map(|t| c.tools.chosen(t)), [Some(r"C:\Tools\Tasks.exe"), None, None]);
         *c.tools.slot(Tool::Settings) = r"D:\Set.exe".into();
+        assert_eq!(c.tools.chosen(Tool::Search), None);
+        assert_eq!(c.bar.zone(Island::SearchButton), None);
+        c.bar.move_to(Island::SearchButton, Zone::Middle, Some(Island::TaskView));
+        *c.tools.slot(Tool::Search) = r"D:\Flow Launcher\Flow.Launcher.exe".into();
+        assert_eq!(c.tools.chosen(Tool::Search), Some(r"D:\Flow Launcher\Flow.Launcher.exe"));
         assert_eq!(c.tools.chosen(Tool::Settings), Some(r"D:\Set.exe"));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

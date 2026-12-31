@@ -371,6 +371,7 @@ pub enum Act {
     NewDesktop,
     CloseDesktop,
     TaskView,
+    SearchButton,
     SwitchWindows,
     TouchKeyboard,
     EmptyRecycleBin,
@@ -2197,7 +2198,7 @@ impl State {
             ScreenLayout::Follow => zone,
             ScreenLayout::Center => Zone::Middle,
             ScreenLayout::Edges => match i {
-                Island::Start | Island::Apps | Island::TaskView | Island::Switcher => Zone::Left,
+                Island::Start | Island::SearchButton | Island::Apps | Island::TaskView | Island::Switcher => Zone::Left,
                 Island::ShowDesktop if self.cfg.bar.desktop_by_apps => Zone::Left,
                 Island::Pill => Zone::Middle,
                 _ => Zone::Right,

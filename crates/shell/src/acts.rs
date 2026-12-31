@@ -524,6 +524,20 @@ impl App {
             Act::NewDesktop => self.at_desks(desks::add),
             Act::CloseDesktop => self.at_desks(desks::close),
             Act::TaskView => self.at_desks(desks::task_view),
+            Act::SearchButton => {
+                use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_S};
+                self.close(true);
+                if let Some(path) = self.st.cfg.tools.chosen(Tool::Search) {
+                    let (path, link) = (path.to_owned(), self.link.clone());
+                    util::thread("search", move || {
+                        if !std::path::Path::new(&path).is_file() || !util::run(&path, "", false) {
+                            link.send(jobs::Msg::NotOpened(path));
+                        }
+                    });
+                } else if !smooth_platform::keys::shortcut(&[VK_LWIN], VK_S) {
+                    self.say(tr("Search"), tr("Windows did not allow it"));
+                }
+            }
             Act::SwitchWindows => self.switch_from_bar(at.monitor),
             Act::TouchKeyboard => {
                 let link = self.link.clone();

@@ -182,7 +182,12 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::Desktops | Island::TaskView | Island::Switcher | Island::RecycleBin | Island::ShowDesktop | Island::TouchKeyboard), from_pill(i));
+        let rank = |i: Island| {
+            (
+                !matches!(i, Island::Tray | Island::Desktops | Island::TaskView | Island::SearchButton | Island::Switcher | Island::RecycleBin | Island::ShowDesktop | Island::TouchKeyboard),
+                from_pill(i),
+            )
+        };
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && *i != Island::Start && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);

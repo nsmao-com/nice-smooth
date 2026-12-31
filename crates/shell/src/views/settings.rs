@@ -321,6 +321,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Tray => tr("Tray icons"),
         Island::Desktops => tr("Virtual desktops"),
         Island::Start => tr("Start button"),
+        Island::SearchButton => tr("Search"),
         Island::TaskView => tr("Task View"),
         Island::Switcher => tr("Switch windows"),
         Island::Pill => tr("Pill"),
@@ -354,6 +355,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "tools.task_manager",
             "tools.file_manager",
             "tools.settings",
+            "tools.search",
         ],
         Page::Look => &[
             "look.theme",
@@ -671,10 +673,10 @@ fn general(l: &mut List) {
     stand_ins(l);
 }
 
-/// The three programs of Windows another one can take the place of.
+/// Programs of Windows another one can take the place of.
 fn stand_ins(l: &mut List) {
     l.section(tr("Programs"));
-    for (t, title) in [(Tool::TaskManager, tr("Task Manager")), (Tool::Files, tr("File manager")), (Tool::Settings, tr("Windows settings"))] {
+    for (t, title) in [(Tool::TaskManager, tr("Task Manager")), (Tool::Files, tr("File manager")), (Tool::Settings, tr("Windows settings")), (Tool::Search, tr("Search"))] {
         match l.ui.st.cfg.tools.chosen(t) {
             Some(p) => l.button(title, p, tr("Reset"), Act::Set(Rc::new(move |c| c.tools.slot(t).clear()))),
             None => l.button(title, tr("The one that comes with Windows"), tr("Choose"), Act::ChooseTool(t)),
