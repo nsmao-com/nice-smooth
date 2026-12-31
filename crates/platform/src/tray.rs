@@ -849,6 +849,7 @@ pub fn badges_wanted() -> bool {
 
 const RAISE: usize = 1;
 const CALL: usize = 2;
+const LOOK: usize = 3;
 /// Not every program hears the first call, above all while Windows is still starting. Seconds between the ones after it.
 const CALLS: [u32; 3] = [3, 12, 40];
 
@@ -994,6 +995,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     Some(host.asked.unanswered(windows, &host.icons, window_pid))
                 });
                 call(ask.unwrap_or_default());
+                LRESULT(0)
+            }
+            WM_TIMER if w.0 == LOOK => {
+                let windows = owners();
+                let ask = HOST.with_borrow_mut(|host| host.as_mut().map(|host| host.asked.missing(windows, &host.icons, window_pid)).unwrap_or_default());
+                call(ask);
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -1147,6 +1154,15 @@ pub fn stop() {
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+}
+
+/// Re-request icons that were unavailable during startup when the user opens
+/// a tray panel, without resetting the normal retry budget.
+pub fn ask_again() {
+    let h = WINDOW.load(Relaxed);
+    if h != 0 {
+        unsafe { let _ = PostMessageW(Some(hwnd(h)), WM_TIMER, WPARAM(LOOK), LPARAM(0)); }
     }
 }
 
