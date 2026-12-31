@@ -96,9 +96,20 @@ pub fn all_desktops() -> (bool, bool) {
     (all("VirtualDesktopTaskbarFilter"), all("VirtualDesktopAltTabFilter"))
 }
 pub fn title(h: isize) -> String {
+    let h = hwnd(h);
     let mut b = [0u16; 512];
-    let n = unsafe { GetWindowTextW(hwnd(h), &mut b) };
-    String::from_utf16_lossy(&b[..n.max(0) as usize])
+    let n = unsafe { GetWindowTextW(h, &mut b) }.max(0) as usize;
+    // Only pay for a length query when the stack buffer may have filled.
+    // Use the actual second read: a tab can be renamed between calls.
+    if n + 1 == b.len() {
+        let length = unsafe { GetWindowTextLengthW(h) }.clamp(0, 32_767) as usize;
+        if length > n {
+            let mut full = vec![0u16; length + 1];
+            let copied = unsafe { GetWindowTextW(h, &mut full) }.max(0) as usize;
+            return String::from_utf16_lossy(&full[..copied]);
+        }
+    }
+    String::from_utf16_lossy(&b[..n])
 }
 
 /// A transparent window that lets clicks through.
@@ -1337,6 +1348,16 @@ mod tests {
         assert_eq!(owner.refresh_id(None), "Work");
         assert_eq!(owner.refresh_id(Some(String::new())), "Browser");
         assert_eq!(owner.refresh_id(None), "Browser");
+    }
+    #[test]
+    fn long_window_titles_keep_their_distinguishing_suffix() {
+        for label in [String::new(), "文".repeat(511), format!("{}📂 — 项目乙", "文".repeat(510))] {
+            let caption = HSTRING::from(&label);
+            let w = unsafe { CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), &caption, WS_POPUP, 0, 0, 10, 10, None, None, None, None) }.unwrap();
+            let actual = title(id(w));
+            unsafe { DestroyWindow(w) }.unwrap();
+            assert_eq!(actual, label);
+        }
     }
     #[test]
     fn a_cached_window_can_acquire_change_and_drop_its_profile_id() {
