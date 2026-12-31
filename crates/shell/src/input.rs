@@ -19,7 +19,7 @@ use smooth_core::i18n::{plural, tr};
 use smooth_core::layout::{drop_index, Item};
 use smooth_core::start::{Drag, Target, Tile};
 use smooth_core::{rect, Rect};
-use smooth_platform::{apps, audio, clipboard, keys, util, wins};
+use smooth_platform::{apps, audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -3342,6 +3342,10 @@ impl App {
             Some((sx, sy)) => {
                 if !self.dropping {
                     self.leave_start_hover();
+                    // Explorer may briefly put its native taskbar back above the OLE
+                    // drag target without sending a SHOW event. Cover it before the
+                    // asynchronous work-area check starts polling.
+                    taskbar::cover();
                     self.check_taskbar(true);
                 }
                 self.last = (sx, sy);
@@ -3367,6 +3371,7 @@ impl App {
                 self.cancel(Tick::Reveal(self.screens[n].m.id));
                 self.point(n, None);
                 self.dropping = false;
+                taskbar::cover();
                 self.check_taskbar(true);
                 self.after(Tick::Unhover, 350)
             }
