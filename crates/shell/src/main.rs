@@ -28,7 +28,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
-const HELP: &str = "smooth [option]
+const HELP: &str = "smooth [--data-dir FOLDER] [option]
+  --data-dir FOLDER  use a dedicated folder instead of SMOOTH_HOME or the default
+  --print-data-dir   print the selected folder without starting Smooth
   (nothing)     start, or open the settings of the running copy
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
@@ -42,8 +44,62 @@ const HELP: &str = "smooth [option]
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+fn profile(args: &[String]) -> Result<(Option<std::path::PathBuf>, &[String]), &'static str> {
+    let Some(first) = args.first() else { return Ok((None, args)) };
+    let invalid = "Pass --data-dir once, before other options, with a dedicated folder.";
+    let (folder, rest) = if first == "--data-dir" {
+        (args.get(1).ok_or(invalid)?.as_str(), &args[2..])
+    } else if let Some(folder) = first.strip_prefix("--data-dir=") {
+        (folder, &args[1..])
+    } else {
+        if args.iter().any(|s| s == "--data-dir" || s.starts_with("--data-dir=")) {
+            return Err(invalid);
+        }
+        return Ok((None, args));
+    };
+    if folder.trim().is_empty() || folder.starts_with("--") || folder.contains(['"', '\r', '\n']) || rest.iter().any(|s| s == "--data-dir" || s.starts_with("--data-dir=")) {
+        return Err(invalid);
+    }
+    // Resolve once, before the guard, updater and installed copy can change working directory.
+    let path = std::path::absolute(folder).map_err(|_| invalid)?;
+    if path.file_name().is_none() || path.is_file() {
+        return Err(invalid);
+    }
+    Ok((Some(path), rest))
+}
+
+#[test]
+fn profile_is_resolved_before_action_dispatch() {
+    for action in ["--try", "--quit", "--restore", "--install", "--uninstall", "--agent-event", "--print-data-dir"] {
+        let args = ["--data-dir", r".\My Smooth\资料", action].map(String::from);
+        let (path, rest) = profile(&args).unwrap();
+        assert_eq!(path.unwrap(), std::env::current_dir().unwrap().join(r"My Smooth\资料"));
+        assert_eq!(rest, [action]);
+    }
+    assert_eq!(profile(&["--data-dir=My Smooth".into()]).unwrap().1.len(), 0);
+    assert_eq!(profile(&["--try".into()]).unwrap().0, None);
+    for arg in ["--data-dir", "--data-dir=", "--data-dir= ", r"--data-dir=C:\", "--data-dir=--quit"] {
+        assert!(profile(&[arg.into()]).is_err());
+    }
+    for pair in [["--data-dir", "--quit"], ["--quit", "--data-dir=other"], ["--data-dir=one", "--data-dir=two"]] {
+        assert!(profile(&pair.map(String::from)).is_err());
+    }
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (folder, args) = profile(&raw).unwrap_or_else(|message| {
+        let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        eprintln!("{message}");
+        std::process::exit(2);
+    });
+    if let Some(dir) = folder {
+        // The existing instance lock, message host, crash guard and update handover
+        // already share SMOOTH_HOME. Only this process and its children see the override.
+        std::env::set_var("SMOOTH_HOME", &dir);
+        // Only persist a path from the command line, never pin a user's environment variable.
+        std::env::set_var("SMOOTH_EXPLICIT_HOME", dir);
+    }
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
     if first == "--agent-event" {
@@ -59,7 +115,7 @@ fn main() {
         }
         return;
     }
-    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--unicode-license") {
+    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--unicode-license" | "--print-data-dir") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
@@ -72,6 +128,7 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
+        "--print-data-dir" => println!("{}", util::data_dir().display()),
         "" | "--try" => run(first == "--try"),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
@@ -103,6 +160,13 @@ fn main() {
 }
 
 fn run(trial: bool) {
+    if std::env::var_os("SMOOTH_HOME").is_some() {
+        let dir = util::data_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            install::failed(&windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("{}: {e}", dir.display())));
+            std::process::exit(1);
+        }
+    }
     let since = Instant::now();
     while !guard::alone() {
         // One that is about to end no longer answers. Then this one takes its place.

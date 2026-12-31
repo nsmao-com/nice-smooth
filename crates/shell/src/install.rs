@@ -47,6 +47,21 @@ fn starts(entry: &str) -> bool {
     let there = |p: &str| Path::new(p).is_file();
     there(&smooth_core::removal::split(entry, there).0)
 }
+fn explicit_home() -> Option<String> {
+    let dir = std::env::var("SMOOTH_EXPLICIT_HOME").ok()?;
+    (std::env::var("SMOOTH_HOME").as_ref() == Ok(&dir)).then_some(dir)
+}
+fn profile_args(dir: Option<String>) -> String {
+    dir.map_or_else(String::new, |p| smooth_core::tasks::arguments("--data-dir", &[p]))
+}
+fn command(exe: &Path, args: &str) -> String {
+    let mut line = format!("\"{}\"", exe.display());
+    if !args.is_empty() {
+        line.push(' ');
+        line.push_str(args);
+    }
+    line
+}
 pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| starts(&e))
@@ -56,13 +71,13 @@ pub fn autostart() -> bool {
 pub fn mend_autostart() {
     if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|e| !starts(&e)) {
         if let Ok(path) = source() {
-            let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", path.display()));
+            let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &command(&path, &profile_args(explicit_home())));
         }
     }
 }
 pub fn set_autostart(on: bool) -> Done {
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", source()?.display()))?;
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &command(&source()?, &profile_args(explicit_home())))?;
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
     }
@@ -111,7 +126,9 @@ pub fn install() -> Done {
         std::fs::copy(&from, &to).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
-    apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    let args = profile_args(explicit_home());
+    let launch = command(&to, &args);
+    apps::write_link(&shortcut(), &path, &args, tr("A shell for Windows 11"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -119,7 +136,7 @@ pub fn install() -> Done {
         ("Publisher", env!("CARGO_PKG_AUTHORS")),
         ("DisplayIcon", &path),
         ("InstallLocation", &home().to_string_lossy()),
-        ("UninstallString", &format!("\"{path}\" --uninstall")),
+        ("UninstallString", &format!("{launch} --uninstall")),
     ] {
         util::reg_set_text(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
@@ -129,7 +146,7 @@ pub fn install() -> Done {
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
-            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &launch)?;
         }
         let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
         let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
@@ -339,6 +356,15 @@ pub fn claude_line() {
 mod tests {
     use super::{copy, starts};
     use std::path::Path;
+
+    #[test]
+    fn startup_keeps_an_explicit_data_folder_as_one_argument() {
+        let exe = Path::new(r"C:\Program Files\Smooth\smooth.exe");
+        let path = r"D:\My data\资料 & work";
+        let line = super::command(exe, &super::profile_args(Some(path.into())));
+        assert_eq!(line, r#""C:\Program Files\Smooth\smooth.exe" --data-dir "D:\My data\资料 & work""#);
+        assert_eq!(super::command(exe, &super::profile_args(None)), r#""C:\Program Files\Smooth\smooth.exe""#);
+    }
 
     #[test]
     fn moved_portable_copy_uses_the_running_image_only_if_needed() {

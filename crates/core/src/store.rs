@@ -116,7 +116,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // Every writer has a file of its own: several status lines may run at once.
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Relaxed)));
+    name.push(format!(".smooth.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Relaxed)));
     let tmp = path.with_file_name(name);
     let done = write_beside(path, &tmp, bytes);
     if done.is_err() {
@@ -140,11 +140,39 @@ fn write_beside(path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
     drop(unread);
     std::fs::rename(tmp, path)
 }
+// A portable data folder may also contain downloads and other programs' scratch files.
+fn interrupted_write(name: &str) -> bool {
+    let mut parts = name.rsplitn(4, '.');
+    if parts.next() != Some("tmp") || parts.next().and_then(|n| n.parse::<u64>().ok()).is_none() || parts.next().and_then(|n| n.parse::<u32>().ok()).is_none() {
+        return false;
+    }
+    let Some(base) = parts.next() else { return false };
+    // Older writers did not mark their temporary files.
+    base.ends_with(".smooth")
+        || matches!(
+            base,
+            "config.toml"
+                | "todos.json"
+                | "events.json"
+                | "stash.json"
+                | "screen.json"
+                | "habits.json"
+                | "taskbar.txt"
+                | "timer.json"
+                | "update.json"
+                | "claude.json"
+                | "claude-line.txt"
+                | "data-usage.json"
+                | "recent-timers.json"
+                | "limit-history.json"
+        )
+}
+
 /// What is left in our folder of writing that was cut short. Nobody writes for an hour.
 pub fn tidy(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = || e.metadata().ok()?.modified().ok()?.elapsed().ok();
-        if e.path().extension().is_some_and(|x| x == "tmp") && old().is_some_and(|d| d.as_secs() > 3600) {
+        if e.file_name().to_str().is_some_and(interrupted_write) && old().is_some_and(|d| d.as_secs() > 3600) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -551,12 +579,15 @@ mod tests {
         // A folder is in the way of the last step.
         assert!(write_atomic(&dir.join("folder"), b"x").is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing is left behind");
-        for (f, hours) in [("a.json.1.0.tmp", 2), ("b.json.2.0.tmp", 0)] {
+        for (f, hours) in [("a.json.smooth.1.0.tmp", 2), ("b.json.smooth.2.0.tmp", 0), ("config.toml.1.0.tmp", 2), ("work.tmp", 2), ("notes.json.1.0.tmp", 2), ("config.toml.old.0.tmp", 2)] {
             let f = std::fs::File::create(dir.join(f)).unwrap();
             f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600)).unwrap();
         }
         tidy(&dir);
-        assert!(!dir.join("a.json.1.0.tmp").exists() && dir.join("b.json.2.0.tmp").exists() && p.exists());
+        assert!(!dir.join("a.json.smooth.1.0.tmp").exists() && !dir.join("config.toml.1.0.tmp").exists() && p.exists());
+        for kept in ["b.json.smooth.2.0.tmp", "work.tmp", "notes.json.1.0.tmp", "config.toml.old.0.tmp"] {
+            assert!(dir.join(kept).exists(), "{kept}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
