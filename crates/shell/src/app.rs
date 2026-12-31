@@ -4025,6 +4025,10 @@ impl App {
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side != Side::Here && s.side.shows(Island::Pill) && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
+            // Hovering a persistent pill must not reveal an incoming message
+            // when notifications are disabled over full-screen apps.
+            let pointed = pointed && !(full && !self.st.cfg.alerts.over_full && matches!(self.st.pill(id), Pill::Toast | Pill::Code));
+            let keep_pill = full && self.st.keep_fullscreen_pill(id, self.game || self.fullscreen_game);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id) || !forced && away && !full && !self.game && self.st.alert_on(id) && !self.quiet(),
@@ -4034,7 +4038,7 @@ impl App {
                     || cargo
                     || s.card(&self.st).is_some()
                     || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(id, full),
+                news: pointed || shot || self.news(id, full) || keep_pill,
                 kept: if away && !full && !self.game { Side::kept(&self.st, id) } else { 0 },
                 clock: !full && !self.game && self.st.cfg.bar.keep_clock && self.st.cfg.status.shows(Symbol::Clock) && self.st.cfg.bar.is_on(Island::Clock, self.st.key(id)),
             });

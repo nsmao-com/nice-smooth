@@ -541,6 +541,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.at_rest",
             "pill.visible",
             "pill.position",
+            "pill.over_full",
             "pill.playful",
             "pill.equal",
             "pill.reserve_width",
@@ -1443,6 +1444,8 @@ fn pill(l: &mut List) {
         l.pick(tr("Pill position"), hint, picks!(cfg.pill.position, pill.position; tr("On the bar") => PillPlace::Bar, tr("Top center") => PillPlace::Top, tr("Pill only") => PillPlace::Only));
         if !cfg.pill.detached() {
             l.toggle(tr("Reserve room for the pill"), tr("Keep nearby islands steady when space allows"), cfg.pill.reserve_width, |c| c.pill.reserve_width ^= true);
+        } else {
+            l.toggle(tr("Keep the pill over full-screen apps"), tr("Hide the bar and keep the pill visible, except in games"), cfg.pill.over_full, |c| c.pill.over_full ^= true);
         }
         l.pick(
             tr("Full-screen volume and brightness"),
@@ -2844,6 +2847,17 @@ mod tests {
             assert_eq!(st.cfg.pill.position, position);
             assert_eq!(st.cfg.alerts.card, Corner::TopIsland);
             assert_eq!(st.cfg.replaces_taskbar(), position != PillPlace::Only);
+            let now = paint(&st);
+            let option = now.iter().find(|s| s.label == tr("Keep the pill over full-screen apps"));
+            assert_eq!(option.is_some(), position != PillPlace::Bar);
+            if let Some(spot) = option {
+                let Act::Set(toggle) = &spot.act else { panic!() };
+                let before = st.cfg.pill.over_full;
+                toggle(&mut st.cfg);
+                assert_ne!(st.cfg.pill.over_full, before);
+                assert!(!st.cfg.alerts.over_full);
+                assert!(!st.cfg.reset(keys_of(Page::Islands)).pill.over_full);
+            }
             assert_eq!(st.cfg.reset(keys_of(Page::Islands)).pill.position, PillPlace::Bar);
         }
     }

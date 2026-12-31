@@ -1565,6 +1565,8 @@ impl Status {
 pub struct PillCfg {
     pub visible: bool,
     pub position: PillPlace,
+    /// Keep a detached pill over full-screen apps, not games or hidden alerts.
+    pub over_full: bool,
     pub equal: bool,
     pub reserve_width: bool,
     pub compact: bool,
@@ -2112,6 +2114,7 @@ impl Default for PillCfg {
         Self {
             visible: true,
             position: PillPlace::Bar,
+            over_full: false,
             playful: false,
             equal: false,
             reserve_width: false,
@@ -2862,7 +2865,10 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let mut c = Config::parse("[general]\nreplace_taskbar=true\n[bar]\nsplit=true\n[pill]\nposition='only'");
         let bar = c.bar.clone();
         assert!(c.pill.detached() && c.pill.alone() && !c.replaces_taskbar());
+        assert!(!c.pill.over_full);
+        c.pill.over_full = true;
         c = Config::parse(&c.text().unwrap());
+        assert!(c.pill.over_full && !c.alerts.over_full);
         assert!(c.general.replace_taskbar && c.pill.alone());
         c.pill.visible = false;
         assert!(!c.pill.detached() && c.replaces_taskbar());

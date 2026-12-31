@@ -2478,6 +2478,17 @@ mod tests {
             assert!(s.hit(&st, r.cx(), s.ctx.h * 0.5).is_none());
             assert_eq!(s.surface(Slot::Bar(Island::Apps)).is_some(), position == PillPlace::Top);
             assert_eq!(s.whole(&st), position == PillPlace::Top);
+            st.cfg.pill.over_full = true;
+            s.keep_off(&st, true);
+            let side = Side::of(Scene { away: true, news: st.keep_fullscreen_pill(1, false), ..Default::default() });
+            assert_eq!(side, Side::Pill);
+            let motion = Motion { reduced: true, ..Default::default() };
+            s.step_aside(&st, motion, side, None);
+            s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+            let top = s.island(Island::Pill).unwrap();
+            assert!((top.cx() - s.ctx.w * 0.5).abs() <= 1.);
+            assert_eq!(s.hit(&st, top.cx(), top.cy()).unwrap().0, Slot::Bar(Island::Pill));
+            assert!(s.hit(&st, top.cx(), s.ctx.h - 1.).is_none() && !s.whole(&st));
         }
         Ok(())
     }

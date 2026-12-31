@@ -2867,6 +2867,17 @@ impl State {
     pub fn pill_away(&self, monitor: isize) -> bool {
         !self.cfg.pill.visible || self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
     }
+    /// Temporary messages still need their own permission to interrupt full screen.
+    pub fn keep_fullscreen_pill(&self, monitor: isize, game: bool) -> bool {
+        if game || !self.cfg.pill.over_full || !self.cfg.pill.detached() || self.private_previews(monitor) {
+            return false;
+        }
+        match self.pill(monitor) {
+            Pill::Idle => self.cfg.pill.at_rest != AtRest::Nothing,
+            Pill::Media | Pill::Timer | Pill::Live | Pill::Next(..) | Pill::Agents => true,
+            _ => false,
+        }
+    }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
@@ -4452,6 +4463,33 @@ pub mod tests {
         assert_eq!(st.pill(0), Pill::Media);
         st.track = None;
         assert!(matches!(st.pill(0), Pill::Next(..)));
+    }
+    #[test]
+    fn fullscreen_pill_respects_games_private_displays_empty_state_and_private_messages() {
+        use smooth_core::config::PillPlace;
+        let mut st = with(vec![]);
+        st.cfg.pill.position = PillPlace::Top;
+        st.cfg.pill.at_rest = AtRest::Greeting;
+        assert!(!st.keep_fullscreen_pill(1, false));
+        st.cfg.pill.over_full = true;
+        assert!(st.keep_fullscreen_pill(1, false));
+        assert!(!st.keep_fullscreen_pill(1, true));
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        assert!(!st.keep_fullscreen_pill(1, false));
+        st.track = Some(track("player", true));
+        assert!(st.keep_fullscreen_pill(1, false));
+        st.cfg.pill.position = PillPlace::Bar;
+        assert!(!st.keep_fullscreen_pill(1, false));
+        st.cfg.pill.position = PillPlace::Only;
+        assert!(st.keep_fullscreen_pill(1, false));
+        st.displays.push(Display { monitor: 2, key: "tv".into(), name: "tv".into(), mirrors: vec![] });
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        assert!(st.keep_fullscreen_pill(1, false));
+        assert!(!st.keep_fullscreen_pill(2, false));
+        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(60), To::Sender));
+        assert_eq!(st.pill(1), Pill::Toast);
+        assert!(!st.keep_fullscreen_pill(1, false));
     }
     #[test]
     fn silent_music_gives_way_to_what_was_chosen() {
