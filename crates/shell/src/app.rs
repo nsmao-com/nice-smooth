@@ -5902,6 +5902,13 @@ impl App {
         }
         if was.ai != now.ai {
             jobs::LIMITS.next();
+            if was.ai.sources != now.ai.sources {
+                jobs::forget_limit_pages(&now.ai.sources);
+                let removed = self.st.found.remove_sources(&now.ai.sources);
+                self.st.accounts.retain(|p| !removed.contains(&p.id));
+                self.used_up.retain(|(id, _, _), _| !removed.contains(id));
+                self.dirty |= topic::LIMITS;
+            }
             if was.ai.history != now.ai.history {
                 if !now.ai.history {
                     self.st.limit_history = Default::default();

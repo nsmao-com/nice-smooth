@@ -2235,11 +2235,11 @@ fn ai(l: &mut List) {
         cfg.ai.opencode,
         |c| c.ai.opencode ^= true,
     );
-    for (i, s) in cfg.ai.sources.iter().enumerate() {
+    for s in &cfg.ai.sources {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
-        let sub = match st.found.own.get(i) {
+        let sub = match st.found.own.get(s).map(Vec::len) {
             Some(0) => tr("No limits in there").to_string(),
-            Some(n) => plural(*n as u64, "account with limits", "accounts with limits"),
+            Some(n) => plural(n as u64, "account with limits", "accounts with limits"),
             None => String::new(),
         };
         let gone = s.clone();

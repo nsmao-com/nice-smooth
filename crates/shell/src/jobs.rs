@@ -695,8 +695,22 @@ pub struct Found {
     pub t3: Option<usize>,
     /// The Claude app writes its limits down here.
     pub claude: bool,
-    /// Accounts in each source of one's own.
-    pub own: Vec<usize>,
+    /// By source rather than by row: settings can change during a slow read.
+    pub own: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+impl Found {
+    pub fn remove_sources(&mut self, sources: &[String]) -> std::collections::HashSet<String> {
+        let mut removed = std::collections::HashSet::new();
+        self.own.retain(|source, ids| {
+            if sources.contains(source) {
+                return true;
+            }
+            removed.extend(ids.drain(..));
+            false
+        });
+        removed
+    }
 }
 
 pub fn agents(link: &Link) {
@@ -766,7 +780,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: Default::default() };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -777,15 +791,15 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
                 return;
             }
             if opencode_settings(s.as_ref()) {
-                quota_file = Some((found.own.len(), Path::new(s)));
-                found.own.push(0);
+                quota_file = Some(s);
+                found.own.insert(s.clone(), vec![]);
                 continue;
             }
             let own = match s.starts_with("https://") {
-                true => usage::own(&fetched(s, force), s, os::util::now()),
+                true => usage::own(&fetched(s, force, turn), s, os::util::now()),
                 false => os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default(),
             };
-            found.own.push(own.len());
+            found.own.insert(s.clone(), own.iter().map(|p| p.id.clone()).collect());
             all.extend(own);
         }
         // Read after slow web sources so the active account is still current.
@@ -793,9 +807,9 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai, force: bool) -> bool {
             all.extend(antigravity_home().and_then(|root| gemini_cache(&root, |path| Some((os::util::read(path)?, age(path)?)))));
         }
         if cfg.opencode && LIMITS.counts(turn) {
-            let plans = opencode_cache(quota_file.map(|(_, file)| file)).unwrap_or_default();
-            if let Some((i, _)) = quota_file {
-                found.own[i] = plans.len();
+            let plans = opencode_cache(quota_file.map(Path::new)).unwrap_or_default();
+            if let Some(file) = quota_file {
+                found.own.insert(file.clone(), plans.iter().map(|p| p.id.clone()).collect());
             }
             all.extend(plans);
         }
@@ -821,10 +835,15 @@ struct Page {
     /// When it came. `None` while somebody is still waiting for it.
     at: Option<Instant>,
 }
+static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
+
+pub fn forget_limit_pages(sources: &[String]) {
+    KEPT.lock().unwrap().retain(|p| sources.contains(&p.url));
+}
+
 /// Cache successful responses for about five minutes. A failed request can retry on the next refresh.
-fn fetched(url: &str, force: bool) -> String {
-    static KEPT: Mutex<Vec<Page>> = Mutex::new(vec![]);
-    kept(&KEPT, url, force, || os::web::get(url).ok())
+fn fetched(url: &str, force: bool, turn: u64) -> String {
+    kept(&KEPT, url, force, || LIMITS.counts(turn).then(|| os::web::get(url).ok()).flatten())
 }
 /// Nobody waits for a page that somebody else is fetching: a server may take very long, and the other limits have nothing to do with it.
 fn kept(pages: &Mutex<Vec<Page>>, url: &str, force: bool, get: impl FnOnce() -> Option<String>) -> String {
@@ -1132,6 +1151,27 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+    #[test]
+    fn removing_a_limit_source_drops_its_rows_and_pending_response() {
+        let mut found = Found::default();
+        found.own.insert("one".into(), vec!["custom:one#work".into(), "one#Home".into()]);
+        found.own.insert("two".into(), vec!["two#Other".into()]);
+        let sources = ["two".to_owned()];
+        let dropped = found.remove_sources(&sources);
+        assert_eq!(dropped.len(), 2);
+        assert!(dropped.contains("custom:one#work") && dropped.contains("one#Home"));
+        assert_eq!(found.own["two"], ["two#Other"]);
+        assert!(found.remove_sources(&sources).is_empty());
+        kept(&KEPT, "two", false, || Some("retained".into()));
+        kept(&KEPT, "one", false, || {
+            forget_limit_pages(&sources);
+            Some("obsolete".into())
+        });
+        assert_eq!(kept(&KEPT, "two", false, || unreachable!()), "retained");
+        assert_eq!(kept(&KEPT, "one", false, || Some("new".into())), "new");
+        forget_limit_pages(&[]);
+    }
+
     #[test]
     fn failed_limit_fetches_do_not_start_the_cache_timer() {
         let pages = Mutex::new(vec![]);

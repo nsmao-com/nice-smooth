@@ -347,6 +347,7 @@ local estimates with the plugin’s v6 snapshot. Run OpenCode first if the snaps
 
 *Settings → AI limits → Something else* accepts a local JSON or JSONC file or an `https://` address.
 Local `.jsonc` files can contain comments and trailing commas. HTTPS responses must be JSON.
+Removing a source clears its readings and cached response immediately. Adding it back requests fresh data.
 For example, write this to a file and paste its path:
 
 ```json
