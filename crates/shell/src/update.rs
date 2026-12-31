@@ -97,15 +97,24 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     }
     make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.
-    let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    swap(exe, &new, &old).map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
     let mut c = Command::new(&old);
     c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
-        let _ = std::fs::rename(exe, &new);
-        let _ = std::fs::rename(&old, exe);
+        let _ = swap(exe, &old, &new);
         e.to_string()
     })
+}
+
+/// Use the same recovery path in both directions. If the second rename
+/// fails, keep the current program at its original launch path.
+fn swap(exe: &Path, replacement: &Path, backup: &Path) -> std::io::Result<()> {
+    std::fs::rename(exe, backup)?;
+    if let Err(e) = std::fs::rename(replacement, exe) {
+        std::fs::rename(backup, exe)?;
+        return Err(e);
+    }
+    Ok(())
 }
 /// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
 fn make_room(old: &Path, time: Duration) {
@@ -144,6 +153,9 @@ fn wait(p: &mut Child, time: Duration) -> Option<bool> {
 pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     if !guard::ended(pid, Duration::from_secs(20)) {
         smooth_platform::wins::end(pid);
+        if !guard::ended(pid, Duration::from_secs(3)) {
+            return;
+        }
     }
     let me = exe();
     // smooth.old.exe → smooth.exe
@@ -152,21 +164,23 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
         return;
     }
     let start = || Command::new(&exe).args(args).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
-    let ok = start().is_ok_and(|mut p| match wait(&mut p, Duration::from_secs(20)) {
-        // Somebody may have closed it already.
-        Some(ok) => ok,
-        None if win::there() => true,
-        None => {
-            let _ = p.kill();
-            false
+    if let Ok(mut p) = start() {
+        match wait(&mut p, Duration::from_secs(20)) {
+            // Somebody may have closed it already.
+            Some(true) => return,
+            None if win::there() => return,
+            None => {
+                let _ = p.kill();
+                // Do not replace a process still starting or launch a second copy.
+                if wait(&mut p, Duration::from_secs(3)).is_none() {
+                    return;
+                }
+            }
+            Some(false) => {}
         }
-    });
-    if ok {
-        return;
     }
     // Its guard may still be busy with the taskbar, so the file can be renamed but not deleted.
-    let _ = std::fs::remove_file(new(&exe));
-    if std::fs::rename(&exe, new(&exe)).and_then(|_| std::fs::rename(&me, &exe)).is_ok() {
+    if swap(&exe, &me, &new(&exe)).is_ok() {
         let mut m: Memory = store::load(&memory_file());
         m.failed = version.into();
         let _ = store::save(&memory_file(), &m);
@@ -182,6 +196,29 @@ mod tests {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
+    }
+    #[test]
+    fn a_locked_rollback_keeps_the_launch_path_and_both_versions() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("smooth-swap-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let exe = dir.join("smooth.exe");
+        let (old, new) = (old(&exe), new(&exe));
+        std::fs::write(&exe, "before").unwrap();
+        std::fs::write(&new, "after").unwrap();
+        swap(&exe, &new, &old).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&old).unwrap();
+        assert!(swap(&exe, &old, &new).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "after");
+        assert!(!new.exists());
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "before");
+        swap(&exe, &old, &new).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "before");
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "after");
+        std::fs::remove_file(exe).unwrap();
+        std::fs::remove_file(new).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
     /// Two updates in a row: the second one waits for the watch of the first to end.
     #[test]
