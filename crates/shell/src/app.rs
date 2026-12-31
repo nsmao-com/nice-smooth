@@ -1084,7 +1084,7 @@ impl App {
         }
         self.check_focus(preview);
         // A replacement can arrive under a stationary pointer.
-        self.notice_hover();
+        self.transient_hover();
         self.desktop_buttons();
         self.demand();
         self.aim();
@@ -1308,8 +1308,10 @@ impl App {
         }
     }
 
-    pub fn notice_hover(&mut self) {
-        let Some(toast) = self.st.toast.as_mut() else { return };
+    pub fn transient_hover(&mut self) {
+        if self.st.toast.is_none() && self.st.volume_until.is_none() && self.st.light.is_none() {
+            return;
+        }
         let held = self.hover.and_then(|(win, slot, _)| {
             let screen = self.screens.iter().find(|s| s.input == win)?;
             if !self.visible || matches!(slot, Slot::Bar(i) if !screen.side.shows(i)) {
@@ -1318,7 +1320,12 @@ impl App {
             let surface = screen.surface(slot)?;
             Some((&surface.what, &surface.page.out))
         });
-        if let Some(until) = toast.hold(points_at_notice(toast, held), Instant::now()) {
+        let now = Instant::now();
+        let dragging = self.st.level_held && matches!(self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::Brightness(_), ..));
+        let over = matches!(held, Some((What::Island(Island::Pill), _)));
+        let release = self.st.hold_level(over || dragging, now);
+        let toast = self.st.toast.as_mut().and_then(|t| t.hold(points_at_notice(t, held), now));
+        for until in [release, toast].into_iter().flatten() {
             self.at(Tick::Pill, until);
         }
     }
@@ -1452,6 +1459,12 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                if !self.st.level_held {
+                    self.st.volume_until.take_if(|until| *until <= now);
+                    if self.st.light.take_if(|l| l.1 <= now).is_some() {
+                        self.st.light_monitor = None;
+                    }
+                }
                 self.st.player_wheel.take_if(|w| w.until <= now);
                 if self.shown.level.as_ref().is_some_and(|v| v.until <= now) {
                     self.shown.level = None;
@@ -2361,7 +2374,7 @@ impl App {
             // One connection is reported many times.
             Msg::Device => self.device_came(1500),
             Msg::Brightness(v) => {
-                if self.tells_brightness() {
+                if self.tells_brightness() && !matches!(self.grab, crate::input::Grab::Slide(Slide::Brightness(_) | Slide::Display(_), ..)) {
                     self.brightness_shown(v);
                 }
             }
@@ -2411,6 +2424,11 @@ impl App {
             Msg::Screens(v) => {
                 if !self.waiting(Tick::ReadLight) && !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_) | Slide::Display(_), ..)) {
                     self.st.screens = v;
+                    if let Some(m) = self.st.light_target() {
+                        if let (Some((level, _)), Some(screen)) = (&mut self.st.light, self.st.screens.iter().find(|s| s.monitor == m)) {
+                            *level = screen.level;
+                        }
+                    }
                     self.dirty |= topic::SOUND;
                     if self.panel() == Some(&What::Quick(Quick::Displays)) && self.st.screens.is_empty() {
                         self.open(What::Quick(Quick::Main), None, None);
@@ -3843,7 +3861,7 @@ impl App {
         let copied = st.copy_notice.is_some_and(|(until, _)| until > now) && st.pill(monitor) == Pill::Copied;
         let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
         let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+        let level = st.level_held || [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
         let toast = st.notice_corner() == Corner::Off && st.toast.as_ref().is_some_and(|t| t.active(now));
         let told = st.tells(monitor) && (code || toast);
         level || st.battery_change(monitor, true).is_some() || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing || copied)

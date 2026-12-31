@@ -155,7 +155,7 @@ const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How long the pill shows the volume or the brightness.
-const LEVEL: Duration = Duration::from_millis(1500);
+pub(crate) const LEVEL: Duration = Duration::from_millis(1500);
 
 fn hover_start(search: &SearchCfg, slot: Slot, act: &Act) -> bool {
     search.start_on_hover && !search.windows_start && matches!(slot, Slot::Bar(Island::Apps | Island::Start)) && matches!(act, Act::Toggle(What::Start))
@@ -632,7 +632,7 @@ impl App {
         }
         let was = std::mem::replace(&mut self.hover, hit);
         self.leave_start_hover();
-        self.notice_hover();
+        self.transient_hover();
         if self.st.cfg.bar.desktop_on_hover {
             self.desktop_buttons();
         }
@@ -1163,6 +1163,9 @@ impl App {
         win::capture(Some(h));
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
+                if slot == Slot::Bar(Island::Pill) && self.is_island(n, slot) {
+                    self.st.hold_level(true, Instant::now());
+                }
                 self.slide_to(s, slider_value(s, r, x));
                 Grab::Slide(s.clone(), r)
             }
@@ -1398,6 +1401,12 @@ impl App {
             }
             Slide::Brightness(_) | Slide::Display(_) => {
                 let all = self.st.cfg.quick.all_screens;
+                if self.st.light_target().is_some_and(|m| s.changes_display(m, all)) {
+                    if let Some((level, _)) = &mut self.st.light {
+                        *level = v;
+                        self.dirty |= topic::PILL;
+                    }
+                }
                 for x in self.st.screens.iter_mut().filter(|x| s.changes_display(x.monitor, all)) {
                     x.level = v;
                     let _ = self.to.light.send(smooth_platform::power::Cmd::Set(x.monitor, v));
@@ -1441,6 +1450,9 @@ impl App {
         }
     }
     fn slide_end(&mut self, s: &Slide) {
+        if self.st.level_held {
+            self.transient_hover();
+        }
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek(key), Some(t)) if t.seekable(*key) => {
@@ -1796,6 +1808,35 @@ impl App {
                 }
             }
         }
+        let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
+        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
+        // A visible level owns the entire pill, including its number and margins.
+        // A panel that grew from it still handles its own sliders and lists.
+        let ctx = self.screens[n].ctx;
+        let pill = (island == Some(Island::Pill)).then(|| self.st.pill(ctx.monitor));
+        let shortcut = matches!(island, Some(Island::Pill | Island::Status)) && !keyboard && win::held(VK_SHIFT);
+        if pill == Some(Pill::Light) || shortcut || island == Some(Island::Brightness) {
+            let target = if pill == Some(Pill::Light) { self.st.light_target().zip(self.st.light.map(|l| l.0)) } else { crate::views::quick::brightness(&self.st, ctx).map(|s| (s.monitor, s.level)) };
+            if let Some((monitor, level)) = target {
+                let now = Instant::now();
+                let steps = self.steps.turn(turn.delta, turn.fine, now);
+                if steps != 0 {
+                    let v = (level + steps as f32 * 0.05).clamp(0., 1.);
+                    if island != Some(Island::Brightness) && self.st.cfg.pill.visible && (self.st.cfg.pill.brightness || pill == Some(Pill::Light)) {
+                        self.st.hush();
+                        self.st.light = Some((v, now + LEVEL));
+                        self.st.light_monitor = Some(monitor);
+                        self.shown.level = None;
+                        self.dirty |= topic::PILL;
+                    }
+                    self.slide_to(&Slide::Brightness(monitor), v);
+                }
+            }
+            return;
+        }
+        if pill == Some(Pill::Volume) {
+            return self.turn_volume(turn.delta);
+        }
         if let Some(Act::Slide(s)) = over {
             if let Some(v) = self.stands(&s) {
                 self.turned += turn.delta;
@@ -1817,18 +1858,6 @@ impl App {
             }
             _ => {}
         }
-        let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
-        let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
-        if island == Some(Island::Brightness) {
-            if let Some(screen) = crate::views::quick::brightness(&self.st, self.screens[n].ctx) {
-                let (monitor, level) = (screen.monitor, screen.level);
-                let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
-                if steps != 0 {
-                    self.slide_to(&Slide::Brightness(monitor), (level + steps as f32 * 0.05).clamp(0., 1.));
-                }
-            }
-            return;
-        }
         if island == Some(Island::Desktops) || island.is_some() && !keyboard && self.st.cfg.bar.scrolling == Scrolling::Desktops {
             // Down is on to the next one, as in a list.
             let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
@@ -1844,8 +1873,8 @@ impl App {
                 return;
             }
             // Fine wheels send many small steps.
-            self.turned += turn.delta;
             if keyboard {
+                self.turned += turn.delta;
                 let steps = self.turned / 120;
                 if steps != 0 {
                     self.turned -= steps * 120;
@@ -1853,12 +1882,7 @@ impl App {
                 }
                 return;
             }
-            let steps = self.turned / 60;
-            if steps != 0 {
-                self.turned -= steps * 60;
-                self.volume(steps);
-            }
-            return;
+            return self.turn_volume(turn.delta);
         }
         let leaves = self.screens[n].surface(slot).filter(|s| s.page.out.leaves.zip(s.local(x, y)).is_some_and(|(r, (x, y))| r.contains(x, y)));
         if let Some(whole) = leaves.map(|s| s.what == What::Calendar || self.st.month) {
@@ -1954,6 +1978,14 @@ impl App {
         let first = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, y));
         if let (Some(Ok(Some(p))), true) = (first, keys) {
             self.focus_on(n, slot, p);
+        }
+    }
+    fn turn_volume(&mut self, delta: i32) {
+        self.turned += delta;
+        let steps = self.turned / 60;
+        if steps != 0 {
+            self.turned -= steps * 60;
+            self.volume(steps);
         }
     }
     /// Louder or quieter, and show how much.
@@ -3641,7 +3673,14 @@ mod tests {
     #[test]
     fn slider_handles_follow_the_pointer_regardless_of_touch_height() {
         for scale in [1., 1.5, 2.] {
-            for (s, h, pad) in [(Slide::App(String::new()), 32., 0.), (Slide::App(String::new()), 18., 0.), (Slide::Seek(1), 20., 0.), (Slide::Volume, 32., 16.)] {
+            for (s, h, pad) in [
+                (Slide::App(String::new()), 32., 0.),
+                (Slide::App(String::new()), 18., 0.),
+                (Slide::Seek(1), 20., 0.),
+                (Slide::Volume, 32., 16.),
+                (Slide::Volume, 26., 13.),
+                (Slide::Brightness(2), 26., 13.),
+            ] {
                 let r = rect(-40., 5., 200. * scale, h * scale);
                 for v in [-0.25_f32, 0., 0.25, 0.75, 1., 1.25] {
                     let x = r.x + pad * scale + (r.w - 2. * pad * scale) * v;

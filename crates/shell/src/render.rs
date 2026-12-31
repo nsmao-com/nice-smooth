@@ -124,14 +124,14 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.confirm_player(now, Some(f32::from(v.min(100)) / 100.));
             }
         }
-        if matches!(name, "search" | "start") {
+        if matches!(name, "search" | "start" | "pill-volume" | "pill-light") {
             let until = Instant::now() + Duration::from_secs(60);
-            if let Some(v) = val("volume").and_then(|n| n.parse::<u8>().ok()) {
+            if let Some(v) = val("volume").filter(|_| name != "pill-light").and_then(|n| n.parse::<u8>().ok()) {
                 st.sound.volume = f32::from(v.min(100)) / 100.;
                 st.sound.muted = has("muted");
                 st.volume_until = Some(until);
             }
-            if let Some(v) = val("brightness").and_then(|n| n.parse::<u8>().ok()) {
+            if let Some(v) = val("brightness").filter(|_| name != "pill-volume").and_then(|n| n.parse::<u8>().ok()) {
                 st.light = Some((f32::from(v.min(100)) / 100., until));
             }
         }

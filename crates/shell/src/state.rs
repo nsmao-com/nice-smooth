@@ -1167,6 +1167,7 @@ pub struct State {
     /// Expiry and destination, independent of any pending notification.
     pub copy_notice: Option<(Instant, Option<isize>)>,
     pub volume_until: Option<Instant>,
+    pub level_held: bool,
     pub player_wheel: Option<PlayerWheel>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
@@ -1174,6 +1175,8 @@ pub struct State {
     pub lyrics: Option<Arc<[Line]>>,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
     pub light: Option<(f32, Instant)>,
+    /// A wheel gesture targets its own screen. Hardware keys always refer to the panel.
+    pub light_monitor: Option<isize>,
     pub hint: Option<Hint>,
     pub keys: Option<Keys>,
     /// Hold the music pill steady while any island on its screen is pointed at.
@@ -1477,10 +1480,12 @@ impl State {
             shot: None,
             copy_notice: None,
             volume_until: None,
+            level_held: false,
             player_wheel: None,
             song_until: None,
             lyrics: None,
             light: None,
+            light_monitor: None,
             hint: None,
             keys: None,
             held_music: None,
@@ -1582,6 +1587,9 @@ impl State {
     }
     pub fn usage_totals(&self) -> [(u64, u64); 3] {
         self.usage.totals(self.today(), self.cfg.general.week_starts_monday)
+    }
+    pub fn light_target(&self) -> Option<isize> {
+        self.screens.iter().find(|s| self.light_monitor.map_or(s.panel, |m| m == s.monitor)).map(|s| s.monitor)
     }
     /// Windows reports the built-in panel, never external DDC/CI displays.
     pub fn panel_brightness(&mut self, value: u8, dragging: Option<&Slide>) -> bool {
@@ -2389,6 +2397,8 @@ impl State {
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
+        self.level_held = false;
+        self.light_monitor = None;
         self.player_wheel = None;
         self.copy_notice = None;
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
@@ -2614,15 +2624,32 @@ impl State {
         let here = if pill { BatterySpot::Pill(monitor) } else { BatterySpot::Status(monitor) };
         (spot == here && until > Instant::now()).then_some(news.change)
     }
+    /// Don't revive a level that expired before the pointer arrived. Give the
+    /// user a full interval to return after releasing the slider or leaving.
+    pub fn hold_level(&mut self, hold: bool, now: Instant) -> Option<Instant> {
+        if self.level_held == hold {
+            return None;
+        }
+        let until = self.volume_until.as_mut().or_else(|| self.light.as_mut().map(|l| &mut l.1))?;
+        if hold && *until <= now {
+            return None;
+        }
+        self.level_held = hold;
+        if hold {
+            return None;
+        }
+        *until = now + crate::input::LEVEL;
+        Some(*until)
+    }
     /// What the pill of that screen shows.
     pub fn pill(&self, monitor: isize) -> Pill {
         if !self.cfg.pill.visible {
             return Pill::Idle;
         }
         let now = Instant::now();
-        if self.volume_until.is_some_and(|t| t > now) {
+        if self.volume_until.is_some_and(|t| self.level_held || t > now) {
             Pill::Volume
-        } else if self.light.is_some_and(|l| l.1 > now) {
+        } else if self.light.is_some_and(|l| self.level_held || l.1 > now) {
             Pill::Light
         } else if self.keyboard_until.is_some_and(|t| t > now) && self.keyboard.layout().is_some() {
             Pill::Keyboard
@@ -3764,6 +3791,34 @@ pub mod tests {
         st.cfg.bar.on_screen("projector", |s| s.private_previews = true);
         assert_eq!(st.card(7), None);
         assert_eq!(st.card(1), None);
+    }
+    #[test]
+    fn level_hold_never_revives_old_values_or_guesses_a_display() {
+        let mut st = crate::ui::tests::state();
+        let now = Instant::now();
+        st.volume_until = Some(now);
+        st.hold_level(true, now);
+        assert!(!st.level_held);
+        st.volume_until = Some(now + Duration::from_secs(1));
+        st.hold_level(true, now);
+        st.volume_until = Some(now);
+        assert_eq!(st.pill(1), Pill::Volume);
+        assert_eq!(st.hold_level(false, now), Some(now + crate::input::LEVEL));
+        st.hush();
+        st.screens = vec![os::power::Screen { monitor: 1, level: 0.3, panel: false }];
+        st.light = Some((0.8, now + Duration::from_secs(1)));
+        assert_eq!(st.light_target(), None);
+        st.screens.push(os::power::Screen { monitor: 2, level: 0.8, panel: true });
+        assert_eq!(st.light_target(), Some(2));
+        st.light_monitor = Some(1);
+        assert_eq!(st.light_target(), Some(1));
+        st.screens.remove(0);
+        assert_eq!(st.light_target(), None);
+        st.hold_level(true, now);
+        st.light = Some((0.8, now));
+        assert_eq!(st.pill(1), Pill::Light);
+        st.hush();
+        assert!(!st.level_held && st.light_monitor.is_none() && st.light.is_none());
     }
     #[test]
     fn news_is_told_on_one_screen_or_on_all() {

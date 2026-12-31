@@ -331,6 +331,8 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill(monitor) {
+            Pill::Volume => (tr("Volume").into(), Act::None),
+            Pill::Light => (tr("Brightness").into(), Act::None),
             Pill::Live => (st.live.clone()?, Act::Toggle(What::Widget(Island::Ai))),
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
             Pill::Battery => {
@@ -2253,16 +2255,20 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Volume => {
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            f.add(18.0, |ui, r| {
+                let s = ui.icon_button(r.center(26.0, 26.0), volume_glyph(st), if st.sound.muted { tr("Unmute") } else { tr("Mute") }, Act::Mute);
+                s.role = Role::Toggle(st.sound.muted);
+                s.alt = Act::Open(What::Menu(Menu::BarIsland(Island::Pill)));
+            });
             f.gap(12.0);
-            level(f, if st.sound.muted { 0.0 } else { st.sound.volume }, wide);
+            level(f, if st.sound.muted { 0.0 } else { st.sound.volume }, wide, Some(Slide::Volume), tr("Volume"));
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
             f.gap(16.0);
             f.icon(g::SUN, 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, v, wide, st.light_target().map(Slide::Brightness), tr("Brightness"));
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
@@ -2375,16 +2381,40 @@ pub fn level_tip(st: &State, monitor: isize) -> Option<What> {
     }
 }
 /// A line that shows how much, and the number.
-fn level(f: &mut Flow, v: f32, wide: f32) {
+fn level(f: &mut Flow, v: f32, wide: f32, slide: Option<Slide>, label: &str) {
     let c = f.c;
-    let room = wide - f.x - 29.0 - f.wide("100%", 13.0, 600).ceil();
+    let number = percent(v);
+    let w = f.wide(&number, 13.0, 600).max(f.wide("100%", 13.0, 600)).ceil() + 1.0;
+    let room = wide - f.x - 28.0 - w;
+    // The mute target extends four pixels past its icon on either side.
+    let gap = 12.0 * f.spacing;
+    let (ext_l, ext_r) = ((gap - 4.0).clamp(0.0, 6.0), gap.clamp(0.0, 6.0));
     f.add(if room < 80.0 { 130.0 } else { room }, |ui, r| {
-        let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-        ui.p.fill(b, 3.0, c.track);
-        ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+        if let Some(slide) = slide {
+            let hit = rect(r.x - ext_l, r.cy() - 13.0, r.w + ext_l + ext_r, 26.0);
+            let s = ui.spot(hit, label, 0.0, Act::Slide(slide));
+            s.role = Role::Slider;
+            s.glow = None;
+            s.value = v;
+            s.alt = Act::Open(What::Menu(Menu::BarIsland(Island::Pill)));
+
+            let t = v.clamp(0.0, 1.0);
+            let b = rect(hit.x + 13.0, hit.cy() - 3.0, (hit.w - 26.0).max(6.0), 6.0);
+            let x = b.x + b.w * t;
+            ui.p.fill(b, 3.0, c.track);
+            if t > 0.0 {
+                ui.p.fill(rect(b.x, b.y, (b.w * t).max(6.0).min(b.w), b.h), 3.0, c.accent);
+            }
+            ui.p.circle(x, r.cy(), 7.0, c.accent);
+        } else {
+            let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+            ui.p.fill(b, 3.0, c.track);
+            ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+        }
     });
     f.gap(12.0);
-    f.sized(&percent(v), "100%", 13.0, 600, c.text);
+    let size = 13.0 * f.text_scale;
+    f.add(w, |ui, r| ui.right(&number, r, size, 600, c.text));
     f.gap(16.0);
 }
 

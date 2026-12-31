@@ -2372,6 +2372,61 @@ mod tests {
     }
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
+    fn level_pill_controls_hit_the_drawn_slider_not_home() -> Result<()> {
+        use crate::state::Slide;
+        use crate::ui::tests::{state, Easel};
+        use crate::ui::Role;
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let refresh = |s: &mut Overlay, st: &State| s.refresh(st, Motion { reduced: true, ..Default::default() }, &Shown::default(), views::topic::ALL);
+        let until = Instant::now() + Duration::from_secs(60);
+        let slot = Slot::Bar(Island::Pill);
+        st.screens = vec![smooth_platform::power::Screen { monitor: 2, level: 0.5, panel: true }];
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            let mut previous = None;
+            for light in [false, true] {
+                st.volume_until = (!light).then_some(until);
+                st.light = light.then_some((0.5, until));
+                st.sound.volume = 0.5;
+                st.sound.muted = false;
+                refresh(&mut s, &st)?;
+                let pill = s.surface(slot).unwrap();
+                if let Some(r) = previous {
+                    assert_eq!(pill.rect, r);
+                }
+                previous = Some(pill.rect);
+                let spots = &pill.page.out.spots;
+                assert!(matches!(spots[0].act, Act::None));
+                assert_eq!(spots.iter().any(|p| matches!(p.act, Act::Mute)), !light);
+                let slider = spots.iter().find(|p| p.role == Role::Slider).unwrap();
+                assert_eq!(slider.value, 0.5);
+                assert_eq!(slider.r.h, 26.);
+                for spot in &spots[1..] {
+                    let r = spot.r.offset(pill.rect.x, pill.rect.y);
+                    let Some((hit, Some(place))) = s.hit(&st, r.cx(), r.cy()) else { panic!() };
+                    assert_eq!(hit, slot);
+                    let actual = s.spot(hit, place).unwrap().0;
+                    match spot.role {
+                        Role::Slider if light => assert!(matches!(actual.act, Act::Slide(Slide::Brightness(2)))),
+                        Role::Slider => assert!(matches!(actual.act, Act::Slide(Slide::Volume))),
+                        _ => assert!(matches!(actual.act, Act::Mute)),
+                    }
+                }
+            }
+        }
+        st.screens.clear();
+        refresh(&mut s, &st)?;
+        assert_eq!(s.surface(slot).unwrap().page.out.spots.len(), 1);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
     fn full_screen_levels_keep_every_edge_free_for_the_player() -> Result<()> {
         use crate::ui::tests::{state, Easel};
         let (mut st, easel) = (state(), Easel::new());
