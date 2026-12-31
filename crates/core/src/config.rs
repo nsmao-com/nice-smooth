@@ -1449,10 +1449,16 @@ impl Bar {
 /// Numeric tray ids above 16 bits are commonly window handles or addresses,
 /// which change every time the owner restarts. Match those icons by owner only.
 pub fn tray_key(owner: &str, number: u32) -> String {
-    if number > 0xFFFF { format!("{owner}:any") } else { format!("{owner}:{number}") }
+    if number > 0xFFFF {
+        format!("{owner}:any")
+    } else {
+        format!("{owner}:{number}")
+    }
 }
 fn lasting_tray_key(key: &str) -> String {
-    if key.starts_with("guid:") { return key.to_owned(); }
+    if key.starts_with("guid:") {
+        return key.to_owned();
+    }
     let Some((owner, number)) = key.rsplit_once(':') else { return key.to_owned() };
     tray_key(owner, number.parse().unwrap_or(0))
 }
