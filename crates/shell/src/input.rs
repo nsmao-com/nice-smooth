@@ -2575,7 +2575,7 @@ impl App {
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what, p.monitor).map(Slot::Bar))?))
     }
-    /// Up and Down stay in the results; Tab also reaches the refresh button.
+    /// Up and Down stay in the results; Tab also reaches the header buttons.
     fn step_font(&mut self, down: bool) {
         let Some((n, Slot::Menu)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
@@ -3328,13 +3328,22 @@ impl App {
 
     // Dragging from other programs.
 
+    fn finish_file_drag(&mut self) {
+        self.dropping = false;
+        taskbar::cover();
+        self.check_taskbar(true);
+        // Explorer can finish its hand-off after DragLeave. A pending cover
+        // for another reason must not swallow this trailing check.
+        self.later(Tick::CoverAfterDrop, 700);
+        self.after(Tick::Unhover, 350);
+    }
+
     pub fn dragged(&mut self, h: isize, load: Load, at: Option<(i32, i32)>) {
         // DragEnter/Leave and Drop need not cross the bottom three pixels.
         // Stop polling even when a display disappeared during the drag.
         let Some(n) = self.index(h) else {
             if at.is_none() {
-                self.dropping = false;
-                self.check_taskbar(true);
+                self.finish_file_drag();
             }
             return;
         };
@@ -3370,14 +3379,7 @@ impl App {
             None => {
                 self.cancel(Tick::Reveal(self.screens[n].m.id));
                 self.point(n, None);
-                self.dropping = false;
-                taskbar::cover();
-                self.check_taskbar(true);
-                // Explorer can finish its OLE drag hand-off after DragLeave.
-                // Run one delayed cover pass so the native taskbar cannot stay
-                // visible after a file was dropped on Smooth.
-                self.after(Tick::Cover, 700);
-                self.after(Tick::Unhover, 350)
+                self.finish_file_drag();
             }
         }
     }

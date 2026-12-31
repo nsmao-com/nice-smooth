@@ -817,12 +817,21 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
     if scrolls(m) {
         let mut head = a.cut_top(FONT_HEAD);
         let mut top = head.cut_top(36.0);
+        let show_settings = ui.st.draft(Field::Font).trim().is_empty();
         let refresh = top.cut_right(36.0);
         top.cut_right(6.0);
+        let settings = show_settings.then(|| {
+            let r = top.cut_right(36.0);
+            top.cut_right(6.0);
+            r
+        });
         ui.field(top, Field::Font, tr("Search fonts"), Some(g::SEARCH), 13.0);
+        if let Some(settings) = settings {
+            ui.icon_button(settings, g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:fonts".into()));
+        }
         ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshFonts);
         let total = ui.st.fonts.len();
-        let label = if ui.st.draft(Field::Font).trim().is_empty() { format!("{} · {total}", tr("Local fonts")) } else { format!("{} · {}/{total}", tr("Local fonts"), items.len()) };
+        let label = if show_settings { format!("{} · {total}", tr("Local fonts")) } else { format!("{} · {}/{total}", tr("Local fonts"), items.len()) };
         ui.text(&label, head.inset(6.0, 4.0), 12.0, 400, ui.c.dim);
         if items.is_empty() {
             ui.center(tr("Nothing found"), a, 13.0, 400, ui.c.dim);
@@ -1346,6 +1355,24 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+    #[test]
+    fn font_header_keeps_windows_settings_out_of_search_results() {
+        use crate::ui::tests::{screen, state, Easel};
+        let mut st = state();
+        let ctx = screen(720.);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let e = Easel::new();
+        for query in ["", "Arial"] {
+            st.drafts.insert(Field::Font, smooth_core::edit::TextBox::new(query));
+            let out = e.draw(&st, ctx, size(&st, &sh, ctx, &Menu::Fonts), |ui| draw(ui, &Menu::Fonts));
+            let field = out.spots.iter().find(|s| matches!(s.act, Act::Field(Field::Font))).unwrap();
+            let refresh = out.spots.iter().find(|s| matches!(s.act, Act::RefreshFonts)).unwrap();
+            let settings = out.spots.iter().find(|s| matches!(&s.act, Act::Url(u) if u == "ms-settings:fonts"));
+            assert_eq!(settings.is_some(), query.is_empty());
+            assert!(field.r.right() <= settings.unwrap_or(refresh).r.x);
+            assert!(settings.is_none_or(|s| s.r.right() <= refresh.r.x));
+        }
     }
     #[test]
     fn font_search_uses_aliases_without_duplicate_rows() {

@@ -166,6 +166,9 @@ struct Request {
     guid: u128,
 }
 impl Request {
+    fn has_balloon(&self) -> bool {
+        self.what <= MODIFY && self.flags & NIF_INFO.0 != 0 && !self.info.is_empty() && (self.hwnd != 0 || self.named() != 0)
+    }
     /// The GUID, if it says that it names its icon by one.
     fn named(&self) -> u128 {
         if self.flags & NIF_GUID.0 != 0 {
@@ -970,7 +973,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             }
                         }
                     }
-                    if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
+                    if r.has_balloon() {
                         let icon = host.icons.iter().find(|i| i.matches(r.named(), r.hwnd, r.uid)).cloned();
                         // Without a window, it is the one that came with the icon.
                         let hwnd = if r.hwnd != 0 { r.hwnd } else { icon.as_ref().map_or(0, |i| i.hwnd) };
@@ -1528,6 +1531,20 @@ mod tests {
         assert_eq!(asked.unanswered(candidates(), &icons, pid), [7]);
         assert_eq!(asked.refresh(candidates(), &icons, pid), [7, 2]);
         assert!(!asked.0.contains_key(&2));
+    }
+    #[test]
+    fn a_balloon_needs_an_owner_or_an_explicit_guid() {
+        let mut request = parse(&wire(MODIFY, 42, NIF_INFO.0, "")).unwrap();
+        request.hwnd = 0;
+        request.info = "b".into();
+        request.guid = 123;
+        assert!(!request.has_balloon());
+        request.flags |= NIF_GUID.0;
+        assert!(request.has_balloon());
+        request.guid = 0;
+        assert!(!request.has_balloon());
+        request.hwnd = 42;
+        assert!(request.has_balloon());
     }
     #[test]
     fn ask_again_only_who_has_no_icon() {

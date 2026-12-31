@@ -1225,7 +1225,7 @@ pub struct State {
     pub reading_id: Option<u64>,
     pub toast: Option<Toast>,
     /// Only IDs, so a waiting message cannot outlive its text in the listener.
-    pending_notes: VecDeque<(u64, Instant)>,
+    pending_notes: VecDeque<(u64, Option<Instant>)>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub sessions: smooth_core::agents::Sessions,
@@ -2420,13 +2420,14 @@ impl State {
     /// until Smooth is restarted. Tray, notification and clipboard pictures do
     /// not belong to the app catalogue and stay cached.
     pub fn invalidate_app_icons(&self) -> bool {
-        let ids: Vec<&str> = self.apps.iter().map(|a| a.id.as_str()).collect();
-        let before = self.icons.borrow().len();
-        self.icons.borrow_mut().retain(|key, _| {
+        let ids: HashSet<&str> = self.apps.iter().map(|a| a.id.as_str()).collect();
+        let mut icons = self.icons.borrow_mut();
+        let before = icons.len();
+        icons.retain(|key, _| {
             let app = crate::icons::window_source(key).map(|(_, _, id)| id).unwrap_or(key.as_str());
-            !ids.iter().any(|id| *id == app)
+            !ids.contains(app)
         });
-        before != self.icons.borrow().len()
+        before != icons.len()
     }
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {
@@ -2543,7 +2544,7 @@ impl State {
             // actually clicked, not whichever order that snapshot happened to
             // use, while preserving the existing order for the remaining cards.
             if let Some(at) = windows.iter().position(|w| w.hwnd == self.active) {
-                windows.rotate_left(at);
+                windows[..=at].rotate_right(1);
             }
         } else if order != PreviewOrder::Front && windows.len() > 1 {
             // Read each position once per list. Equal positions (e.g. maximized
@@ -3139,15 +3140,31 @@ impl State {
         self.toast.take_if(|t| snip(&t.note));
         self.pending_notes.retain(|(id, _)| !self.notes.iter().any(|n| n.id == *id && snip(n)));
     }
-    pub fn wait_for_notice(&mut self, id: u64, now: Instant) {
-        self.pending_notes.retain(|(other, end)| *other != id && *end > now);
+    pub fn wait_for_notice(&mut self, id: u64, now: Instant, visible: bool) {
+        self.pending_notes.retain(|(other, end)| *other != id && end.is_none_or(|t| t > now));
         if self.pending_notes.len() == 6 {
             self.pending_notes.pop_front();
         }
-        self.pending_notes.push_back((id, now + Duration::from_secs(30)));
+        self.pending_notes.push_back((id, visible.then(|| now + Duration::from_secs(30))));
     }
-    fn queued_note(&self, id: u64, end: Instant, now: Instant) -> Option<&os::notify::Note> {
-        if end <= now {
+    /// Start the queue timeout only for messages received while away. Never
+    /// renew older, already visible messages or suppress an interactive banner.
+    pub fn resume_notices(&mut self, now: Instant) -> bool {
+        let mut ordinary = false;
+        let mut interactive = false;
+        for (id, end) in &mut self.pending_notes {
+            if end.is_none() {
+                *end = Some(now + Duration::from_secs(30));
+                if let Some(n) = self.notes.iter().find(|n| n.id == *id) {
+                    ordinary |= !n.asks;
+                    interactive |= n.asks;
+                }
+            }
+        }
+        ordinary && !interactive
+    }
+    fn queued_note(&self, id: u64, end: Option<Instant>, now: Instant) -> Option<&os::notify::Note> {
+        if end? <= now {
             return None;
         }
         let n = self.notes.iter().find(|n| n.id == id && !self.sender_muted(&n.aumid))?;
@@ -3591,7 +3608,7 @@ pub mod tests {
         let mut note =
             os::notify::Note { id: 1, app: "Chat".into(), aumid: "Chat".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
         st.notes.push(note.clone());
-        st.wait_for_notice(1, now);
+        st.wait_for_notice(1, now, true);
         note.aumid = exe.into();
         note.id = 0;
         st.toast = Some(Toast::new(note, now + Duration::from_secs(10), To::Sender));
@@ -3684,6 +3701,8 @@ pub mod tests {
         update(&mut st, &[(3, 1), (2, 1), (1, 1)]);
         update(&mut st, &[(2, 1), (3, 1), (1, 1)]);
         assert_eq!(previews(&st), [2, 3, 1]);
+        st.active = 3;
+        assert_eq!(previews(&st), [3, 2, 1], "unfocused cards keep their relative order");
         st.active = 1;
         assert_eq!(previews(&st), [1, 2, 3], "front-first follows the foreground window");
         let one = Act::One("a".into(), 3);
@@ -3959,9 +3978,9 @@ pub mod tests {
                 tray: None,
                 asks: false,
             });
-            st.wait_for_notice(id, now);
+            st.wait_for_notice(id, now, true);
         }
-        st.wait_for_notice(8, now);
+        st.wait_for_notice(8, now, true);
         st.notes[2].body = "Latest".into();
         let next = st.next_notice(now, false).unwrap();
         assert_eq!((next.id, next.body.as_str()), (3, "Latest"));
@@ -3970,10 +3989,22 @@ pub mod tests {
         st.prune_notices(&[6]);
         assert_eq!(st.next_notice(now, false).unwrap().id, 7);
         assert!(st.next_notice(now + Duration::from_secs(30), false).is_none());
-        st.wait_for_notice(8, now);
+        st.wait_for_notice(8, now, true);
         assert!(st.next_notice(now, true).is_none());
         assert!(!st.waiting());
-        st.wait_for_notice(7, now);
+        st.wait_for_notice(3, now, true);
+        st.wait_for_notice(7, now, false);
+        st.wait_for_notice(8, now, false);
+        st.remove_note(8);
+        let back = now + Duration::from_secs(90);
+        assert!(st.resume_notices(back));
+        assert!(!st.resume_notices(back), "a second wake does not extend the timeout");
+        assert_eq!(st.next_notice(back, false).unwrap().id, 7);
+        assert!(!st.waiting());
+        st.notes[0].asks = true;
+        st.wait_for_notice(1, now, false);
+        assert!(!st.resume_notices(back), "leave interactive banners to Windows");
+        st.wait_for_notice(7, now, true);
         st.set_windows_notes(vec![]);
         assert!(!st.waiting());
     }
@@ -3997,8 +4028,8 @@ pub mod tests {
         };
         st.notes = vec![note(1, "Microsoft.ScreenSketch_8wekyb3d8bbwe!App"), note(2, "Mail")];
         st.toast = Some(Toast::new(note(3, "Chat"), now, To::Sender));
-        st.wait_for_notice(1, now);
-        st.wait_for_notice(2, now);
+        st.wait_for_notice(1, now, true);
+        st.wait_for_notice(2, now, true);
         st.replace_snip_banner();
         assert_eq!(st.toast.take().unwrap().note.id, 3);
         assert_eq!(st.next_notice(now, false).unwrap().id, 2);

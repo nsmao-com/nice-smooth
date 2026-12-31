@@ -1431,11 +1431,6 @@ impl Bar {
             crate::folders::repair(&mut self.folders, &pins.clone().cloned().collect::<Vec<_>>());
         }
         self.profiles.retain(|id, _| pins.clone().chain(&self.hidden_apps).any(|p| p == id) || self.start_pins.as_ref().is_some_and(|s| s.contains(id)));
-        for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
-            let mut seen = std::collections::HashSet::new();
-            *keys = keys.iter().map(|k| lasting_tray_key(k)).filter(|k| seen.insert(k.clone())).collect();
-        }
-        self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.strip_distance = self.strip_distance.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, Self::DISTANCE_MAX).round());
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
@@ -1455,13 +1450,17 @@ pub fn tray_key(owner: &str, number: u32) -> String {
         format!("{owner}:{number}")
     }
 }
-fn lasting_tray_key(key: &str) -> String {
-    if key.starts_with("guid:") {
-        return key.to_owned();
+fn migrate_tray_key(key: &mut String) {
+    let base = key.strip_prefix("slot:").and_then(|s| s.split_once(':')).map_or(key.as_str(), |(_, base)| base);
+    if !base.starts_with("app:") && !base.starts_with("class:") {
+        return;
     }
-    let Some((owner, number)) = key.rsplit_once(':') else { return key.to_owned() };
-    let Ok(number) = number.parse() else { return key.to_owned() };
-    tray_key(owner, number)
+    if let Some((owner, number)) = key.rsplit_once(':') {
+        if number.parse::<u32>().is_ok_and(|id| id > 0xFFFF) {
+            key.truncate(owner.len() + 1);
+            key.push_str("any");
+        }
+    }
 }
 
 /// Where a tray icon on the pointer would go.
@@ -2490,6 +2489,12 @@ impl Config {
         if !(16..=19).contains(&self.home.evening) {
             self.home.evening = 18;
         }
+        // Migrate labels along with their pins, before deduplicating each list.
+        for keys in [&mut self.bar.tray_pins, &mut self.bar.tray_order, &mut self.bar.tray_hidden, &mut self.bar.tray_text] {
+            keys.iter_mut().for_each(migrate_tray_key);
+        }
+        // Only a migrated handle can introduce a new conflict between these lists.
+        self.bar.tray_hidden.retain(|k| !k.ends_with(":any") || !self.bar.tray_pins.contains(k));
         // Keep the first position of each identity, independently for each list.
         for ids in [&mut self.bar.hidden_apps, &mut self.bar.always_show, &mut self.alerts.muted, &mut self.bar.tray_pins, &mut self.bar.tray_order, &mut self.bar.tray_hidden, &mut self.bar.tray_text]
         {
@@ -3596,7 +3601,9 @@ resized = ["hotspot","unknown","hotspot"]"#,
     fn unstable_tray_numbers_collapse_to_a_restart_safe_key() {
         assert_eq!(tray_key("app:chat", 1), "app:chat:1");
         assert_eq!(tray_key("app:chat", 0x1_0000), "app:chat:any");
-        let c = Config::parse("[bar]\ntray_pins=['app:chat:70000','guid:abc']\ntray_hidden=['app:chat:70000','app:old:2']");
+        let c = Config::parse("[bar]\ntray_pins=['app:chat:70000','guid:abc']\ntray_hidden=['app:chat:70000','app:old:2']\ntray_text=['app:chat:71000','app:chat:70000','slot:2:class:X:99999']");
+        assert_eq!(c.bar.tray_text, ["app:chat:any", "slot:2:class:X:any"]);
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
         assert_eq!(c.bar.tray_pins, ["app:chat:any", "guid:abc"]);
         assert_eq!(c.bar.tray_hidden, ["app:old:2"]);
         let c = Config::parse("[bar]\ntray_pins=['class:Some:Window:token']");

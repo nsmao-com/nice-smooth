@@ -883,7 +883,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             pick(st, "top-island");
             st.cfg.alerts.stack = true;
             for id in [2, 3] {
-                st.wait_for_notice(id, Instant::now());
+                st.wait_for_notice(id, Instant::now(), true);
             }
             What::Note
         }

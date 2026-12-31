@@ -2552,7 +2552,7 @@ mod tests {
         let now = Instant::now();
         for id in [8, 9, 10] {
             st.notes.push(smooth_platform::notify::Note { id, title: format!("Message {id}"), ..st.notes[0].clone() });
-            st.wait_for_notice(id, now);
+            st.wait_for_notice(id, now, true);
         }
         refresh(&mut s, &st)?;
         let stacked = s.surface(Slot::Note).unwrap();

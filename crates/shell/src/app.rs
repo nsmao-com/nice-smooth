@@ -257,6 +257,7 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    CoverAfterDrop,
     CheckCover,
     /// The pointer has rested on the preview of a window.
     Peek,
@@ -348,6 +349,8 @@ struct TrayMenu {
 const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// Delays for additional catalogue scans, popped from the end.
+const APP_RESCANS: [u64; 2] = [10_000, 4000];
 
 /// A display change or config reload can arrive before the resume broadcast.
 /// In that interval Explorer must remain in charge, including on a second sleep.
@@ -701,6 +704,7 @@ pub struct App {
     xbox: bool,
     exclusive: Exclusive,
     visible: bool,
+    session_locked: bool,
     /// Only the minute tick advances this, not a clock refresh or an open panel.
     minute_day: i64,
     water: WaterReminder,
@@ -935,6 +939,7 @@ impl App {
             xbox: false,
             exclusive: Exclusive::default(),
             visible: true,
+            session_locked: false,
             looks: 0,
             listening: None,
             mixing: false,
@@ -1098,7 +1103,7 @@ impl App {
         self.restore_settings();
         if self.dirty != 0 {
             // Both expiry and dismissal reach here before the next paint.
-            if self.st.waiting() && self.st.toast.is_none() && self.st.code.is_none() {
+            if self.visible && self.st.waiting() && self.st.toast.is_none() && self.st.code.is_none() {
                 let quiet = self.quiet();
                 if let Some(n) = self.st.next_notice(Instant::now(), quiet) {
                     self.present_notice(n);
@@ -1679,7 +1684,7 @@ impl App {
                 }
                 self.after(Tick::Look, self.pause());
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover | Tick::CoverAfterDrop => taskbar::cover_again(),
             Tick::CheckCover => self.check_taskbar(self.dropping),
             Tick::Tip => self.show_tip(),
             Tick::LeaveMorePreview => {
@@ -1755,6 +1760,11 @@ impl App {
                 self.schedule_icons();
             }
             Tick::Apps => {
+                // Refresh once after the burst of writes, not for each file
+                // event while the shortcut is still being replaced.
+                if self.apps_again.len() == APP_RESCANS.len() && self.st.invalidate_app_icons() {
+                    self.dirty |= topic::ICONS;
+                }
                 self.apps_at = None;
                 self.refresh_apps();
                 if let Some(ms) = self.apps_again.pop() {
@@ -1994,12 +2004,28 @@ impl App {
                 self.power();
                 self.refresh_power();
             }
+            Ev::Locked(locked) => {
+                self.session_locked = locked;
+                self.event(Ev::Visible(!locked));
+            }
             Ev::Visible(on) => {
+                if on && self.session_locked {
+                    return;
+                }
+                let returning = on && !self.visible;
                 self.screen_time();
                 self.visible = on;
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
+                    if returning {
+                        self.to.notes(notify::Cmd::Look);
+                        let now = Instant::now();
+                        if self.st.resume_notices(now) && !self.quiet() {
+                            // Windows may only show its matching banner now.
+                            self.banner.told(now);
+                        }
+                    }
                     self.sleep_handoff.wake(Instant::now());
                     // Do not replay a queued warning if AC was restored while asleep.
                     self.power();
@@ -2880,15 +2906,7 @@ impl App {
             }
             // Whoever writes may not be done yet.
             Msg::DataChanged => self.after(Tick::Reread, 300),
-            Msg::AppsChanged => {
-                // A shortcut/executable can keep the same id while its icon
-                // resource changes. Invalidate the old bitmap before the
-                // asynchronous catalogue scan repopulates the app list.
-                if st.invalidate_app_icons() {
-                    self.dirty |= topic::ICONS;
-                }
-                self.apps_changed(1200);
-            }
+            Msg::AppsChanged => self.apps_changed(1200),
             Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
@@ -3385,11 +3403,16 @@ impl App {
             }
             for s in &mut self.screens {
                 s.check_strip(&self.st);
-                s.settle(waking && matches!(self.grab, crate::input::Grab::None));
+                s.settle(false);
             }
             return;
         }
         self.start_over();
+        // The early pass already recreated all surfaces. Do not close a
+        // newly opened panel on every geometry check until the wake deadline.
+        if waking && self.visible && self.failed == 0 {
+            self.cancel(Tick::WakeDisplay);
+        }
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
     }
@@ -3696,7 +3719,7 @@ impl App {
     /// list, or to drop one, and does not say when it has.
     fn apps_changed(&mut self, ms: u64) {
         self.apps_at = None;
-        self.apps_again = vec![10_000, 4000];
+        self.apps_again = APP_RESCANS.to_vec();
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
@@ -5022,8 +5045,8 @@ impl App {
         if self.st.cfg.alerts.in_pill && !self.quiet() {
             // A preview must never put a real notification in the waiting queue.
             self.st.end_preview();
-            if n.windows_id().is_some() && (self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting()) {
-                self.st.wait_for_notice(n.id, Instant::now());
+            if n.windows_id().is_some() && (!self.visible || self.st.toast.is_some() || self.st.code.is_some() || self.st.waiting()) {
+                self.st.wait_for_notice(n.id, now, self.visible);
             } else {
                 self.present_notice(n);
             }
