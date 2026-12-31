@@ -1460,7 +1460,8 @@ fn lasting_tray_key(key: &str) -> String {
         return key.to_owned();
     }
     let Some((owner, number)) = key.rsplit_once(':') else { return key.to_owned() };
-    tray_key(owner, number.parse().unwrap_or(0))
+    let Ok(number) = number.parse() else { return key.to_owned() };
+    tray_key(owner, number)
 }
 
 /// Where a tray icon on the pointer would go.
@@ -3598,5 +3599,7 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let c = Config::parse("[bar]\ntray_pins=['app:chat:70000','guid:abc']\ntray_hidden=['app:chat:70000','app:old:2']");
         assert_eq!(c.bar.tray_pins, ["app:chat:any", "guid:abc"]);
         assert_eq!(c.bar.tray_hidden, ["app:old:2"]);
+        let c = Config::parse("[bar]\ntray_pins=['class:Some:Window:token']");
+        assert_eq!(c.bar.tray_pins, ["class:Some:Window:token"]);
     }
 }
