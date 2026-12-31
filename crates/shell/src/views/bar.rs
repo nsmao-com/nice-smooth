@@ -2285,20 +2285,22 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            f.gap(16.0);
+            let (pad, step) = level_spacing(wide);
+            f.gap(pad);
             f.add(18.0, |ui, r| {
                 let s = ui.icon_button(r.center(26.0, 26.0), volume_glyph(st), if st.sound.muted { tr("Unmute") } else { tr("Mute") }, Act::Mute);
                 s.role = Role::Toggle(st.sound.muted);
                 s.alt = Act::Open(What::Menu(Menu::BarIsland(Island::Pill)));
             });
-            f.gap(12.0);
+            f.gap(step);
             level(f, if st.sound.muted { 0.0 } else { st.sound.volume }, wide, Some(Slide::Volume), tr("Volume"));
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
-            f.gap(16.0);
+            let (pad, step) = level_spacing(wide);
+            f.gap(pad);
             f.icon(g::SUN, 16.0, c.text);
-            f.gap(12.0);
+            f.gap(step);
             level(f, v, wide, st.light_target().map(Slide::Brightness), tr("Brightness"));
         }
         Pill::Keyboard => {
@@ -2418,15 +2420,24 @@ pub fn level_tip(st: &State, monitor: isize) -> Option<What> {
     }
 }
 /// A line that shows how much, and the number.
+fn level_spacing(wide: f32) -> (f32, f32) {
+    if wide < 170. {
+        (11., 8.)
+    } else {
+        (16., 12.)
+    }
+}
+
 fn level(f: &mut Flow, v: f32, wide: f32, slide: Option<Slide>, label: &str) {
     let c = f.c;
     let number = percent(v);
     let w = f.wide(&number, 13.0, 600).max(f.wide("100%", 13.0, 600)).ceil() + 1.0;
-    let room = wide - f.x - 28.0 - w;
+    let (pad, step) = level_spacing(wide);
+    let room = wide - f.x - (step + pad) * f.spacing - w;
     // The mute target extends four pixels past its icon on either side.
-    let gap = 12.0 * f.spacing;
+    let gap = step * f.spacing;
     let (ext_l, ext_r) = ((gap - 4.0).clamp(0.0, 6.0), gap.clamp(0.0, 6.0));
-    f.add(if room < 80.0 { 130.0 } else { room }, |ui, r| {
+    f.add(if room < 42.0 { 62.0 } else { room }, |ui, r| {
         if let Some(slide) = slide {
             let hit = rect(r.x - ext_l, r.cy() - 13.0, r.w + ext_l + ext_r, 26.0);
             let s = ui.spot(hit, label, 0.0, Act::Slide(slide));
@@ -2449,10 +2460,10 @@ fn level(f: &mut Flow, v: f32, wide: f32, slide: Option<Slide>, label: &str) {
             ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
         }
     });
-    f.gap(12.0);
+    f.gap(step);
     let size = 13.0 * f.text_scale;
     f.add(w, |ui, r| ui.right(&number, r, size, 600, c.text));
-    f.gap(16.0);
+    f.gap(pad);
 }
 
 /// `482913` → `482 913`.
@@ -3186,16 +3197,26 @@ mod tests {
         let gfx = smooth_compose::Gfx::fonts().unwrap();
         let mut st = State::new(Default::default(), plain());
         let wide = |st: &State| size(st, &gfx, crate::ui::tests::screen(1080.0), Island::Pill).0;
-        for name in ["Ada", "A name that takes a good deal more room"] {
+        for name in ["Ada", "Quick controls", "A name that takes a good deal more room"] {
             st.cfg.pill.words = name.into();
             st.cfg.pill.at_rest = AtRest::Words;
             let rest = wide(&st);
             st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
             assert!(wide(&st) >= rest - 0.5, "{name}");
-            if rest > 200.0 {
-                assert!((wide(&st) - rest).abs() <= 1.0, "{} is not {rest}", wide(&st));
+            if name != "Ada" {
+                for v in [0., 0.03, 0.65, 1.] {
+                    st.sound.volume = v;
+                    assert_eq!(wide(&st), rest, "{name}: {v}");
+                }
+            } else {
+                assert!(wide(&st) < 180.);
             }
             st.volume_until = None;
+            st.light = Some((0.75, std::time::Instant::now() + std::time::Duration::from_secs(60)));
+            if name != "Ada" {
+                assert_eq!(wide(&st), rest);
+            }
+            st.light = None;
         }
     }
     #[test]

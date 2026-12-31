@@ -2459,6 +2459,8 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(60);
         let slot = Slot::Bar(Island::Pill);
         st.screens = vec![smooth_platform::power::Screen { monitor: 2, level: 0.5, panel: true }];
+        st.cfg.pill.at_rest = smooth_core::config::AtRest::Words;
+        st.cfg.pill.words = "Quick controls".into();
         for edge in [Edge::Top, Edge::Bottom] {
             st.cfg.bar.edge = edge;
             let mut previous = None;
@@ -2479,6 +2481,10 @@ mod tests {
                 let slider = spots.iter().find(|p| p.role == Role::Slider).unwrap();
                 assert_eq!(slider.value, 0.5);
                 assert_eq!(slider.r.h, 26.);
+                assert!(slider.r.w >= 48.);
+                if let Some(mute) = spots.iter().find(|p| matches!(p.act, Act::Mute)) {
+                    assert!(mute.r.right() <= slider.r.x);
+                }
                 for spot in &spots[1..] {
                     let r = spot.r.offset(pill.rect.x, pill.rect.y);
                     let Some((hit, Some(place))) = s.hit(&st, r.cx(), r.cy()) else { panic!() };

@@ -133,6 +133,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.confirm_player(now, Some(f32::from(v.min(100)) / 100.));
             }
         }
+        if matches!(name, "pill-volume" | "pill-light") && has("quiet") {
+            quiet(&mut st);
+        }
         if matches!(name, "search" | "start" | "pill-volume" | "pill-light") {
             let until = Instant::now() + Duration::from_secs(60);
             if let Some(v) = val("volume").filter(|_| name != "pill-light").and_then(|n| n.parse::<u8>().ok()) {
