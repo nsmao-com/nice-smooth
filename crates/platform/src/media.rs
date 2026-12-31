@@ -186,6 +186,8 @@ pub enum Cmd {
     Sessions,
     /// Something about the current one changed.
     Changed,
+    /// Position updates can arrive at video frame rate.
+    Timeline,
     /// Title or cover changed.
     Song,
     Toggle,
@@ -292,19 +294,38 @@ struct News {
 /// Players announce every change several times over, and Windows does it on threads of its own that are still busy with the session
 /// when the first word arrives. So let it finish before asking the same session about it.
 const SETTLE: Duration = Duration::from_millis(40);
+const RESYNC: Duration = Duration::from_millis(500);
+
+// Track::now advances between readings. Only timeline-only batches can wait:
+// a pause, session switch or track change must shorten an outstanding wait.
+fn deadline(first: Cmd, now: Instant, sampled: Instant) -> Instant {
+    let settle = now + SETTLE;
+    if first == Cmd::Timeline {
+        settle.max(sampled + RESYNC)
+    } else {
+        settle
+    }
+}
 
 /// All the news of a moment, up to the first thing the user wants, which does not wait.
-fn gather(first: Cmd, rx: &Receiver<Cmd>) -> (News, Option<Cmd>) {
-    let (mut news, mut next, until) = (News::default(), first, Instant::now() + SETTLE);
+fn gather(first: Cmd, rx: &Receiver<Cmd>, sampled: Instant) -> (News, Option<Cmd>) {
+    let (mut news, mut next, mut until) = (News::default(), first, deadline(first, Instant::now(), sampled));
     loop {
         match next {
             Cmd::Sessions => news.sessions = true,
             Cmd::Players => news.players = true,
             Cmd::Song => news.song = true,
-            Cmd::Changed => {}
+            Cmd::Changed | Cmd::Timeline => {}
             wish => return (news, Some(wish)),
         }
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        let now = Instant::now();
+        if next != Cmd::Timeline {
+            until = until.min(now + SETTLE);
+        }
+        if now >= until {
+            return (news, None);
+        }
+        match rx.recv_timeout(until - now) {
             Ok(c) => next = c,
             Err(_) => return (news, None),
         }
@@ -410,7 +431,7 @@ impl Watch {
                 Ok(())
             }
         };
-        let (a, b, c) = (send(Cmd::Song), send(Cmd::Changed), send(Cmd::Changed));
+        let (a, b, c) = (send(Cmd::Song), send(Cmd::Changed), send(Cmd::Timeline));
         let tokens = [
             session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| a()))?,
             session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| b()))?,
@@ -639,8 +660,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 last = now.clone();
                 post(now);
             }
+            let sampled = Instant::now();
             (news, wish) = match rx.recv() {
-                Ok(c) => gather(c, &rx),
+                Ok(c) => gather(c, &rx, sampled),
                 Err(_) => break,
             };
         }
@@ -775,6 +797,21 @@ mod tests {
     #[test]
     fn news_come_together_and_wishes_at_once() {
         let (tx, rx) = channel();
+        let now = Instant::now();
+        let gather = |first, rx: &Receiver<Cmd>| super::gather(first, rx, now);
+        let mut due = deadline(Cmd::Timeline, now + Duration::from_millis(10), now);
+        let mut reads = 0;
+        for ms in (10..=10_000).step_by(10) {
+            let at = now + Duration::from_millis(ms);
+            if at >= due {
+                due = deadline(Cmd::Timeline, at + Duration::from_millis(10), at);
+                reads += 1;
+            }
+        }
+        assert_eq!(reads, 20);
+        assert_eq!(deadline(Cmd::Changed, now, now), now + SETTLE);
+        tx.send(Cmd::Seek(2, 3.)).unwrap();
+        assert_eq!(gather(Cmd::Timeline, &rx), (News::default(), Some(Cmd::Seek(2, 3.))));
         [Cmd::Players, Cmd::Changed, Cmd::Song, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
         assert_eq!(gather(Cmd::Changed, &rx), (News { players: true, song: true, sessions: false }, None));
         [Cmd::Toggle, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
