@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.60
+
+### Nice Smooth
+
+- Enable Win+R under keyboard shortcuts to open Smooth Run. Type a prefix and use Up and Down to recall up to 16 recent entries. History stays in memory until you exit or turn the feature off (#2374).
+- With an empty Start search, press Up to focus the power button. Down takes you back to search without opening the power menu (#2383).
+- Opening WeChat from Start, including Recently used apps, now looks for an existing window or a single matching tray session before launching another copy (#2385).
+- When Quick settings opens at the pill, the tray overflow follows it too, whether you click the arrow or press Win+B (#2304).
+- Flashing tray icons such as WeChat now dim instead of disappearing between flashes (#2382).
+- Smooth checks again when a player is slow to share a song title. The music pill can show playback controls even when the player supplies no timeline (#2382).
+- Keep the detached pill visible above full-screen apps while the bar stays hidden. Games and private displays stay clear, and notification permissions are unchanged (#2348).
+- Waking the hidden bar or moving its input layer no longer brings it in front of recognised screenshot tools (#2370).
+- In Start, convert times using Windows time zone IDs and common calendar names, for example `09:00 America/New_York to Asia/Tokyo` (#2305).
+- For black screens after S3 sleep on Windows 10, try `release_on_sleep = true` under `[general]` in config.toml. This experimental option returns the taskbar to Windows for sleep and waits five seconds after wake before taking over again (#2386).
+
 ## 0.6.59
 
 ### Nice Smooth
