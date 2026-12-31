@@ -15,7 +15,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 use smooth_platform::stats::{Disk, Gpu};
-use smooth_platform::tray::Pace;
+use smooth_platform::tray::{Pace, Progress};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -1029,6 +1029,13 @@ pub(super) fn progress_style(c: &Palette, pace: Pace) -> (Color, &'static str) {
     }
 }
 
+/// A running task with an integer value of zero has no meaningful progress
+/// to draw yet. Keep the normal app mark until it reaches one per cent; paused
+/// and failed tasks still need their explicit zero marker.
+fn show_task_progress(p: Progress) -> bool {
+    p.percent > 0 || !matches!(p.pace, Pace::Going)
+}
+
 fn app_menu(f: &mut Flow, st: &State) {
     let c = f.c;
     f.add(32., |ui, r| {
@@ -1868,7 +1875,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             } else if alert {
                 ui.p.fill(r.center(36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
-            if let Some(p) = progress {
+            if let Some(p) = progress.filter(|p| show_task_progress(*p)) {
                 // The dot grows along a line below it. It comes first, since each goes beneath the ones before.
                 let col = match p.pace {
                     Pace::Going => c.accent,
@@ -2612,6 +2619,14 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn zero_running_progress_keeps_the_usual_app_mark() {
+        use super::*;
+        assert!(!show_task_progress(Progress { percent: 0, pace: Pace::Going }));
+        assert!(show_task_progress(Progress { percent: 1, pace: Pace::Going }));
+        assert!(show_task_progress(Progress { percent: 0, pace: Pace::Paused }));
+        assert!(show_task_progress(Progress { percent: 0, pace: Pace::Failed }));
     }
     #[test]
     fn output_rule_offers_one_restore_across_screens_and_drops_obsolete_clicks() {
