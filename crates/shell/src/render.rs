@@ -140,10 +140,13 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             return layers(&gfx, staged, icons, &dir, &names, scale);
         }
-        let Some(list) = pick(&mut st, name) else {
+        let Some(mut list) = pick(&mut st, name) else {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if let (Some(What::Tip(t)), Some(text)) = (list.first_mut(), val("query").filter(|_| name == "tip")) {
+            *t = text.into();
+        }
         if let Some(order) = val("picks").filter(|_| matches!(name, "clips" | "clips-pictures" | "home")) {
             let ids = if name == "home" { st.stash.items.iter().map(|i| i.id).collect() } else { st.clips.clone() };
             for n in order.split(',').filter_map(|s| s.parse::<usize>().ok()) {

@@ -158,6 +158,9 @@ pub fn session(aumid: &str, group: &str) -> Option<String> {
 /// either to look through folders of another computer, or to start a troubleshooter that runs what it is told.
 fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
+    if scheme.eq_ignore_ascii_case("ms-settings") {
+        return crate::config::Tool::settings_address(s);
+    }
     // One letter is a drive.
     let named = scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
     named && !["file", "shell", "search", "search-ms", "ms-msdt"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
@@ -408,6 +411,8 @@ mod tests {
             r#"<toast activationType="protocol" launch="Search:query=a"/>"#,
             r#"<toast activationType="protocol" launch="ms-msdt:/id PCWDiagnostic"/>"#,
             r#"<toast activationType="protocol" launch=" ms-settings:printers"/>"#,
+            r#"<toast activationType="protocol" launch="MS-SETTINGS:display extra"/>"#,
+            r#"<toast activationType="protocol" launch="ms-settings:display&quot;extra"/>"#,
             r#"<toast activationType="protocol" launch="1a:b"/>"#,
         ] {
             assert_eq!(link(x), None, "{x}");

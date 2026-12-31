@@ -256,10 +256,15 @@ fn protected_size(ctx: Ctx) -> (f32, f32) {
 
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
+    use smooth_core::config::Island;
     if hidden_panel(st, ctx.monitor, w) {
         return protected_size(ctx);
     }
     match w {
+        What::Island(Island::Pill) => {
+            let (w, h) = bar::size(st, sh, ctx, Island::Pill);
+            (w.max(bar::pill_width(st, ctx.monitor)), h)
+        }
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Player => home::player_size(st),
@@ -301,11 +306,14 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             }
             let width = sh.measure(t, 12.5, 400, None).0.ceil();
             let available = (ctx.w - 48.).clamp(64., 640.).floor();
-            if smooth_core::jumps::drive_path(t) && width > available {
-                let h = sh.measure(t, 12.5, 400, Some(available)).1;
-                (available + 22., (h.ceil() + 14.).clamp(30., (ctx.h - 24.).max(30.)))
+            let is_swatch = swatch(t).is_some();
+            if !is_swatch && (width > available || t.contains('\n')) {
+                let wrap_w = width.clamp(1., available);
+                let h = sh.measure(t, 12.5, 400, Some(wrap_w)).1;
+                let max_h = if smooth_core::jumps::drive_path(t) { (ctx.h - 24.).max(30.) } else { (ctx.h - 24.).clamp(30., 240.) };
+                (wrap_w + 22., (h.ceil() + 14.).clamp(30., max_h))
             } else {
-                (width.min(640.) + 22. + if swatch(t).is_some() { 22. } else { 0. }, 30.)
+                (width.min(640.) + 22. + if is_swatch { 22. } else { 0. }, 30.)
             }
         }
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
@@ -414,7 +422,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                         ui.right(time, value, 12.5, 600, ui.c.text);
                     }
                 }
-            } else if a.h > 30. && smooth_core::jumps::drive_path(t) {
+            } else if a.h > 30. || t.contains('\n') {
                 ui.para(t, a.inset(11., 7.), 12.5, ui.c.text);
             } else {
                 ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text);
@@ -472,6 +480,18 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordinary_tips_wrap_on_small_displays_without_covering_the_screen() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (st, e) = (state(), Easel::new());
+        let ctx = Ctx { w: 340., ..screen(768.) };
+        let bounds = |text: &str| size(&st, &e.gfx.shared, ctx, &What::Tip(text.into()));
+        assert_eq!(bounds("Paint").1, 30.);
+        let (w, h) = bounds("Creative Studio – Professional Animation Edition 2027 · 专业版");
+        assert!(w < ctx.w && h > 30.);
+        assert!(bounds("Line one\nLine two").1 > 30.);
+        assert!(bounds(&"Very long name ".repeat(100)).1 <= 240.);
+    }
     #[test]
     fn run_panel_history_controls_are_available_only_on_nonprivate_displays() {
         use crate::ui::tests::{screen, state, Easel};

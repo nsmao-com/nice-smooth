@@ -260,6 +260,15 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Only a panel anchored to this bar holds it open. Centred panels and
+    /// the screenshot bubble work even with the other islands hidden.
+    pub fn uses_bar(&self, monitor: isize) -> bool {
+        match self.panel.as_ref().filter(|p| p.monitor == monitor) {
+            Some(p) => !in_the_middle(&p.what) && p.what != What::Shot,
+            None => self.menu.as_ref().is_some_and(|m| m.monitor == monitor),
+        }
+    }
+
     pub fn window_preview<'a>(&'a self, st: &'a State) -> Option<(&'a str, isize, Slot)> {
         let p = self.panel.as_ref()?;
         match &p.what {

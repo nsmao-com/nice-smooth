@@ -200,8 +200,7 @@ fn on_fullscreen_edge(m: &util::Monitor, edge: Edge, (x, y): (i32, i32)) -> bool
 #[derive(Default)]
 struct BarToggle {
     hidden: Vec<isize>,
-    peeking: Vec<isize>,
-    until: Option<Instant>,
+    peeking: HashMap<isize, Instant>,
 }
 
 impl BarToggle {
@@ -222,26 +221,22 @@ impl BarToggle {
 
     fn request(&mut self, id: isize, show: bool, normally_hidden: bool, now: Instant) {
         if show && normally_hidden {
-            self.peeking.push(id);
-            self.until = Some(now + Duration::from_secs(3));
+            self.peeking.insert(id, now + Duration::from_secs(3));
         } else if !show && !normally_hidden {
             self.hidden.push(id);
         }
     }
     fn away(&self, id: isize, normally_hidden: bool) -> bool {
-        self.hidden.contains(&id) || normally_hidden && !self.peeking.contains(&id)
+        self.hidden.contains(&id) || normally_hidden && !self.peeking.contains_key(&id)
     }
-    fn expire(&mut self, now: Instant, busy: bool) -> Option<Instant> {
-        let until = self.until.as_mut()?;
-        if busy {
-            *until = (*until).max(now + Duration::from_millis(800));
-        }
-        if *until > now && !self.peeking.is_empty() {
-            return Some(*until);
-        }
-        self.peeking.clear();
-        self.until = None;
-        None
+    fn expire(&mut self, now: Instant, busy: impl Fn(isize) -> bool) -> Option<Instant> {
+        self.peeking.retain(|&id, until| {
+            if busy(id) {
+                *until = (*until).max(now + Duration::from_millis(800));
+            }
+            *until > now
+        });
+        self.peeking.values().copied().min()
     }
 }
 
@@ -1285,7 +1280,14 @@ impl App {
                     let source = crate::icons::Window { pid, hwnd };
                     self.st.owns_icon(&k, source).then_some(source)
                 } else {
-                    self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first()).and_then(|h| self.st.wins.iter().find(|w| w.hwnd == *h)).map(Into::into)
+                    self.st
+                        .tasks
+                        .iter()
+                        .find(|t| t.id == k)
+                        .and_then(|t| t.windows.first())
+                        .and_then(|h| self.st.wins.iter().find(|w| w.hwnd == *h))
+                        .filter(|w| !State::console_host(&w.exe) && !State::console_host(&k))
+                        .map(Into::into)
                 };
                 self.to.loader.load(k, window);
             }
@@ -4189,19 +4191,20 @@ impl App {
             }
             self.dirty |= topic::CLOCK;
         }
+        let grabbed = !matches!(self.grab, crate::input::Grab::None);
+        let tray_screen = self.tray_menu.as_ref().filter(|_| self.in_tray_menu()).and_then(|menu| self.screens.iter().find(|s| s.input == menu.input)).map(|s| s.m.id);
         if !self.bar_toggle.peeking.is_empty() || !self.bar_toggle.hidden.is_empty() {
-            let busy = matches!(self.hover, Some((_, Slot::Bar(_), _)))
-                || self.shown.menu.is_some()
-                || self.panel().is_some_and(|p| !in_the_middle(p))
-                || !matches!(self.grab, crate::input::Grab::None)
-                || self.in_tray_menu();
-            self.bar_toggle.peeking.retain(|id| !covered.contains(id) && (self.st.hide_on(*id) == Hide::Always || self.reached.contains(id)));
+            let hovered = match self.hover {
+                Some((input, Slot::Bar(_), _)) => self.screens.iter().find(|s| s.input == input && self.near(s)).map(|s| s.m.id),
+                _ => None,
+            };
+            self.bar_toggle.peeking.retain(|id, _| !covered.contains(id) && (self.st.hide_on(*id) == Hide::Always || self.reached.contains(id)));
             let quiet = self.quiet();
             self.bar_toggle.hidden.retain(|id| {
                 let normally_hidden = self.st.hide_on(*id) == Hide::Always || self.reached.contains(id);
                 !normally_hidden || self.st.alert_on(*id) && !quiet
             });
-            if let Some(until) = self.bar_toggle.expire(now, busy) {
+            if let Some(until) = self.bar_toggle.expire(now, |id| grabbed || tray_screen == Some(id) || hovered == Some(id) || self.shown.uses_bar(id)) {
                 self.at(Tick::Look, until);
             }
         }
@@ -4222,7 +4225,7 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = (!covered.contains(&m) || watch && self.covered.contains(&m)) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
+            let busy = grabbed || tray_screen == Some(m) || self.shown.uses_bar(m);
             if !near && !busy {
                 self.revealed = None;
             } else {
@@ -4328,7 +4331,6 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -4340,7 +4342,7 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id) || !forced && away && !full && !self.game && self.st.alert_on(id) && !self.quiet(),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                used: self.shown.uses_bar(id),
                 middle: panel == Some(true)
                     || self.shown.parked.as_ref().is_some_and(|p| p.monitor == id)
                     || cargo
@@ -6785,9 +6787,32 @@ mod tests {
         toggle.request(2, true, true, now);
         assert!(!toggle.away(1, false) && !toggle.away(2, true));
         let end = now + Duration::from_secs(3);
-        assert_eq!(toggle.expire(now, false), Some(end));
-        assert_eq!(toggle.expire(end, true), Some(end + Duration::from_millis(800)));
-        assert_eq!(toggle.expire(end + Duration::from_secs(1), false), None);
+        assert_eq!(toggle.expire(now, |_| false), Some(end));
+        assert_eq!(toggle.expire(end, |_| true), Some(end + Duration::from_millis(800)));
+        assert_eq!(toggle.expire(end + Duration::from_secs(1), |_| false), None);
+        assert!(toggle.away(2, true));
+    }
+    #[test]
+    fn another_screens_panel_cannot_hold_an_auto_hidden_bar_open() {
+        let now = Instant::now();
+        let mut toggle = BarToggle::default();
+        for id in [1, 2] {
+            toggle.request(id, true, true, now);
+        }
+        let panel = |what| Panel { what, monitor: 2, from: Rect::default() };
+        let mut shown = Shown { panel: Some(panel(What::Start)), ..Default::default() };
+        assert!(!shown.uses_bar(1) && shown.uses_bar(2));
+        let end = now + Duration::from_secs(3);
+        assert_eq!(toggle.expire(end, |id| shown.uses_bar(id)), Some(end + Duration::from_millis(800)));
+        assert!(toggle.away(1, true) && !toggle.away(2, true));
+        shown.menu = shown.panel.take();
+        assert!(!shown.uses_bar(1) && shown.uses_bar(2));
+        shown.menu = None;
+        for what in [What::Settings(Page::Look), What::Switcher, What::Run, What::Shot] {
+            shown.panel = Some(panel(what));
+            assert!(!shown.uses_bar(1) && !shown.uses_bar(2));
+        }
+        assert_eq!(toggle.expire(end + Duration::from_secs(1), |id| shown.uses_bar(id)), None);
         assert!(toggle.away(2, true));
     }
     #[test]

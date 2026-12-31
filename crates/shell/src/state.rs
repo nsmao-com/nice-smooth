@@ -2064,6 +2064,18 @@ impl State {
                 || self.profile(&t.id).is_some_and(|p| if p.icon.is_empty() { p.app == key } else { p.icon == key })
         })
     }
+    /// A console shortcut can give just one session a game's icon. Never
+    /// cache that picture under the shared executable or the Start app ID.
+    pub fn console_host(path: &str) -> bool {
+        let file = path.rsplit('\\').next().unwrap_or_default();
+        ["cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "mmc.exe"].iter().any(|name| file.eq_ignore_ascii_case(name))
+    }
+    pub fn preview_icon(&self, monitor: isize, id: &str, hwnd: isize) -> IconRef {
+        if self.private_previews(monitor) {
+            return IconRef::App(id.into());
+        }
+        IconRef::Task(Task { id: id.into(), windows: vec![hwnd], pinned: false })
+    }
     /// The bar may have a more specific source than Start: a parameterized
     /// shortcut, or a window owned by an executable that hosts other apps.
     pub fn task_icon(&self, task: &Task) -> Option<Rc<Bitmap>> {
@@ -2074,7 +2086,12 @@ impl State {
         if let Some(file) = self.pin_file(id) {
             return self.icon(file).or_else(|| self.icon(id));
         }
-        let host = || id.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")) || self.app(id).is_some_and(|a| a.shared);
+        let app = self.app(id);
+        let console = Self::console_host(id) || app.is_some_and(|a| Self::console_host(&a.target));
+        if console && task.windows.len() > 1 {
+            return self.icon(id);
+        }
+        let host = || console || id.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")) || app.is_some_and(|a| a.shared);
         let win = task.windows.first().filter(|_| self.profile(id).is_none() && host()).and_then(|h| self.wins.iter().find(|w| w.hwnd == *h && w.pid != 0));
         let Some(win) = win else { return self.icon(id) };
         // The worker already reads the program picture for comparison. Use
@@ -3779,6 +3796,25 @@ pub mod tests {
         assert!(!st.owns_icon("window:8:9:Travel", source));
         assert!(!st.owns_icon("Travel", source));
         assert!(st.owns_icon("Game", source));
+    }
+    #[test]
+    fn a_console_shortcut_cannot_rebrand_the_whole_group() {
+        let id = "Microsoft.Windows.CommandPrompt";
+        let target = r"C:\Windows\System32\CMD.exe";
+        let mut st = with(vec![os::apps::App { id: id.into(), target: target.into(), ..Default::default() }]);
+        let ordinary = Bitmap::new(1, 1, vec![255; 4]);
+        let game = Bitmap::new(1, 1, vec![0, 0, 255, 255]);
+        st.icons.borrow_mut().insert(id.into(), Some(ordinary.clone()));
+        for (hwnd, icon) in [(1, &game), (2, &ordinary)] {
+            let win = os::wins::Win { hwnd, title: String::new(), aumid: id.into(), exe: target.into(), pid: 9, topmost: false, minimized: false, monitor: 1 };
+            st.icons.borrow_mut().insert(crate::icons::window_key(&win, id), Some(icon.clone()));
+            st.wins.push(win);
+            let IconRef::Task(task) = st.preview_icon(1, id, hwnd) else { panic!() };
+            assert!(Rc::ptr_eq(&st.task_icon(&task).unwrap(), icon));
+        }
+        let group = Task { id: id.into(), windows: vec![1, 2], pinned: false };
+        assert!(Rc::ptr_eq(&st.task_icon(&group).unwrap(), &ordinary));
+        assert!(!State::console_host(r"C:\Tools\mycmd.exe"));
     }
     #[test]
     fn hosted_windows_keep_separate_icons_and_respect_explicit_pictures() {

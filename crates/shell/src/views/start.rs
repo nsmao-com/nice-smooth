@@ -511,6 +511,10 @@ pub fn folder_body(ui: &mut Ui) {
     grid(ui, &mut a, Some(f.id));
 }
 
+fn truncated_tip(ui: &Ui, hit: Rect, name: &str, size: f32, available: f32) -> Option<String> {
+    (ui.p.sees(hit) && ui.p.measure(name, size, 400) > available).then(|| name.to_owned())
+}
+
 fn tile_name(ui: &Ui, r: Rect, name: &str) {
     ui.center(name, rect(r.x + 5.0, r.bottom() - 31.0, r.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
@@ -711,7 +715,11 @@ fn tile_rows(ui: &mut Ui, a: &mut Rect, tiles: &[Tile], cols: usize, dragging: b
             let act = Act::StartTile(tile.clone());
             match tile {
                 Tile::App(id) => {
-                    ui.spot(q, &st.start_name(id), 16.0, act).alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    let name = st.start_name(id);
+                    let tip = truncated_tip(ui, q, &name, 12., r.w - 10.);
+                    let spot = ui.spot(q, &name, 16.0, act);
+                    spot.alt = Act::Open(What::Menu(Menu::StartApp(id.clone())));
+                    spot.tip = tip;
                 }
                 Tile::Folder(id) => {
                     let Some(f) = st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) else { continue };
@@ -817,7 +825,10 @@ fn app_row(ui: &mut Ui, area: Rect, apps: &[&smooth_platform::apps::App]) {
     for (app, r) in apps.iter().zip(area.columns(cols(st, ui.ctx, false), 0.0)) {
         let q = r.inset(4.0, 3.0);
         let name = st.cfg.search.name_for(&app.id, &app.name);
-        ui.spot(q, name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+        let tip = truncated_tip(ui, q, name, 12., r.w - 10.);
+        let spot = ui.spot(q, name, 16.0, Act::Launch(app.id.clone()));
+        spot.alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+        spot.tip = tip;
         app_icon(ui, tile_icon(q, st.cfg.search.icon_size), &app.id);
         tile_name(ui, r, name);
     }
@@ -842,7 +853,10 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 ui.text(&l.to_string(), r.inset(18.0, 0.0), 12.5, 600, c.dim);
             }
             Row::Folder { name, count, open } => {
-                ui.spot(r, &name, 12.0, Act::AppFolder(name.clone())).role = Role::Toggle(open);
+                let tip = truncated_tip(ui, r, &name, 13., text.w - 80.);
+                let spot = ui.spot(r, &name, 12.0, Act::AppFolder(name.clone()));
+                spot.role = Role::Toggle(open);
+                spot.tip = tip;
                 ui.p.icon(g::FOLDER, pic, 20.0, c.accent);
                 ui.p.icon(if open { g::UP } else { g::DOWN }, rect(r.right() - 34.0, r.y, 24.0, r.h), 11.0, c.dim);
                 ui.right(&count.to_string(), rect(r.right() - 84.0, r.y, 46.0, r.h), 12.0, 400, c.faint);
@@ -853,7 +867,10 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 let by = if inside { 32.0 } else { 0.0 };
                 let r = rect(r.x + by, r.y, r.w - by, r.h);
                 let name = st.cfg.search.name_for(&app.id, &app.name);
-                ui.spot(r, name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                let tip = truncated_tip(ui, r, name, 13., text.w - by);
+                let spot = ui.spot(r, name, 12.0, Act::Launch(app.id.clone()));
+                spot.alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                spot.tip = tip;
                 app_icon(ui, pic.offset(by, 0.0), &app.id);
                 ui.text(name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
             }
@@ -1351,6 +1368,35 @@ mod tests {
         assert!(targets.iter().any(|s| s.label == "Art" && matches!(&s.act, Act::Launch(id) if id=="paint")));
         assert!(targets.iter().all(|s| matches!(&s.act,Act::Launch(id) if id!="steam") && matches!(s.alt, Act::Open(What::Menu(Menu::StartApp(_))))));
         assert_eq!(targets.last().unwrap().r.bottom(), h - 3.);
+    }
+    #[test]
+    fn clipped_start_names_show_the_display_name_without_exposing_the_target() {
+        use crate::ui::tests::{screen, Easel};
+        use smooth_core::start::StartPins;
+        let mut st = state(Config::default());
+        let (ctx, easel) = (screen(900.), Easel::new());
+        let long = "Professional Creative Studio – Advanced Rendering and Animation Edition 2027";
+        st.apps = ["Studio", "Paint"].map(|id| smooth_platform::apps::App { id: id.into(), name: id.into(), target: format!(r"C:\Private\{id}.exe"), ..Default::default() }).into();
+        st.cfg.search.rename("Studio", "Studio", long);
+        st.cfg.search.pinned = true;
+        st.cfg.bar.start_pins = Some(StartPins::from_bar(&["Studio".into(), "Paint".into()]));
+        let verify = |out: Out, n| {
+            let apps: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::StartTile(Tile::App(_)) | Act::Launch(_))).collect();
+            assert_eq!(apps.len(), n);
+            for s in apps {
+                assert_eq!(s.tip.as_deref(), (s.label == long).then_some(long));
+                assert!(matches!(s.alt, Act::Open(What::Menu(Menu::StartApp(_)))));
+            }
+            assert!(out.spots.iter().any(|s| s.tip.as_deref() == Some(long)));
+        };
+        for mode in [AppsAs::Grid, AppsAs::List, AppsAs::Categories] {
+            st.cfg.search.apps_as = mode;
+            verify(easel.draw(&st, ctx, (368., 800.), body), 4);
+        }
+        let pins = st.cfg.bar.start_pins.as_mut().unwrap();
+        pins.group(&Tile::App("Studio".into()), &Tile::App("Paint".into()), "Art");
+        st.start_folder = Some(1);
+        verify(easel.draw(&st, ctx, (368., 180.), folder_body), 2);
     }
     #[test]
     fn start_alias_is_searchable_and_reorders_only_the_selected_shortcut() {

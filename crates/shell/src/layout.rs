@@ -184,7 +184,7 @@ fn detached_pill(st: &State, sh: &Shared, ctx: Ctx, grown: Option<(Island, (f32,
             if st.pill_away(ctx.monitor) && bar::shield_on(st, ctx.monitor) != Some(Island::Pill) {
                 return None;
             }
-            bar::size(st, sh, ctx, Island::Pill)
+            crate::views::size(st, sh, ctx, &What::Island(Island::Pill))
         }
     };
     let y = detached_y(st, ctx);
@@ -196,11 +196,13 @@ fn detached_pill(st: &State, sh: &Shared, ctx: Ctx, grown: Option<(Island, (f32,
 
 /// Spend only space left after fitting the apps. The hit target stays the size of the visible pill.
 pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mut Item<Island>>) -> Option<f32> {
-    if !st.cfg.pill.reserve_width {
+    let minimum = bar::pill_width(st, ctx.monitor);
+    if !st.cfg.pill.reserve_width && minimum == 0. {
         return None;
     }
-    let gap = st.cfg.bar.island_gap as f32;
-    let mut slack = ctx.w - 2.0 * row_layout(st, ctx).margin + gap;
+    let layout = row_layout(st, ctx);
+    let gap = layout.gap;
+    let mut slack = ctx.w - 2.0 * layout.margin + gap;
     let mut pill = None;
     for item in items {
         slack -= item.w + gap;
@@ -209,9 +211,14 @@ pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mu
         }
     }
     let pill = pill?;
-    let original = pill.w;
-    pill.w += slack.floor().max(0.).min((340. - original).max(0.));
-    Some(original)
+    let available = pill.w + slack.floor().max(0.);
+    pill.w = pill.w.max(minimum.min(available));
+    if !st.cfg.pill.reserve_width {
+        return None;
+    }
+    let visible = pill.w;
+    pill.w = visible.max(340_f32.min(available));
+    Some(visible)
 }
 
 fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, whole: bool, edge: Edge) -> Vec<(Island, Rect)> {
@@ -844,6 +851,46 @@ mod tests {
                 assert_eq!(r.w, bar::size(&st, &sh, ctx, Island::Pill).0);
             }
         }
+    }
+    #[test]
+    fn minimum_pill_width_spends_only_spare_room() {
+        use smooth_core::config::{AtRest, PillPlace, PillWidth};
+        let (mut ctx, mut st) = screen(1280., 800.);
+        let sh = shared();
+        st.cfg.bar.order = vec![Island::Pill, Island::Apps];
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.cfg.pill.words = "Hi".into();
+        let pill = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).into_iter().find(|p| p.0 == Island::Pill).unwrap().1;
+        for position in [PillPlace::Top, PillPlace::Only, PillPlace::Bar] {
+            st.cfg.pill.position = position;
+            for reserve in [true, false] {
+                st.cfg.pill.reserve_width = reserve;
+                for (width, pixels) in [(PillWidth::Medium, 220.), (PillWidth::Wide, 340.)] {
+                    st.cfg.pill.width = width;
+                    let r = pill(&st, &mut ctx);
+                    assert_eq!(r.w, pixels);
+                    if st.cfg.pill.detached() {
+                        assert_eq!(r.cx(), ctx.w * 0.5);
+                    }
+                }
+            }
+            st.cfg.pill.at_rest = AtRest::Dot;
+            assert_eq!(pill(&st, &mut ctx).w, bar::H);
+            st.cfg.pill.at_rest = AtRest::Nothing;
+            assert!(!islands(&st, &sh, &mut ctx, None).iter().any(|p| p.0 == Island::Pill));
+            st.cfg.pill.at_rest = AtRest::Words;
+        }
+        ctx.w = 480.;
+        st.tasks = (0..15).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![], pinned: true }).collect();
+        st.cfg.pill.width = PillWidth::Auto;
+        let natural = pill(&st, &mut ctx).w;
+        let count = ctx.apps;
+        st.cfg.pill.width = PillWidth::Wide;
+        let squeezed = pill(&st, &mut ctx).w;
+        assert!(squeezed >= natural && squeezed < 340.);
+        assert_eq!(count, ctx.apps);
     }
     #[test]
     fn a_pill_slot_holds_neighbours_without_hiding_any_apps_or_enlarging_the_dot() {

@@ -265,6 +265,12 @@ fn send_session_to(h: HWND, e: &SessionEvent) -> bool {
     sent.0 != 0 && out == 1
 }
 
+/// DefWindowProc translates these into WM_APPCOMMAND. The volume hook
+/// already filters out presses handled by Smooth before they get here.
+fn media_command(key: VIRTUAL_KEY) -> bool {
+    matches!(key, VK_MEDIA_PLAY_PAUSE | VK_MEDIA_STOP | VK_MEDIA_PREV_TRACK | VK_MEDIA_NEXT_TRACK | VK_VOLUME_UP | VK_VOLUME_DOWN | VK_VOLUME_MUTE | VK_LAUNCH_MEDIA_SELECT)
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
@@ -369,6 +375,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_POINTERACTIVATE => return LRESULT(PA_NOACTIVATE as isize),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if media_command(VIRTUAL_KEY(w.0 as u16)) {
+                    return DefWindowProcW(h, m, w, l);
+                }
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
                     push(Ev::Key(w.0 as u16, l.0 & (1 << 30) != 0));
@@ -866,6 +875,15 @@ pub fn call(c: Call) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn media_commands_bypass_panel_navigation_only() {
+        for key in [VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP, VK_VOLUME_MUTE, VK_VOLUME_UP, VK_VOLUME_DOWN, VK_LAUNCH_MEDIA_SELECT] {
+            assert!(media_command(key));
+        }
+        for key in [VK_PROCESSKEY, VK_F4, VK_F10, VK_ESCAPE, VK_TAB, VK_SPACE, VK_RETURN, VK_U] {
+            assert!(!media_command(key));
+        }
+    }
     #[test]
     fn local_session_copydata_requires_an_opted_in_host() -> Result<()> {
         let e = SessionEvent::parse(br#"{"agent":"tool","session_id":"abc","status":"working"}"#, "", smooth_platform::util::now()).unwrap();

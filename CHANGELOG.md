@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.72
+
+### Nice Smooth
+
+- Hide window titles above live previews in Apps and windows. Point at a thumbnail to read its title. Private screens still hide window names (upstream PR #2461).
+- Choose compact spacing to fit more of each window into its preview without shrinking the close, pin or minimise buttons (upstream PR #2461).
+- Choose a minimum pill width of 220 or 340 px, or leave it on Automatic. On the bar, apps get space first. A dot or a folded album cover stays small (upstream PR #2461).
+- Point at a shortened app name in Start to see the full name, including any name you gave it (upstream PR #2462).
+- Long tooltips now wrap to fit narrow screens, and multi-line tips have room for more than one line.
+- A custom icon on one Command Prompt window no longer becomes the icon of the whole group. Previews and Alt+Tab can show each window’s own icon (#2466).
+- A panel or menu on another screen no longer keeps an auto-hidden bar open after the pointer leaves (#2467).
+- Bars shown temporarily with Win+T now time out independently. Using one screen no longer extends the timer on the others.
+- Playback keys reach Windows even when a Smooth panel has keyboard focus (#2463).
+- Notification links to Windows Settings can no longer pass extra arguments to a custom settings program (upstream PR #2469).
+
 ## 0.6.71
 
 ### Nice Smooth

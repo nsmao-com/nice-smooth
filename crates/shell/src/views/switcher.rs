@@ -61,7 +61,7 @@ pub fn draw(ui: &mut Ui) {
     let mut close = vec![];
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
-        let id = st.owner.get(hwnd).cloned().unwrap_or_default();
+        let icon = st.owner.get(hwnd).map_or(IconRef::Glyph(g::WINDOW), |id| st.preview_icon(ui.ctx.monitor, id, *hwnd));
         let (x, y) = cell(i, st.switch.len(), cols);
         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.switch_selected;
@@ -74,7 +74,7 @@ pub fn draw(ui: &mut Ui) {
         // Where pointing does not choose, it still has to show what a click would hit.
         s.glow = st.cfg.switcher.by_click.then_some(16.0);
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
-        ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
+        ui.picture(&icon, t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
         if st.cfg.general.switch_close && t.w >= if i < 9 { 80.0 } else { 60.0 } {
             close.push((t.cut_right(24.0).center(24.0, 24.0), format!("{} {label}", tr("Close")), *hwnd));
@@ -91,7 +91,7 @@ pub fn draw(ui: &mut Ui) {
         }
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
-            ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
+            ui.picture(&icon, shot.center(48.0, 48.0));
         }
         ui.out.thumbs.push((*hwnd, shot));
     }
@@ -158,6 +158,15 @@ mod tests {
         st.cfg.general.switch_close = true;
         let buttons = out(&mut st, &[(4, "a", false), (7, "a", true)]).spots.into_iter().map(|s| s.act).collect::<Vec<_>>();
         assert!(matches!(buttons[..], [Act::Window(4), Act::Window(7), Act::CloseWindow(4), Act::CloseWindow(7)]));
+    }
+    #[test]
+    fn switcher_requests_each_console_icon_separately() {
+        let mut st = state();
+        let id = r"C:\Windows\System32\cmd.exe";
+        drawn(&mut st, &[(1, id, true), (2, id, false)]);
+        let asked = st.wanted.borrow();
+        assert_eq!(asked.len(), 2);
+        assert!(st.wins.iter().all(|w| asked.contains(&crate::icons::window_key(w, id))));
     }
     #[test]
     fn a_chosen_icon_is_shown_here_too() {

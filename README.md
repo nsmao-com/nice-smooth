@@ -34,8 +34,14 @@ Set *Hover background* to 0% to remove the highlight behind Start and apps, or l
 Turn on *Separate pinned and running apps* to keep pins first, with a divider before the other open apps.
 Drag within either group to reorder it. Opening a pinned app does not add it to the second group.
 If the row fills up, open *More apps* to reach the rest.
+
+For live thumbnails, turn off *Show window titles* to read titles only on hover, or turn on
+*Compact preview spacing* for a larger picture with less padding. Neither option changes the title list.
+
 Under *Settings → Islands*, turn on *Reserve room for the pill* to keep its neighbours steady when music starts.
 Smooth uses spare space only, up to a 340 px slot. A wider notification can still move its neighbours.
+To widen the visible pill itself, set *Minimum pill width* to 220 or 340 px. The pill gives space back to apps
+on a crowded bar. A dot or folded album cover keeps its usual size.
 Enable *Task View* in the same section to open Windows Task View with a click. Right-click for the desktop menu.
 When Start or Search replaces the pill, the search box shows volume and brightness changes.
 Turn on *Small changes* to see Scroll Lock and Insert alongside Caps Lock and Num Lock.

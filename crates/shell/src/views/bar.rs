@@ -6,7 +6,7 @@ use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartButton, Status, Symbol};
+use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, PillWidth, Several, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::folders;
@@ -35,6 +35,7 @@ struct Flow<'u, 'a, 'p> {
     ui: Option<&'u mut Ui<'a, 'p>>,
     sh: &'u Shared,
     c: Palette,
+    origin: f32,
     x: f32,
     h: f32,
     spacing: f32,
@@ -42,7 +43,7 @@ struct Flow<'u, 'a, 'p> {
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
-        let r = rect(self.x, 0.0, w, self.h);
+        let r = rect(self.origin + self.x, 0.0, w, self.h);
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
@@ -76,9 +77,23 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st, ctx.monitor) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, spacing: 1.0, text_scale: 1.0 };
+    let mut f = Flow { ui: None, sh, c: st.pal, origin: 0., x: 0.0, h, spacing: 1.0, text_scale: 1.0 };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
+}
+/// A preference, not a claim on the space needed by app icons.
+pub fn pill_width(st: &State, monitor: isize) -> f32 {
+    let base = match st.cfg.pill.width {
+        PillWidth::Auto => return 0.,
+        PillWidth::Medium => 220.,
+        PillWidth::Wide => 340.,
+    };
+    match st.pill(monitor) {
+        Pill::Idle if matches!(st.cfg.pill.at_rest, AtRest::Dot | AtRest::Nothing) => 0.,
+        Pill::Shot => 0.,
+        Pill::Media if st.folded_cover(monitor) => 0.,
+        _ => base,
+    }
 }
 pub fn pill_rest(st: &State) -> f32 {
     if st.cfg.pill.equal {
@@ -136,7 +151,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0., h, spacing: 1.0, text_scale: 1.0 }, st, ctx, i);
+    let origin = if i == Island::Pill && pill_width(st, ctx.monitor) > 0. { ((ui.p.area().w - size(st, sh, ctx, i).0) * 0.5).floor().max(0.) } else { 0. };
+    island(&mut Flow { ui: Some(ui), sh, c, origin, x: 0., h, spacing: 1.0, text_scale: 1.0 }, st, ctx, i);
     if i != Island::Pill {
         // Inset highlights share the glass's corner centre, including when an
         // island overrides the global shape. Leave the hit rectangles alone.
@@ -2163,7 +2179,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Hint | Pill::Battery | Pill::Copied) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, spacing: 1.0, text_scale: 1.0 };
+        let mut below = Flow { ui: None, sh: f.sh, c: f.c, origin: 0., x: 0.0, h: f.h, spacing: 1.0, text_scale: 1.0 };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
     } else {

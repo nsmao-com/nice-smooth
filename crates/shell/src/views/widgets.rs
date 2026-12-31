@@ -26,6 +26,23 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 const TITLE_ROW: (f32, f32) = (380., 36.);
 const TITLE_ICON: f32 = 28.;
 
+#[derive(Clone, Copy)]
+struct PreviewSpacing {
+    padding: f32,
+    gap: f32,
+    inset: f32,
+}
+
+impl PreviewSpacing {
+    fn new(st: &State, closes: bool) -> Self {
+        if closes && st.cfg.bar.tight_previews && !st.cfg.bar.preview_list {
+            Self { padding: 6., gap: 2., inset: 4. }
+        } else {
+            Self { padding: 10., gap: 6., inset: 8. }
+        }
+    }
+}
+
 pub(super) fn preview_size(bar: &smooth_core::config::Bar) -> (f32, f32) {
     if bar.preview_list {
         return TITLE_ROW;
@@ -36,7 +53,7 @@ pub(super) fn preview_size(bar: &smooth_core::config::Bar) -> (f32, f32) {
 
 pub(crate) fn preview_grid(st: &State, ctx: Ctx, n: usize) -> (usize, f32) {
     let avail = (ctx.w - 48.0).max(120.0);
-    let width = preview_size(&st.cfg.bar).0 + 6.0;
+    let width = preview_size(&st.cfg.bar).0 + PreviewSpacing::new(st, true).gap;
     let cols = if st.cfg.bar.preview_list { 1 } else { n.max(1).min(((avail / width).floor() as usize).clamp(1, 4)) };
     (cols, width.min(avail / cols as f32))
 }
@@ -49,9 +66,10 @@ fn preview_columns(st: &State, ctx: Ctx, list: &[&Win], step: f32, pages: usize)
         return vec![max; cols];
     }
     let mut widths = vec![150.0_f32.min(max); cols];
+    let sp = PreviewSpacing::new(st, true);
+    let image_h = step - sp.gap - 34. - sp.inset;
     for (i, w) in list.iter().enumerate() {
-        // 6 between cards, 42 for header and footer, 8 on either side of the image.
-        let width = st.preview_aspects.get(&w.hwnd).map_or(max, |ratio| (ratio * (step - 48.0) + 22.0).ceil().min(max));
+        let width = st.preview_aspects.get(&w.hwnd).map_or(max, |ratio| (ratio * image_h + 2. * sp.inset + sp.gap).ceil().min(max));
         widths[i % cols] = widths[i % cols].max(width);
     }
     widths
@@ -61,10 +79,11 @@ fn preview_columns(st: &State, ctx: Ctx, list: &[&Win], step: f32, pages: usize)
 /// Keep the same number of rows on the last page so the navigation stays under the pointer.
 fn page_grid(st: &State, ctx: Ctx, n: usize, keys: f32) -> (usize, usize, usize) {
     let (cols, _) = preview_grid(st, ctx, n);
-    let available = preview_room(st, ctx) - 20.0 - keys;
+    let sp = PreviewSpacing::new(st, true);
+    let available = preview_room(st, ctx) - 2. * sp.padding - keys;
     let rows = n.div_ceil(cols).max(1);
     // Keep the default density but page sooner for larger thumbnails.
-    let step = preview_size(&st.cfg.bar).1 + 6.;
+    let step = preview_size(&st.cfg.bar).1 + sp.gap;
     let min_row = (step - 64.).max(112.).min(step);
     let per_page = if available >= rows as f32 * min_row { rows } else { (((available - PAGER) / min_row).floor() as usize).max(1) };
     let pages = rows.div_ceil(per_page);
@@ -124,10 +143,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let (_, pages, count) = page_grid(st, ctx, n, keys);
             let pager = if pages > 1 { PAGER } else { 0.0 };
             let rows = (count / cols) as f32;
-            let chrome = 20.0 + keys + pager;
-            let height = (rows * (preview_size(&st.cfg.bar).1 + 6.) + chrome).min(preview_room(st, ctx));
+            let sp = PreviewSpacing::new(st, true);
+            let chrome = 2. * sp.padding + keys + pager;
+            let height = (rows * (preview_size(&st.cfg.bar).1 + sp.gap) + chrome).min(preview_room(st, ctx));
             let widths = preview_columns(st, ctx, &list, (height - chrome) / rows, pages);
-            (widths.iter().sum::<f32>() + 20.0, height)
+            (widths.iter().sum::<f32>() + 2. * sp.padding, height)
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * PROCESS_ROW).min(max)),
@@ -1232,6 +1252,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
 /// All windows of one app, as live pictures or title rows.
 fn app_windows(ui: &mut Ui, id: &str) {
     let st = ui.st;
+    let sp = PreviewSpacing::new(st, true);
     let list = st.previews_on(id, ui.ctx.monitor);
     let mut area = ui.p.area();
     let player = preview_player(st, id);
@@ -1243,7 +1264,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
         smooth_core::tasks::artwork_window(&track.title, &own)
     });
     if let Some(p) = player {
-        let keys = area.cut_bottom(TRANSPORT).offset(0.0, -10.0);
+        let keys = area.cut_bottom(TRANSPORT).offset(0.0, -sp.padding);
         let cmd = |b| Cmd::Preview(p.key, b);
         let toggle = if p.playing { Button::Pause } else { Button::Play };
         super::home::transport_keys(ui, keys, p.playing, p.can_prev.then(|| cmd(Button::Previous)), p.can_play_pause.then(|| cmd(toggle)), p.can_next.then(|| cmd(Button::Next)));
@@ -1252,12 +1273,13 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let (page, pages, count) = page_grid(st, ui.ctx, list.len(), if player.is_some() { TRANSPORT } else { 0.0 });
     preview_pages(ui, &mut area, page, pages);
     let rows = count / cols;
-    let step = ((area.h - 20.0) / rows as f32).min(preview_size(&st.cfg.bar).1 + 6.);
+    let step = ((area.h - 2. * sp.padding) / rows as f32).min(preview_size(&st.cfg.bar).1 + sp.gap);
     let widths = preview_columns(st, ui.ctx, &list, step, pages);
+    let origin = sp.padding + sp.gap * 0.5;
     for (n, w) in list.iter().skip(page * count).take(count).enumerate() {
         let col = n % cols;
-        let x = 13.0 + widths[..col].iter().sum::<f32>();
-        let r = rect(x, 13.0 + (n / cols) as f32 * step, widths[col] - 6.0, step - 6.0);
+        let x = origin + widths[..col].iter().sum::<f32>();
+        let r = rect(x, origin + (n / cols) as f32 * step, widths[col] - sp.gap, step - sp.gap);
         let on = w.hwnd == st.active;
         if on {
             ui.chosen(r, 15.0, 0.18);
@@ -1266,7 +1288,8 @@ fn app_windows(ui: &mut Ui, id: &str) {
         let icon = if st.cfg.bar.preview_list && st.owner.contains_key(&w.hwnd) { TITLE_ICON } else { 0. };
         let title_width = r.w - 68.0 - icon - if w.minimized { 0.0 } else { 28.0 };
         let label = st.window_label(ui.ctx.monitor, w);
-        let tip = (!label.is_empty() && (title_width < 28. || ui.p.measure(&label, 12.0, 400) > title_width)).then(|| label.to_string());
+        let hidden = !st.cfg.bar.preview_list && !st.cfg.bar.preview_names;
+        let tip = (!label.is_empty() && (hidden || title_width < 28. || ui.p.measure(&label, 12.0, 400) > title_width)).then(|| label.to_string());
         let spot = ui.spot(r, &label, 15.0, Act::Window(w.hwnd));
         spot.role = Role::Radio(on);
         spot.tip = tip;
@@ -1295,7 +1318,7 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
     if let Some(id) = ui.st.owner.get(&w.hwnd).filter(|_| list) {
         let icon_slot = h.cut_left(TITLE_ICON - 4.);
         h.cut_left(4.);
-        ui.picture(&IconRef::App(id.clone()), icon_slot.center(18., 18.));
+        ui.picture(&ui.st.preview_icon(ui.ctx.monitor, id, w.hwnd), icon_slot.center(18., 18.));
     }
     let x = h.cut_right(26.0);
     if closes {
@@ -1312,13 +1335,21 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
             ui.icon_button(min_rect, '\u{E921}', &min_label, Act::Minimize(w.hwnd, w.pid)).tip = Some(tr("Minimize").into());
         }
     }
-    if h.w >= 28.0 {
-        ui.text(label, h, 12.0, 400, ui.c.text);
+    if list || !closes || ui.st.cfg.bar.preview_names {
+        if h.w >= 28.0 {
+            ui.text(label, h, 12.0, 400, ui.c.text);
+        }
+    } else if h.w >= 20. {
+        if let Some(id) = ui.st.owner.get(&w.hwnd) {
+            let icon = ui.st.preview_icon(ui.ctx.monitor, id, w.hwnd);
+            ui.picture(&icon, h.cut_left(20.).center(16., 16.));
+        }
     }
     if list {
         return;
     }
-    let frame = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
+    let sp = PreviewSpacing::new(ui.st, closes);
+    let frame = rect(r.x + sp.inset, r.y + 34., r.w - 2. * sp.inset, r.h - 34. - sp.inset);
     if frame.h < 1.0 || frame.w < 1.0 {
         return;
     }
@@ -1348,7 +1379,7 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
     if let Some(id) = ui.st.owner.get(&w.hwnd) {
         let side = (shot.w.min(shot.h) * 0.6).min(40.);
         if side > 0. {
-            ui.picture(&IconRef::App(id.clone()), shot.center(side, side));
+            ui.picture(&ui.st.preview_icon(ui.ctx.monitor, id, w.hwnd), shot.center(side, side));
         }
     }
     ui.out.thumbs.push((w.hwnd, shot));
@@ -1987,6 +2018,61 @@ mod tests {
         assert!(Easel::new().draw(&st, ctx, both, |ui| draw(ui, &panel)).thumbs.is_empty());
     }
     #[test]
+    fn compact_previews_keep_actions_and_only_offer_safe_titles() {
+        let (mut st, easel) = (example(), Easel::new());
+        let ctx = Ctx { w: 1024., h: 700., monitor: 1, apps: 1 };
+        let panel = What::Windows("Player".into());
+        st.owner.insert(2, "Player".into());
+        st.wins.push(Win { hwnd: 2, ..st.wins[0].clone() });
+        st.preview_aspects.insert(2, 9. / 16.);
+        let plain = size(&st, ctx, &panel);
+        let before = easel.draw(&st, ctx, plain, |ui| draw(ui, &panel));
+        st.cfg.bar.tight_previews = true;
+        st.cfg.bar.preview_names = false;
+        let tight = size(&st, ctx, &panel);
+        assert!(tight.0 < plain.0 && tight.1 < plain.1);
+        let out = easel.draw(&st, ctx, tight, |ui| draw(ui, &panel));
+        assert_eq!(out.thumbs.len(), 2);
+        assert!(out.thumbs[0].1.h > before.thumbs[0].1.h);
+        assert!(out.thumbs[0].1.right() < out.thumbs[1].1.x);
+        for &(hwnd, frame) in &out.thumbs {
+            let card = out.spots.iter().find(|s| matches!(s.act, Act::Window(h) if h == hwnd)).unwrap();
+            assert_eq!(card.tip.as_deref(), Some("Other.exe"));
+            let buttons: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::Minimize(h, _) | Act::Topmost(h, ..) | Act::CloseWindow(h) if h == hwnd)).collect();
+            assert_eq!(buttons.len(), 3);
+            assert!(buttons.iter().all(|s| s.r.bottom() < frame.y && s.r.x >= card.r.x && s.r.right() <= card.r.right()));
+        }
+        st.displays = vec![Display { monitor: 1, key: "private".into(), name: String::new(), mirrors: vec![] }];
+        st.cfg.bar.on_screen("private", |s| s.private_previews = true);
+        let out = easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+        assert!(out.thumbs.is_empty());
+        assert!(out.spots.iter().all(|s| !s.tip.as_deref().unwrap_or("").contains("Other.exe")));
+    }
+    #[test]
+    fn preview_uses_each_console_icon_except_on_private_displays() {
+        let (mut st, easel) = (example(), Easel::new());
+        let ctx = Ctx { w: 900., h: 640., monitor: 1, apps: 1 };
+        let id = r"C:\Windows\System32\cmd.exe";
+        let panel = What::Windows(id.into());
+        st.wins[0].exe = id.into();
+        st.wins.push(Win { hwnd: 2, ..st.wins[0].clone() });
+        for h in [1, 2] {
+            st.owner.insert(h, id.into());
+        }
+        st.displays = vec![Display { monitor: 1, key: "desk".into(), name: String::new(), mirrors: vec![] }];
+        for list in [true, false] {
+            st.cfg.bar.preview_list = list;
+            for private in [false, true] {
+                st.cfg.bar.on_screen("desk", |s| s.private_previews = private);
+                st.wanted.borrow_mut().clear();
+                easel.draw(&st, ctx, size(&st, ctx, &panel), |ui| draw(ui, &panel));
+                for w in &st.wins {
+                    assert_eq!(st.wanted.borrow().contains(&crate::icons::window_key(w, id)), !private);
+                }
+            }
+        }
+    }
+    #[test]
     fn preview_cards_close_and_switch_the_window_under_the_pointer() {
         let easel = Easel::new();
         let mut st = example();
@@ -2025,21 +2111,24 @@ mod tests {
             st.wins.push(Win { hwnd, ..st.wins[0].clone() });
         }
         for (scale, dimensions, cols) in [(50, (115., 85.), 4), (100, PREVIEW, 2), (180, (414., 306.), 1), (300, (690., 510.), 1)] {
-            st.cfg.bar.preview_size = scale;
-            assert_eq!(preview_size(&st.cfg.bar), dimensions);
-            assert_eq!(preview_grid(&st, ctx, 13).0, cols);
-            let (_, pages, _) = preview_range(&st, ctx, "Player");
-            let bounds = size(&st, ctx, &what);
-            assert!(bounds.0 < ctx.w && bounds.1 <= ctx.h - 90.);
-            let mut seen = vec![];
-            for page in 0..pages {
-                st.preview_page = page;
-                assert_eq!(size(&st, ctx, &what), bounds);
-                let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what));
-                assert!(out.spots.iter().all(|s| s.r.x >= 0. && s.r.y >= 0. && s.r.right() <= bounds.0 && s.r.bottom() <= bounds.1));
-                seen.extend(out.thumbs.iter().map(|t| t.0));
+            for compact in [false, true] {
+                st.cfg.bar.tight_previews = compact;
+                st.cfg.bar.preview_size = scale;
+                assert_eq!(preview_size(&st.cfg.bar), dimensions);
+                assert_eq!(preview_grid(&st, ctx, 13).0, cols);
+                let (_, pages, _) = preview_range(&st, ctx, "Player");
+                let bounds = size(&st, ctx, &what);
+                assert!(bounds.0 < ctx.w && bounds.1 <= ctx.h - 90.);
+                let mut seen = vec![];
+                for page in 0..pages {
+                    st.preview_page = page;
+                    assert_eq!(size(&st, ctx, &what), bounds);
+                    let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what));
+                    assert!(out.spots.iter().all(|s| s.r.x >= 0. && s.r.y >= 0. && s.r.right() <= bounds.0 && s.r.bottom() <= bounds.1));
+                    seen.extend(out.thumbs.iter().map(|t| t.0));
+                }
+                assert_eq!(seen, (1..=13).collect::<Vec<_>>());
             }
-            assert_eq!(seen, (1..=13).collect::<Vec<_>>());
         }
     }
     #[test]
@@ -2057,6 +2146,9 @@ mod tests {
         let (_, pages, count) = preview_range(&st, ctx, "Player");
         assert_eq!((pages, count), (3, 6));
         let bounds = size(&st, ctx, &what);
+        st.cfg.bar.tight_previews = true;
+        st.cfg.bar.preview_names = false;
+        assert_eq!(size(&st, ctx, &what), bounds);
         assert!(bounds.0 <= ctx.w);
         let mut seen = Vec::new();
         for page in 0..pages {

@@ -959,6 +959,13 @@ mod tests {
     const TAB: u16 = VK_TAB.0;
 
     #[test]
+    fn playback_keys_reach_windows_even_with_the_volume_hook_enabled() {
+        for key in [VK_MEDIA_PLAY_PAUSE, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP, VK_LAUNCH_MEDIA_SELECT] {
+            let v = run(&mut Machine::default(), &ALL, &[(key.0, true), (key.0, true), (key.0, false)]);
+            assert!(v.iter().all(|v| !v.swallow && v.key.is_none()));
+        }
+    }
+    #[test]
     fn volume_keys_with_another_one_are_left_to_whoever_wants_them() {
         const UP: u16 = VK_VOLUME_UP.0;
         for with in [VK_LCONTROL, VK_RCONTROL, VK_CONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU].map(|v| v.0) {

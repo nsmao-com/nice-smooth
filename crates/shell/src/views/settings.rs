@@ -553,6 +553,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.over_full",
             "pill.playful",
             "pill.equal",
+            "pill.width",
             "pill.reserve_width",
             "pill.compact",
             "pill.cover_only",
@@ -611,6 +612,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.previews",
             "bar.preview_order",
             "bar.preview_list",
+            "bar.preview_names",
+            "bar.tight_previews",
             "bar.preview_delay",
             "bar.preview_size",
             "bar.peek",
@@ -1497,6 +1500,7 @@ fn pill(l: &mut List) {
     if cfg.pill.visible {
         let hint = if cfg.pill.alone() { tr("Keep the Windows taskbar and show only the top pill") } else { "" };
         l.pick(tr("Pill position"), hint, picks!(cfg.pill.position, pill.position; tr("On the bar") => PillPlace::Bar, tr("Top center") => PillPlace::Top, tr("Pill only") => PillPlace::Only));
+        l.pick(tr("Minimum pill width"), "", picks!(cfg.pill.width, pill.width; tr("Automatic") => PillWidth::Auto, "220 px" => PillWidth::Medium, "340 px" => PillWidth::Wide));
         if !cfg.pill.detached() {
             l.toggle(tr("Reserve room for the pill"), tr("Keep nearby islands steady when space allows"), cfg.pill.reserve_width, |c| c.pill.reserve_width ^= true);
         } else {
@@ -1700,6 +1704,8 @@ fn apps(l: &mut List) {
     if !cfg.bar.preview_list {
         let (w, h) = super::widgets::preview_size(&cfg.bar);
         l.amount(tr("Preview size"), &format!("{}% · {w}×{h}", cfg.bar.preview_size), (cfg.bar.preview_size - 50) as f32 / 250., Slide::PreviewSize);
+        l.toggle(tr("Show window titles"), tr("When hidden, point at a preview to read its title"), cfg.bar.preview_names, |c| c.bar.preview_names ^= true);
+        l.toggle(tr("Compact preview spacing"), "", cfg.bar.tight_previews, |c| c.bar.tight_previews ^= true);
     }
     if cfg.bar.several != Several::Apart {
         let choices = preview_orders(cfg);
@@ -2991,6 +2997,34 @@ mod tests {
             let reset = saved.reset(keys_of(Page::Keys));
             assert_eq!(reset.general.profile_key, ProfileKey::Off);
             assert!(reset.bar.focus_layout);
+        }
+    }
+    #[test]
+    fn thumbnail_options_and_pill_width_reset_on_their_own_pages() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let paint = |st: &State, page| easel.draw(st, screen(900.), (612., 1000.), |ui| body(ui, page)).spots;
+        st.settings_group = 2;
+        for label in ["Show window titles", "Compact preview spacing"] {
+            let spots = paint(&st, Page::Apps);
+            let Act::Set(toggle) = &spots.iter().find(|s| s.label == tr(label)).unwrap().act else { panic!() };
+            toggle(&mut st.cfg);
+        }
+        st.cfg.bar.preview_list = true;
+        assert!(paint(&st, Page::Apps).iter().all(|s| s.label != tr("Show window titles") && s.label != tr("Compact preview spacing")));
+        st.settings_group = 7;
+        for (label, width) in [("220 px", PillWidth::Medium), ("340 px", PillWidth::Wide)] {
+            let spots = paint(&st, Page::Islands);
+            let choice = spots.iter().find(|s| s.detail == tr("Minimum pill width") && s.label == label).unwrap();
+            let Act::Set(set) = &choice.act else { panic!() };
+            set(&mut st.cfg);
+            let saved = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(saved.pill.width, width);
+            assert!(!saved.bar.preview_names && saved.bar.tight_previews);
+            let reset = saved.reset(keys_of(Page::Apps));
+            assert!(reset.bar.preview_names && !reset.bar.tight_previews);
+            assert_eq!(reset.pill.width, width);
+            assert_eq!(saved.reset(keys_of(Page::Islands)).pill.width, PillWidth::Auto);
         }
     }
     #[test]

@@ -21,6 +21,7 @@ choice!(Edge { Bottom, Top });
 choice!(OpenOnScreen { Off, New, All });
 choice!(LevelAt { Pill, Top, Bottom, Left, Right });
 choice!(PillPlace { Bar, Top, Only });
+choice!(PillWidth { Auto, Medium, Wide });
 choice!(ProfileKey { Off, F9, F10, F11 });
 choice!(WinShortcut { Start, App, NewWindow, AppMenu, Admin, Quick, Tray, System, Notifications, Sound });
 impl WinShortcut {
@@ -497,11 +498,16 @@ impl Tools {
     }
 }
 impl Tool {
+    /// Settings links can come from another app's notification. They must
+    /// remain a single argument when a custom settings tool is selected.
+    pub(crate) fn settings_address(target: &str) -> bool {
+        !target.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"')
+    }
     /// Whose work it is to open this, and the words the program gets for it.
     pub fn of(target: &str, folder: bool) -> Option<(Tool, String)> {
         let low = target.to_lowercase();
         if low.starts_with("ms-settings:") {
-            return Some((Tool::Settings, target.to_owned()));
+            return Self::settings_address(target).then(|| (Tool::Settings, target.to_owned()));
         }
         match low.rsplit('\\').next() {
             Some("taskmgr.exe") => Some((Tool::TaskManager, String::new())),
@@ -743,6 +749,8 @@ pub struct Bar {
     pub preview_order: PreviewOrder,
     /// Use one title row per window instead of live thumbnails on the bar.
     pub preview_list: bool,
+    pub preview_names: bool,
+    pub tight_previews: bool,
     /// Milliseconds before opening previews by pointing, not by clicking or dragging a file.
     pub preview_delay: u16,
     /// Maximum thumbnail card dimensions as a percentage of 230 × 170.
@@ -1664,6 +1672,7 @@ impl Status {
 pub struct PillCfg {
     pub visible: bool,
     pub position: PillPlace,
+    pub width: PillWidth,
     /// Keep a detached pill over full-screen apps, not games or hidden alerts.
     pub over_full: bool,
     pub equal: bool,
@@ -2108,6 +2117,8 @@ impl Default for Bar {
             shadow: 100,
             preview_order: PreviewOrder::Front,
             preview_list: false,
+            preview_names: true,
+            tight_previews: false,
             preview_delay: 250,
             preview_size: 100,
             text_size: 100,
@@ -2234,6 +2245,7 @@ impl Default for PillCfg {
         Self {
             visible: true,
             position: PillPlace::Bar,
+            width: PillWidth::Auto,
             over_full: false,
             playful: false,
             equal: false,
@@ -2888,6 +2900,11 @@ resized = ["hotspot","unknown","hotspot"]"#,
     fn knows_what_a_program_can_stand_in_for() {
         let of = |t, folder| Tool::of(t, folder).unzip();
         assert_eq!(of("ms-settings:display", false), (Some(Tool::Settings), Some("ms-settings:display".into())));
+        let page = "MS-SETTINGS:appsfeatures-app?App%20Name";
+        assert_eq!(Tool::of(page, false), Some((Tool::Settings, page.into())));
+        for separator in [" ", "\t", "\r", "\n", "\0", "\"", "\u{2003}"] {
+            assert_eq!(Tool::of(&format!("ms-settings:display{separator}extra"), false), None);
+        }
         assert_eq!(of(r"C:\Windows\System32\Taskmgr.exe", false), (Some(Tool::TaskManager), Some(String::new())));
         assert_eq!(of(r"C:\Windows\explorer.exe", false), (Some(Tool::Files), Some(String::new())));
         assert_eq!(of(r"C:\My things", true).1.as_deref(), Some(r#""C:\My things""#));
