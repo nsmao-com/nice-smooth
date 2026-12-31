@@ -3,6 +3,19 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.61
+
+### Nice Smooth
+
+- Portable data-directory flags now keep settings and temporary files together, and Smooth removes only its own stale temporary files.
+- Notification storage is polled reliably while Windows keeps its notification list open, so new messages reach the pill without waiting for a later event.
+- Panels that grow out of an island keep the island's button names visible, and the bar rebuilds after Windows unlocks to keep drawing and click regions aligned.
+- Dragging files over Smooth keeps the Windows taskbar covered, including during the reveal animation.
+- Zero-percent tasks keep their normal running mark, and pale tray cards stay visible on light taskbars.
+- Packaged apps without a light icon variant fall back to their regular unplated icon instead of showing a blank or plated card.
+- Quick-setting labels no longer clip at the last fraction of a pixel, and segmented controls share room according to the text they contain.
+- The focus timer button and settings choices now size themselves to their translated labels, leaving fewer cramped controls in narrow layouts.
+
 ## 0.6.60
 
 ### Nice Smooth
