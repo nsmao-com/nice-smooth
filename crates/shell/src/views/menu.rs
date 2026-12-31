@@ -698,7 +698,7 @@ const LETTERS: usize = 7;
 
 fn letters(ui: &mut Ui) {
     let mut a = ui.p.area().inset(7.0, 7.0);
-    let all = crate::views::start::letters(ui.st, ui.ctx.monitor);
+    let all = crate::views::start::letters(ui.st, ui.ctx);
     for row in all.chunks(LETTERS) {
         let mut line = a.cut_top(LETTER);
         for (l, _) in row {
@@ -782,7 +782,7 @@ pub fn flyout(ctx: Ctx, from: Rect, size: (f32, f32)) -> Option<Rect> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     if *m == Menu::Letters {
-        let n = crate::views::start::letters(st, ctx.monitor).len().max(1);
+        let n = crate::views::start::letters(st, ctx).len().max(1);
         return (n.min(LETTERS) as f32 * LETTER + 14.0, n.div_ceil(LETTERS) as f32 * LETTER + 14.0);
     }
     let v = items(st, ctx, m);

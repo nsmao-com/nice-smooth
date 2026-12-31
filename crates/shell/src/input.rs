@@ -2002,8 +2002,8 @@ impl App {
     }
     /// Scroll Start to the apps with a letter. `keys`: the keyboard goes along.
     pub fn go_to_letter(&mut self, monitor: isize, l: char, keys: bool) {
-        let Some(y) = crate::views::start::letters(&self.st, monitor).into_iter().find(|x| x.0 == l).map(|x| x.1) else { return };
         let Some(n) = self.screens.iter().position(|s| s.m.id == monitor) else { return };
+        let Some(y) = crate::views::start::letters(&self.st, self.screens[n].ctx).into_iter().find(|x| x.0 == l).map(|x| x.1) else { return };
         let is_start = |s: &Slot| self.screens[n].surface(*s).is_some_and(|s| s.what == What::Start);
         let Some(slot) = [Slot::Sheet, Slot::Pop, Slot::Bar(Island::Pill), Slot::Bar(Island::Apps)].into_iter().find(is_start) else { return };
         let first = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.jump(cx, &What::Start, y));
@@ -2198,7 +2198,7 @@ impl App {
         if let Some(m) = self.shown.menu.as_ref().filter(|m| m.what != What::Menu(Menu::Fonts)) {
             let (letters, monitor) = (m.what == What::Menu(Menu::Letters), m.monitor);
             let l = if letters { smooth_core::applist::heading(c.encode_utf8(&mut [0; 4])) } else { c.to_uppercase().next().unwrap_or(c) };
-            if letters && crate::views::start::letters(&self.st, monitor).iter().any(|x| x.0 == l) {
+            if letters && self.screen(monitor).is_some_and(|s| crate::views::start::letters(&self.st, s.ctx).iter().any(|x| x.0 == l)) {
                 self.close_menu();
                 self.go_to_letter(monitor, l, true);
             } else if !letters {
@@ -2470,9 +2470,10 @@ impl App {
     /// Ctrl and an arrow move the pin that has the focus.
     fn move_tile(&mut self, k: VIRTUAL_KEY) -> bool {
         let Some((w, slot, p)) = self.focus else { return false };
-        let Some(Act::StartTile(tile)) = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.act.clone()) else { return false };
+        let Some(n) = self.index(w) else { return false };
+        let Some(Act::StartTile(tile)) = self.screens[n].spot(slot, p).map(|s| s.0.act.clone()) else { return false };
         let folder = self.st.start_folder;
-        let row = crate::views::start::cols(&self.st, folder.is_some()) as isize;
+        let row = crate::views::start::cols(&self.st, self.screens[n].ctx, folder.is_some()) as isize;
         let by = match k {
             VK_LEFT => -1,
             VK_RIGHT => 1,

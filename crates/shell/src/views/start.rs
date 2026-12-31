@@ -34,11 +34,12 @@ fn shape(st: &State) -> (usize, usize, f32) {
     }
 }
 /// How many pins are next to each other, in Start itself and in a folder.
-pub fn cols(st: &State, folder: bool) -> usize {
+pub fn cols(st: &State, ctx: Ctx, folder: bool) -> usize {
     if folder {
         FOLDER_COLS
     } else {
-        shape(st).0
+        let available = (ctx.w - 24. - 2. * PAD).max(TILE);
+        ((available / TILE).floor() as usize).clamp(1, shape(st).0)
     }
 }
 /// The apps listed below the pins.
@@ -101,14 +102,14 @@ fn row_height(r: &Row) -> f32 {
     }
 }
 /// The letters all apps begin with, and how far down each of them is.
-pub fn letters(st: &State, monitor: isize) -> Vec<(char, f32)> {
-    let mut y = pins_height(st, usize::MAX) + recent_height(st, monitor) + HEADING;
+pub fn letters(st: &State, ctx: Ctx) -> Vec<(char, f32)> {
+    let monitor = ctx.monitor;
+    let columns = cols(st, ctx, false);
+    let mut y = pins_height(st, columns, usize::MAX) + recent_height(st, monitor) + HEADING;
     match st.cfg.search.apps_as {
         AppsAs::Categories => vec![],
         AppsAs::Grid if recent_grid(st, monitor) => vec![],
-        AppsAs::Grid => {
-            applist::letters(grid_apps(st, monitor).iter().map(|a| st.cfg.search.name_for(&a.id, &a.name))).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect()
-        }
+        AppsAs::Grid => applist::letters(grid_apps(st, monitor).iter().map(|a| st.cfg.search.name_for(&a.id, &a.name))).into_iter().map(|(l, i)| (l, y + (i / columns) as f32 * TILE)).collect(),
         AppsAs::List => {
             let mut out = vec![];
             for r in rows(st) {
@@ -126,12 +127,12 @@ fn searching(st: &State) -> bool {
 }
 
 /// Of the pins with their heading, up to that many rows of them.
-fn pins_height(st: &State, most: usize) -> f32 {
+fn pins_height(st: &State, columns: usize, most: usize) -> f32 {
     if !st.cfg.search.pinned {
         return 0.0;
     }
     let sections = st.start_pins().sections();
-    let height: f32 = sections.iter().map(|s| section_height(s, cols(st, false), sections.len() > 1)).sum();
+    let height: f32 = sections.iter().map(|s| section_height(s, columns, sections.len() > 1)).sum();
     height.min(HEADER + most as f32 * TILE)
 }
 fn section_height(s: &Section, cols: usize, grouped: bool) -> f32 {
@@ -163,9 +164,9 @@ fn hidden_header(st: &State) -> f32 {
         0.
     }
 }
-fn category_height(st: &State, monitor: isize, mut rows: usize) -> f32 {
-    let (mut h, c) = (HEADING, cols(st, false));
-    for (_, apps) in categories(st, monitor) {
+fn category_height(st: &State, ctx: Ctx, mut rows: usize) -> f32 {
+    let (mut h, c) = (HEADING, cols(st, ctx, false));
+    for (_, apps) in categories(st, ctx.monitor) {
         if rows == 0 {
             break;
         }
@@ -175,24 +176,25 @@ fn category_height(st: &State, monitor: isize, mut rows: usize) -> f32 {
     }
     h
 }
-fn list_height(st: &State, monitor: isize) -> f32 {
+fn list_height(st: &State, ctx: Ctx) -> f32 {
+    let columns = cols(st, ctx, false);
     let apps = match st.cfg.search.apps_as {
         _ if listed(st).is_empty() => hidden_header(st),
-        AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
+        AppsAs::Grid => HEADING + listed(st).len().div_ceil(columns) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
-        AppsAs::Categories => category_height(st, monitor, usize::MAX),
+        AppsAs::Categories => category_height(st, ctx, usize::MAX),
     };
-    pins_height(st, usize::MAX) + recent_height(st, monitor) + apps
+    pins_height(st, columns, usize::MAX) + recent_height(st, ctx.monitor) + apps
 }
 /// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
-fn shown_height(st: &State, monitor: isize) -> f32 {
+fn shown_height(st: &State, ctx: Ctx) -> f32 {
     let (_, pins, apps) = shape(st);
     let shown = match st.cfg.search.apps_as {
         _ if listed(st).is_empty() => hidden_header(st),
-        AppsAs::Categories => category_height(st, monitor, apps as usize),
+        AppsAs::Categories => category_height(st, ctx, apps as usize),
         _ => HEADING + apps * TILE,
     };
-    pins_height(st, pins) + recent_height(st, monitor) + shown
+    pins_height(st, cols(st, ctx, false), pins) + recent_height(st, ctx.monitor) + shown
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -232,7 +234,7 @@ fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
         return fixed_size(st.cfg.search.start_size, ctx, room);
     }
     let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
-    (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st, ctx.monitor) + 10.0 + 40.0 + PAD).min(room))
+    (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st, ctx) + 10.0 + 40.0 + PAD).min(room))
 }
 fn vertical_bounds(st: &State, ctx: Ctx, height: f32) -> (f32, f32) {
     use smooth_core::config::Edge;
@@ -305,7 +307,7 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    ui.out.body = Some((a, list_height(st, ui.ctx.monitor)));
+    ui.out.body = Some((a, list_height(st, ui.ctx)));
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
@@ -357,7 +359,7 @@ fn recent_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
         }
         if let Some(app) = st.app(id).filter(|a| !a.uninstall_only && !search.hidden.contains(&a.id)) {
             row.push(app);
-            if row.len() == cols(st, false) {
+            if row.len() == shape(st).0 {
                 break;
             }
         }
@@ -593,7 +595,7 @@ pub fn pin_zone(out: &Out, x: f32, y: f32) -> Option<Zone> {
 
 fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
     let st = ui.st;
-    let cols = cols(st, folder.is_some());
+    let cols = cols(st, ui.ctx, folder.is_some());
     let drag = st.pin_drag.as_ref().filter(|d| d.folder == folder);
     let pins = st.start_pins();
     let tiles = pins.tiles(folder).unwrap_or_default();
@@ -742,20 +744,20 @@ pub fn body(ui: &mut Ui) {
             heading.cut_top(6.);
             ui.right(&apps.len().to_string(), heading.cut_right(40.), 12., 400, c.dim);
             ui.text(name, heading, 13., 600, c.text);
-            for row in apps.chunks(cols(st, false)) {
+            for row in apps.chunks(cols(st, ui.ctx, false)) {
                 app_row(ui, a.cut_top(TILE), row);
             }
         }
         return;
     }
-    for row in grid_apps(st, ui.ctx.monitor).chunks(cols(st, false)) {
+    for row in grid_apps(st, ui.ctx.monitor).chunks(cols(st, ui.ctx, false)) {
         app_row(ui, a.cut_top(TILE), row);
     }
 }
 
 fn app_row(ui: &mut Ui, area: Rect, apps: &[&smooth_platform::apps::App]) {
     let st = ui.st;
-    for (app, r) in apps.iter().zip(area.columns(cols(st, false), 0.0)) {
+    for (app, r) in apps.iter().zip(area.columns(cols(st, ui.ctx, false), 0.0)) {
         let q = r.inset(4.0, 3.0);
         let name = st.cfg.search.name_for(&app.id, &app.name);
         ui.spot(q, name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
@@ -919,6 +921,10 @@ mod tests {
     use super::*;
     use smooth_core::config::Config;
 
+    fn desktop(monitor: isize) -> Ctx {
+        Ctx { monitor, ..crate::ui::tests::screen(900.) }
+    }
+
     fn state(cfg: Config) -> State {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
@@ -1002,7 +1008,7 @@ mod tests {
         st.cfg.bar.start_pins = Some(pins.clone());
         st.apps.push(smooth_platform::apps::App { id: "a".into(), name: "Alpha".into(), ..Default::default() });
         let ctx = screen(600.);
-        let paint = |st: &State| easel.draw(st, ctx, (size(st, ctx).0 - 2. * PAD, list_height(st, 1)), body);
+        let paint = |st: &State| easel.draw(st, ctx, (size(st, ctx).0 - 2. * PAD, list_height(st, desktop(1))), body);
         for size in [StartSize::Small, StartSize::Normal, StartSize::Large] {
             st.cfg.search.start_size = size;
             let out = paint(&st);
@@ -1021,7 +1027,7 @@ mod tests {
             let empty = out.pin_sections[2].0;
             let zone = pin_zone(&out, empty.cx(), empty.bottom() - 5.);
             assert_eq!(zone, Some(Zone::Place(two, 0)));
-            assert_eq!(letters(&st, 1)[0].1, empty.bottom() + HEADING);
+            assert_eq!(letters(&st, desktop(1))[0].1, empty.bottom() + HEADING);
             let mut d = Drag::new(&pins, None, &app("a")).unwrap();
             d.aim(zone, false);
             st.pin_drag = Some(d);
@@ -1133,7 +1139,7 @@ mod tests {
                     st.drafts.clear();
                     let idle = size(&st, ctx);
                     assert!(idle.0 <= w - 24. && idle.1 <= h - 24.);
-                    assert!(list_height(&st, 1) > idle.1);
+                    assert!(list_height(&st, desktop(1)) > idle.1);
                     st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
                     st.results.clear();
                     assert_eq!(size(&st, ctx), idle);
@@ -1178,14 +1184,14 @@ mod tests {
         let easel = Easel::new();
         let visible = |st: &State, monitor| {
             let ctx = Ctx { monitor, ..screen(1080.) };
-            let out = easel.draw(st, ctx, (620., list_height(st, monitor)), body);
+            let out = easel.draw(st, ctx, (620., list_height(st, ctx)), body);
             out.spots.iter().any(|s| matches!(&s.act, Act::Url(p) if p == "private.txt"))
         };
         assert!(visible(&st, 1) && !visible(&st, 2));
-        assert_eq!(letters(&st, 1)[0].1 - letters(&st, 2)[0].1, HEADING + FILE);
+        assert_eq!(letters(&st, desktop(1))[0].1 - letters(&st, desktop(2))[0].1, HEADING + FILE);
         st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
         assert!(visible(&st, 2));
-        assert_eq!(list_height(&st, 2), list_height(&st, 1));
+        assert_eq!(list_height(&st, desktop(2)), list_height(&st, desktop(1)));
     }
     #[test]
     fn category_view_keeps_visible_apps_launchable_and_covers_the_last_row() {
@@ -1206,12 +1212,12 @@ mod tests {
         let groups = categories(&st, 1);
         assert_eq!(groups.iter().map(|(name, apps)| (*name, apps.len())).collect::<Vec<_>>(), [(tr("Creativity"), 2), (tr("Developer tools"), 1), (tr("Other apps"), 2)]);
         assert_eq!(groups[0].1[0].id, "paint");
-        assert!(letters(&st, 1).is_empty());
-        let h = list_height(&st, 1);
+        assert!(letters(&st, desktop(1)).is_empty());
+        let h = list_height(&st, desktop(1));
         assert_eq!(h, HEADING + 3. * (HEADING + TILE));
         for (size, rows) in [(StartSize::Small, 1.), (StartSize::Normal, 2.), (StartSize::Large, 3.)] {
             st.cfg.search.start_size = size;
-            assert_eq!(shown_height(&st, 1), HEADING + rows * (HEADING + TILE));
+            assert_eq!(shown_height(&st, desktop(1)), HEADING + rows * (HEADING + TILE));
         }
         st.cfg.search.start_size = StartSize::Normal;
         let out = Easel::new().draw(&st, screen(900.), (604., h), body);
@@ -1240,8 +1246,8 @@ mod tests {
         let easel = Easel::new();
         for mode in [AppsAs::Grid, AppsAs::List] {
             st.cfg.search.apps_as = mode;
-            assert_eq!(letters(&st, 1).iter().map(|(l, _)| *l).collect::<String>(), "AZ");
-            let out = easel.draw(&st, ctx, (size(&st, ctx).0 - 2. * PAD, list_height(&st, 1)), body);
+            assert_eq!(letters(&st, desktop(1)).iter().map(|(l, _)| *l).collect::<String>(), "AZ");
+            let out = easel.draw(&st, ctx, (size(&st, ctx).0 - 2. * PAD, list_height(&st, desktop(1))), body);
             assert!(out.spots.iter().any(|s| s.label == "Zebra" && matches!(&s.act, Act::Launch(id) if id == "first")));
         }
         st.edit_app = Some("first".into());
@@ -1260,7 +1266,7 @@ mod tests {
         st.cfg.search.rename("Alpha", "Alpha", "微信");
         st.cfg.search.rename("Beta", "Beta", "メモ");
         st.cfg.search.rename("Gamma", "Gamma", "메모장");
-        let headings = |st: &State| letters(st, 1).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        let headings = |st: &State| letters(st, desktop(1)).into_iter().map(|x| x.0).collect::<Vec<_>>();
         assert_eq!(grid_apps(&st, 1).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["Alpha", "Windows", "Zoom", "Beta", "Gamma"]);
         assert_eq!(headings(&st), ['W', 'Z', 'ま', 'ㅁ']);
         st.cfg.search.apps_as = AppsAs::List;
@@ -1283,7 +1289,7 @@ mod tests {
         st.cfg.search.recent_apps = true;
         assert_eq!(recent_height(&st, 1), HEADING + TILE);
         assert_eq!(recent_apps(&st, 1).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["Last", "Older"]);
-        let out = Easel::new().draw(&st, Ctx { monitor: 1, ..screen(800.) }, (640., list_height(&st, 1)), body);
+        let out = Easel::new().draw(&st, Ctx { monitor: 1, ..screen(800.) }, (640., list_height(&st, desktop(1))), body);
         let spot = out.spots.iter().find(|s| matches!(&s.act, Act::Launch(id) if id == "Last")).unwrap();
         assert!(matches!(&spot.alt, Act::Open(What::Menu(Menu::StartApp(id))) if id == "Last"));
         st.owner.clear();
@@ -1308,7 +1314,7 @@ mod tests {
         st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
         let ctx = Ctx { monitor: 1, ..screen(800.) };
         let e = Easel::new();
-        let draw = |st: &State| e.draw(st, ctx, (480., list_height(st, 1)), body).spots;
+        let draw = |st: &State| e.draw(st, ctx, (480., list_height(st, desktop(1))), body).spots;
         let named = draw(&st);
         let choose = |spots: &[Spot], cfg: &mut Config, name: &str| {
             let button = spots.iter().find(|s| s.label == name && matches!(s.role, Role::Radio(_))).unwrap();
@@ -1322,16 +1328,16 @@ mod tests {
         let ids = |st: &State, m| grid_apps(st, m).iter().map(|a| a.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&st, 1), ["Zoo", "Delta", "Alpha", "Beta"]);
         assert_eq!(ids(&st, 2), ["Alpha", "Beta", "Delta", "Zoo"]);
-        assert!(letters(&st, 1).is_empty() && !letters(&st, 2).is_empty());
+        assert!(letters(&st, desktop(1)).is_empty() && !letters(&st, desktop(2)).is_empty());
         let by_recent = draw(&st);
         assert!(!by_recent.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::Letters)))));
         assert!(matches!(by_recent.iter().find(|s|matches!(s.act,Act::Launch(_))).unwrap().act, Act::Launch(ref id) if id=="Zoo"));
         st.cfg.search.apps_as = AppsAs::List;
-        assert!(!letters(&st, 1).is_empty());
+        assert!(!letters(&st, desktop(1)).is_empty());
         st.cfg.search.apps_as = AppsAs::Grid;
         choose(&by_recent, &mut st.cfg, tr("By name"));
         assert_eq!(ids(&st, 1), ids(&st, 2));
-        assert!(!letters(&st, 1).is_empty());
+        assert!(!letters(&st, desktop(1)).is_empty());
     }
     #[test]
     fn uninstall_links_stay_pinned_and_searchable_but_out_of_all_apps() {
@@ -1350,7 +1356,7 @@ mod tests {
         st.apps.push(smooth_platform::apps::App { id: "one".into(), name: "Alpha".into(), ..Default::default() });
         st.cfg.search.hidden = vec!["one".into()];
         let ctx = screen(600.);
-        let h = list_height(&st, 1);
+        let h = list_height(&st, desktop(1));
         assert_eq!(h, HEADING);
         let out = Easel::new().draw(&st, ctx, (size(&st, ctx).0 - 2. * PAD, h), body);
         assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Menu(Menu::HiddenApps)))));
@@ -1358,18 +1364,37 @@ mod tests {
     }
 
     #[test]
+    fn narrow_grids_wrap_and_letter_jumps_match_the_drawn_rows() {
+        use crate::ui::tests::Easel;
+        let mut st = state(Config::default());
+        st.cfg.search.pinned = false;
+        st.apps = ["Alpha", "Beta", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        let e = Easel::new();
+        for (width, count) in [(360., 3), (480., 4), (1280., 6)] {
+            let ctx = Ctx { w: width, ..desktop(1) };
+            assert_eq!(cols(&st, ctx, false), count);
+            let h = list_height(&st, ctx);
+            assert_eq!(h, HEADING + 7usize.div_ceil(count) as f32 * TILE);
+            let out = e.draw(&st, ctx, (size(&st, ctx).0 - 2. * PAD, h), body);
+            let golf = out.spots.iter().find(|s| matches!(&s.act,Act::Launch(id) if id == "Golf")).unwrap();
+            let top = letters(&st, ctx).into_iter().find(|l| l.0 == 'G').unwrap().1;
+            assert_eq!(golf.r.cy(), top + TILE / 2.);
+            assert!(golf.r.w >= TILE - 8.);
+        }
+    }
+    #[test]
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());
         st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
-        let top = pins_height(&st, usize::MAX) + HEADING;
-        assert_eq!(letters(&st, 1).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
+        let top = pins_height(&st, cols(&st, desktop(1), false), usize::MAX) + HEADING;
+        assert_eq!(letters(&st, desktop(1)).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
         st.cfg.search.apps_as = AppsAs::List;
-        assert_eq!(letters(&st, 1)[1], ('B', top + LETTER + APP));
-        assert_eq!(list_height(&st, 1), top + 7.0 * LETTER + 8.0 * APP);
+        assert_eq!(letters(&st, desktop(1))[1], ('B', top + LETTER + APP));
+        assert_eq!(list_height(&st, desktop(1)), top + 7.0 * LETTER + 8.0 * APP);
         st.cfg.search.hidden = vec!["Alpha".into()];
-        assert_eq!(letters(&st, 1)[0], ('B', top));
+        assert_eq!(letters(&st, desktop(1))[0], ('B', top));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
-        assert_eq!(list_height(&st, 1), 0.0);
+        assert_eq!(list_height(&st, desktop(1)), 0.0);
     }
 
     #[test]
