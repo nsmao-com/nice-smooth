@@ -2469,6 +2469,19 @@ mod tests {
             assert!(s.restore_geometry());
             assert_eq!((win::bounds(s.show), win::bounds(s.input)), before);
             assert!(!s.restore_geometry());
+            // The monitor and both HWNDs can be correct before the compositor
+            // resumes, while the buttons still look like vertical slivers.
+            let apps = s.surface(Slot::Bar(Island::Apps)).unwrap();
+            let button = apps.page.out.spots[0].r.offset(apps.rect.x, apps.rect.y);
+            let hit = s.hit(&st, button.cx(), button.cy());
+            assert!(matches!(hit, Some((Slot::Bar(Island::Apps), Some(_)))));
+            let carrier = &s.carriers.iter().find(|c| c.0 == Island::Apps).unwrap().1;
+            carrier.visual.SetScale(Vector3 { X: 0.04, Y: 1., Z: 1. })?;
+            s.settle(false);
+            assert_eq!(carrier.visual.Scale()?.X, 0.04);
+            s.settle(true);
+            assert_eq!(carrier.visual.Scale()?.X, 1.);
+            assert_eq!(s.hit(&st, button.cx(), button.cy()), hit);
         }
         Ok(())
     }

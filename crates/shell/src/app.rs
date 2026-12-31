@@ -327,6 +327,8 @@ pub enum Tick {
     Display,
     /// A separate trailing check, not swallowed by the first DPI or settings event.
     WakeDisplay,
+    /// Repair late compositor transforms without recreating windows a second time.
+    SettleDisplay,
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
@@ -1904,6 +1906,16 @@ impl App {
                 self.look_around();
             }
             Tick::Display | Tick::WakeDisplay => self.rebuild(t == Tick::WakeDisplay || self.waiting(Tick::WakeDisplay)),
+            Tick::SettleDisplay => {
+                if self.visible && self.failed == 0 && !self.waiting(Tick::WakeDisplay) {
+                    for s in &self.screens {
+                        if s.restore_geometry() {
+                            self.dirty = topic::ALL;
+                        }
+                        s.settle(true);
+                    }
+                }
+            }
             Tick::Trim => {
                 if self.shown.panel.is_none() {
                     self.thin_out();
@@ -2003,6 +2015,7 @@ impl App {
                 self.later(Tick::Calendars, 250);
             }
             Ev::Suspend => {
+                self.cancel(Tick::SettleDisplay);
                 let enabled = self.st.cfg.general.release_on_sleep && !self.run.trial && !self.run.hands_off && self.st.cfg.replaces_taskbar() && !util::win11();
                 if self.sleep_handoff.suspend(enabled) {
                     self.release_for_sleep();
@@ -2045,11 +2058,15 @@ impl App {
                             self.banner.told(now);
                         }
                     }
-                    self.sleep_handoff.wake(Instant::now());
+                    // Registration and dimming can both report "on" without
+                    // the display ever going off. Keep open panels in that case.
+                    if returning || matches!(self.sleep_handoff, SleepHandoff::Asleep) {
+                        self.sleep_handoff.wake(Instant::now());
+                        self.after(Tick::Display, 1500);
+                        self.later(Tick::WakeDisplay, 5000);
+                    }
                     // Do not replay a queued warning if AC was restored while asleep.
                     self.power();
-                    self.after(Tick::Display, 1500);
-                    self.later(Tick::WakeDisplay, 5000);
                     self.after(Tick::Look, 0);
                     if self.st.cfg.alerts.agents != Agents::Off {
                         self.after(Tick::Agents, 0);
@@ -3462,6 +3479,9 @@ impl App {
         // newly opened panel on every geometry check until the wake deadline.
         if waking && self.visible && self.failed == 0 {
             self.cancel(Tick::WakeDisplay);
+            // A second display can resume composition after the first repaint.
+            // Let the geometry check below finish before landing its sprites.
+            self.later(Tick::SettleDisplay, 3500);
         }
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
