@@ -387,12 +387,21 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
     }
     indexed(st, scoped.unwrap_or(q), &mut v);
-    if !st.private_previews(st.monitor) && q.chars().count() >= 3 {
+    if !st.private_previews(st.monitor) && q.chars().count() >= 2 {
         for w in st.wins.iter().filter(|w| !st.switcher_only || !st.away.contains(&w.hwnd)) {
             let label = st.window_label(st.monitor, w);
-            if let Some(s) = search::score_exact(q, &label).max(mistaken(&label)).filter(|s| *s > 100) {
-                let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-                v.push(hit(&label, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
+            let id = st.owner.get(&w.hwnd).map_or("", String::as_str);
+            let app = st.app_name(id);
+            let alias = st.cfg.search.aliases.get(id).map_or("", String::as_str);
+            // Titles often only name the document. Match the owning app too, but
+            // return one result per window and keep the launcher above app matches.
+            let names = [label.as_ref(), app.as_str(), alias];
+            let direct = names.iter().filter_map(|name| search::score_exact(q, name).max(mistaken(name))).max().filter(|s| *s > 100);
+            let spoken = || names.iter().filter_map(|name| reading.as_ref()?.score(name)).max().filter(|s| *s > 100);
+            if let Some(s) = direct.or_else(spoken) {
+                let mut result = hit(&label, &app, IconRef::App(id.to_string()), tr("Open window"), Act::Window(w.hwnd), s - 70);
+                result.fallback = direct.is_none();
+                v.push(result);
             }
         }
     }
@@ -532,6 +541,26 @@ mod tests {
                 .collect();
             assert_eq!(urls.len(), urls.iter().collect::<std::collections::HashSet<_>>().len());
         }
+    }
+    #[test]
+    fn start_finds_documents_by_app_alias_and_title_without_duplicates() {
+        let mut st = state();
+        st.cfg.search.rename("notepad", "Notepad", "记事本");
+        for (hwnd, title) in [(1, "预算"), (2, "Notepad notes")] {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: title.into(), aumid: String::new(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+            st.owner.insert(hwnd, "notepad".into());
+        }
+        for query in ["no", "notepad", "记事本", "jsb"] {
+            let hits = results(&st, query);
+            let windows = hits.iter().filter(|r| matches!(r.act, Act::Window(_))).collect::<Vec<_>>();
+            assert_eq!(windows.len(), 2, "{query}");
+            assert!(windows.iter().all(|r| r.sub == "Notepad" && habit(r).is_none()));
+            assert!(hits.iter().position(|r| habit(r) == Some("notepad")).unwrap() < hits.iter().position(|r| matches!(r.act, Act::Window(_))).unwrap());
+        }
+        for query in ["预算", "yusuan"] {
+            assert!(results(&st, query).iter().any(|r| matches!(r.act, Act::Window(1))));
+        }
+        assert!(!results(&st, "n").iter().any(|r| matches!(r.act, Act::Window(_))));
     }
     #[test]
     fn only_alt_tab_gets_the_extra_windows_it_requested() {

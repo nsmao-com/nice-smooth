@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.68
+
+### Nice Smooth
+
+- In Win+V, press Ctrl+1 through Ctrl+9 to paste one of the first nine entries. The numbers follow the list even after a search or a filter (upstream PR #2440).
+- If you copy something else or leave the destination while Smooth is waiting to paste a single entry, it cancels the pending paste.
+- Clipboard history gives Snipping Tool time to save a screenshot before opening the clipboard. Copying ordinary text still uses the short delay (#2213).
+- Type two or more characters in Start to find open windows by app name, alias or title. Chinese names also match pinyin and initials (upstream PR #2441).
+- A keyboard remapper replaying the Win key immediately after release no longer opens Start and closes it again (#2068).
+- Notifications keep their message and sender image when quoted text inside another attribute looks like a placement or image path (upstream PR #2349).
+- Pasting long text into Smooth no longer leaves half a flag or a broken emoji at the character limit (upstream PR #2352).
+- In All apps, folders such as Cafe and Café keep their own shortcuts even when they sort together (upstream PR #2351).
+- Start skips commented-out Steam library paths and game names (upstream PR #2350).
+- If a day is missing from the weather forecast, Smooth no longer shows another day's sunrise or sunset in its place (upstream PR #2353).
+
 ## 0.6.67
 
 ### Nice Smooth

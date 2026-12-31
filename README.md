@@ -89,6 +89,8 @@ notification, a volume change, a microphone or camera in use, a login code to co
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
+Press **Ctrl+1** through **Ctrl+9** to paste from the first nine results in list order, including pinned entries.
+For example, type part of a file name and press **Ctrl+2** to paste the second match.
 The text in a picture can be copied, and a link becomes a QR code for your phone. How many things stay, and for how long, is up to you.
 Smooth skips history capture when Adobe Illustrator owns the clipboard so that it can finish copying and pasting its objects.
 Turn on *Show “Copied” in the pill* under *Privacy* for a brief confirmation without showing the copied content.
@@ -108,6 +110,8 @@ A finished download can wait there in the same way, if you switch that on under 
 the Device Manager, files, sums (`today + 90` too), a few words with a meaning of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. One slip of the fingers does no harm, nor does Russian typed on the English layout or the other way round.
 For app names, `кило` also finds Kilo and `kilo` finds Кило. Names matching what you typed come first.
+Type at least two characters of an app name, its Start alias or a window title to find open windows.
+For example, search for `notepad` to switch to a document even if its title only shows the file name.
 Scroll through all matches or use ↑/↓ and Page Up/Page Down. Choosing an app even far down the list teaches Start which
 one you meant by those letters. If Smooth itself runs as administrator, normal launches go through the desktop's Explorer
 instead of inheriting Smooth's privileges. Choose **Run as administrator** explicitly when you need it.

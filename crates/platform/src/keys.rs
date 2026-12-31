@@ -111,6 +111,8 @@ struct Machine {
     win: bool,
     /// By a finger, not by a program.
     by_hand: bool,
+    /// One physical Start tap may be replayed by a remapper just after release.
+    last_tap: Option<(u16, u32)>,
     /// Windows itself has seen a Win key held during this press.
     win_async: bool,
     /// Hardware timestamp of Win, or the last window positioning shortcut while hidden.
@@ -148,6 +150,7 @@ impl Default for Machine {
         Self {
             win: false,
             by_hand: false,
+            last_tap: None,
             win_async: false,
             win_at: 0,
             used: false,
@@ -274,6 +277,9 @@ impl Machine {
     /// would stay down for every program.
     fn step(&mut self, vk: u16, down: bool, on: &On, now: u32, injected: bool) -> Verdict {
         let i = vk as usize & 255;
+        if down && (!injected || !matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN)) {
+            self.last_tap = None;
+        }
         if matches!(VIRTUAL_KEY(vk), VK_LWIN | VK_RWIN) {
             // Whoever keeps Win back for a moment sends it again while the finger is still on it. Without a finger on it,
             // it is a press like any other: from a remote desktop, or the button of a mouse.
@@ -336,7 +342,15 @@ impl Machine {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
-                            out.key = Some(Key::Win);
+                            // Still mask the Windows menu for an echo. A second
+                            // physical tap or a standalone injected Win is real.
+                            let replay = injected && self.last_tap.take().is_some_and(|(key, at)| key == vk && now.wrapping_sub(at) <= 100);
+                            if !replay {
+                                out.key = Some(Key::Win);
+                                if !injected && self.by_hand {
+                                    self.last_tap = Some((vk, now));
+                                }
+                            }
                         }
                     }
                 }
@@ -1493,6 +1507,26 @@ mod tests {
         assert_eq!(m.step(LWIN, true, &ALL, 200, true), Verdict::default());
         assert_eq!(m.step(V, false, &ALL, 300, false), Verdict { swallow: true, mask: false, key: None });
         assert_eq!(m.step(LWIN, false, &ALL, 360, false), Verdict { swallow: false, mask: true, key: None });
+    }
+    #[test]
+    fn only_an_immediate_injected_echo_of_the_same_start_tap_is_masked() {
+        fn tap(m: &mut Machine, win: u16, at: u32, injected: bool) -> Option<Key> {
+            m.step(win, true, &ALL, at.wrapping_sub(1), injected);
+            let v = m.step(win, false, &ALL, at, injected);
+            assert!(v.mask);
+            v.key
+        }
+        let mut m = Machine::default();
+        assert_eq!(tap(&mut m, LWIN, u32::MAX - 10, false), Some(Key::Win));
+        assert_eq!(tap(&mut m, LWIN, 20, true), None);
+        assert_eq!(tap(&mut m, LWIN, 30, true), Some(Key::Win));
+        for (key, at, injected) in [(LWIN, 100, false), (LWIN, 125, false), (VK_RWIN.0, 140, true), (LWIN, 200, false), (LWIN, 301, true)] {
+            assert_eq!(tap(&mut m, key, at, injected), Some(Key::Win));
+        }
+        assert_eq!(tap(&mut m, LWIN, 350, false), Some(Key::Win));
+        m.step(VK_A.0, true, &ALL, 360, false);
+        m.step(VK_A.0, false, &ALL, 370, false);
+        assert_eq!(tap(&mut m, LWIN, 380, true), Some(Key::Win));
     }
     #[test]
     fn a_win_key_sent_by_a_program() {

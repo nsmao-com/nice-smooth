@@ -138,8 +138,20 @@ impl TextBox {
         let (a, b) = self.selection();
         // Nothing that is typed here is longer; a whole log pasted by mistake is.
         const MOST: usize = 2000;
-        let clean: String = clean.chars().take(MOST.saturating_sub(self.len() - (b - a))).collect();
-        self.replace(a, b, &clean);
+        let mut room = MOST.saturating_sub(self.len() - (b - a));
+        let mut input = clean.chars();
+        if input.nth(room).is_none() {
+            self.replace(a, b, &clean);
+            return;
+        }
+        // One lookahead character suffices to check the last possible boundary.
+        let chars: Vec<_> = clean.chars().take(room + 1).collect();
+        while joined(&chars, room) {
+            room -= 1;
+        }
+        if room > 0 {
+            self.replace(a, b, &chars[..room].iter().collect::<String>());
+        }
     }
     fn to(&self, m: Move) -> usize {
         let c: Vec<char> = self.text.chars().collect();
@@ -212,6 +224,24 @@ impl TextBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paste_limits_keep_whole_signs_and_preserve_selection_if_none_fit() {
+        for sign in ["🇨🇳", "e\u{301}", "❤️", "👍🏽", "👩‍💻", "👨‍👩‍👧"] {
+            let n = sign.chars().count();
+            let mut t = TextBox::new(&"a".repeat(2000 - n));
+            t.insert(&format!("x{sign}"));
+            assert!(t.text.ends_with('x'));
+            assert_eq!(t.caret, 2001 - n);
+            t.go(Move::Left, true);
+            t.insert(&format!("{sign}z"));
+            assert!(t.text.ends_with(sign));
+            assert_eq!(t.caret, 2000);
+            let mut t = TextBox::new(&"b".repeat(2000));
+            t.go(Move::Left, true);
+            t.insert(sign);
+            assert_eq!(t.selected(), "b");
+        }
+    }
     #[test]
     fn typing_and_deleting_polish() {
         let mut t = TextBox::default();

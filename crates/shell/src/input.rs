@@ -2519,7 +2519,7 @@ impl App {
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) => return,
+            _ if self.clips_key(k, ctrl, repeat) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_DELETE if !menu && self.st.field == Some(Field::Run) && self.focus.is_none() && shift && !ctrl && self.st.run_history.recalled(self.st.draft(Field::Run)) => {
                 if !repeat {

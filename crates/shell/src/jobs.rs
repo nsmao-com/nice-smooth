@@ -242,6 +242,13 @@ pub struct Copied {
     pub small: Option<Pixels>,
 }
 
+/// A screenshot can arrive in several clipboard updates while its file is being saved.
+/// Restart the quiet interval for each update, but never starve a busy clipboard.
+fn clip_delay(elapsed: Duration, screenshot: bool) -> Duration {
+    let quiet = Duration::from_millis(if screenshot { 300 } else { 20 });
+    quiet.min(Duration::from_secs(2).saturating_sub(elapsed))
+}
+
 /// Reads what was copied, when told that something was. Programs may take their time to hand it over,
 /// and a big picture takes a while to save.
 pub fn clips(link: &Link) -> Sender<Vec<String>> {
@@ -250,11 +257,19 @@ pub fn clips(link: &Link) -> Sender<Vec<String>> {
     thread("clipboard", move || {
         let (reader, mut sequence) = (os::clipboard::reader(), 0);
         while let Ok(mut excluded) = rx.recv() {
-            // Some programs clear it first and open it again to fill it, and would find us in the way.
-            std::thread::sleep(Duration::from_millis(20));
-            // Of several in a row only the last is still there.
-            while let Ok(newest) = rx.try_recv() {
-                excluded = newest;
+            let start = Instant::now();
+            loop {
+                let shot = os::clipboard::pending_picture() && is_shot(&os::clipboard::owner_program().unwrap_or_default(), os::keys::since_snip());
+                let wait = clip_delay(start.elapsed(), shot);
+                if wait.is_zero() {
+                    break;
+                }
+                // A new copy supersedes the screenshot, including its exclusions and delay.
+                match rx.recv_timeout(wait) {
+                    Ok(newest) => excluded = newest,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
             }
             let Some((clip, from)) = os::clipboard::read_history_except(reader, link.host, &mut sequence, &excluded) else { continue };
             let plain = |kind| Some(Copied { kind, picture: None, small: None });
@@ -1086,6 +1101,16 @@ impl FileDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screenshot_wait_restarts_but_text_and_busy_clipboards_do_not_stall() {
+        let ms = Duration::from_millis;
+        assert_eq!(clip_delay(ms(0), true), ms(300));
+        assert_eq!(clip_delay(ms(290), true), ms(300));
+        assert_eq!(clip_delay(ms(300), false), ms(20));
+        assert_eq!(clip_delay(ms(1900), true), ms(100));
+        assert_eq!(clip_delay(ms(2010), true), Duration::ZERO);
+    }
 
     #[test]
     fn only_retired_remote_calendar_copies_are_removed() {

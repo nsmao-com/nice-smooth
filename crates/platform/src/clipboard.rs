@@ -178,6 +178,11 @@ fn capture_changed<G>(last: u32, sequence: impl Fn() -> u32, open: impl FnOnce()
 fn has(format: u32) -> bool {
     unsafe { IsClipboardFormatAvailable(format) }.is_ok()
 }
+/// Check advertised formats only. Opening the clipboard here can prevent
+/// Snipping Tool from completing its own save.
+pub fn pending_picture() -> bool {
+    !has(CF_UNICODETEXT.0 as u32) && !has(CF_HDROP.0 as u32) && (has(CF_DIB.0 as u32) || has(unsafe { RegisterClipboardFormatW(PNG) }))
+}
 fn secret() -> bool {
     let named = |name| Some(unsafe { RegisterClipboardFormatW(name) }).filter(|f| has(*f));
     named(w!("ExcludeClipboardContentFromMonitorProcessing")).is_some()

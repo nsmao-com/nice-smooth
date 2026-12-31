@@ -32,9 +32,30 @@ pub struct Pasting {
     there: Option<Instant>,
 }
 enum Delivery {
-    Clipboard(Option<StashKind>),
-    Picks { pid: u32, sequence: u32 },
+    Pending { item: StashKind, pid: u32 },
+    Ready { pid: u32, sequence: u32 },
     Emoji { id: usize, pid: u32 },
+}
+
+impl Pasting {
+    /// Revalidate after waiting for the modifier keys. A window handle can be
+    /// reused, and another copy can replace the clipboard during that wait.
+    fn can_paste(&self, target: Option<u32>, front: isize, ours: bool, current: u32) -> bool {
+        matches!(self.what, Delivery::Ready { pid, sequence } if target == Some(pid) && self.to == front && ours && sequence == current)
+    }
+}
+
+#[test]
+fn paste_stops_if_the_destination_or_clipboard_changed() {
+    let mut paste = Pasting { what: Delivery::Ready { pid: 10, sequence: 15 }, to: 20, since: Instant::now(), there: None };
+    assert!(paste.can_paste(Some(10), 20, true, 15));
+    assert!(!paste.can_paste(Some(11), 20, true, 15));
+    assert!(!paste.can_paste(None, 20, true, 15));
+    assert!(!paste.can_paste(Some(10), 21, true, 15));
+    assert!(!paste.can_paste(Some(10), 20, false, 15));
+    assert!(!paste.can_paste(Some(10), 20, true, 16));
+    paste.what = Delivery::Emoji { id: 1, pid: 10 };
+    assert!(!paste.can_paste(Some(10), 20, true, 15));
 }
 
 /// The order of the clicks, independent of hover, pinning and new arrivals.
@@ -169,6 +190,35 @@ fn paste_target(to: isize) -> Option<u32> {
     }
     let pid = wins::pid(util::hwnd(to));
     (pid != 0 && !wins::is_shell(pid) && (!wins::elevated(pid) || wins::elevated(std::process::id()))).then_some(pid)
+}
+
+/// Use the same filtered, pinned-first order as the panel, not the underlying history.
+fn numbered_clip(st: &State, k: VIRTUAL_KEY) -> Option<u64> {
+    if st.peek || st.sort == Sort::Emoji || !st.picks.is_empty() || !(VK_1.0..=VK_9.0).contains(&k.0) {
+        return None;
+    }
+    st.clips.get((k.0 - VK_1.0) as usize).copied()
+}
+
+#[test]
+fn clipboard_numbers_follow_filtered_order_without_disturbing_selections() {
+    let mut st = crate::ui::tests::state();
+    st.clips = vec![22, 6, 41, 30, 11, 2, 3, 4, 79, 5];
+    st.drafts.insert(Field::Clips, TextBox::new("report"));
+    st.selected = 3;
+    assert_eq!(numbered_clip(&st, VK_1), Some(22));
+    assert_eq!(numbered_clip(&st, VK_9), Some(79));
+    assert_eq!(numbered_clip(&st, VK_0), None);
+    st.clips.truncate(1);
+    assert_eq!(numbered_clip(&st, VK_2), None);
+    st.picks.choose(&st.clips, 22, false);
+    assert_eq!(numbered_clip(&st, VK_1), None);
+    st.picks.clear();
+    st.peek = true;
+    assert_eq!(numbered_clip(&st, VK_1), None);
+    st.peek = false;
+    st.sort = Sort::Emoji;
+    assert_eq!(numbered_clip(&st, VK_1), None);
 }
 
 fn clip_step(st: &State, k: VIRTUAL_KEY, ctrl: bool) -> Option<usize> {
@@ -469,7 +519,7 @@ impl App {
     }
 
     /// The keyboard in the list; `false` when the key means nothing there.
-    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, repeat: bool) -> bool {
         if !self.st.picks.is_empty() && self.focus.is_none() && self.picking() && matches!(self.st.field, None | Some(Field::Clips)) {
             let copy = k == VK_C && ctrl && self.st.field.and_then(|f| self.st.drafts.get(&f)).is_none_or(|t| t.selected().is_empty());
             if copy || k == VK_RETURN {
@@ -479,6 +529,15 @@ impl App {
         }
         if self.st.qr.is_some() || self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() || self.st.private_previews(self.st.monitor) {
             return false;
+        }
+        if ctrl && (VK_1.0..=VK_9.0).contains(&k.0) && ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(win::held) {
+            self.key_used = true;
+            if !repeat {
+                if let Some(id) = numbered_clip(&self.st, k) {
+                    self.act(Act::Paste(id), self.keyboard());
+                }
+            }
+            return true;
         }
         if let Some(to) = clip_step(&self.st, k, ctrl) {
             self.st.selected = to;
@@ -547,7 +606,9 @@ impl App {
             return;
         }
         wins::activate(to);
-        self.pasting = Some(Pasting { what: Delivery::Picks { pid, sequence }, to, since: Instant::now(), there: None });
+        // A combined paste may include codes. Require focus from the first tick.
+        let now = Instant::now();
+        self.pasting = Some(Pasting { what: Delivery::Ready { pid, sequence }, to, since: now, there: Some(now) });
         self.later(Tick::Paste, 0);
     }
 
@@ -637,13 +698,13 @@ impl App {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
-        if paste_target(to).is_none() || self.run.hands_off {
+        let Some(pid) = paste_target(to).filter(|p| *p != std::process::id() && !self.run.hands_off) else {
             return self.copy_item(id);
-        }
+        };
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Delivery::Clipboard(Some(k)), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { what: Delivery::Pending { item: k, pid }, to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     pub fn insert_emoji(&mut self, id: usize) {
@@ -663,17 +724,16 @@ impl App {
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Delivery::Picks { sequence, .. } = p.what {
-            if clipboard::sequence() != sequence || clipboard::owner() != self.link_host() || keys::pasting_by_hand() {
+        if let Delivery::Pending { ref item, pid } = p.what {
+            if paste_target(p.to) != Some(pid) || !self.put(item) {
                 return;
             }
+            p.what = Delivery::Ready { pid, sequence: clipboard::sequence() };
+            wins::activate(p.to);
         }
-        if let Delivery::Clipboard(clip) = &mut p.what {
-            if let Some(k) = clip.take() {
-                if !self.put(&k) {
-                    return;
-                }
-                wins::activate(p.to);
+        if let Delivery::Ready { sequence, .. } = p.what {
+            if clipboard::sequence() != sequence || clipboard::owner() != self.link_host() || keys::pasting_by_hand() {
+                return;
             }
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
@@ -683,16 +743,17 @@ impl App {
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
-            if matches!(p.what, Delivery::Picks { .. }) || matches!(p.what, Delivery::Emoji { .. }) && p.there.is_some() {
+            // Allow the initial handoff, never resume a paste after focus moved away.
+            if p.there.is_some() {
                 return;
             }
-            p.there = None;
         } else if keys::pasting_by_hand() {
             // The user was quicker. It is on the clipboard already, so pressing it again would paste it twice.
             return;
-        } else if !keys::busy() {
+        } else {
+            let there = *p.there.get_or_insert_with(Instant::now);
             // The window needs a moment to give the keyboard to the field that had it.
-            if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
+            if !keys::busy() && there.elapsed() >= Duration::from_millis(30) {
                 if let Delivery::Emoji { id, pid } = p.what {
                     if paste_target(p.to) == Some(pid) && wins::foreground() == p.to && keys::insert_emoji(self.st.emoji.item(id).glyph) {
                         self.st.emoji.remember(id);
@@ -701,12 +762,10 @@ impl App {
                     }
                     return;
                 }
-                if let Delivery::Picks { pid, sequence } = p.what {
-                    if paste_target(p.to) != Some(pid) || wins::foreground() != p.to || clipboard::sequence() != sequence {
-                        return;
-                    }
+                if p.can_paste(paste_target(p.to), wins::foreground(), clipboard::owner() == self.link_host(), clipboard::sequence()) {
+                    keys::paste();
                 }
-                return keys::paste();
+                return;
             }
         }
         self.pasting = Some(p);

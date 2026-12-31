@@ -124,7 +124,7 @@ pub fn order(name: &str) -> (u8, char, String) {
     (group, letter, plain(romanized(name, false).as_deref().unwrap_or(name)))
 }
 fn key(name: &str) -> String {
-    name.trim_start().chars().map(fold).collect()
+    name.trim_start().to_lowercase()
 }
 
 /// `apps` are names and folders. A folder with a single app would only be in the way of it.
@@ -226,6 +226,12 @@ mod tests {
         assert_eq!(show(&[("微信", ""), ("Яндекс", ""), ("Zoom", ""), ("메모장", "")], &[]), ["[W]", "微信", "[Z]", "Zoom", "[Я]", "Яндекс", "[ㅁ]", "메모장"]);
         assert_eq!(show(&[("Wiz", ""), ("微信", ""), ("网盘", ""), ("Zoom", ""), ("重庆", ""), ("长安", "")], &[]), ["[C]", "长安", "重庆", "[W]", "网盘", "微信", "Wiz", "[Z]", "Zoom"]);
         assert_eq!(letters(["Æther", "Ä", "œuvre", "カメラ", "ゲーム", "かばん", "메모장", "메일", "힣"].into_iter()), [('A', 0), ('O', 2), ('か', 3), ('ㅁ', 6), ('ㅎ', 8)]);
+    }
+    #[test]
+    fn accents_identify_folders_but_case_does_not() {
+        let apps = [("One", "Cafe"), ("Two", "CAFE"), ("Alpha", "Café"), ("Beta", "CAFÉ")];
+        assert_eq!(show(&apps, &["Café"]), ["[C]", "> Cafe 2", "v Café 2", "  Alpha", "  Beta"]);
+        assert_eq!(show(&apps[..3], &[]), ["[A]", "Alpha", "[C]", "> Cafe 2"]);
     }
     #[test]
     fn homophones_keep_their_own_folder_and_contents() {

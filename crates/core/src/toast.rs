@@ -196,19 +196,20 @@ pub fn badge(xml: &str) -> Option<String> {
     }
 }
 
-fn attr(tag: &str, name: &str) -> Option<String> {
-    let mut at = 0;
-    loop {
-        let i = at + tag[at..].find(name)?;
-        at = i + name.len();
-        let Some(v) = tag[at..].trim_start().strip_prefix('=').map(str::trim_start) else { continue };
-        if !tag[..i].ends_with(char::is_whitespace) {
-            continue;
+fn attr(mut tag: &str, name: &str) -> Option<String> {
+    // The element name has been removed. Skip whole quoted values, even when
+    // their text contains something that looks like another attribute.
+    while tag.starts_with(char::is_whitespace) {
+        let (key, rest) = tag.trim_start().split_once('=')?;
+        let value = rest.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (text, after) = value[1..].split_once(quote)?;
+        if key.trim_end() == name {
+            return Some(plain(text));
         }
-        let q = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let v = &v[1..];
-        return Some(plain(&v[..v.find(q)?]));
+        tag = after;
     }
+    None
 }
 fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -305,6 +306,16 @@ mod tests {
         for x in ["", "<toast", "<toast>", "<toast scenario='default'>", "<toast scenario='urgent'>", "<toasts scenario='alarm'>", "<toast><text scenario='alarm'/></toast>"] {
             assert!(!asks(x), "{x}");
         }
+    }
+    #[test]
+    fn quoted_words_are_not_notification_attributes() {
+        let xml = r#"<toast launch="note scenario='alarm'"><text lang="not placement='attribution'">消息</text>
+            <image alt="not src='C:\other.jpg'" placement='appLogoOverride' src = 'C:\Sam&amp;Lou.jpg'/></toast>"#;
+        assert_eq!(lines(xml, &[]), ["消息"]);
+        assert_eq!(source(xml, &[]), None);
+        assert!(!asks(xml));
+        assert_eq!(face(xml).unwrap().path, r"C:\Sam&Lou.jpg");
+        assert_eq!(badge(r#"<badge note='old value="9"' value="2"/>"#).as_deref(), Some("2"));
     }
     #[test]
     fn badges() {

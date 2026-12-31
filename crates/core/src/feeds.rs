@@ -115,12 +115,13 @@ impl Weather {
     }
     /// What the sun does next, and when: whether it rises.
     pub fn sun(&self) -> Option<(bool, i64)> {
-        let mut days = self.days.iter().skip_while(|d| d.date < self.at.0);
-        let (rise, set) = days.next()?.sun?;
+        // Rows without a forecast can be missing. Never label a later day as tomorrow.
+        let on = |date| self.days.iter().find(|d| d.date == date)?.sun;
+        let (rise, set) = on(self.at.0)?;
         match self.at.1 {
             now if now < rise => Some((true, rise)),
             now if now < set => Some((false, set)),
-            _ => Some((true, days.next()?.sun?.0)),
+            _ => Some((true, on(self.at.0.add(1))?.0)),
         }
     }
 }
@@ -287,7 +288,13 @@ pub fn vdf(text: &str, key: &str) -> Vec<String> {
             let mut rest = l.chars();
             // The next thing in quotes, as it was meant.
             let mut quoted = || {
-                rest.find(|c| *c == '"')?;
+                loop {
+                    match rest.next()? {
+                        '"' => break,
+                        '/' if rest.as_str().starts_with('/') => return None,
+                        _ => {}
+                    }
+                }
                 let mut s = String::new();
                 loop {
                     match rest.next()? {
@@ -407,6 +414,17 @@ mod tests {
         assert!(w.hours(0)[0].light && !w.hours(0)[3].light);
     }
     #[test]
+    fn missing_forecast_rows_do_not_lend_sun_times_from_a_later_day() {
+        let mut w = week();
+        w.days.remove(1);
+        assert_eq!(w.sun(), Some((false, 15 * 60 + 29)));
+        w.at.1 = 23 * 60;
+        assert_eq!(w.sun(), None);
+        w.days.remove(0);
+        w.at.1 = 60;
+        assert_eq!(w.sun(), None);
+    }
+    #[test]
     fn the_sun_rises_and_sets() {
         let mut w = week();
         assert_eq!(w.sun(), Some((false, 15 * 60 + 29)));
@@ -460,6 +478,20 @@ mod tests {
         let h = r#"<td data-date="2026-12-24" id="d-0-1" data-level="3" role="x"></td><td data-date="2026-12-23" id="d-0-0" data-level="0"></td>
           <tool-tip id="t1" for="d-0-1" x>13 contributions on December 24th.</tool-tip><tool-tip for="d-0-0">No contributions on December 23rd.</tool-tip>"#;
         assert_eq!(contributions(h), [(Date::new(2026, 12, 23), 0, 0), (Date::new(2026, 12, 24), 3, 13)]);
+    }
+    #[test]
+    fn steam_ignores_comments_outside_quotes_only() {
+        let data = r#"
+            // "path" "Z:\\Old"
+            "path" // "E:\\Disabled"
+            "path" "C:\\Games" // "D:\\Other"
+            // "name" "old"
+            "name" "A \"game\" // sequel"
+            "url" "https://example.org"
+        "#;
+        assert_eq!(vdf(data, "path"), [r"C:\Games"]);
+        assert_eq!(vdf(data, "name"), [r#"A "game" // sequel"#]);
+        assert_eq!(vdf(data, "url"), ["https://example.org"]);
     }
     #[test]
     fn steam_names_may_have_quotes() {
