@@ -508,6 +508,8 @@ pub struct General {
     pub profile_key: ProfileKey,
     /// Take over Win+T to show or hide the bar without changing its settings.
     pub bar_key: bool,
+    /// Win+R opens the local Run panel instead of the Windows dialog.
+    pub run_key: bool,
     pub alt_tab: bool,
     pub switch_close: bool,
     pub media_keys: bool,
@@ -1894,6 +1896,7 @@ impl Default for General {
             desk_keys: false,
             profile_key: ProfileKey::Off,
             bar_key: false,
+            run_key: false,
             alt_tab: true,
             switch_close: false,
             media_keys: true,

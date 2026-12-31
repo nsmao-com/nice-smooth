@@ -109,7 +109,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Run)
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
@@ -2755,6 +2755,32 @@ mod tests {
         st.cfg.bar.floating_panels = true;
         s.refresh(&st, motion, &shown, views::topic::ALL)?;
         assert!(s.tip.is_none());
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn run_sheet_keeps_the_field_and_history_buttons_clickable_on_a_scaled_display() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.field = Some(Field::Run);
+        st.run_history.remember(0, "notepad".into());
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        s.keep_off(&st, false);
+        let panel = Some(Panel { what: What::Run, monitor: 1, from: rect(0., 0., 0., 0.) });
+        s.refresh(&st, Motion { reduced: true, ..Default::default() }, &Shown { panel, ..Default::default() }, views::topic::ALL)?;
+        let sheet = s.surface(Slot::Sheet).unwrap();
+        assert_eq!(sheet.rect, layout::middle(s.ctx, (480., 172.)));
+        let places = sheet.page.order();
+        assert_eq!(places.len(), 5);
+        for place in places {
+            let r = s.spot(Slot::Sheet, place).unwrap().1;
+            assert_eq!(s.hit(&st, r.cx(), r.cy()), Some((Slot::Sheet, Some(place))));
+        }
         Ok(())
     }
     #[test]

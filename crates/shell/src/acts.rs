@@ -238,10 +238,25 @@ impl App {
         let _ = self.to.net.send(c);
     }
     pub fn run_dialog(&mut self) {
+        if self.st.cfg.general.run_key && !self.game && !self.run.trial {
+            return self.key(smooth_platform::keys::Key::Run);
+        }
         self.close(false);
         util::thread("run", || {
             taskbar::run_dialog();
         });
+    }
+    pub fn recall_run(&mut self, older: bool) {
+        if self.panel() != Some(&What::Run) || self.composing() || !self.st.run_history.visible(self.st.monitor, &self.st) {
+            return;
+        }
+        let draft = self.st.draft(Field::Run).to_owned();
+        if let Some(line) = self.st.run_history.recall(&draft, older) {
+            self.st.drafts.insert(Field::Run, TextBox::new(&line));
+            self.show_focus(None);
+            self.set_field(Some(Field::Run));
+            self.dirty |= topic::EDIT;
+        }
     }
     pub fn show_desktop(&mut self) {
         self.close(false);
@@ -1235,6 +1250,13 @@ impl App {
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
             Act::RunDialog => self.run_dialog(),
+            Act::EarlierRun => self.recall_run(true),
+            Act::ClearRuns => {
+                self.st.run_history.clear();
+                self.show_focus(None);
+                self.set_field(Some(Field::Run));
+                self.dirty |= topic::EDIT;
+            }
             Act::Terminal(admin) => {
                 self.expect();
                 self.close(false);
@@ -1729,6 +1751,23 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Find | Field::Font => {}
+            Field::Run => {
+                if text.is_empty() || self.composing() || self.panel() != Some(&What::Run) {
+                    return;
+                }
+                let link = self.link.clone();
+                let remember = self.st.cfg.general.run_key && !self.st.private_previews(self.st.monitor);
+                let epoch = self.st.run_history.epoch;
+                self.expect();
+                self.close(false);
+                util::thread("run", move || {
+                    if !apps::run_entry(&text) {
+                        link.send(jobs::Msg::RunFinished(epoch, None));
+                    } else if remember {
+                        link.send(jobs::Msg::RunFinished(epoch, Some(text)));
+                    }
+                });
+            }
             Field::FolderName => self.set_field(None),
             Field::AppName => {
                 if self.composing() {

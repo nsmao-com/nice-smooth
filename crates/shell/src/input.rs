@@ -2075,6 +2075,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start if self.st.edit_app.is_some() => Some(Field::AppName),
             What::Start => Some(Field::Search),
+            What::Run => Some(Field::Run),
             What::Clips if self.st.qr.is_none() && !self.st.private_previews(self.st.monitor) => Some(self.st.clip_field()),
             What::Settings(_) => Some(Field::Find),
             _ => None,
@@ -2243,6 +2244,7 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::PresetName | Field::PresetVolume => self.st.preset_error = None,
+            Field::Run => self.st.run_history.reset(),
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.reveal = true;
@@ -2346,6 +2348,17 @@ impl App {
             }
         }
         let searching = self.panel() == Some(&What::Start) && self.st.edit_app.is_none() && !self.st.draft(Field::Search).trim().is_empty();
+        if matches!(k, VK_UP | VK_DOWN) && !menu && !searching && !ctrl && !shift && self.panel() == Some(&What::Start) && self.st.field == Some(Field::Search) && self.st.start_folder.is_none() {
+            if let Some((n, slot)) = self.front() {
+                if let Some(s) = self.screens[n].surface(slot).filter(|s| s.what == What::Start) {
+                    let current = self.focus.map(|f| f.2);
+                    if let Some(p) = start_wrap(&s.page.out.spots, current, k) {
+                        self.focus_on(n, slot, p);
+                        return;
+                    }
+                }
+            }
+        }
         match k {
             VK_ESCAPE if !menu && self.st.more_preview.is_some() => {
                 self.close_more_preview();
@@ -2439,6 +2452,7 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            VK_UP | VK_DOWN if !menu && self.st.field == Some(Field::Run) && self.focus.is_none() && !ctrl && !shift => return self.recall_run(k == VK_DOWN),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
             // The letters stand in rows, other menus are one column.
             VK_UP | VK_DOWN if fonts => return self.step_font(k == VK_DOWN),
@@ -2860,6 +2874,7 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start, false),
+            Key::Run => toggle(self, What::Run, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::BarProfile => self.set(|c| c.bar.select_layout(!c.bar.focus_layout)),
@@ -3563,6 +3578,17 @@ fn at_end(t: &TextBox) -> bool {
     t.anchor == t.caret && t.caret == t.len()
 }
 
+/// The footer is drawn right-to-left and can have optional shortcuts.
+/// Find the actual Power button rather than guessing a tab index.
+fn start_wrap(spots: &[crate::ui::Spot], from: Option<Place>, key: VIRTUAL_KEY) -> Option<Place> {
+    let power = spots.iter().position(|s| matches!(s.act, Act::Open(What::Menu(Menu::Power))))?;
+    match (key, from) {
+        (VK_UP, None) => Some(Place::Chrome(power)),
+        (VK_DOWN, Some(Place::Chrome(i))) if spots.get(i)?.r.cy() == spots[power].r.cy() => spots.iter().position(|s| matches!(s.act, Act::Field(Field::Search))).map(Place::Chrome),
+        _ => None,
+    }
+}
+
 /// The result and the button that opens it have the same action, but different roles.
 fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
     role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
@@ -3720,6 +3746,27 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_start_wraps_from_search_to_power_and_back_without_triggering_it() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let ctx = screen(900.);
+        for places in [false, true] {
+            st.cfg.search.places = places;
+            st.cfg.search.this_pc = !places;
+            let out = easel.draw(&st, ctx, crate::views::start::size(&st, ctx), crate::views::start::draw);
+            let Some(Place::Chrome(power)) = start_wrap(&out.spots, None, VK_UP) else { panic!() };
+            assert!(matches!(out.spots[power].act, Act::Open(What::Menu(Menu::Power))));
+            let Some(Place::Chrome(field)) = start_wrap(&out.spots, Some(Place::Chrome(power)), VK_DOWN) else { panic!() };
+            assert!(matches!(out.spots[field].act, Act::Field(Field::Search)));
+            assert!(start_wrap(&out.spots, Some(Place::Body(0)), VK_DOWN).is_none());
+            assert!(start_wrap(&out.spots, None, VK_DOWN).is_none());
+        }
+        st.drafts.insert(Field::Search, TextBox::new("notes"));
+        let results = easel.draw(&st, ctx, crate::views::start::size(&st, ctx), crate::views::start::draw);
+        assert!(start_wrap(&results.spots, None, VK_UP).is_none());
+    }
 
     #[test]
     fn hover_typing_requires_an_opted_in_smooth_start_button() {

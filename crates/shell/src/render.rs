@@ -156,6 +156,14 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.light = Some((f32::from(v.min(100)) / 100., until));
             }
         }
+        if name == "run" {
+            if let Some(value) = val("query") {
+                st.drafts.insert(Field::Run, TextBox::new(value));
+            }
+            if let Some(value) = val("recent") {
+                st.run_history.remember(0, value.into());
+            }
+        }
         if let Some(q) = val("query").filter(|_| name == "search") {
             st.drafts.insert(Field::Search, TextBox::new(q));
             st.results = crate::search::results(&st, q);
@@ -267,6 +275,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "status" => What::Island(Island::Status),
         "search-button" => What::Island(Island::SearchButton),
         "settings-quick" => What::Settings(Page::Quick),
+        "run" => {
+            st.field = Some(Field::Run);
+            What::Run
+        }
         "settings-language" => {
             st.drafts.insert(Field::Find, TextBox::new(tr("Compact language code")));
             What::Settings(Page::Islands)

@@ -2615,6 +2615,11 @@ impl App {
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
             Msg::TouchKeyboardFailed => self.say(tr("Touch keyboard"), tr("Windows did not allow it")),
+            Msg::RunFinished(epoch, Some(line)) => {
+                self.st.run_history.remember(epoch, line);
+                self.dirty |= topic::EDIT;
+            }
+            Msg::RunFinished(_, None) => self.say(tr("Run"), tr("That did not work")),
             Msg::Desks(d) => {
                 self.st.desks = d;
                 self.dirty |= topic::APPS;
@@ -3532,11 +3537,12 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::BAR.store(on && g.bar_key, Relaxed);
+        keys::RUN.store(on && g.run_key, Relaxed);
         keys::SEARCH.store(g.search_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let locks = self.st.cfg.pill.changes && self.st.cfg.pill.visible;
         keys::LOCKS.store(on && locks, Relaxed);
-        if win_only || alt_tab || profile != 0 || on && (g.win_key || g.desk_keys || volume || clips || g.bar_key || locks) {
+        if win_only || alt_tab || profile != 0 || on && (g.win_key || g.desk_keys || volume || clips || g.bar_key || g.run_key || locks) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -4412,6 +4418,10 @@ impl App {
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what) || (matches!(what, What::Start | What::Widget(Island::Wallpaper)) && self.st.monitor != monitor);
+        if fresh && self.panel() == Some(&What::Run) {
+            self.st.drafts.remove(&Field::Run);
+            self.st.run_history.reset();
+        }
         if fresh && self.panel() == Some(&What::Widget(Island::Wallpaper)) {
             self.clear_gallery();
         }
@@ -4569,6 +4579,11 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
+            What::Run => {
+                self.st.run_history.reset();
+                self.st.drafts.insert(Field::Run, TextBox::default());
+                self.set_field(Some(Field::Run));
+            }
             What::Clips if !self.st.private_previews(self.st.monitor) => self.open_clips(),
             What::Home | What::Calendar => {
                 // Without the music card there would be no button to leave them.
@@ -4677,6 +4692,10 @@ impl App {
             What::Switcher => self.clear_switch(),
             What::Widget(Island::Wallpaper) => self.clear_gallery(),
             What::Start => self.theirs.closed(),
+            What::Run => {
+                self.st.drafts.remove(&Field::Run);
+                self.st.run_history.reset();
+            }
             _ => {}
         }
         self.commit_field();
@@ -5551,10 +5570,13 @@ impl App {
         if !now.search.start_on_hover || now.search.windows_start {
             self.leave_start_hover();
         }
+        if was.general.run_key && !now.general.run_key {
+            self.st.run_history.clear();
+        }
         let g = |c: &Config| {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
-            let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.bar_key);
+            let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.bar_key, g.run_key);
             (hides, c.replaces_taskbar(), keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {

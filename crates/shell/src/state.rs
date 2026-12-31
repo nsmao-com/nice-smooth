@@ -38,6 +38,7 @@ pub enum What {
     /// The whole month, which the clock can open.
     Calendar,
     Start,
+    Run,
     StartFolder(u32),
     /// The apps in a folder of the bar.
     BarFolder(u32),
@@ -191,6 +192,7 @@ pub enum Field {
     PresetName,
     PresetVolume,
     Search,
+    Run,
     FolderName,
     AppName,
     SectionName,
@@ -507,6 +509,8 @@ pub enum Act {
     ImportWallpaper,
     ScreenDay(i64),
     RunDialog,
+    EarlierRun,
+    ClearRuns,
     /// As administrator?
     Terminal(bool),
     Url(String),
@@ -1054,6 +1058,53 @@ pub struct AppDrag {
     pub order: Vec<String>,
 }
 
+/// A session-only history, never part of settings, search or a sync export.
+#[derive(Default)]
+pub struct RunHistory {
+    entries: VecDeque<String>,
+    cursor: Option<(String, usize)>,
+    pub epoch: u64,
+}
+impl RunHistory {
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.reset();
+        self.epoch += 1;
+    }
+    pub fn reset(&mut self) {
+        self.cursor = None;
+    }
+    pub fn remember(&mut self, epoch: u64, line: String) {
+        if epoch != self.epoch {
+            return;
+        }
+        self.entries.retain(|s| *s != line);
+        self.entries.push_front(line);
+        self.entries.truncate(16);
+        self.reset();
+    }
+    pub fn visible(&self, monitor: isize, st: &State) -> bool {
+        !self.entries.is_empty() && !st.private_previews(monitor)
+    }
+    /// Both arrows can start a lookup. Up from the newest match and
+    /// Down past the oldest restore the exact draft, including its case.
+    pub fn recall(&mut self, draft: &str, older: bool) -> Option<String> {
+        let (prefix, current) = self.cursor.take().map_or_else(|| (draft.to_owned(), None), |(s, i)| (s, Some(i)));
+        let query = prefix.to_lowercase();
+        let mut entry = self.entries.iter().enumerate().filter(|(_, s)| s.to_lowercase().starts_with(&query));
+        let found = match current {
+            Some(i) if !older => entry.rev().find(|(n, _)| *n < i),
+            _ => entry.find(|(n, _)| current.is_none_or(|i| *n > i)),
+        };
+        if let Some((i, line)) = found {
+            self.cursor = Some((prefix, i));
+            Some(line.clone())
+        } else {
+            current.map(|_| prefix)
+        }
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -1262,6 +1313,7 @@ pub struct State {
     pub year: Option<i32>,
     pub year_marks: [u32; 12],
     pub drafts: BTreeMap<Field, TextBox>,
+    pub run_history: RunHistory,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub windows_settings: Vec<os::settings::Setting>,
@@ -1575,6 +1627,7 @@ impl State {
             year: None,
             year_marks: [0; 12],
             drafts: Default::default(),
+            run_history: RunHistory::default(),
             field: None,
             results: vec![],
             windows_settings: vec![],
@@ -3223,6 +3276,22 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn run_history_completes_a_prefix_restores_the_draft_and_forgets_in_flight_launches() {
+        let mut history = RunHistory::default();
+        for entry in ["notepad", "calc", "Notepad notes.txt", "calc"] {
+            history.remember(0, entry.into());
+        }
+        assert_eq!(history.entries.len(), 3);
+        assert_eq!(history.recall("NO", true).as_deref(), Some("Notepad notes.txt"));
+        assert_eq!(history.recall("Notepad notes.txt", true).as_deref(), Some("notepad"));
+        assert_eq!(history.recall("notepad", false).as_deref(), Some("Notepad notes.txt"));
+        assert_eq!(history.recall("Notepad notes.txt", false).as_deref(), Some("NO"));
+        assert_eq!(history.recall("", false).as_deref(), Some("calc"));
+        history.clear();
+        history.remember(0, "old".into());
+        assert!(history.recall("", true).is_none());
     }
     #[test]
     fn movement_and_saving_follow_windows_unless_told_otherwise() {

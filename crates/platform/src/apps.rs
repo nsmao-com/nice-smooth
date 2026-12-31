@@ -667,6 +667,53 @@ fn steam_icon(app: &str, px: i32) -> Option<Pixels> {
     }
 }
 
+/// Expand locally, never by handing the line to a command interpreter.
+fn expand_run(value: &str) -> Option<String> {
+    if !value.contains('%') {
+        return Some(value.to_owned());
+    }
+    let input = HSTRING::from(value);
+    let mut buf = vec![0u16; 32768];
+    let n = unsafe { ExpandEnvironmentStringsW(&input, Some(&mut buf)) } as usize;
+    if n == 0 || n > buf.len() {
+        return None;
+    }
+    String::from_utf16(&buf[..n - 1]).ok()
+}
+
+fn run_parts(line: &str) -> Option<(String, String)> {
+    let line = line.trim();
+    if line.is_empty() || line.contains(['\0', '\r', '\n']) {
+        return None;
+    }
+    // Keep URLs (including percent escapes) and shell: names intact.
+    let uri = |s: &str| {
+        s.split_once(':')
+            .is_some_and(|(scheme, _)| scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+    };
+    let (target, args) = if let Some(quoted) = line.strip_prefix('"') {
+        let (name, rest) = quoted.split_once('"')?;
+        if name.trim().is_empty() || !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            return None;
+        }
+        (name, rest.trim_start())
+    } else if uri(line) || line.starts_with(['\\', '/']) || line.as_bytes().get(1) == Some(&b':') || line.starts_with('%') {
+        // Never guess where an unquoted path with spaces ends. In particular
+        // C:\Program Files\... must not end up launching C:\Program.exe.
+        (line, "")
+    } else {
+        line.split_once(char::is_whitespace).unwrap_or((line, ""))
+    };
+    let target = if uri(target) { target.to_owned() } else { expand_run(target)? };
+    let args = args.trim_start();
+    let args = if uri(args) { args.to_owned() } else { expand_run(args)? };
+    (!target.trim().is_empty()).then_some((target, args))
+}
+
+pub fn run_entry(line: &str) -> bool {
+    run_parts(line).is_some_and(|(target, args)| crate::util::run(&target, &args, false))
+}
+
 pub fn launch(id: &str, admin: bool) -> bool {
     if id.starts_with("steam:") {
         return crate::util::open(id);
@@ -1076,6 +1123,19 @@ pub fn watch(post: Post<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn run_accepts_shell_targets_paths_and_arguments_without_interpreting_the_line() {
+        for s in ["cmd", "notepad", "regedit", r"C:\Program Files\应用\tool.exe", r"\\server\shared folder\notes.txt", "shell:Common Start Menu", "https://example.org/a%20b?q=%TEMP%"] {
+            assert_eq!(run_parts(s), Some((s.into(), String::new())));
+        }
+        for s in ["", " \"\" ", "\"unfinished", "a\0b", "foo\nbar", "\"name\"x"] {
+            assert!(run_parts(s).is_none());
+        }
+        let temp = std::env::var("TEMP").unwrap();
+        assert_eq!(run_parts("%TEMP%"), Some((temp.clone(), String::new())));
+        assert_eq!(run_parts(r#"notepad "%TEMP%\a b.txt""#), Some(("notepad".into(), format!(r#""{temp}\a b.txt""#))));
+        assert_eq!(run_parts(r#""C:\Program Files\app.exe"  a & b"#), Some((r"C:\Program Files\app.exe".into(), "a & b".into())));
+    }
     #[test]
     fn relative_and_full_start_names_agree() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };

@@ -6,6 +6,7 @@ pub mod home;
 pub mod menu;
 pub mod note;
 pub mod quick;
+pub mod run;
 pub mod settings;
 pub mod start;
 pub mod switcher;
@@ -76,6 +77,7 @@ pub fn title(st: &State, w: &What, monitor: isize) -> String {
         What::BarFolder(id) => st.bar_folder(*id).map_or_else(|| tr("Folder").into(), |f| f.name.clone()),
         What::Calendar => tr("Calendar").into(),
         What::Start => tr("Start").into(),
+        What::Run => tr("Run").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
@@ -136,6 +138,7 @@ pub fn topics(w: &What) -> u32 {
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW | SOUND | PILL,
+        What::Run => EDIT | VIEW,
         What::StartFolder(_) => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Calendar => AGENDA | CLOCK | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -259,6 +262,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Player => home::player_size(st),
         What::Calendar => home::month_size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::Run => ((ctx.w - 32.).clamp(320., 480.).min(ctx.w), 172.),
         What::StartFolder(_) => start::folder_size(st, ctx),
         What::BarFolder(id) => folder::size(st, ctx, *id),
         What::Code => bar::CODE_SIZE,
@@ -372,6 +376,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Player => home::draw_player(ui),
         What::Calendar => home::month(ui),
         What::Start => start::draw(ui),
+        What::Run => run::draw(ui),
         What::StartFolder(_) => start::folder(ui),
         What::BarFolder(id) => folder::draw(ui, *id),
         What::Code => bar::code(ui),
@@ -464,6 +469,24 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn run_panel_history_controls_are_available_only_on_nonprivate_displays() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        st.run_history.remember(0, "notepad".into());
+        for (monitor, w) in [(1, 320.), (1, 480.), (2, 480.)] {
+            let ctx = Ctx { monitor, ..screen(800.) };
+            let out = easel.draw(&st, ctx, (w, 172.), |ui| draw(ui, &What::Run));
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Field(Field::Run))));
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Submit(Field::Run))));
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Close)));
+            assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::EarlierRun)), monitor == 1);
+            assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::ClearRuns)), monitor == 1);
+            assert!(out.spots.iter().all(|s| s.r.x >= 0. && s.r.right() <= w && s.r.bottom() <= 172.));
+        }
+    }
     #[test]
     fn private_previews_follow_the_destination_not_the_window_or_active_screen() {
         use crate::ui::{

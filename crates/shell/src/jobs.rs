@@ -71,6 +71,7 @@ pub enum Msg {
     Exclusive(isize, bool),
     Keyboard(os::keyboard::Now),
     TouchKeyboardFailed,
+    RunFinished(u64, Option<String>),
     Desks(os::desks::Desks),
     Notes(os::notify::Event),
     Tray(os::tray::Event),

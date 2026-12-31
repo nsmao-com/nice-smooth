@@ -685,6 +685,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.desk_keys",
             "general.profile_key",
             "general.bar_key",
+            "general.run_key",
             "general.alt_tab",
             "general.switch_close",
             "general.media_keys",
@@ -2013,6 +2014,7 @@ fn keys(l: &mut List) {
     l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
     l.toggle("Ctrl+Win+1–9", tr("Switch directly to a desktop"), cfg.general.desk_keys, |c| c.general.desk_keys ^= true);
     l.toggle("Win+T", tr("Hides the bar or shows it"), cfg.general.bar_key, |c| c.general.bar_key ^= true);
+    l.toggle("Win+R", tr("Use Smooth Run and keep history until exit"), cfg.general.run_key, |c| c.general.run_key ^= true);
     let profile_hint = format!("Ctrl+Win+F9–F11 · {} / {}", tr("Standard"), tr("Focus layout"));
     l.pick(
         tr("Bar profile"),
@@ -2772,6 +2774,19 @@ mod tests {
             assert_eq!(reset.bar.open_on_screen, OpenOnScreen::Off);
             assert!(reset.bar.open_here);
         }
+    }
+    #[test]
+    fn run_is_opt_in_and_resets_with_the_shortcuts() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.general.win_key = false;
+        assert!(!st.cfg.general.run_key);
+        let spots = easel.draw(&st, screen(900.), (612., 1800.), |ui| body(ui, Page::Keys)).spots;
+        let Act::Set(toggle) = &spots.iter().find(|s| s.label == "Win+R").unwrap().act else { panic!() };
+        toggle(&mut st.cfg);
+        let saved = Config::parse(&st.cfg.text().unwrap());
+        assert!(saved.general.run_key && !saved.general.win_key);
+        assert!(!saved.reset(keys_of(Page::Keys)).general.run_key);
     }
     #[test]
     fn profile_shortcut_round_trips_and_resets_without_switching_layouts() {
