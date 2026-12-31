@@ -2228,18 +2228,7 @@ impl State {
         }
         let zone = self.cfg.bar.zone(i)?;
         if self.cfg.bar.dock() {
-            // Keep the saved order and explicit edge assignments when switching modes.
-            if self.cfg.bar.edge_for(i) == smooth_core::config::Edge::Bottom {
-                return Some(Zone::Middle);
-            }
-            if zone == Zone::Middle {
-                return Some(match i {
-                    Island::Pill => Zone::Middle,
-                    Island::Status | Island::Clock | Island::Tray | Island::Notifications | Island::Batteries | Island::TouchKeyboard | Island::Ai => Zone::Right,
-                    _ => Zone::Left,
-                });
-            }
-            return Some(zone);
+            return Some(self.cfg.bar.display_zone(i, zone));
         }
         Some(match self.cfg.bar.screens.get(self.key(monitor)).map(|s| s.layout).unwrap_or_default() {
             ScreenLayout::Follow => zone,

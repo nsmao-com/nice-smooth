@@ -1035,6 +1035,27 @@ impl Bar {
     pub fn zone(&self, i: Island) -> Option<Zone> {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
+    /// Display group before any per-screen layout override. The Dock collects bottom
+    /// buttons in the centre; automatic menu items flank the notification pill.
+    pub fn display_zone(&self, i: Island, saved: Zone) -> Zone {
+        if !self.dock() {
+            return saved;
+        }
+        if self.edge_for(i) == Edge::Bottom {
+            return Zone::Middle;
+        }
+        if saved != Zone::Middle {
+            return saved;
+        }
+        match i {
+            Island::Pill => Zone::Middle,
+            Island::Status | Island::Clock | Island::Tray | Island::Notifications | Island::Batteries | Island::TouchKeyboard | Island::Ai => Zone::Right,
+            _ => Zone::Left,
+        }
+    }
+    pub fn lane(&self, edge: Edge, zone: Zone) -> impl Iterator<Item = Island> + '_ {
+        Self::ZONES.into_iter().flat_map(move |saved| self.row(saved).iter().copied().filter(move |&i| self.edge_for(i) == edge && self.display_zone(i, saved) == zone))
+    }
     /// A visibility switch, unlike the row selector, does not request a move.
     pub fn set_visible(&mut self, i: Island, show: bool) {
         if self.zone(i).is_some() == show {
@@ -1095,22 +1116,40 @@ impl Bar {
         self.recycle_bin || self.zone(Island::RecycleBin).is_some()
     }
     // A desktop button coupled to Apps moves with it, not as a separate step.
-    fn neighbor(&self, i: Island, right: bool) -> Option<(Zone, usize, usize)> {
-        let z = self.zone(i)?;
-        let row = self.row(z);
-        let locked = |x: Island| self.desktop_by_apps && x == Island::ShowDesktop;
-        let from = row.iter().position(|&x| x == i && !locked(x))?;
-        let to = if right { (from + 1..row.len()).find(|&n| !locked(row[n])) } else { (0..from).rev().find(|&n| !locked(row[n])) }?;
-        Some((z, from, to))
+    fn neighbor(&self, i: Island, right: bool) -> Option<Island> {
+        let zone = self.display_zone(i, self.zone(i)?);
+        let mut row = self.lane(self.edge_for(i), zone).filter(|&x| !self.desktop_by_apps || x != Island::ShowDesktop);
+        let mut prev = None;
+        while let Some(x) = row.next() {
+            if x == i {
+                return if right { row.next() } else { prev };
+            }
+            prev = Some(x);
+        }
+        None
     }
     pub fn can_shift(&self, i: Island, right: bool) -> bool {
         self.neighbor(i, right).is_some()
     }
     pub fn shift(&mut self, i: Island, right: bool) {
-        if let Some((z, from, to)) = self.neighbor(i, right) {
-            self.row_mut(z).swap(from, to);
-            if self.desktop_by_apps && self.zone(Island::Apps) == Some(z) {
-                self.place_after(Island::ShowDesktop, z, Some(Island::Apps));
+        let Some(other) = self.neighbor(i, right) else { return };
+        let z = self.zone(i).unwrap();
+        let target = self.zone(other).unwrap();
+        let from = self.row(z).iter().position(|&x| x == i).unwrap();
+        let to = self.row(target).iter().position(|&x| x == other).unwrap();
+        if self.display_zone(i, target) == self.display_zone(other, z) {
+            self.row_mut(z)[from] = other;
+            self.row_mut(target)[to] = i;
+        } else {
+            // Swapping slots would send one automatic item to the other side of the
+            // menu. Move it into the explicit group instead, next to its neighbour.
+            let (auto, fixed, at, after) = if z == Zone::Middle { (i, target, to, right) } else { (other, z, from, !right) };
+            self.row_mut(Zone::Middle).retain(|&x| x != auto);
+            self.row_mut(fixed).insert(at + usize::from(after), auto);
+        }
+        if self.desktop_by_apps {
+            if let Some(zone) = self.zone(Island::Apps) {
+                self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
             }
         }
     }
@@ -2846,6 +2885,38 @@ resized = ["hotspot","unknown","hotspot"]"#,
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn shifting_uses_the_displayed_lane_not_adjacent_saved_slots() {
+        use Island::*;
+        let mut b = Bar {
+            split: true,
+            classic_split: false,
+            desktop_by_apps: true,
+            left: vec![Clock, SearchButton],
+            order: vec![Cpu, Apps, ShowDesktop, Pill, Status, Memory],
+            right: vec![TaskView],
+            ..Bar::default()
+        };
+        let lane = |b: &Bar, edge, zone| b.lane(edge, zone).collect::<Vec<_>>();
+        assert_eq!(lane(&b, Edge::Top, Zone::Left), [Clock, Cpu, Memory]);
+        assert!(!b.can_shift(Pill, true) && !b.can_shift(Pill, false));
+        assert!(!b.can_shift(Status, false));
+        b.shift(Clock, true);
+        assert_eq!(lane(&b, Edge::Top, Zone::Left), [Cpu, Clock, Memory]);
+        assert_eq!(lane(&b, Edge::Top, Zone::Right), [Status]);
+        b.shift(Apps, true);
+        assert_eq!(lane(&b, Edge::Bottom, Zone::Middle), [SearchButton, TaskView, Apps, ShowDesktop]);
+        b.shift(Apps, false);
+        b.shift(SearchButton, true);
+        assert_eq!(lane(&b, Edge::Bottom, Zone::Middle), [Apps, ShowDesktop, SearchButton, TaskView]);
+        assert!(!b.can_shift(ShowDesktop, false));
+        assert_eq!(lane(&b, Edge::Top, Zone::Left), [Cpu, Clock, Memory]);
+        b.classic_split = true;
+        assert!(!b.can_shift(Apps, true));
+        b.shift(Pill, true);
+        assert_eq!(lane(&b, Edge::Top, Zone::Middle), [Status, Pill, Memory]);
+        assert_eq!(lane(&b, Edge::Bottom, Zone::Middle), [SearchButton]);
     }
     #[test]
     fn moving_a_component_keeps_the_desktop_button_attached() {

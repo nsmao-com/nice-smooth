@@ -1327,18 +1327,10 @@ fn islands(l: &mut List) {
     let island = st.style_island;
     let style = cfg.bar.styles.get(&island).copied().unwrap_or_default();
     l.select(tr("Island style"), "", island_name(island), 148.0, Menu::StyleIsland);
-    let row = cfg.bar.zone(island).map(|z| cfg.bar.row(z).iter().map(|&i| island_name(i)).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
     if cfg.bar.can_shift(island, false) || cfg.bar.can_shift(island, true) {
-        if let Some(mut r) = l.row(tr("Order in this area"), &row, 72.) {
-            for (right, glyph, name) in [(true, g::RIGHT, tr("Right")), (false, g::LEFT, tr("Left"))] {
-                let b = r.cut_right(36.).center(30., 30.);
-                if cfg.bar.can_shift(island, right) {
-                    l.ui.icon_button(b, glyph, name, Act::Set(Rc::new(move |c| c.bar.shift(island, right))));
-                } else {
-                    l.ui.p.icon(glyph, b, 14., l.ui.c.faint);
-                }
-            }
-        }
+        let zone = cfg.bar.display_zone(island, cfg.bar.zone(island).unwrap());
+        let row = cfg.bar.lane(cfg.bar.edge_for(island), zone).map(island_name).collect::<Vec<_>>().join(" · ");
+        order_row(l, island, tr("Order in this area"), &row);
     }
     l.pick(
         tr("Tint"),
@@ -1547,6 +1539,43 @@ fn pill(l: &mut List) {
         if let Some(old) = st.sound.devices.iter().find(|d| d.id == st.sound.device && d.id != target.id) {
             let preview = tr("Switch back to {}").replace("{}", &old.name);
             l.note(&format!("{} → {preview}", target.name));
+        }
+    }
+    l.group(tr("Order in this area"));
+    if l.hidden {
+        return;
+    }
+    l.section(tr("Order in this area"));
+    for (edge, side) in [(Edge::Top, tr("Top")), (Edge::Bottom, tr("Bottom"))] {
+        if cfg.bar.split {
+            l.section(side);
+        }
+        for (zone, name) in [(Zone::Left, tr("Left")), (Zone::Middle, tr("Middle")), (Zone::Right, tr("Right"))] {
+            let mut lane = cfg.bar.lane(edge, zone).peekable();
+            if !cfg.bar.split && lane.peek().is_some() {
+                l.section(name);
+            }
+            for island in lane {
+                let sub = if island == Island::ShowDesktop && cfg.bar.desktop_by_apps {
+                    tr("By apps")
+                } else if cfg.bar.split {
+                    name
+                } else {
+                    ""
+                };
+                order_row(l, island, island_name(island), sub);
+            }
+        }
+    }
+}
+
+fn order_row(l: &mut List, island: Island, title: &str, sub: &str) {
+    let Some(mut r) = l.row(title, sub, 72.) else { return };
+    for (right, glyph, name) in [(true, g::RIGHT, tr("Right")), (false, g::LEFT, tr("Left"))] {
+        let b = r.cut_right(36.).center(30., 30.);
+        if l.ui.st.cfg.bar.can_shift(island, right) {
+            l.ui.chosen(b, 9., 0.09);
+            l.ui.icon_button(b, glyph, name, Act::Set(Rc::new(move |c| c.bar.shift(island, right)))).detail = island_name(island).into();
         }
     }
 }
@@ -2409,7 +2438,7 @@ mod tests {
             let out = easel.draw(&st, screen(900.), (w, h), |ui| draw(ui, Page::Islands));
             let (area, _) = out.body.unwrap();
             let groups = out.spots.iter().filter(|s| matches!(s.act, Act::SettingsGroup(_))).collect::<Vec<_>>();
-            assert_eq!(groups.len(), 10);
+            assert_eq!(groups.len(), 11);
             assert!(area.w >= 611.);
             for s in groups {
                 assert!(s.r.x >= NAV && s.r.right() <= w && s.r.bottom() <= h);
@@ -2417,6 +2446,33 @@ mod tests {
             }
             assert!(out.spots.iter().any(|s| matches!(s.act, Act::SettingsPage(Page::Home))));
         }
+    }
+    #[test]
+    fn order_page_moves_dock_buttons_without_reordering_menu_items() {
+        use crate::ui::tests::{screen, state, Easel};
+        use Island::*;
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.bar.split = true;
+        st.cfg.bar.classic_split = false;
+        st.cfg.bar.left = vec![];
+        st.cfg.bar.order = vec![Apps, Pill, Cpu, TaskView, Status];
+        st.cfg.bar.right = vec![];
+        st.cfg.bar.desktop_by_apps = false;
+        let nav = easel.draw(&st, screen(900.), (W, H), |ui| draw(ui, Page::Islands));
+        st.settings_group = nav
+            .spots
+            .iter()
+            .find_map(|s| match s.act {
+                Act::SettingsGroup(n) if s.label == tr("Order in this area") => Some(n),
+                _ => None,
+            })
+            .unwrap();
+        let page = easel.draw(&st, screen(900.), (612., 900.), |ui| body(ui, Page::Islands));
+        let right = page.spots.iter().find(|s| s.detail == island_name(Apps) && s.label == tr("Right")).unwrap();
+        let Act::Set(apply) = &right.act else { panic!() };
+        apply(&mut st.cfg);
+        assert_eq!(st.cfg.bar.order, [TaskView, Pill, Cpu, Apps, Status]);
+        assert_eq!(Config::parse(&st.cfg.text().unwrap()).bar.order, st.cfg.bar.order);
     }
     #[test]
     fn island_shortcuts_go_to_the_named_tab() {
