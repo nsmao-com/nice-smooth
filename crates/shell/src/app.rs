@@ -5365,8 +5365,12 @@ impl App {
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.st.refresh_year();
-            jobs::CALENDARS.next();
-            self.later(Tick::Calendars, 0);
+            if now.feeds.calendars.is_empty() {
+                jobs::calendars(&self.link, vec![]);
+            } else {
+                jobs::CALENDARS.next();
+                self.later(Tick::Calendars, 0);
+            }
         }
         if was.home.remind_minutes != now.home.remind_minutes && now.home.remind_minutes > 0 {
             self.check_reminders();

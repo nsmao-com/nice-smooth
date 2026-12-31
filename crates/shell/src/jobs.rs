@@ -585,6 +585,26 @@ pub fn towns(link: &Link, name: &str) {
         link.send(Msg::Towns(turn, names.iter().find_map(ask).unwrap_or_default()));
     });
 }
+// Keep only cache names, never subscription tokens. Serialise retirement
+// with the final write, not with the network request or the UI thread.
+static CALENDAR_COPIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn calendar_copy(url: &str) -> String {
+    format!("{}.ics", feeds::calendar_key(url))
+}
+
+fn retire_copies(previous: &mut Vec<String>, urls: &[String], mut remove: impl FnMut(&str) -> bool) {
+    let mut keep: Vec<_> = urls.iter().filter(|u| feeds::calendar(u).is_some()).map(|u| calendar_copy(u)).collect();
+    for name in previous.drain(..) {
+        // A user may even have selected the cached file itself as a local calendar.
+        let local = |s: &String| Path::new(s).file_name().is_some_and(|f| f.eq_ignore_ascii_case(std::ffi::OsStr::new(&name)));
+        if !keep.contains(&name) && !urls.iter().any(local) && !remove(&name) {
+            keep.push(name);
+        }
+    }
+    *previous = keep;
+}
+
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     // Many years of appointments can be longer than other documents.
@@ -593,21 +613,38 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
         let dir = data_dir().join("calendars");
-        let _ = std::fs::create_dir_all(&dir);
+        {
+            let mut copies = CALENDAR_COPIES.lock().unwrap();
+            if !CALENDARS.counts(turn) {
+                return;
+            }
+            retire_copies(&mut copies, &urls, |name| match std::fs::remove_file(dir.join(name)) {
+                Ok(()) => true,
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            });
+        }
         let mut all = vec![];
         for (index, u) in urls.iter().enumerate() {
-            let local = std::path::Path::new(u).is_file();
-            let copy = dir.join(format!("{}.ics", feeds::calendar_key(u)));
-            let text = if local {
+            if !CALENDARS.counts(turn) {
+                return;
+            }
+            let text = if Path::new(u).is_file() {
                 std::fs::read_to_string(u).unwrap_or_default()
-            } else {
+            } else if feeds::calendar(u).is_some() {
+                let copy = dir.join(calendar_copy(u));
                 match os::web::get_up_to(u, LARGEST) {
                     Ok(t) if ics::whole(&t) => {
+                        let _guard = CALENDAR_COPIES.lock().unwrap();
+                        if !CALENDARS.counts(turn) {
+                            return;
+                        }
                         let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                         t
                     }
                     _ => std::fs::read_to_string(&copy).unwrap_or_default(),
                 }
+            } else {
+                continue;
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local).into_iter().map(|e| Event { calendar: Some(index), ..e }));
         }
@@ -988,6 +1025,31 @@ impl FileDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_retired_remote_calendar_copies_are_removed() {
+        let (a, b) = ("https://example.org/a.ics".to_string(), "https://example.org/b.ics".to_string());
+        let local = r"C:\Work\local.ics".to_string();
+        let mut copies = vec![];
+        retire_copies(&mut copies, &[a.clone(), b.clone(), local.clone()], |_| unreachable!());
+        retire_copies(&mut copies, &[b.clone(), a.clone()], |_| unreachable!());
+        let mut removed = vec![];
+        retire_copies(&mut copies, &[b.clone(), local], |n| {
+            removed.push(n.to_owned());
+            true
+        });
+        assert_eq!(removed, [calendar_copy(&a)]);
+        retire_copies(&mut copies, &[], |_| false);
+        assert_eq!(copies, [calendar_copy(&b)]);
+        retire_copies(&mut copies, &[], |n| {
+            removed.push(n.to_owned());
+            true
+        });
+        assert_eq!(removed, [calendar_copy(&a), calendar_copy(&b)]);
+        assert!(copies.is_empty());
+        retire_copies(&mut copies, std::slice::from_ref(&a), |_| unreachable!());
+        retire_copies(&mut copies, &[format!("C:\\Export\\{}", calendar_copy(&a))], |_| unreachable!());
+    }
 
     #[test]
     fn copied_pictures_include_the_last_pixel_without_renaming_even_sizes() {
