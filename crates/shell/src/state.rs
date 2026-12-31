@@ -2577,7 +2577,7 @@ impl State {
         let lines = self.lyrics.as_ref()?;
         let now = self.lyric_time()?;
         let next = lines.get(lines.partition_point(|l| l.at <= now))?;
-        Some(((next.at - now) * 1000.0) as u64 + 5)
+        Some((((next.at - now) * 1000.0 / self.music()?.rate) as u64).saturating_add(5))
     }
     pub fn notice_choices(&self) -> Vec<(String, bool, Act)> {
         use smooth_core::config::TellOn;
@@ -4135,6 +4135,7 @@ pub mod tests {
             artist,
             cover: None,
             playing,
+            rate: 1.,
             position: 0.0,
             duration: 200.0,
             at: Instant::now(),
@@ -4173,6 +4174,8 @@ pub mod tests {
             assert_eq!((st.line(), st.next_line()), (line, Some(next)));
             assert_eq!(st.music().unwrap().now(), 2.);
         }
+        st.track.as_mut().unwrap().rate = 2.;
+        assert_eq!(st.next_line(), Some(755));
         st.cfg.pill.lyric_colour = st.pal.solid.hex();
         st.cfg.pill.lyric_offset = 9000;
         st.cfg = Config::parse(&st.cfg.text().unwrap());

@@ -1457,6 +1457,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         artist: "The Quiet Hours".into(),
         cover: Some(cover),
         playing: true,
+        rate: 1.,
         position: 83.0,
         duration: 214.0,
         at: Instant::now(),

@@ -102,6 +102,7 @@ pub struct Track {
     pub artist: String,
     pub cover: Option<Arc<Pixels>>,
     pub playing: bool,
+    pub rate: f64,
     /// Seconds at the moment `at`.
     pub position: f64,
     pub duration: f64,
@@ -156,7 +157,7 @@ impl Track {
     }
 
     fn position_at(&self, at: Instant) -> f64 {
-        let p = self.position + if self.playing { at.saturating_duration_since(self.at).as_secs_f64() } else { 0.0 };
+        let p = self.position + if self.playing { at.saturating_duration_since(self.at).as_secs_f64() * self.rate } else { 0.0 };
         if self.duration > 0.0 {
             p.min(self.duration)
         } else {
@@ -172,6 +173,7 @@ impl PartialEq for Track {
         };
         same_cover
             && self.revision == o.revision
+            && self.rate == o.rate
             && (self.shuffle, self.repeat) == (o.shuffle, o.repeat)
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
@@ -465,6 +467,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    let rate = i.PlaybackRate().and_then(|r| r.Value()).ok().filter(|r| r.is_finite() && *r > 0.).unwrap_or(1.);
     let start = t.StartTime()?.Duration;
     let end = elapsed_seconds(start, t.EndTime()?.Duration);
     // The position is as old as its timestamp says.
@@ -478,7 +481,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         artist: song.1.clone(),
         cover: song.2.clone(),
         playing,
-        position: (elapsed_seconds(start, t.Position()?.Duration) + age).max(0.0),
+        rate,
+        position: (elapsed_seconds(start, t.Position()?.Duration) + age * rate).max(0.0),
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
@@ -756,6 +760,7 @@ mod tests {
             artist: String::new(),
             cover: None,
             playing: false,
+            rate: 1.,
             position: 0.,
             duration: 5.,
             at: Instant::now(),
@@ -771,7 +776,13 @@ mod tests {
         assert!(!paused_clip(&t, true));
         t.playing = true;
         assert!(!paused_clip(&t, false));
+        let normal = t.clone();
+        t.rate = 1.5;
+        assert_ne!(t, normal);
+        assert_eq!(t.position_at(t.at + Duration::from_secs(2)), 3.);
+        assert_eq!(t.position_at(t.at + Duration::from_secs(4)), 5.);
         t.playing = false;
+        assert_eq!(t.position_at(t.at + Duration::from_secs(2)), 0.);
         t.can_prev = true;
         assert!(!paused_clip(&t, false));
         t.can_prev = false;

@@ -1331,6 +1331,7 @@ mod tests {
             artist: String::new(),
             cover: None,
             playing: false,
+            rate: 1.,
             position: 0.0,
             duration: 60.0,
             at: std::time::Instant::now(),

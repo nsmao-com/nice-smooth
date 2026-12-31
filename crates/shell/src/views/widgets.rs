@@ -2018,6 +2018,7 @@ mod tests {
             artist: String::new(),
             cover: None,
             playing: true,
+            rate: 1.,
             position: 0.0,
             duration: 0.0,
             at: std::time::Instant::now(),
