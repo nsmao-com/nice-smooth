@@ -55,20 +55,30 @@ pub struct Cargo {
     pub to: Option<Landing>,
 }
 
-/// Keep the same origin from Win+A through each Quick settings subpage.
-pub fn quick_origin(st: &State, monitor: isize) -> Island {
+/// Win+B can open the tray overflow instead of Quick settings. Keep the
+/// original owner of each panel when the pill isn't used on this display.
+pub fn quick_origin(st: &State, monitor: isize, what: &What) -> Island {
     if st.cfg.quick.at_pill && st.islands_on(monitor).any(|i| i == Island::Pill) {
         Island::Pill
+    } else if *what == What::Widget(Island::Tray) {
+        Island::Tray
     } else {
         Island::Status
     }
+}
+
+fn panel_anchor(st: &State, monitor: isize, p: &Panel, places: &[(Island, Rect)]) -> Rect {
+    if matches!(p.what, What::Quick(_) | What::Widget(Island::Tray)) && quick_origin(st, monitor, &p.what) == Island::Pill {
+        return places.iter().find(|p| p.0 == Island::Pill).map_or(p.from, |p| p.1);
+    }
+    layout::anchored(&p.what, p.from, places)
 }
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What, monitor: isize) -> Option<Island> {
     if !st.cfg.bar.panels_float() {
         let separate = match w {
-            What::Quick(_) => Some(quick_origin(st, monitor)),
+            What::Quick(_) | What::Widget(Island::Tray) => Some(quick_origin(st, monitor, w)),
             What::Start if st.cfg.search.start_at == StartAt::Apps => Some(Island::Apps),
             What::Calendar => Some(Island::Clock),
             What::Clips => Some(Island::Clipboard),
@@ -781,7 +791,7 @@ impl Overlay {
         }
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if let Some(what @ What::Quick(Quick::Tray | Quick::Main)) = panel.as_ref().map(|p| &p.what) {
-            let island = quick_origin(st, monitor);
+            let island = quick_origin(st, monitor, what);
             if let Some(x) = self.surface(Slot::Bar(island)).filter(|s| s.what == *what).map(|s| s.rect.x) {
                 layout::hold(st, self.ctx, &mut places, island, x);
             }
@@ -955,8 +965,7 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
         // Settings has its own layer below the bar, independent of the transient panels.
-        let floating =
-            |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: layout::anchored(&p.what, p.from, &places), ..p });
+        let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet).map(|p| Panel { from: panel_anchor(st, monitor, &p, &places), ..p });
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let is_centred = |w: &What| *w == What::Start && st.cfg.search.start_at == StartAt::Middle;
@@ -2999,10 +3008,71 @@ mod tests {
         assert_eq!(grows_from(&st, &What::Start, 1), Some(Island::Apps));
         st.cfg.bar.split = true;
         assert_eq!(grows_from(&st, &What::Quick(Quick::Main), 1), None);
-        assert_eq!(quick_origin(&st, 1), Island::Pill);
+        assert_eq!(quick_origin(&st, 1, &What::Quick(Quick::Main)), Island::Pill);
         st.cfg.bar.split = false;
         st.cfg.bar.put(Island::Pill, None);
-        assert_eq!(quick_origin(&st, 1), Island::Status);
+        assert_eq!(quick_origin(&st, 1, &What::Quick(Quick::Main)), Island::Status);
+    }
+    #[test]
+    fn tray_overflow_uses_the_pill_for_both_floating_and_expanding_panels() {
+        let mut st = crate::ui::tests::state();
+        let pill = rect(620., 8., 80., 40.);
+        let tray = rect(1160., 700., 80., 40.);
+        let places = [(Island::Pill, pill), (Island::Tray, tray)];
+        let panel = Panel { monitor: 1, what: What::Widget(Island::Tray), from: tray };
+        st.cfg.bar.tray_arrow = true;
+        for (enabled, owner, r) in [(false, Island::Tray, tray), (true, Island::Pill, pill)] {
+            st.cfg.quick.at_pill = enabled;
+            st.cfg.bar.floating_panels = false;
+            assert_eq!(grows_from(&st, &panel.what, 1), Some(owner));
+            st.cfg.bar.floating_panels = true;
+            assert_eq!(grows_from(&st, &panel.what, 1), None);
+            assert_eq!(panel_anchor(&st, 1, &panel, &places), r);
+        }
+        st.cfg.bar.put(Island::Pill, None);
+        assert_eq!(panel_anchor(&st, 1, &panel, &places), tray);
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn tray_overflow_at_pill_keeps_keyboard_and_pointer_targets_together() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        use smooth_core::config::{AtRest, PillPlace};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.quick.at_pill = true;
+        st.cfg.bar.tray_arrow = true;
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.pill.at_rest = AtRest::Greeting;
+        let mut icon = smooth_platform::tray::Icon::default();
+        icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+        st.tray = vec![icon; 4];
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let motion = Motion { reduced: true, ..Default::default() };
+        for (position, floating, split) in [(PillPlace::Bar, false, false), (PillPlace::Top, true, false), (PillPlace::Bar, false, true)] {
+            st.cfg.pill.position = position;
+            st.cfg.bar.floating_panels = floating;
+            st.cfg.bar.split = split;
+            let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+            s.side = Side::Here;
+            s.keep_off(&st, false);
+            s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+            let from = s.island(Island::Pill).unwrap();
+            let panel = Some(Panel { what: What::Widget(Island::Tray), monitor: 1, from });
+            s.refresh(&st, motion, &Shown { panel, ..Default::default() }, views::topic::ALL)?;
+            let slot = if floating || split { Slot::Pop } else { Slot::Bar(Island::Pill) };
+            let tray = s.surface(slot).unwrap();
+            assert_eq!(tray.what, What::Widget(Island::Tray));
+            if slot == Slot::Pop {
+                assert!((tray.rect.cx() - from.cx()).abs() <= 1.);
+                assert!(tray.rect.y >= from.bottom());
+            }
+            let p = tray.page.order().into_iter().find(|&p| matches!(tray.page.spot(p).unwrap().act, Act::Tray(_))).unwrap();
+            let r = s.spot(slot, p).unwrap().1;
+            assert_eq!(s.hit(&st, r.cx(), r.cy()), Some((slot, Some(p))));
+        }
+        Ok(())
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {

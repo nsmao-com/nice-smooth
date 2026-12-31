@@ -4383,25 +4383,22 @@ impl App {
         });
         let island = match &what {
             What::Meters => self.st.islands_on(monitor).find(|i| i.meter()).unwrap_or(Island::Status),
+            What::Quick(_) | What::Widget(Island::Tray) => crate::overlay::quick_origin(&self.st, monitor, &what),
             What::Widget(i) => *i,
             What::Calendar if self.st.islands_on(monitor).any(|i| i == Island::Clock) => Island::Clock,
             What::Clips if self.st.islands_on(monitor).any(|i| i == Island::Clipboard) => Island::Clipboard,
             What::Weather | What::Calendar => Island::Status,
-            What::Quick(_) => crate::overlay::quick_origin(&self.st, monitor),
             What::Start => crate::overlay::grows_from(&self.st, &what, monitor).unwrap_or(if self.st.separate_start(monitor) { Island::Start } else { Island::Apps }),
             What::Windows(_) | What::BarFolder(_) => Island::Apps,
             _ => Island::Pill,
         };
         let button = if let What::BarFolder(id) = &what { self.folder_button(*id, monitor) } else { None };
-        // The status icon can launch the same panel as Win+A. In pill mode
-        // its click rectangle must not pull a floating panel back to Status.
-        let at_pill = matches!(what, What::Quick(_)) && island == Island::Pill;
+        // A click on Status or the tray arrow must not pull a panel away
+        // from the pill when its keyboard shortcut would open it there.
+        let at_pill = matches!(what, What::Quick(_) | What::Widget(Island::Tray)) && island == Island::Pill;
         let from = from.filter(|_| !at_pill).or(button).or_else(|| {
             let s = self.screen(monitor)?;
-            if at_pill {
-                return Some(s.island(Island::Pill).unwrap_or_else(|| s.anchor(&self.st)));
-            }
-            if !floats(&self.st, &what) {
+            if at_pill || !floats(&self.st, &what) {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
