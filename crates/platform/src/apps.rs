@@ -462,7 +462,6 @@ fn behind(id: &str) -> (String, String) {
 /// The best of the pictures in a folder that are meant to stand without a coloured plate, on a dark ground or a `light` one.
 /// Their names tell them apart: `Logo.targetsize-48_altform-unplated.png`.
 fn unplated<'a>(names: impl Iterator<Item = &'a str>, stem: &str, px: u32, light: bool) -> Option<&'a str> {
-    let form = if light { "altform-lightunplated" } else { "altform-unplated" };
     let theme = if light { "theme-dark" } else { "theme-light" };
     let fits = names.filter_map(|n| {
         let low = n.to_lowercase();
@@ -472,10 +471,19 @@ fn unplated<'a>(names: impl Iterator<Item = &'a str>, stem: &str, px: u32, light
         // Without a size of its own it is 44 pixels, times the scale.
         let size = number("targetsize-").unwrap_or_else(|| number("scale-").unwrap_or(100) * 44 / 100);
         // The smallest ones are too coarse to be better than a plate.
-        (marks.contains(&form) && !other && size >= 24).then_some((size, n))
+        // Light taskbars prefer the dedicated light variant, but packages often omit it.
+        // In that case the regular unplated icon is still better than a coloured plate.
+        let priority = if light && marks.contains(&"altform-lightunplated") {
+            0
+        } else if marks.contains(&"altform-unplated") {
+            1
+        } else {
+            return None;
+        };
+        (!other && size >= 24).then_some((priority, size, n))
     });
     // The next bigger one, or else the biggest there is.
-    fits.min_by_key(|(size, _)| if *size >= px { (0, *size) } else { (1, u32::MAX - size) }).map(|f| f.1)
+    fits.min_by_key(|(priority, size, _)| (*priority, if *size >= px { (0, *size) } else { (1, u32::MAX - size) })).map(|f| f.2)
 }
 /// The icon of a packaged app without the plate Windows puts behind it for the Start menu. Its own taskbar shows it like this.
 fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
@@ -1272,7 +1280,7 @@ mod tests {
         assert_eq!(best(24, false), Some(names[3]));
         assert_eq!(best(64, false), Some(names[4]));
         assert_eq!(best(64, true), Some(names[6]));
-        assert_eq!(unplated(names[..5].iter().copied(), "Logo", 64, true), None, "white on white would not be seen");
+        assert_eq!(unplated(names[..5].iter().copied(), "Logo", 64, true), Some(names[4]), "a regular icon is a useful fallback when the light variant is missing");
         assert_eq!(unplated(names[..4].iter().copied(), "Logo", 64, false), Some(names[3]));
         assert_eq!(unplated(names[..3].iter().copied(), "Logo", 64, false), None);
         let scaled = ["logo.scale-100_altform-unplated.png", "logo.scale-200_altform-unplated.png", "logo.scale-400_altform-unplated.png"];
