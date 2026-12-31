@@ -109,6 +109,12 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event. The pill can remind you a few
   minutes before one, and when it is a video call, a click joins it.
 
+Use the arrow beside a to-do to read, copy or edit the full text without ticking it off.
+Press **Enter** to save an edit or **Esc** to cancel it. Editing keeps the original date and completion status.
+To schedule from now, type **半小时后开会** in the to-do or calendar field, even on another day's page.
+**下周五下午三点复盘** means 3 pm on Friday of the following week. For a countdown instead,
+type **倒计时二十五分钟** in Start or **二十五分钟** in the timer field.
+
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 Press **Ctrl+1** through **Ctrl+9** to paste from the first nine results in list order, including pinned entries.
@@ -485,6 +491,11 @@ For example, write this to a file and paste its path:
 
 `used` is a percentage unless there is an `of`. `resets_at` is a date or Unix seconds, `minutes` is how long the limit runs; both
 may be left out. For several accounts, give a list of these, or `{"accounts": [...]}`. The file is read again every few minutes.
+If every window has a label, *Session* shows the first and *Week* the second (or the first if there is only one).
+Their actual durations still control reset progress. If any window is unlabelled, only unlabelled windows
+represent the account: *Session* uses the shortest and *Week* the one closest to seven days.
+*The most used* always picks the highest eligible percentage.
+
 If limits update independently, set `seen` on each window to its reading time in Unix seconds or ISO 8601.
 Otherwise the window uses the account's reading time. A partial update keeps missing limits until their known reset.
 
@@ -508,6 +519,11 @@ Choose *Settings → Notifications → Local AI sessions → Top island*. **When
 permission requests and failures; **Also when done** adds completions. This doesn't move ordinary notifications.
 Open *AI limits* on the bar for the session list. Waiting sessions come first. Switching this setting off
 clears the list and stops accepting events.
+
+The counts beside your limits show requests for permission (shield), questions (?), unread failures (!)
+and unread completions (dot). Click a count to expand the session list. Use the check beside a result
+to mark it as read. A request stays visible until the original tool changes its status.
+The bar never shows session text, and displays with private previews hide the counts too.
 
 In your agent's command hook settings, use the absolute path of the same Smooth executable that is running.
 For Claude Code, use `smooth.exe --agent-event claude` for `UserPromptSubmit`, `Notification` (permission

@@ -815,6 +815,7 @@ impl App {
                 self.st.picks.clear();
                 self.set_field(None);
                 self.st.reading_id = None;
+                self.st.read_todo(None);
                 self.st.tab = t;
                 if self.screen(at.monitor).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
                     self.st.month = false;
@@ -898,10 +899,36 @@ impl App {
                 self.todos_changed();
             }
             Act::TodoDelete(i) => {
-                if i < self.st.todos.len() {
-                    self.st.todos.remove(i);
-                }
+                self.st.delete_todo(i);
                 self.todos_changed();
+            }
+            Act::ReadTodo(i) => {
+                self.show_focus(None);
+                self.set_field(None);
+                self.st.read_todo(i);
+                self.dirty |= topic::LISTS;
+            }
+            Act::EditTodo(edit) => {
+                self.show_focus(None);
+                self.st.edit_todo(edit);
+                self.set_field(self.st.editing_todo().then_some(Field::TodoEdit));
+                self.dirty |= topic::LISTS;
+            }
+            Act::CopyTodo => {
+                if let Some(text) = self.st.todo_detail().map(str::to_owned) {
+                    let copied = self.copy_code(&text);
+                    self.say(if copied { tr("Copied") } else { tr("That did not work") }, "");
+                }
+            }
+            Act::OpenSessions => {
+                self.st.folded.remove(tr("Local AI sessions"));
+                self.open(What::Widget(Island::Ai), Some(at.monitor), None);
+            }
+            Act::ReadSession(key, phase, at) => {
+                if self.st.sessions.mark_read(&key, phase, at) {
+                    self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
+                    self.dirty |= topic::NOTES | topic::LIMITS;
+                }
             }
             Act::CloseSessionNotice(key) => {
                 self.st.toast.take_if(|t| matches!(&t.to, To::LocalSession(k) if *k == key));
@@ -915,8 +942,7 @@ impl App {
                     self.activate_choice(h);
                     self.close(false);
                 } else {
-                    self.st.folded.remove(tr("Local AI sessions"));
-                    self.open(What::Widget(Island::Ai), Some(at.monitor), None);
+                    self.act(Act::OpenSessions, at);
                 }
             }
             Act::Agent(id) => {
@@ -1963,11 +1989,21 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Field::TodoEdit => {
+                if !self.composing() && self.st.save_todo() {
+                    self.show_focus(None);
+                    self.set_field(None);
+                    self.todos_changed();
+                }
+            }
             Field::Todo | Field::Agenda => {
-                let today = self.st.today();
+                if self.composing() {
+                    return;
+                }
+                let now = util::local_now();
                 // On another day's page a day has to be named only to mean a different one.
-                let page = if f == Field::Agenda { self.st.day } else { today };
-                let Some(e) = quickadd::parse(&text, today, page) else { return };
+                let page = if f == Field::Agenda { self.st.day } else { smooth_core::date::Date::of(now) };
+                let Some(e) = quickadd::parse_at(&text, now, page) else { return };
                 let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {

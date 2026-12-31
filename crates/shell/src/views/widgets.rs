@@ -861,12 +861,17 @@ fn session_row(ui: &mut Ui, r: Rect, e: &smooth_core::agents::SessionEvent) {
     use smooth_core::agents::Phase;
     ui.card(r);
     provider_icon(ui, &e.agent, rect(r.x + 14., r.cy() - 14., 28., 28.));
+    let mut hit = r;
+    if ui.st.sessions.unread(e) {
+        hit.w = (hit.w - 38.).max(0.);
+        ui.icon_button(rect(r.right() - 36., r.cy() - 14., 28., 28.), g::CHECK, tr("Mark as read"), Act::ReadSession(e.key(), e.status, e.timestamp));
+    }
     let can_open = ui.st.session_target(e).is_some();
     if can_open {
-        ui.p.icon(g::RIGHT, rect(r.right() - 28., r.cy() - 7., 14., 14.), 14., ui.c.dim);
+        ui.p.icon(g::RIGHT, rect(hit.right() - 28., hit.cy() - 7., 14., 14.), 14., ui.c.dim);
     }
-    let x = r.x + 54.;
-    let width = r.right() - x - if can_open { 36. } else { 14. };
+    let x = hit.x + 54.;
+    let width = hit.right() - x - if can_open { 36. } else { 14. };
     let heading = e.heading();
     let status = super::bar::doing(e.status);
     let color = match e.status {
@@ -882,7 +887,7 @@ fn session_row(ui: &mut Ui, r: Rect, e: &smooth_core::agents::SessionEvent) {
     ui.text(&sub, rect(x + 12., r.y + 33., width - 12., 18.), 12., 400, ui.c.dim);
     let label = format!("{heading} · {sub}");
     let act = if can_open { Act::LocalSession(e.key()) } else { Act::None };
-    let spot = ui.spot(r, &label, 12., act);
+    let spot = ui.spot(hit, &label, 12., act);
     spot.tip = Some(label);
     if !can_open {
         spot.glow = None;
@@ -1948,6 +1953,26 @@ mod tests {
         assert_eq!(strip(&st, ctx).len(), 4);
         assert!(st.visible_islands(ctx.monitor).any(|i| i == Island::Cpu));
         assert!(!st.visible_islands(ctx.monitor).any(|i| i == Island::Memory));
+    }
+    #[test]
+    fn only_unread_results_offer_a_read_receipt() {
+        use smooth_core::{agents::SessionEvent, config::Agents};
+        let (mut st, easel) = (example(), Easel::new());
+        let ctx = crate::ui::tests::screen(800.);
+        let paint = |st: &State| easel.draw(st, ctx, (360., plans_height(st)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
+        for status in ["waiting_approval", "failed", "working"] {
+            let raw = format!(r#"{{"agent":"Editor","session_id":"{status}","status":"{status}"}}"#);
+            st.sessions.update(SessionEvent::parse(raw.as_bytes(), "", 100).unwrap(), Agents::All, 100);
+        }
+        let spots = paint(&st);
+        let mut actions = spots.iter().filter(|s| matches!(s.act, Act::ReadSession(..)));
+        let button = actions.next().unwrap();
+        assert!(actions.next().is_none());
+        assert_eq!(spots.iter().filter(|s| s.r.contains(button.r.cx(), button.r.cy())).count(), 1);
+        let Act::ReadSession(key, phase, at) = &button.act else { unreachable!() };
+        assert!(st.sessions.mark_read(key, *phase, *at));
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::ReadSession(..))));
+        assert_eq!(st.sessions.list().count(), 3);
     }
     #[test]
     fn expanding_a_week_leaves_the_next_row_clickable_and_zoom_shows_only_recent_readings() {

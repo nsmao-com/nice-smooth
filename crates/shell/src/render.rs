@@ -51,6 +51,14 @@ pub fn run(args: &[String]) -> Result<()> {
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         st.settings_group = val("group").and_then(|s| s.parse().ok()).unwrap_or(0);
         st.hide_user = has("hide-user");
+        if let Some(text) = val("todo-text") {
+            st.tab = Tab::Todo;
+            st.todos[0].text = text.into();
+            if has("read-todo") || has("edit-todo") {
+                st.read_todo(Some(0));
+                st.edit_todo(has("edit-todo"));
+            }
+        }
         st.cleartype = val("cleartype").map_or_else(os::util::cleartype, |v| v == "on");
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
@@ -906,12 +914,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.ai.magpie = st.reading_limits;
             What::Widget(Island::Ai)
         }
-        "sessions" | "session-alert" => {
+        "sessions" | "session-alert" | "session-bar" => {
             let now = os::util::now();
             st.cfg.alerts.local_agents = Agents::All;
             st.cfg.ai.magpie = true;
             st.code = None;
-            for (agent, project, status) in [("Codex", "docs", Phase::Done), ("Codex", "workspace", Phase::Working), ("Claude Code", "desktop", Phase::Approval)] {
+            for (agent, project, status) in [("Codex", "docs", Phase::Done), ("Codex", "workspace", Phase::Working), ("Codex", "design", Phase::Question), ("Claude Code", "desktop", Phase::Approval)]
+            {
                 let event = smooth_core::agents::SessionEvent {
                     agent: agent.into(),
                     project: project.into(),
@@ -925,7 +934,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 };
                 st.sessions.update(event, Agents::All, now);
             }
-            if name == "sessions" {
+            if name == "session-bar" {
+                What::Island(Island::Ai)
+            } else if name == "sessions" {
                 What::Widget(Island::Ai)
             } else {
                 st.toast = Some(Toast::local(st.sessions.next_alert(Agents::All, now)?, 60, now));

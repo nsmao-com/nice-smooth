@@ -1,6 +1,6 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Act, Field, State, What};
+use crate::state::{Act, Field, State, Tab, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
@@ -470,7 +470,7 @@ pub struct Page {
     size: Rect,
     body: Option<Body>,
     /// Return from a notification to the same part of the list.
-    notes_scroll: Option<f32>,
+    list_scroll: Option<(Tab, f32)>,
     /// The list of the day, which scrolls apart from the other one.
     day: Option<Body>,
     hover: Option<Frame>,
@@ -516,7 +516,7 @@ impl Page {
             chrome,
             size: Rect::default(),
             body: None,
-            notes_scroll: None,
+            list_scroll: None,
             day: None,
             hover: None,
             ring: None,
@@ -568,13 +568,22 @@ impl Page {
             was => {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
                 if swap {
-                    if matches!(w, What::Home | What::Widget(smooth_core::config::Island::Notifications)) {
-                        if cx.st.reading().is_some() {
-                            self.notes_scroll = was.as_ref().map(|old| old.scroll);
-                        } else if let Some(y) = self.notes_scroll.take().filter(|_| cx.st.tab == crate::state::Tab::Notes) {
-                            b.scroll = y.clamp(0.0, b.limit());
-                            glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
-                        }
+                    let tab = match w {
+                        What::Home => views::home::tab(cx.st),
+                        What::Widget(Island::Notifications) => Some(Tab::Notes),
+                        What::Widget(Island::Todos) => Some(Tab::Todo),
+                        _ => None,
+                    };
+                    let reader = tab.filter(|t| match t {
+                        Tab::Notes => cx.st.reading().is_some(),
+                        Tab::Todo => cx.st.todo_detail().is_some(),
+                        _ => false,
+                    });
+                    if let Some(t) = reader {
+                        self.list_scroll = was.as_ref().map(|old| (t, old.scroll));
+                    } else if let Some((_, y)) = self.list_scroll.take().filter(|(t, _)| Some(*t) == tab) {
+                        b.scroll = y.clamp(0.0, b.limit());
+                        glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
                     }
                     fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     if let Some(old) = was {

@@ -266,6 +266,9 @@ pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
         return super::protected(ui, list);
     }
     if on == Tab::Todo {
+        if let Some(text) = st.todo_detail() {
+            return todo_reader(ui, list, text);
+        }
         ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
         list.cut_bottom(6.0);
     }
@@ -740,6 +743,35 @@ pub fn ago(st: &State, utc: i64) -> String {
     }
 }
 
+fn todo_reader(ui: &mut Ui, mut list: Rect, text: &str) {
+    let mut bar = list.cut_bottom(36.);
+    if ui.st.editing_todo() {
+        let cancel_btn = bar.cut_right(32.).center(30., 30.);
+        bar.cut_right(4.);
+        let save_btn = bar.cut_right(32.).center(30., 30.);
+        bar.cut_right(6.);
+        ui.field(bar, Field::TodoEdit, tr("Edit"), Some(g::EDIT), 13.);
+        ui.icon_button(save_btn, g::CHECK, tr("Save"), Act::Submit(Field::TodoEdit));
+        ui.icon_button(cancel_btn, g::CLOSE, tr("Cancel"), Act::EditTodo(false));
+    } else {
+        let cols = bar.columns(3, 8.);
+        ui.button(cols[0], Some(g::BACK), tr("Back"), Kind::Normal, Act::ReadTodo(None));
+        ui.button(cols[1], Some(g::COPY), tr("Copy"), Kind::Normal, Act::CopyTodo);
+        ui.button(cols[2], Some(g::EDIT), tr("Edit"), Kind::Normal, Act::EditTodo(true));
+    }
+    list.cut_bottom(6.);
+    ui.out.body = Some((list, todo_layout(ui, text, list.w, false)));
+}
+
+fn todo_layout(ui: &Ui, text: &str, width: f32, paint: bool) -> f32 {
+    let w = (width - 24.).max(1.);
+    let h = ui.p.shared().measure(text, 14., 400, Some(w)).1.ceil() + 1.;
+    if paint {
+        ui.p.text(text, rect(12., 10., w, h), smooth_compose::TextStyle { size: 14., weight: 400, align: Align::Left, color: ui.c.text, wrap: true });
+    }
+    h + 20.
+}
+
 fn reader(ui: &mut Ui, mut list: Rect, n: &smooth_platform::notify::Note) {
     let has_sender = !n.aumid.is_empty();
     let cols = list.cut_bottom(32.0).columns(if has_sender { 3 } else { 2 }, 8.0);
@@ -853,8 +885,14 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
             }
         }
         Tab::Todo => {
+            if let Some(text) = st.todo_detail() {
+                todo_layout(ui, text, a.w, true);
+                return;
+            }
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
+                let del_btn = r.cut_right(30.).center(26., 26.);
+                let read_btn = r.cut_right(30.).center(26., 26.);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
                 s.role = Role::Toggle(t.done);
@@ -867,8 +905,10 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
                     ui.p.stroke(b, 6.0, 1.6, c.faint);
                 }
                 r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
+                r.cut_right(4.);
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+                ui.icon_button(read_btn, g::RIGHT, tr("Read full to-do"), Act::ReadTodo(Some(i)));
+                ui.icon_button(del_btn, g::CLOSE, tr("Delete"), Act::TodoDelete(i));
             }
         }
         Tab::Lyrics => {
@@ -1273,6 +1313,62 @@ mod tests {
         st.tab = Tab::Notes;
         st.reading_id = Some(1);
         assert_eq!(st.reading().unwrap().id, 1);
+    }
+    #[test]
+    fn long_todos_read_and_edit_in_both_panels_without_toggling_or_losing_drafts() {
+        use smooth_core::{config::Island, edit::TextBox, store::Todo};
+        let (ctx, mut st, easel) = (screen(680.), state(), Easel::new());
+        let day = st.today();
+        let long = "Read this to the end. 先保留内容，第二行需要折行显示。\n".repeat(35);
+        st.todos = vec![Todo { text: "First".into(), done: false, day }, Todo { text: long.clone(), done: true, day }];
+        st.drafts.insert(Field::Todo, TextBox::new("New draft"));
+        for w in [What::Home, What::Widget(Island::Todos)] {
+            st.cfg.home.todo = w == What::Home;
+            st.tab = if st.cfg.home.todo { Tab::Todo } else { Tab::Stash };
+            let panel = |st: &State| {
+                if w == What::Home {
+                    easel.draw(st, ctx, size(st, ctx), draw)
+                } else {
+                    easel.draw(st, ctx, crate::views::widgets::size(st, ctx, &w), |ui| crate::views::widgets::draw(ui, &w))
+                }
+            };
+            let list = easel.draw(&st, ctx, (350., 100.), |ui| crate::views::body(ui, &w));
+            let read = list.spots.iter().find(|s| matches!(s.act, Act::ReadTodo(Some(1)))).unwrap();
+            let toggle = list.spots.iter().find(|s| matches!(s.act, Act::TodoDone(1))).unwrap();
+            assert!(toggle.r.right() <= read.r.x);
+            let before = crate::views::key(&st, &w, 0);
+            let list_area = panel(&st).body.unwrap().0;
+            st.read_todo(Some(1));
+            assert_eq!(crate::views::change(&before, &crate::views::key(&st, &w, 0)), crate::views::Change::Content);
+            let out = panel(&st);
+            let (r, h) = out.body.unwrap();
+            assert_eq!(r, list_area);
+            assert!(h > r.h && st.todo_detail() == Some(long.as_str()));
+            assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::ReadTodo(None) | Act::CopyTodo | Act::EditTodo(true)) && s.r.y >= r.bottom()).count(), 3);
+            st.edit_todo(true);
+            assert_eq!(st.draft(Field::TodoEdit), long);
+            let editing = panel(&st);
+            assert!(editing.spots.iter().any(|s| matches!(s.act, Act::Submit(Field::TodoEdit))));
+            st.drafts.get_mut(&Field::TodoEdit).unwrap().set("  ");
+            assert!(!st.save_todo());
+            st.edit_todo(false);
+            assert_eq!(st.todo_detail(), Some(long.as_str()));
+            st.read_todo(None);
+        }
+        st.read_todo(Some(1));
+        st.edit_todo(true);
+        st.delete_todo(0);
+        let draft = st.drafts.get_mut(&Field::TodoEdit).unwrap();
+        draft.set(" 12:00 Discuss ");
+        draft.set_preedit("中", 1);
+        assert!(!st.save_todo());
+        st.drafts.get_mut(&Field::TodoEdit).unwrap().set(" 12:00 Discuss ");
+        assert!(st.save_todo());
+        assert_eq!(st.todo_detail(), Some("12:00 Discuss"));
+        assert!(st.todos[0].done && st.todos[0].day == day);
+        st.delete_todo(0);
+        assert_eq!(st.reading_todo, None);
+        assert_eq!(st.draft(Field::Todo), "New draft");
     }
     #[test]
     fn protected_home_hides_both_lists_and_an_already_open_message() {

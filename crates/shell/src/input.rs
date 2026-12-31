@@ -2500,6 +2500,10 @@ impl App {
             VK_ESCAPE if self.st.qr.is_some() && !self.st.private_previews(self.st.monitor) => return self.qr_back(),
             VK_ESCAPE if !self.st.picks.is_empty() => return self.act(Act::ClearPicks, self.keyboard()),
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) && !self.st.private_previews(self.st.monitor) => return self.peek(),
+            VK_ESCAPE if matches!(self.panel(), Some(What::Home | What::Widget(Island::Todos))) && self.st.todo_detail().is_some() => {
+                let action = if self.st.editing_todo() { Act::EditTodo(false) } else { Act::ReadTodo(None) };
+                return self.act(action, self.keyboard());
+            }
             VK_ESCAPE if matches!(self.panel(), Some(What::Home | What::Widget(Island::Notifications))) && self.st.reading().is_some() && !self.st.private_previews(self.st.monitor) => {
                 self.st.reading_id = None;
                 self.dirty |= topic::NOTES;

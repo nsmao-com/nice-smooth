@@ -443,7 +443,7 @@ fn chinese_clock(w: &Words, text: &str, after_day: bool) -> Option<(String, usiz
     let hour = clock_number(h)?;
     let colon = rest[h.len()..].starts_with(':');
     let (minute, tail) = if colon {
-        if day.is_empty() {
+        if period.is_empty() {
             return None;
         }
         (clock_number(tail.get(..2)?)?, &tail[2..])
@@ -527,7 +527,57 @@ fn apart(w: &'static Words, part: &str) -> String {
 pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
     read(&words(), text, today, page)
 }
+
+/// A relative appointment counts from submission, even on another day's page.
+pub fn parse_at(text: &str, now: i64, page: Date) -> Option<Entry> {
+    if let Some((delay, title)) = text.trim().split_once(['后', '後']) {
+        let delay = narrow(delay.trim());
+        if ["小时", "小時", "分钟", "分鐘", "刻钟", "刻鐘", "小时半", "小時半"].iter().any(|s| delay.ends_with(s)) {
+            if let Some(seconds) = chinese_duration(&delay) {
+                let title = title.trim_start_matches([' ', '，', ',']).trim();
+                let start = now.checked_add(seconds)?;
+                return (!title.is_empty()).then(|| Entry { title: title.into(), day: Date::of(start), minutes: Some(crate::date::minutes(start)) });
+            }
+        }
+    }
+    parse(text, Date::of(now), page)
+}
+
+// Input vocabulary is independent of whether a translated interface is installed.
+fn arabic_words() -> &'static Words {
+    static ARABIC: std::sync::OnceLock<Words> = std::sync::OnceLock::new();
+    ARABIC.get_or_init(|| Words {
+        today: vec!["اليوم"],
+        tomorrow: vec!["بكرة", "غدا", "غداً"],
+        after_tomorrow: vec!["بعد غد", "بعد بكرة"],
+        days: vec![vec!["الاثنين", "الإثنين"], vec!["الثلاثاء"], vec!["الأربعاء", "الاربعاء"], vec!["الخميس"], vec!["الجمعة"], vec!["السبت"], vec!["الأحد", "الاحد"]],
+        am: vec!["الصبح", "بالصبح", "صباحا", "صباحًا", "صباحاً", "الصباح"],
+        pm: vec!["العصر", "بالعصر", "بالليل", "بعد الظهر", "عصرا", "عصراً", "مساء", "مساءً"],
+        joiners: vec!["الساعة", "في الساعة", "يوم"],
+        at: vec!["الساعة", "في الساعة"],
+        plain: vec!["الساعة", "في الساعة"],
+        ..Default::default()
+    })
+}
+
+fn next_week(text: &str, w: &'static Words, today: Date) -> Option<String> {
+    let rest = text.strip_prefix('下')?;
+    let rest = rest.strip_prefix(['个', '個']).unwrap_or(rest);
+    let (day, tail) = w.days.iter().enumerate().find_map(|(day, names)| names.iter().find_map(|name| Some((day, rest.strip_prefix(name)?))))?;
+    let date = today.week_start(true).add(7 + day as i64);
+    Some(apart(w, &format!("{}{tail}", date.key())))
+}
+
 fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
+    let mut extra;
+    let arabic = text.contains(|c| ('\u{0600}'..='\u{06ff}').contains(&c));
+    let say = if arabic {
+        extra = say.to_vec();
+        extra.push(arabic_words());
+        &extra[..]
+    } else {
+        say
+    };
     let mut text = text.to_string();
     // Somebody may write Chinese and Japanese. What the words of one do not take apart is left for the other.
     let close: Vec<_> = say.iter().filter(|w| w.no_spaces).collect();
@@ -535,13 +585,33 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
         let split = |p: &str| {
             // They share some words, but only Japanese has these letters, and particles.
             let kana = p.contains(|c| ('\u{3040}'..='\u{30ff}').contains(&c)) && close.iter().any(|w| !w.particles.is_empty());
-            close.iter().filter(|w| !kana || !w.particles.is_empty()).map(|w| apart(w, p)).find(|t| t != p).unwrap_or(p.into())
+            close
+                .iter()
+                .filter(|w| !kana || !w.particles.is_empty())
+                .map(|w| {
+                    if w.clock.contains(&"点") || w.clock.contains(&"點") {
+                        return next_week(p, w, today).unwrap_or_else(|| apart(w, p));
+                    }
+                    apart(w, p)
+                })
+                .find(|t| t != p)
+                .unwrap_or(p.into())
         };
         text = narrow(&text).split_whitespace().map(|p| split(p) + " ").collect();
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
     // The point of a large Turkish `İ` is a sign of its own when it is small.
-    let low: Vec<String> = toks.iter().map(|t| bare(t).to_lowercase().replace('\u{307}', "")).collect();
+    let low: Vec<String> = toks
+        .iter()
+        .map(|t| {
+            let word = bare(t).to_lowercase().replace('\u{307}', "");
+            if arabic {
+                word.trim_matches('،').chars().map(local_digit).collect()
+            } else {
+                word
+            }
+        })
+        .collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -667,14 +737,58 @@ fn narrow(text: &str) -> String {
     };
     text.chars().map(one).collect()
 }
+fn local_digit(c: char) -> char {
+    match c {
+        '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+        '۰'..='۹' => char::from(b'0' + (c as u32 - '۰' as u32) as u8),
+        '๐'..='๙' => char::from(b'0' + (c as u32 - '๐' as u32) as u8),
+        '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
+        '०'..='९' => char::from(b'0' + (c as u32 - '०' as u32) as u8),
+        _ => c,
+    }
+}
+
+/// Read complete units, not fragments of a task name. Larger units come first.
+fn chinese_duration(mut rest: &str) -> Option<i64> {
+    let mut total = 0;
+    let mut previous = DAY_MAX;
+    while !rest.is_empty() {
+        let end = rest.find(|c: char| !c.is_ascii_digit() && !"零一二两兩三四五六七八九十".contains(c))?;
+        let (number, tail) = rest.split_at(end);
+        let tail = tail.trim_start();
+        let (tail, half) = if number.is_empty() {
+            let tail = tail.strip_prefix('半')?;
+            (tail.strip_prefix(['个', '個']).unwrap_or(tail), true)
+        } else {
+            let tail = tail.strip_prefix(['个', '個']).unwrap_or(tail);
+            (tail.strip_prefix('半').unwrap_or(tail), tail.starts_with('半'))
+        };
+        let (unit, mut tail) = [("小时", 3600), ("小時", 3600), ("刻钟", 900), ("刻鐘", 900), ("分钟", 60), ("分鐘", 60), ("分", 60), ("秒钟", 1), ("秒鐘", 1), ("秒", 1)]
+            .into_iter()
+            .find_map(|(name, unit)| Some((unit, tail.strip_prefix(name)?)))?;
+        let n = if number.is_empty() { 0 } else { clock_number(number).or_else(|| number.parse::<i64>().ok())? };
+        let after = tail.starts_with('半');
+        if unit >= previous || n > DAY_MAX / unit || (half || after) && (unit != 3600 || half && after) {
+            return None;
+        }
+        if after {
+            tail = &tail['半'.len_utf8()..];
+        }
+        total += n * unit + if half || after { 1800 } else { 0 };
+        rest = tail.trim_start();
+        previous = unit;
+    }
+    (1..=DAY_MAX).contains(&total).then_some(total)
+}
+
 /// Timer vocabulary for keyboards without a full interface translation yet.
 fn timer_words() -> &'static Words {
     static EXTRA: std::sync::OnceLock<Words> = std::sync::OnceLock::new();
     EXTRA.get_or_init(|| Words {
-        timer: vec!["จับเวลา", "ตั้งเวลา", "টাইমার", "टाइमर"],
-        hours: vec!["ชั่วโมง", "ชม", "ঘণ্টা", "ঘন্টা", "घंटा", "घंटे", "घण्टा", "घण्टे"],
-        minutes: vec!["นาที", "মিনিট", "मिनट"],
-        seconds: vec!["วินาที", "সেকেন্ড", "सेकंड", "सेकण्ड"],
+        timer: vec!["จับเวลา", "ตั้งเวลา", "টাইমার", "टाइमर", "مؤقت", "تايمر"],
+        hours: vec!["ชั่วโมง", "ชม", "ঘণ্টা", "ঘন্টা", "घंटा", "घंटे", "घण्टा", "घण्टे", "ساعة", "ساعات"],
+        minutes: vec!["นาที", "মিনিট", "मिनट", "دقيقة", "دقائق"],
+        seconds: vec!["วินาที", "সেকেন্ড", "सेकंड", "सेकण्ड", "ثانية", "ثوان", "ثواني"],
         ..Default::default()
     })
 }
@@ -702,14 +816,10 @@ fn length(say: Say, text: &str) -> Option<i64> {
     let t = if t.is_ascii() {
         t
     } else {
-        t.chars()
-            .map(|c| match c {
-                '๐'..='๙' => char::from(b'0' + (c as u32 - '๐' as u32) as u8),
-                '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
-                '०'..='९' => char::from(b'0' + (c as u32 - '०' as u32) as u8),
-                _ => c,
-            })
-            .collect()
+        if let Some(seconds) = chinese_duration(&t) {
+            return Some(seconds);
+        }
+        t.chars().map(local_digit).collect()
     };
     // Reject negative lengths instead of losing a minus or reading "1:-30" as 30 seconds.
     if t.contains(['-', '−']) {
@@ -1279,6 +1389,37 @@ mod tests {
         assert_eq!(wrong.collect::<Vec<_>>(), Vec::<String>::new());
     }
     #[test]
+    fn relative_appointments_follow_the_clock_not_the_calendar_page() {
+        let today = Date::new(2026, 12, 31);
+        let now = today.at(23 * 60 + 45);
+        let page = today.add(9);
+        for (input, minutes, title) in
+            [("半小时后开会", 15, "开会"), ("一个半小时后，复盘", 75, "复盘"), ("１小時２０分鐘後出門", 65, "出門"), ("二十五分钟后 接人", 10, "接人"), ("一刻钟后重启", 0, "重启")]
+        {
+            let event = parse_at(input, now, page).unwrap();
+            assert_eq!(event, Entry { title: title.into(), day: today.add(1), minutes: Some(minutes) });
+        }
+        assert_eq!(parse_at("半小时后", now, page), None);
+        for text in ["三天后再说", "5秒后", "开会后反馈", "25小时后开会", "准备五分钟后出门"] {
+            assert_eq!(parse_at(text, now, page).unwrap(), Entry { title: text.into(), day: page, minutes: None });
+        }
+    }
+    #[test]
+    fn arabic_times_work_without_changing_the_interface_language() {
+        let today = Date::new(2026, 12, 24);
+        for (text, title, days, minutes) in [
+            ("اجتماع الخميس 3 العصر", "اجتماع", 7, 900),
+            ("تمرين بكرة الساعة 7 الصبح", "تمرين", 1, 420),
+            ("قهوة 11 الصبح", "قهوة", 0, 660),
+            ("عشاء 8 بالليل", "عشاء", 0, 1200),
+            ("اتصال ٣:٣٠ بالعصر", "اتصال", 0, 930),
+            ("رحلة ۱۲ بالصبح", "رحلة", 0, 0),
+        ] {
+            let event = read(&some(), text, today, today).unwrap();
+            assert_eq!(event, Entry { title: title.into(), day: today.add(days), minutes: Some(minutes) }, "{text}");
+        }
+    }
+    #[test]
     fn chinese_spoken_clocks_keep_titles_and_calendar_days() {
         let today = Date::new(2026, 12, 24);
         let page = today.add(5);
@@ -1288,7 +1429,13 @@ mod tests {
             ("zh-cn", "今晚８：３０接人", "接人", 0, Some(1230)),
             ("zh-cn", "明天十点零五分复诊", "复诊", 1, Some(605)),
             ("zh-cn", "中午十一点半吃饭", "吃饭", 5, Some(690)),
+            ("zh-cn", "中午11:30吃饭", "吃饭", 5, Some(690)),
+            ("zh-cn", "下周三十点开会", "开会", 6, Some(600)),
             ("zh-cn", "明天上午十点开会", "开会", 1, Some(600)),
+            ("zh-cn", "下周五下午三点复盘", "复盘", 8, Some(900)),
+            ("zh-cn", "下个星期一开会", "开会", 4, None),
+            ("zh-tw", "下週日下午兩點出發", "出發", 10, Some(840)),
+            ("zh-cn", "下周计划", "下周计划", 5, None),
             ("zh-tw", "明早九點三刻看牙醫", "看牙醫", 1, Some(585)),
             ("zh-tw", "下午兩點二十分開會", "開會", 5, Some(860)),
             ("zh-cn", "买两张票", "买两张票", 5, None),
@@ -1360,6 +1507,18 @@ mod tests {
     }
 
     #[test]
+    fn timers_understand_spoken_chinese_durations() {
+        for (s, secs) in [("二十五分钟", 1500), ("半个小时", 1800), ("一個半小時", 5400), ("两小时半", 9000), ("１小时十五分30秒", 4530), ("三刻鐘", 2700), ("二十四小时", DAY_MAX)]
+        {
+            assert_eq!(duration(s), Some(secs), "{s}");
+            assert_eq!(timer(&format!("倒计时{s}")), Some(secs));
+            assert_eq!(timer(&format!("{s}倒數")), Some(secs));
+        }
+        for bad in ["一", "半", "二十五小时", "一分半秒", "一小时后提醒我", "半小时半", "二十四小时一秒", "零分钟", "999999999999999999999小时"] {
+            assert_eq!(duration(bad), None, "{bad}");
+        }
+    }
+    #[test]
     fn timer_units_keep_combining_marks_and_accept_local_digits() {
         for (command, seconds) in [
             ("จับเวลา 2 ชั่วโมง", 7200),
@@ -1371,6 +1530,8 @@ mod tests {
             ("टाइमर 2 घण्टे", 7200),
             ("टाइमर २ घंटे", 7200),
             ("टाइमर १:३०", 90),
+            ("مؤقت ٢٥ دقيقة", 1500),
+            ("تايمر ۳ دقائق", 180),
         ] {
             let (_, value) = command.split_once(' ').unwrap();
             assert_eq!(timer(command), Some(seconds), "{command}");

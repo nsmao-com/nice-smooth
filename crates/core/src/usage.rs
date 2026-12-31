@@ -30,6 +30,8 @@ pub struct Plan {
     /// Whose service it is; may be the same as the name.
     pub maker: String,
     pub windows: Vec<Window>,
+    /// Custom reports can assign named limits to bar slots by position.
+    pub file_order: bool,
     /// Additional pools and totals, shown in the panel but not used for alerts or rings.
     pub extras: Vec<Window>,
     /// Already formatted with its currency. Never a percentage.
@@ -149,11 +151,15 @@ impl Plan {
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
-        let whole: Vec<_> = self.windows.iter().filter(|w| w.label.is_empty()).collect();
-        let from = if whole.is_empty() { self.windows.iter().collect() } else { whole };
-        let from = from.into_iter().filter(|w| self.available(w, now)).map(|w| w.current(now));
+        let named = self.windows.iter().all(|w| !w.label.is_empty());
+        let mut from = self.windows.iter().filter(|w| (named || w.label.is_empty()) && self.available(w, now)).map(|w| w.current(now));
         match which {
             Number::Fullest => from.max_by(|a, b| a.used.total_cmp(&b.used)),
+            Number::Session if self.file_order && named => from.next(),
+            Number::Week if self.file_order && named => {
+                let first = from.next();
+                from.next().or(first)
+            }
             Number::Session => from.min_by_key(|w| w.length),
             Number::Week => from.min_by_key(|w| (w.length - 7 * DAY).abs()),
         }
@@ -524,6 +530,7 @@ fn t3_plan(v: &Value) -> Option<Plan> {
         name: if text("displayName").is_empty() { maker.clone() } else { text("displayName").into() },
         maker,
         windows,
+        file_order: false,
         seen: limits.get("checkedAt").and_then(moment).unwrap_or(0),
         spare: limits.pointer("/resetCredits/availableCount").and_then(Value::as_u64).unwrap_or(0) as u32,
         balance: String::new(),
@@ -556,7 +563,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
             let of = num(w, &["of"]).filter(|o| *o > 0.0).unwrap_or(100.0);
             Some(Window {
                 seen: w.get("seen").and_then(moment).unwrap_or(0),
-                label: w.get("label").and_then(Value::as_str).unwrap_or_default().into(),
+                label: w.get("label").and_then(Value::as_str).unwrap_or_default().trim().into(),
                 used: (num(w, &["used"])? / of * 100.0).clamp(0.0, 100.0) as f32,
                 resets_at: w.get("resets_at").and_then(moment).unwrap_or(0),
                 length: length(num(w, &["minutes"])),
@@ -569,7 +576,7 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
         let key = v["id"].as_str().filter(|id| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')));
         // Keep named accounts and explicit IDs in different namespaces even if the name equals the ID.
         let id = key.map_or_else(|| format!("{from}#{name}"), |key| format!("custom:{from}#{key}"));
-        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id, maker, name, windows, balance, daily: Daily::read(v), seen, ..Default::default() })
+        (!windows.is_empty() || !balance.is_empty()).then(|| Plan { id, maker, name, windows, file_order: true, balance, daily: Daily::read(v), seen, ..Default::default() })
     };
     list.iter().filter_map(plan).collect()
 }
@@ -857,6 +864,27 @@ mod tests {
         for bad in ["", "[]", "{}", r#"{"driver":"x","usageLimits":{"windows":[],"unavailable":{}}}"#, &T3.replace("true", "false")] {
             assert_eq!(t3(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn custom_named_limits_follow_source_order_without_changing_their_periods() {
+        let json = r#"{"name":"Budget","windows":[
+            {"label":"Tokens","minutes":10080,"used":30,"resets_at":604800},
+            {"label":"Credits","minutes":300,"used":50,"resets_at":18000},
+            {"label":"Calls","minutes":1440,"used":90}]}"#;
+        let mut p = merge(own(json, "https://example.org/report", 1)).remove(0);
+        assert_eq!(p.main(Number::Session, 9000).unwrap(), p.windows[0]);
+        assert_eq!(p.main(Number::Week, 9000).unwrap().gone(9000), Some(0.5));
+        assert_eq!(p.main(Number::Week, 18000).unwrap().used, 0.);
+        assert_eq!(p.main(Number::Fullest, 9000).unwrap().label, "Calls");
+        let auto = Plan { file_order: false, ..p.clone() };
+        assert_eq!(auto.main(Number::Session, 9000).unwrap(), p.windows[1]);
+        assert_eq!(auto.main(Number::Week, 9000).unwrap(), p.windows[0]);
+        p.windows.truncate(1);
+        assert_eq!(p.main(Number::Week, 9000), p.main(Number::Session, 9000));
+        let mixed = own(&json.replace("Tokens", " ").replace("Credits", ""), "limits.jsonc", 1).remove(0);
+        assert_eq!(mixed.main(Number::Week, 9000).unwrap().used, 30.);
+        assert_eq!(mixed.main(Number::Session, 9000).unwrap().used, 50.);
+        assert_eq!(mixed.main(Number::Fullest, 9000).unwrap().used, 50.);
     }
     #[test]
     fn daily_usage_keeps_calendar_gaps_and_does_not_change_the_limit() {

@@ -141,6 +141,8 @@ impl SessionEvent {
 struct Session {
     event: SessionEvent,
     pending: Option<i64>,
+    /// A toast expiring or being suppressed is not a read receipt.
+    unread: bool,
 }
 
 #[derive(Default, Debug)]
@@ -149,6 +151,25 @@ pub struct Sessions(Vec<Session>);
 impl Sessions {
     pub fn list(&self) -> impl Iterator<Item = &SessionEvent> {
         self.0.iter().map(|s| &s.event).filter(|e| e.status != Phase::Idle)
+    }
+    pub fn unread(&self, event: &SessionEvent) -> bool {
+        self.0.iter().any(|s| s.unread && &s.event == event)
+    }
+    /// An old click must not acknowledge a later result or a permission request.
+    pub fn mark_read(&mut self, key: &SessionKey, phase: Phase, at: Option<i64>) -> bool {
+        let Some(s) = self.0.iter_mut().find(|s| s.unread && s.event.status == phase && s.event.timestamp == at && &s.event.key() == key) else { return false };
+        s.unread = false;
+        s.pending = None;
+        true
+    }
+    pub fn attention(&self, by: Agents) -> impl Iterator<Item = (Phase, usize)> + '_ {
+        [Phase::Approval, Phase::Question, Phase::Failed, Phase::Done].into_iter().filter_map(move |phase| {
+            if !phase.wanted(by) {
+                return None;
+            }
+            let n = self.0.iter().filter(|s| s.event.status == phase && (phase.waits() || s.unread)).count();
+            (n > 0).then_some((phase, n))
+        })
     }
     pub fn expire(&mut self, now: i64) {
         self.0.retain(|s| {
@@ -168,6 +189,7 @@ impl Sessions {
         self.expire(now);
         let previous = self.0.iter().position(|s| s.event.agent == e.agent && s.event.harness == e.harness && s.event.session_id == e.session_id);
         let mut pending = None;
+        let mut unread = matches!(e.status, Phase::Done | Phase::Failed) && e.status.wanted(by);
         let mut changed = true;
         if let Some(i) = previous {
             if self.0[i].event.timestamp > e.timestamp {
@@ -177,12 +199,13 @@ impl Sessions {
             changed = was.event.status != e.status;
             if !changed {
                 pending = was.pending;
+                unread = was.unread;
             }
         }
         if changed && e.status.wanted(by) {
             pending = Some(now);
         }
-        self.0.insert(0, Session { event: e, pending });
+        self.0.insert(0, Session { event: e, pending, unread });
         self.0.sort_by_key(|s| (!s.event.status.waits(), s.event.status == Phase::Idle));
         self.0.truncate(24);
         changed
@@ -323,6 +346,37 @@ mod tests {
             let raw = format!(r#"{{"agent":"a","session_id":"x","status":"working",{extra}}}"#);
             assert!(SessionEvent::parse(raw.as_bytes(), "", 100).is_none());
         }
+    }
+    #[test]
+    fn session_attention_outlives_banners_but_not_a_new_turn() {
+        let mut book = Sessions::default();
+        let mut e = SessionEvent::parse(br#"{"agent":"a","session_id":"s","status":"completed"}"#, "", 100).unwrap();
+        book.update(e.clone(), Agents::All, 100);
+        book.silence();
+        assert!(book.unread(&e));
+        assert_eq!(book.attention(Agents::Needed).count(), 0);
+        let mut other = e.clone();
+        other.session_id = "other".into();
+        other.status = Phase::Approval;
+        book.update(other.clone(), Agents::All, 100);
+        assert_eq!(book.attention(Agents::All).collect::<Vec<_>>(), [(Phase::Approval, 1), (Phase::Done, 1)]);
+        assert!(!book.mark_read(&other.key(), other.status, other.timestamp));
+        assert!(book.mark_read(&e.key(), e.status, e.timestamp));
+        book.update(e.clone(), Agents::All, 101);
+        assert!(!book.unread(&e));
+        for phase in [Phase::Working, Phase::Done] {
+            e.status = phase;
+            e.timestamp = Some(102);
+            book.update(e.clone(), Agents::All, 102);
+        }
+        assert!(!book.mark_read(&e.key(), Phase::Done, Some(100)));
+        assert!(book.unread(&e));
+        book.expire(1002);
+        assert_eq!(book.attention(Agents::All).collect::<Vec<_>>(), [(Phase::Approval, 1)]);
+        other.status = Phase::Working;
+        other.timestamp = Some(1003);
+        book.update(other, Agents::All, 1003);
+        assert_eq!(book.attention(Agents::All).count(), 0);
     }
     #[test]
     fn local_sessions_prioritize_waits_and_supersede_stale_alerts() {

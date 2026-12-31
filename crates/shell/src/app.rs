@@ -4917,6 +4917,7 @@ impl App {
                 self.st.year = None;
                 self.st.unfolded.clear();
                 self.st.reading_id = None;
+                self.st.read_todo(None);
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -4953,6 +4954,7 @@ impl App {
             }
             What::Widget(Island::Notifications | Island::Todos) => {
                 self.st.reading_id = None;
+                self.st.read_todo(None);
                 self.st.unfolded.clear();
             }
             What::Widget(Island::ScreenTime) => {
@@ -5019,6 +5021,7 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         self.cover();
         match p.what {
+            What::Home | What::Widget(Island::Todos) => self.st.read_todo(None),
             What::Switcher => self.clear_switch(),
             What::Processes => self.st.top.clear(),
             What::Widget(Island::Wallpaper) => self.clear_gallery(),
@@ -5787,7 +5790,9 @@ impl App {
         let missed = smooth_core::toast::callers(&missed.map(|n| n.app.as_str()).collect::<Vec<_>>());
         if !missed.is_empty() {
             body = tr("Meanwhile: {}").replace("{}", &missed);
-            self.st.tab = Tab::Notes;
+            if self.st.todo_detail().is_none() {
+                self.st.tab = Tab::Notes;
+            }
         }
         if t.finished_break() {
             self.say_long(tr("Time is up"), &format!("{} · {body}", tr("Break")), To::BreakDone);

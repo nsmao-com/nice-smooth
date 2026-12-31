@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.75
+
+### Nice Smooth
+
+- Use the arrow beside a to-do to read the full text in Home or in the separate list. Scroll the text without moving the buttons (#2480).
+- Edit a to-do in place without changing its date, completion state or the draft for a new task. Enter saves and Esc cancels.
+- Copy the whole to-do without putting its contents in a banner or synced clipboard history.
+- Set the session and weekly limits of a custom AI account by listing them first and second. Every window must have a label. Automatic providers keep their usual rules (upstream PR #2479).
+- The AI limits island counts local tools waiting for permission or an answer separately. Click a count to open the sessions. Private displays hide the counts (inspired by #1231).
+- Completed and failed local sessions keep an unread indicator after their banner disappears. Mark individual results as read without dismissing other tasks.
+- Schedule a calendar event relative to now with “半小时后开会”. Even across midnight, the delay starts when you submit it.
+- Quick Add understands next week in Chinese: “下周五下午三点复盘” schedules Friday of the following week, not the nearest Friday.
+- “中午11:30” now means 11:30 in the morning, just like “中午十一点半”.
+- Start and the timer field understand Chinese durations such as “二十五分钟”, “半小时” and “一個半小時”.
+- Quick Add recognises Arabic times including “3 العصر”, “7 الصبح” and “8 بالليل”, with Western or Arabic digits (upstream PR #1875).
+- Start a countdown with “مؤقت ٢٥ دقيقة”, or type Arabic or Persian digits directly in the timer field.
+
 ## 0.6.74
 
 ### Nice Smooth

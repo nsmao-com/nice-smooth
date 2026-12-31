@@ -198,6 +198,7 @@ pub enum Field {
     AppName,
     SectionName,
     Todo,
+    TodoEdit,
     Agenda,
     Timer,
     WifiPassword,
@@ -440,6 +441,9 @@ pub enum Act {
     Edit(String),
     TodoDone(usize),
     TodoDelete(usize),
+    ReadTodo(Option<usize>),
+    EditTodo(bool),
+    CopyTodo,
     NoteOpen(u64),
     PreviewNotice,
     EndPreview,
@@ -449,6 +453,8 @@ pub enum Act {
     Agent(String),
     LocalSession(smooth_core::agents::SessionKey),
     CloseSessionNotice(smooth_core::agents::SessionKey),
+    ReadSession(smooth_core::agents::SessionKey, Phase, Option<i64>),
+    OpenSessions,
     NoteDismiss(u64),
     NotesDismiss(Vec<u64>),
     /// Show all notifications of a sender, or only the newest again.
@@ -1357,6 +1363,7 @@ pub struct State {
     pub calendar_colour: &'static str,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
+    pub reading_todo: Option<usize>,
     pub stash: Stash,
     pub screen: ScreenTime,
     /// Kept in memory only. One bucket even when this run crosses midnight.
@@ -1712,6 +1719,7 @@ impl State {
             calendar_colour: "",
             own: vec![],
             todos: vec![],
+            reading_todo: None,
             stash: Default::default(),
             screen: Default::default(),
             session: Default::default(),
@@ -2991,6 +2999,10 @@ impl State {
         let id = self.sender(&t.note);
         (!id.is_empty() && !self.sender_muted(&id) && !self.sender_muted(&t.note.aumid)).then_some(id)
     }
+    pub fn session_counts(&self, monitor: isize) -> impl Iterator<Item = (Phase, usize)> + '_ {
+        let by = if self.private_previews(monitor) { Agents::Off } else { self.cfg.alerts.local_agents };
+        self.sessions.attention(by)
+    }
     pub fn session_target(&self, e: &smooth_core::agents::SessionEvent) -> Option<isize> {
         let pid = e.window_pid?;
         let mut choices = self.wins.iter().filter(|w| w.pid == pid && e.window_handle.is_none_or(|h| h == w.hwnd));
@@ -3504,6 +3516,44 @@ impl State {
     /// The one on show first: it may know about a tray icon.
     pub fn note(&self, id: u64) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
+    }
+    pub fn read_todo(&mut self, index: Option<usize>) {
+        self.drafts.remove(&Field::TodoEdit);
+        self.reading_todo = index.filter(|&i| i < self.todos.len());
+    }
+    pub fn editing_todo(&self) -> bool {
+        self.drafts.contains_key(&Field::TodoEdit)
+    }
+    pub fn todo_detail(&self) -> Option<&str> {
+        let todo = self.todos.get(self.reading_todo?)?;
+        Some(if self.editing_todo() { self.draft(Field::TodoEdit) } else { &todo.text })
+    }
+    pub fn edit_todo(&mut self, edit: bool) {
+        self.drafts.remove(&Field::TodoEdit);
+        if let Some(text) = self.todo_detail().filter(|_| edit) {
+            self.drafts.insert(Field::TodoEdit, TextBox::new(text));
+        }
+    }
+    pub fn save_todo(&mut self) -> bool {
+        let Some(todo) = self.reading_todo.and_then(|i| self.todos.get_mut(i)) else { return false };
+        let Some(draft) = self.drafts.get(&Field::TodoEdit) else { return false };
+        if draft.composing() || draft.text.trim().is_empty() {
+            return false;
+        }
+        // An edit is literal, even when it starts with a date or time.
+        todo.text = draft.text.trim().to_string();
+        self.edit_todo(false);
+        true
+    }
+    pub fn delete_todo(&mut self, index: usize) {
+        if index < self.todos.len() {
+            self.todos.remove(index);
+            match self.reading_todo {
+                Some(i) if i == index => self.read_todo(None),
+                Some(i) if i > index => self.reading_todo = Some(i - 1),
+                _ => {}
+            }
+        }
     }
     pub fn reading(&self) -> Option<&os::notify::Note> {
         let id = self.reading_id.filter(|_| self.tab == Tab::Notes && (self.cfg.home.notifications || self.cfg.bar.zone(Island::Notifications).is_some()))?;

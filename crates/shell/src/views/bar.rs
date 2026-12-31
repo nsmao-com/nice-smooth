@@ -344,12 +344,13 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
         ),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(&st.cfg.bar, s.down), tr("Upload"), speed(&st.cfg.bar, s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st)
+            let mut all: Vec<_> = on_bar(st)
                 .map(|(p, w)| match w {
                     Some(w) => format!("{} {}: {}", p.name, super::widgets::window_name(&w), limit(&st.cfg.ai, w.used)),
                     None => format!("{}: {}", p.name, p.balance),
                 })
                 .collect();
+            all.extend(st.session_counts(monitor).map(|(phase, n)| format!("{}: {n}", doing(phase))));
             all.join(", ")
         }
         Island::ScreenTime => {
@@ -440,6 +441,34 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::SearchButton => Some((tr("Search").into(), Act::SearchButton)),
         Island::Switcher => Some((tr("Switch windows").into(), Act::SwitchWindows)),
         Island::AppMenu | Island::Status | Island::Start | Island::Apps | Island::Tray | Island::Desktops => None,
+    }
+}
+
+fn session_badge(f: &mut Flow, st: &State, monitor: isize) {
+    for (phase, n) in st.session_counts(monitor) {
+        f.gap(5.);
+        f.add(if n < 10 { 34. } else { 41. }, |ui, r| {
+            let color = match phase {
+                Phase::Approval | Phase::Question => ui.c.warn,
+                Phase::Failed => ui.c.bad,
+                Phase::Done => ui.c.accent,
+                _ => return,
+            };
+            let bg = r.center(r.w, 22.);
+            ui.p.fill(bg, 11., color.alpha(0.16));
+            let left = rect(r.x + 3., bg.y, 16., 22.);
+            match phase {
+                Phase::Approval => ui.p.icon(g::SHIELD, left.center(12., 12.), 12., color),
+                Phase::Question => ui.center("?", left, 14., 600, color),
+                Phase::Failed => ui.center("!", left, 14., 600, color),
+                Phase::Done => ui.p.circle(left.cx(), r.cy(), 3., color),
+                _ => {}
+            }
+            let right = rect(r.x + 17., bg.y, r.w - 21., 22.);
+            ui.center(&n.to_string(), right, 12., 600, ui.c.text);
+            let s = ui.spot(r.center(r.w, 26.), &format!("{}: {n}", doing(phase)), 11., Act::OpenSessions);
+            s.tip = Some(s.label.clone());
+        });
     }
 }
 
@@ -1603,6 +1632,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
                 });
+                session_badge(f, st, ctx.monitor);
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
@@ -1638,6 +1668,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
             }
+            session_badge(f, st, ctx.monitor);
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
@@ -3577,6 +3608,35 @@ mod tests {
         assert_eq!((says(Count::Used), says(Count::Left)), ("62% used".into(), "38% left".into()));
     }
 
+    #[test]
+    fn session_counters_are_independent_of_limits_and_hide_on_private_displays() {
+        use super::*;
+        use smooth_core::{agents::SessionEvent, config::Agents};
+        let (easel, ctx, mut st) = (crate::ui::tests::Easel::new(), crate::ui::tests::screen(800.), crate::ui::tests::state());
+        st.cfg.alerts.local_agents = Agents::All;
+        st.accounts = smooth_core::usage::own(r#"{"name":"Budget","windows":[{"used":12}]}"#, "file", 1);
+        for (id, status) in ["waiting_input", "waiting_approval", "completed", "failed", "working", "completed"].iter().enumerate() {
+            let raw = format!(r#"{{"agent":"PrivateName","session_id":"{id}","status":"{status}","message":"PrivateBody"}}"#);
+            st.sessions.update(SessionEvent::parse(raw.as_bytes(), "", 100).unwrap(), Agents::All, 100);
+        }
+        st.sessions.silence();
+        assert_eq!(st.session_counts(ctx.monitor).collect::<Vec<_>>(), [(Phase::Approval, 1), (Phase::Question, 1), (Phase::Failed, 1), (Phase::Done, 2)]);
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        for mode in [Detail::Rings, Detail::Both, Detail::Balance] {
+            st.cfg.ai.detail = mode;
+            let (width, h) = size(&st, &sh, ctx, Island::Ai);
+            let out = easel.draw(&st, ctx, (width, h), |ui| draw(ui, Island::Ai));
+            let counters: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::OpenSessions)).collect();
+            assert_eq!(counters.len(), 4);
+            assert!(counters.windows(2).all(|pair| pair[0].r.right() <= pair[1].r.x));
+            assert!(counters.last().unwrap().r.right() <= width);
+            assert!(!detail(&st, Island::Ai, ctx.monitor).contains("Private"));
+        }
+        st.displays = vec![Display { monitor: ctx.monitor, key: "tv".into(), name: String::new(), mirrors: vec![] }];
+        st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
+        assert!(st.session_counts(ctx.monitor).next().is_none());
+        assert!(detail(&st, Island::Ai, ctx.monitor).is_empty());
+    }
     #[test]
     fn limit_width_tracks_the_displayed_digits_but_not_in_ring_mode() {
         use super::*;
