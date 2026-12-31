@@ -93,6 +93,7 @@ pub enum Ev {
     Settings(u32),
     TimeChange,
     Display,
+    Suspend,
     /// Woke up from sleep.
     Resumed,
     /// The screen went on or off, or the session was locked or unlocked.
@@ -431,6 +432,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_TIMECHANGE => push(Ev::TimeChange),
             WM_DISPLAYCHANGE | WM_DPICHANGED => push(Ev::Display),
             WM_POWERBROADCAST => match w.0 as u32 {
+                PBT_APMSUSPEND => {
+                    push(Ev::Suspend);
+                    return LRESULT(1);
+                }
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
                     if let Some(event) = power_event(l.0 as *const POWERBROADCAST_SETTING) {

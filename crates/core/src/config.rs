@@ -502,6 +502,8 @@ pub struct General {
     #[serde(deserialize_with = "percent")]
     pub size: f32,
     pub replace_taskbar: bool,
+    /// Windows 10 S3 workaround: let Explorer own the bar across sleep.
+    pub release_on_sleep: bool,
     pub win_key: bool,
     pub desk_keys: bool,
     /// With Ctrl+Win, switch between the standard and focus bar profiles.
@@ -1892,6 +1894,7 @@ impl Default for General {
             name: String::new(),
             size: 100.0,
             replace_taskbar: true,
+            release_on_sleep: false,
             win_key: true,
             desk_keys: false,
             profile_key: ProfileKey::Off,

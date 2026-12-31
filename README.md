@@ -272,6 +272,15 @@ To verify that GitHub built the executable from this fork, run:
 
 Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
 
+If you run Smooth on Windows 10 and see a black screen after S3 sleep, try setting
+`release_on_sleep = true` under `[general]` in `config.toml`. This experimental workaround
+hands the taskbar back to Windows for sleep and waits five seconds after wake before
+rebuilding Smooth. It is off by default and has no effect on Windows 11.
+
+Start also understands calendar time zones. Try `09:00 America/New_York to Asia/Tokyo`
+or `time in Nepal Standard Time`. Use a Windows time zone ID or a supported city;
+the conversion follows the source city's current date and daylight saving rules.
+
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.

@@ -348,6 +348,40 @@ struct TrayMenu {
 const PAINT_AGAIN: u32 = 8;
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+
+/// A display change or config reload can arrive before the resume broadcast.
+/// In that interval Explorer must remain in charge, including on a second sleep.
+#[derive(Default)]
+enum SleepHandoff {
+    #[default]
+    Idle,
+    Asleep,
+    Waking(Instant),
+}
+
+impl SleepHandoff {
+    fn suspend(&mut self, enabled: bool) -> bool {
+        let release = matches!(self, Self::Idle) && enabled;
+        if release || matches!(self, Self::Waking(_)) {
+            *self = Self::Asleep;
+        }
+        release
+    }
+
+    fn wake(&mut self, now: Instant) {
+        if matches!(self, Self::Asleep) {
+            *self = Self::Waking(now + Duration::from_secs(5));
+        }
+    }
+
+    fn ready(&mut self, now: Instant) -> bool {
+        if matches!(self, Self::Waking(until) if now >= *until) {
+            *self = Self::Idle;
+        }
+        matches!(self, Self::Idle)
+    }
+}
+
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
@@ -688,6 +722,7 @@ pub struct App {
     said: Option<RecentNotice>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
+    sleep_handoff: SleepHandoff,
     /// How often in a row not everything could be painted.
     unpainted: u32,
     pub tray_click: Option<(tray::IconId, Instant)>,
@@ -910,6 +945,7 @@ impl App {
             used: (String::new(), util::now()),
             said: None,
             failed: 0,
+            sleep_handoff: SleepHandoff::default(),
             unpainted: 0,
             tray_click: None,
             launch_click: None,
@@ -1937,7 +1973,16 @@ impl App {
                 }
                 self.later(Tick::Calendars, 250);
             }
+            Ev::Suspend => {
+                let enabled = self.st.cfg.general.release_on_sleep && !self.run.trial && !self.run.hands_off && self.st.cfg.replaces_taskbar() && !util::win11();
+                if self.sleep_handoff.suspend(enabled) {
+                    self.release_for_sleep();
+                } else if self.power() {
+                    self.refresh_power();
+                }
+            }
             Ev::Resumed => {
+                self.sleep_handoff.wake(Instant::now());
                 self.after(Tick::Display, 800);
                 self.later(Tick::WakeDisplay, 5000);
                 self.after(Tick::Minute, 0);
@@ -1955,6 +2000,7 @@ impl App {
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
+                    self.sleep_handoff.wake(Instant::now());
                     // Do not replay a queued warning if AC was restored while asleep.
                     self.power();
                     self.after(Tick::Display, 1500);
@@ -3337,7 +3383,28 @@ impl App {
         // The screens may still be waking up.
         self.after(Tick::Display, 2000);
     }
+    fn release_for_sleep(&mut self) {
+        self.close(false);
+        self.shown = Shown::default();
+        self.active = false;
+        self.tray_hover.end();
+        keys::stop();
+        tray::stop();
+        self.st.tray.clear();
+        self.st.badges.clear();
+        self.st.progress.clear();
+        self.screens.clear();
+        self.st.bars.clear();
+        self.banners();
+        // Keep the message host alive. Reuse the no-display recovery path so
+        // hooks and the replacement tray only return after a successful build.
+        self.failed = GIVE_BACK;
+        taskbar::give_back(Duration::from_millis(300));
+    }
     fn start_over(&mut self) {
+        if !self.sleep_handoff.ready(Instant::now()) {
+            return;
+        }
         self.leave_start_hover();
         self.placements.clear();
         self.bar_toggle = BarToggle::default();
@@ -6116,6 +6183,29 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sleep_handoff_waits_through_early_display_changes_and_repeated_sleep() {
+        assert!(!Config::default().general.release_on_sleep);
+        let cfg = Config::parse("[general]\nrelease_on_sleep = true");
+        let mut sleep = SleepHandoff::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        assert!(!sleep.suspend(false));
+        assert!(sleep.ready(at(0)));
+        assert!(sleep.suspend(cfg.general.release_on_sleep));
+        assert!(!sleep.suspend(true));
+        assert!(!sleep.ready(at(60)));
+        sleep.wake(at(60));
+        assert!(!sleep.ready(at(61)));
+        assert!(!sleep.suspend(false));
+        assert!(!sleep.ready(at(65)));
+        sleep.wake(at(70));
+        sleep.wake(at(72));
+        assert!(!sleep.ready(at(74)));
+        assert!(sleep.ready(at(75)));
+        assert!(sleep.ready(at(76)));
+    }
 
     #[test]
     fn launches_check_stacking_without_reclaiming_focus() {

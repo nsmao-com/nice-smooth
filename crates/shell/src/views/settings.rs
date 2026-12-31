@@ -420,6 +420,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "general.clock",
             "general.week_starts_monday",
             "general.replace_taskbar",
+            "general.release_on_sleep",
             "games.step_aside",
             "tools.task_manager",
             "tools.file_manager",
