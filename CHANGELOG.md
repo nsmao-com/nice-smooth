@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.55
+
+### Nice Smooth
+
+- Two fixed bars now pair a top menu bar with a floating, centred Dock. Click the active app's name for its Smooth menu. Prefer the old full-width bars? Choose Classic under Bar → Position.
+- Settings now has tabs within each category. Go straight to Window previews, Tray icons, Dynamic Island or Music, or use All and search across groups.
+- Right-click the background of a clock, music player or other supported island to jump to its settings tab. The existing Configure command still takes you to its position on the bar (#1927).
+- Hover over the clock to see up to three other time zones and their current UTC offsets. Choose them in Islands → Clock and status. Windows supplies the daylight-saving rules (#2305).
+- In More apps, moving between window previews no longer repeats the full opening delay. Your chosen delay still applies to the first preview (#2304).
+- Older tray apps that read the pointer position from the Windows message queue get a fresh position for their context menus (#2303).
+- Start can match hiragana to katakana and search Korean app names and aliases by their initial consonants (#2090).
+- When Smooth takes over from Explorer, maximised windows now refresh their edges to clear a leftover taskbar gap without moving or taking focus (#2308).
+- Volume and brightness controls shrink to fit a short pill before pushing nearby apps aside (#2309).
+- The music pill keeps room for lyrics while they load, so the bar shifts less when the first line arrives (#2306, #2233).
+
 ## 0.6.54
 
 ### Nice Smooth
