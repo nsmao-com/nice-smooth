@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.53
+
+### Nice Smooth
+
+- Choose one of three fixed sizes for Start. Searching no longer changes the panel size in this mode (#2289).
+- The glass behind the bar fills the gap where Windows still reserves space for its hidden taskbar, without taking extra room from apps (#2287).
+- When scrolling through Alt+Tab, a stationary pointer no longer takes back the selection as cards move. Touchpad momentum is less likely to skip a window (#2060, #2227).
+- The input language pill fits its label and updates promptly when you switch layouts several times in the same window (#2291).
+- Under Apps and windows, choose whether to open new windows or also bring existing windows to the screen you clicked. Full-screen windows stay put (#2290).
+- If Windows locks a file during an update or rollback, Smooth tries to restore the executable at its original location before giving up (#1908).
+- When an active Windows VPN uses a separate local phone book, the VPN panel can also find other profiles in that book (#2292).
+- A screenshot card now replaces a queued Snipping Tool banner as well as one already on screen. The original notification stays in history.
+- Do not disturb and focus sessions keep login codes and screenshots out of the pill. Screenshot previews also respect quiet screen sharing.
+- Under Notifications → Sound, choose Windows to hear the system notification sound for new messages. Try it with the top island preview. Off by default (#1913).
+
 ## 0.6.52
 
 ### Nice Smooth
