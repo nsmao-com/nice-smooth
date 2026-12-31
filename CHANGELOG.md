@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.58
+
+### Nice Smooth
+
+- In Home → Stash and Win+V, use Ctrl or Shift to select several items and copy or paste them together. Text follows selection order. Select files and images separately from text (#2332).
+- New configurations use Windows activity records to show microphone use. Smooth no longer opens microphone sessions by default, and existing choices are preserved (#2333).
+- Softer shadows around floating panels and the bar reduce dark edges and patches. Offline previews use the same falloff (#2336).
+- The white-edge workaround for maximised windows now works with two bars when every display has a fixed bottom bar and space is reserved (#2312).
+- When a newly launched app has focus but is hidden behind an ordinary window, Smooth checks its position in the stack once. It leaves always-on-top windows and later selections alone (#2312).
+- Under Apps and windows → Apps, choose Minimize all to put away an active group in one click. Click again to restore just the windows put away by that click (#2339).
+- Clicking a task button with a pending dialog brings the question forward instead of cycling or minimising. Windows handles switching to the Open With picker (#2340).
+- Under Apps and windows → Switch windows, try Let Windows restore minimized windows if a remote desktop freezes after switching back. This also works with Smooth's Alt+Tab turned off (#2344).
+- Tray refresh and startup recovery now retry icons whose app registered a callback before the first picture arrived (#2342).
+- Choose Bottom center in Start and search to keep Start and search results above the lower screen edge, even with the taskbar at the top or a separate Dock below (#2259).
+
 ## 0.6.57
 
 ### Nice Smooth
