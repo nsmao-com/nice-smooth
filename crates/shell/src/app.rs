@@ -5577,6 +5577,12 @@ impl App {
         let was = self.st.cfg.clone();
         let private = self.st.private_previews(self.st.monitor);
         f(&mut self.st.cfg);
+        self.changed(was, private);
+    }
+
+    /// Apply the side effects shared by every settings mutation without making
+    /// each caller capture another copy of the complete configuration.
+    fn changed(&mut self, was: Config, private: bool) {
         self.st.cfg.repair();
         let now = self.st.cfg.clone();
         if was == now {

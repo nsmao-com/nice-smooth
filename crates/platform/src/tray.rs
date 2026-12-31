@@ -3,6 +3,7 @@
 use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
 use crate::Post;
+use smooth_core::config::tray_key;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -106,12 +107,12 @@ fn pin_key(r: &Request, by_guid: bool, path: &str) -> String {
     }
     let h = hwnd(r.hwnd);
     if !path.is_empty() {
-        return format!("app:{}:{}", crate::util::file_stem(path).to_lowercase(), r.uid);
+        return tray_key(&format!("app:{}", crate::util::file_stem(path).to_lowercase()), r.uid);
     }
     // A higher-integrity process may not allow a query for its executable.
     let mut name = [0u16; 256];
     let len = unsafe { GetClassNameW(h, &mut name) };
-    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
+    tray_key(&format!("class:{}", String::from_utf16_lossy(&name[..len as usize])), r.uid)
 }
 
 #[derive(Clone, Debug, PartialEq)]

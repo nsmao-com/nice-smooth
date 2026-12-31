@@ -1431,6 +1431,11 @@ impl Bar {
             crate::folders::repair(&mut self.folders, &pins.clone().cloned().collect::<Vec<_>>());
         }
         self.profiles.retain(|id, _| pins.clone().chain(&self.hidden_apps).any(|p| p == id) || self.start_pins.as_ref().is_some_and(|s| s.contains(id)));
+        for keys in [&mut self.tray_pins, &mut self.tray_order, &mut self.tray_hidden] {
+            let mut seen = std::collections::HashSet::new();
+            *keys = keys.iter().map(|k| lasting_tray_key(k)).filter(|k| seen.insert(k.clone())).collect();
+        }
+        self.tray_hidden.retain(|k| !self.tray_pins.contains(k));
         self.distance = if self.distance.is_finite() { self.distance.clamp(0.0, Bar::DISTANCE_MAX).round() } else { 8.0 };
         self.strip_distance = self.strip_distance.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, Self::DISTANCE_MAX).round());
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
@@ -1439,6 +1444,17 @@ impl Bar {
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         self.icon_spacing = if self.icon_spacing.is_finite() { self.icon_spacing.clamp(Bar::SPACING_MIN, Bar::SPACING_MAX).round() } else { Bar::SPACING_DEFAULT };
     }
+}
+
+/// Numeric tray ids above 16 bits are commonly window handles or addresses,
+/// which change every time the owner restarts. Match those icons by owner only.
+pub fn tray_key(owner: &str, number: u32) -> String {
+    if number > 0xFFFF { format!("{owner}:any") } else { format!("{owner}:{number}") }
+}
+fn lasting_tray_key(key: &str) -> String {
+    if key.starts_with("guid:") { return key.to_owned(); }
+    let Some((owner, number)) = key.rsplit_once(':') else { return key.to_owned() };
+    tray_key(owner, number.parse().unwrap_or(0))
 }
 
 /// Where a tray icon on the pointer would go.
@@ -3568,5 +3584,13 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
         assert_eq!(c.look.colour, 0);
         assert_eq!(Config::parse("[look]\ncolour = 150\n").look.colour, 100);
+    }
+    #[test]
+    fn unstable_tray_numbers_collapse_to_a_restart_safe_key() {
+        assert_eq!(tray_key("app:chat", 1), "app:chat:1");
+        assert_eq!(tray_key("app:chat", 0x1_0000), "app:chat:any");
+        let c = Config::parse("[bar]\ntray_pins=['app:chat:70000','guid:abc']\ntray_hidden=['app:chat:70000','app:old:2']");
+        assert_eq!(c.bar.tray_pins, ["app:chat:any", "guid:abc"]);
+        assert_eq!(c.bar.tray_hidden, ["app:old:2"]);
     }
 }
