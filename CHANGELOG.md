@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.59
+
+### Nice Smooth
+
+- Place the pill at the top center of each display, independently of the bar. Choose the pill alone to keep the Windows taskbar instead (#2348).
+- Under Apps and windows → Window previews, switch to a list of titles. Keep your sorting, keyboard navigation and window controls without loading thumbnails (#2360).
+- Select a display under Bar and fine-tune its scale from 70% to 150%. Automatic follows the general setting again (#2358).
+- With the background set to When maximised, the glass expands from a rounded strip and folds back when you restore the window. Reduced motion skips the transition (#2363).
+- Open Quick settings and its subpages at the pill, including with Win+A. This choice is independent of where Start opens (#2304).
+- Turn off progress bars under app icons without losing unread badges, running indicators or the separate progress island (#2366).
+- Before you arrange Start, choose whether to use taskbar pins there. Turn this off for a clean slate or import your Windows Start pins. Existing Start folders stay intact (#2281).
+- If a player reports no song duration, the lyrics panel explains what is missing and checks again while you listen. A short preview no longer blocks a lookup for the full song (#2367).
+- When a lyrics request fails, retry directly in the player or Home instead of waiting for the automatic retry. Songs with no matching lyrics have a separate message.
+- While playback follows the local clock, routine position updates skip repeated requests for media controls and session details. Playback changes and commands still get a full check (#2300).
+
 ## 0.6.58
 
 ### Nice Smooth
