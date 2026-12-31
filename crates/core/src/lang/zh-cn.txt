@@ -842,6 +842,7 @@ Starts by itself = 自动开始
 Break = 休息
 Remind before events = 日程开始前提醒
 Civil Hijri = 伊斯兰民用历
+Chinese lunar calendar = 农历
 Tabular dates, not moon sightings = 按历表推算，可能与实际观月日期不同
 Bengali calendar = 孟加拉历
 Bangladesh, 2019 revision = 孟加拉国，2019 年修订版

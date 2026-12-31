@@ -146,8 +146,8 @@ choice!(
     Percentage { Always, Low, Never }
 );
 choice!(
-    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
-    DateShows { Day, Windows, Full, Off }
+    /// Date on the bar, independent of the calendars shown in the flyout.
+    DateShows { Day, Windows, Full, Lunar, Hijri, Bangla, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -1653,6 +1653,7 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    pub lunar: bool,
     pub hijri: bool,
     pub bangla: bool,
     pub focus_minutes: i64,
@@ -2094,6 +2095,7 @@ impl Default for Home {
             todo: true,
             notifications: true,
             calendar: true,
+            lunar: false,
             hijri: false,
             bangla: false,
             focus_minutes: 25,

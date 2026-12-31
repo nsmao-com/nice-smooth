@@ -340,10 +340,12 @@ macro_rules! picks {
 
 /// A way to show the date is called what it looks like today.
 pub fn date_name(st: &State, d: DateShows) -> String {
-    if d == DateShows::Off {
-        tr("Off").into()
-    } else {
-        st.bar_date(d)
+    match d {
+        DateShows::Off => tr("Off").into(),
+        DateShows::Lunar => format!("{} ({})", tr("Chinese lunar calendar"), st.bar_date(d)),
+        DateShows::Hijri => format!("{} ({})", tr("Civil Hijri"), st.bar_date(d)),
+        DateShows::Bangla => format!("{} ({})", tr("Bengali calendar"), st.bar_date(d)),
+        _ => st.bar_date(d),
     }
 }
 
@@ -610,6 +612,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.todo",
             "home.notifications",
             "home.calendar",
+            "home.lunar",
             "home.hijri",
             "home.bangla",
             "home.focus_minutes",
@@ -1686,6 +1689,7 @@ fn home(l: &mut List) {
     l.pick(tr("Break after focus"), tr("Starts by itself"), picks!(cfg.home.break_minutes, home.break_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15));
     l.group(tr("Calendar"));
     l.section(tr("Calendar"));
+    l.toggle(tr("Chinese lunar calendar"), "1901 – 2100", cfg.home.lunar, |c| c.home.lunar ^= true);
     l.toggle(tr("Civil Hijri"), tr("Tabular dates, not moon sightings"), cfg.home.hijri, |c| c.home.hijri ^= true);
     l.toggle(tr("Bengali calendar"), tr("Bangladesh, 2019 revision"), cfg.home.bangla, |c| c.home.bangla ^= true);
     l.pick(tr("Remind before events"), tr("Minutes"), picks!(cfg.home.remind_minutes, home.remind_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15, "30" => 30, "60" => 60));

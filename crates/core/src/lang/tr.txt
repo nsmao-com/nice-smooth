@@ -844,6 +844,7 @@ Starts by itself = Kendiliğinden başlar
 Break = Mola
 Remind before events = Etkinliklerden önce anımsat
 Civil Hijri = Sivil Hicri takvim
+Chinese lunar calendar = Çin ay takvimi
 Tabular dates, not moon sightings = Ay gözlemine değil, hesaplamaya dayanır
 Bengali calendar = Bengal takvimi
 Bangladesh, 2019 revision = Bangladeş, 2019 düzenlemesi

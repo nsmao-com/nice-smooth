@@ -844,6 +844,7 @@ Starts by itself = Начинается сам
 Break = Перерыв
 Remind before events = Напоминать о событиях заранее
 Civil Hijri = Гражданская хиджра
+Chinese lunar calendar = Китайский лунный календарь
 Tabular dates, not moon sightings = Даты по расчёту, а не по наблюдениям Луны
 Bengali calendar = Бенгальский календарь
 Bangladesh, 2019 revision = Бангладеш, редакция 2019 года

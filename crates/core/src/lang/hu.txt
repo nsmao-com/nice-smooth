@@ -841,6 +841,7 @@ Starts by itself = Magától elindul
 Break = Szünet
 Remind before events = Emlékeztetés események előtt
 Civil Hijri = Polgári iszlám naptár
+Chinese lunar calendar = Kínai holdnaptár
 Tabular dates, not moon sightings = Számított dátumok, nem holdmegfigyelés alapján
 Bengali calendar = Bengáli naptár
 Bangladesh, 2019 revision = Banglades, 2019-es változat

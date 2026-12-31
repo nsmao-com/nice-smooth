@@ -418,7 +418,12 @@ pub fn draw(ui: &mut Ui, w: &What) {
 }
 
 fn clock_rows(t: &str) -> bool {
-    t.contains('\t') && (2..=4).contains(&t.lines().count()) && t.lines().skip(1).all(|s| s.contains('\t') && s.contains("  UTC"))
+    use smooth_core::i18n::tr;
+    t.contains('\t')
+        && (2..=7).contains(&t.lines().count())
+        && t.lines()
+            .skip(1)
+            .all(|s| s.split_once('\t').is_some_and(|(name, value)| value.contains("  UTC") || [tr("Chinese lunar calendar"), tr("Civil Hijri"), tr("Bengali calendar")].contains(&name)))
 }
 
 pub use bar::singing;
@@ -544,6 +549,25 @@ mod tests {
         st.cfg.bar.on_screen("tv", |s| s.private_previews = false);
         assert!(paint(&st, 1, What::Clips).spots.iter().any(|s| matches!(s.act, Act::QrCopy)));
         assert!(st.stash.get(id).is_some());
+    }
+
+    #[test]
+    fn alternate_clock_dates_use_today_while_the_calendar_browses_elsewhere() {
+        use smooth_core::config::{Config, DateShows};
+        use smooth_core::date::Date;
+        let mut st = crate::ui::tests::state();
+        st.now = Date::new(2024, 2, 10).at(720);
+        st.day = Date::new(2024, 9, 17);
+        st.cfg = Config::parse("[home]\nlunar=true\nhijri=true\nbangla=true\n[status]\ndate='lunar'");
+        assert_eq!(st.bar_date(st.cfg.status.date), "正月初一");
+        let tip = bar::clock_tip(&st, "Today".into(), st.now);
+        assert!(clock_rows(&tip) && tip.contains("甲辰年 正月初一") && !tip.contains("八月十五"));
+        assert!(tip.contains(&st.bar_date(DateShows::Hijri)) && tip.contains(&st.bar_date(DateShows::Bangla)));
+        st.cfg.status.world = ["China Standard Time", "UTC", "Tokyo Standard Time"].map(String::from);
+        let tip = bar::clock_tip(&st, "Today".into(), st.now);
+        assert_eq!(tip.lines().count(), 7);
+        assert!(clock_rows(&tip));
+        assert!(!clock_rows("Title\nUnrelated\ttext"));
     }
 
     #[test]

@@ -21,20 +21,26 @@ const EVENT: f32 = 40.0;
 const EVENTS: usize = 4;
 const DATE_ROW: f32 = 22.;
 
-fn extra_dates(st: &State) -> impl Iterator<Item = (&'static str, String)> {
+pub(super) fn extra_dates(st: &State, day: smooth_core::date::Date) -> impl Iterator<Item = (&'static str, String)> {
     let h = &st.cfg.home;
-    [(tr("Civil Hijri"), h.hijri.then(|| st.day.civil_hijri()).flatten()), (tr("Bengali calendar"), h.bangla.then(|| st.day.bangla()).flatten())]
-        .into_iter()
-        .filter_map(|(label, date)| Some((label, date?)))
+    [
+        (tr("Chinese lunar calendar"), h.lunar.then(|| day.lunar(true)).flatten()),
+        (tr("Civil Hijri"), h.hijri.then(|| day.civil_hijri()).flatten()),
+        (tr("Bengali calendar"), h.bangla.then(|| day.bangla()).flatten()),
+    ]
+    .into_iter()
+    .filter_map(|(label, date)| Some((label, date?)))
 }
 
-fn date_height(st: &State) -> f32 {
+fn date_count(st: &State) -> usize {
     let h = &st.cfg.home;
-    let count = usize::from(h.hijri) + usize::from(h.bangla);
-    if count == 0 {
-        0.
-    } else {
-        8. + DATE_ROW * count as f32
+    usize::from(h.lunar) + usize::from(h.hijri) + usize::from(h.bangla)
+}
+fn date_height(st: &State) -> f32 {
+    match date_count(st) {
+        0 => 0.,
+        1 => 8. + DATE_ROW,
+        _ => 8. + 2. * DATE_ROW,
     }
 }
 
@@ -928,10 +934,12 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>, compa
     ui.text(&title, t, 14.0, 600, c.text);
 
     let mut selected = long_date(st.day);
-    if date_height(st) > 0. {
-        let mut dates = a.cut_top(date_height(st)).inset(0., 4.);
-        for (label, value) in extra_dates(st) {
-            let mut r = dates.cut_top(DATE_ROW).inset(6., 0.);
+    let count = date_count(st);
+    if count > 0 {
+        let mut dates = a.cut_top(date_height(st)).inset(0., if count == 3 { 0. } else { 4. });
+        let row_h = dates.h / count as f32;
+        for (label, value) in extra_dates(st, st.day) {
+            let mut r = dates.cut_top(row_h).inset(6., 0.);
             let vw = (ui.p.measure(&value, 12.5, 600) + 12.).min(r.w * 0.65);
             let vr = r.cut_right(vw);
             ui.text(label, r, 12., 400, c.dim);
@@ -1363,8 +1371,8 @@ mod tests {
         let (mut st, easel) = (state(), Easel::new());
         st.day = smooth_core::date::Date::new(2024, 4, 10);
         assert_eq!(date_height(&st), 0.);
-        for (hijri, bangla) in [(true, false), (false, true), (true, true)] {
-            (st.cfg.home.hijri, st.cfg.home.bangla) = (hijri, bangla);
+        for (lunar, hijri, bangla) in [(true, false, false), (false, true, false), (false, false, true), (false, true, true), (true, true, true)] {
+            (st.cfg.home.lunar, st.cfg.home.hijri, st.cfg.home.bangla) = (lunar, hijri, bangla);
             for (height, split) in [(1080., false), (540., false), (540., true)] {
                 let ctx = screen(height);
                 st.cfg.bar.split = split;
@@ -1373,6 +1381,7 @@ mod tests {
                     let bounds = if home { size(&st, ctx) } else { month_size(&st, ctx) };
                     let out = easel.draw(&st, ctx, bounds, if home { draw } else { month });
                     let chosen = out.spots.iter().find(|s| matches!(s.act, Act::Day(d) if d == st.day) && matches!(s.role, Role::Radio(true))).unwrap();
+                    assert_eq!(chosen.label.contains("甲辰年 三月初二"), lunar);
                     assert_eq!(chosen.label.contains("1 Shawwal 1445"), hijri);
                     assert_eq!(chosen.label.contains("27 Chaitra 1430"), bangla);
                     let field = out.spots.iter().find(|s| matches!(s.act, Act::Field(Field::Agenda))).unwrap().r;
@@ -1381,7 +1390,7 @@ mod tests {
             }
         }
         st.day = st.day.add(4);
-        assert!(extra_dates(&st).any(|(_, d)| d == "1 Boishakh 1431"));
+        assert!(extra_dates(&st, st.day).any(|(_, d)| d == "1 Boishakh 1431"));
     }
     #[test]
     fn the_month_of_the_clock_keeps_its_height() {

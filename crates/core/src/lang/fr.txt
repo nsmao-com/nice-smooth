@@ -840,6 +840,7 @@ Starts by itself = Démarre toute seule
 Break = Pause
 Remind before events = Rappeler avant les événements
 Civil Hijri = Hégire civile
+Chinese lunar calendar = Calendrier lunaire chinois
 Tabular dates, not moon sightings = Dates calculées, sans observation de la lune
 Bengali calendar = Calendrier bengali
 Bangladesh, 2019 revision = Bangladesh, révision de 2019

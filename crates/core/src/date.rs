@@ -3,6 +3,34 @@ use serde::{Deserialize, Serialize};
 
 pub const DAY: i64 = 86_400;
 
+// Calendar facts from System.Globalization.ChineseLunisolarCalendar, lunar years 1901–2100.
+// For each year: (ToDateTime(year, 1, 1).DayOfYear - 1) << 17 | GetLeapMonth(year) << 13
+// | one bit per chronological month, low bit first, set when GetDaysInMonth is 30 rather than 29.
+// This makes lookup independent of Windows locale, time zone and any installed runtime.
+#[rustfmt::skip]
+const LUNAR_YEARS: [u32; 200] = [
+    0x620752, 0x4c0ea5, 0x38d64a, 0x5c064b, 0x440a9b, 0x30b556, 0x56056a, 0x400b59, 0x2a7752, 0x500752, // 1901
+    0x3afb25, 0x600b25, 0x480a4b, 0x32d4ab, 0x5802ad, 0x42056b, 0x2c6b69, 0x520da9, 0x3f1d92, 0x640e92, // 1911
+    0x4c0d25, 0x36da4d, 0x5c0a56, 0x4602b6, 0x2eb5b5, 0x5606d4, 0x400ea9, 0x2c7e92, 0x500e92, 0x3aed26, // 1921
+    0x5e052b, 0x480a57, 0x32d2b6, 0x580b5a, 0x4406d4, 0x2e8ec9, 0x520749, 0x3d1693, 0x620a93, 0x4c052b, // 1931
+    0x34ea5b, 0x5a0aad, 0x46056a, 0x30bb55, 0x560ba4, 0x400b49, 0x2a7a93, 0x500a95, 0x39152d, 0x5e0536, // 1941
+    0x480aad, 0x34d5aa, 0x5805b2, 0x420da5, 0x2e9d4a, 0x540d4a, 0x3d2a95, 0x600a97, 0x4c0556, 0x36eab5, // 1951
+    0x5a0ad5, 0x4606d2, 0x30aea5, 0x560ea5, 0x40064a, 0x288c97, 0x4e0a9b, 0x3b155a, 0x5e056a, 0x480b69, // 1961
+    0x34d752, 0x5a0b52, 0x420b25, 0x2cb64b, 0x520a4b, 0x3d34ab, 0x6002ad, 0x4a056d, 0x36eb69, 0x5c0da9, // 1971
+    0x460d92, 0x30bd25, 0x560d25, 0x417a4d, 0x640a56, 0x4e02b6, 0x38e5b5, 0x5e06d5, 0x480ea9, 0x34de92, // 1981
+    0x5a0e92, 0x440d26, 0x2c8a56, 0x500a57, 0x3d34d6, 0x62035a, 0x4a06d5, 0x36d6c9, 0x5c0749, 0x460693, // 1991
+    0x2eb52b, 0x54052b, 0x3e0a5b, 0x2a755a, 0x4e056a, 0x391b55, 0x600ba4, 0x4a0b49, 0x32da93, 0x580a95, // 2001
+    0x42052d, 0x2caaad, 0x500ab5, 0x3d55aa, 0x6205d2, 0x4c0da5, 0x36fd4a, 0x5c0d4a, 0x460c95, 0x30b52e, // 2011
+    0x540556, 0x3e0ab5, 0x2a75b2, 0x5006d2, 0x38eea5, 0x5e0725, 0x48064b, 0x32cc97, 0x560cab, 0x42055a, // 2021
+    0x2c8ad6, 0x520b69, 0x3d9752, 0x620b52, 0x4c0b25, 0x36fa4b, 0x5a0a4b, 0x4404ab, 0x2ec55b, 0x5405ad, // 2031
+    0x3e0b6a, 0x2a7b52, 0x500d92, 0x3b1d25, 0x5e0d25, 0x480a55, 0x32d4ad, 0x5804b6, 0x4005b5, 0x2c8daa, // 2041
+    0x520ec9, 0x3f3e92, 0x620e92, 0x4c0d26, 0x36ea56, 0x5a0a57, 0x4404d6, 0x2ea6d5, 0x540755, 0x400749, // 2051
+    0x288e93, 0x4e0693, 0x39152b, 0x5e052b, 0x460a5b, 0x32d55a, 0x58056a, 0x420b65, 0x2cb74a, 0x520b4a, // 2061
+    0x3d3a95, 0x620a95, 0x4a052d, 0x34eaad, 0x5a0ab5, 0x4605aa, 0x2eaba5, 0x540da5, 0x400d4a, 0x2a9c95, // 2071
+    0x4e0c96, 0x39194e, 0x5e0556, 0x480ab5, 0x32d5b2, 0x5806d2, 0x420ea5, 0x2eae4a, 0x50068b, 0x3b2c97, // 2081
+    0x6004ab, 0x4a055b, 0x34ead6, 0x5a0b6a, 0x460752, 0x30b725, 0x540b45, 0x3e0a8b, 0x28749b, 0x4e04ab, // 2091
+];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Date {
     pub y: i32,
@@ -65,6 +93,53 @@ impl Date {
     }
     pub fn key(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
+    }
+    /// The Gregorian year of lunar New Year, numbered month, leap marker and day.
+    fn lunar_parts(self) -> Option<(i32, usize, bool, usize)> {
+        if !(1901..=2101).contains(&self.y) {
+            return None;
+        }
+        let days = self.days();
+        for year in [self.y, self.y - 1] {
+            let Some(&entry) = LUNAR_YEARS.get((year - 1901) as usize) else { continue };
+            let mut offset = days - Self::new(year, 1, 1).days() - i64::from(entry >> 17);
+            if offset < 0 {
+                continue;
+            }
+            let leap = ((entry >> 13) & 15) as usize;
+            for index in 1..=12 + usize::from(leap != 0) {
+                let len = 29 + i64::from((entry >> (index - 1)) & 1);
+                if offset < len {
+                    let month = index - usize::from(leap != 0 && index >= leap);
+                    return Some((year, month, index == leap, offset as usize + 1));
+                }
+                offset -= len;
+            }
+            break;
+        }
+        None
+    }
+    pub fn lunar(self, with_year: bool) -> Option<String> {
+        let (year, month, leap, day) = self.lunar_parts()?;
+        let traditional = crate::i18n::language_code() == "zh-tw";
+        let months = ["正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", if traditional { "臘" } else { "腊" }];
+        let days = [
+            "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十", "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十", "廿一", "廿二", "廿三",
+            "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十",
+        ];
+        let prefix = match (leap, traditional) {
+            (true, true) => "閏",
+            (true, false) => "闰",
+            _ => "",
+        };
+        let mut date = String::new();
+        if with_year {
+            let cycle = (year - 4) as usize;
+            date.push("甲乙丙丁戊己庚辛壬癸".chars().nth(cycle % 10)?);
+            date.push("子丑寅卯辰巳午未申酉戌亥".chars().nth(cycle % 12)?);
+            date.push_str("年 ");
+        }
+        Some(format!("{date}{prefix}{}月{}", months[month - 1], days[day - 1]))
     }
     /// Civil (Friday epoch) Hijri calendar. This is a day label, not a prediction of moon visibility.
     pub fn civil_hijri(self) -> Option<String> {
@@ -222,6 +297,39 @@ pub fn exact(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lunar_years_roll_at_spring_festival_and_repeat_the_leap_month() {
+        assert_eq!(Date::new(1901, 2, 18).lunar_parts(), None);
+        assert_eq!(Date::new(1901, 2, 19).lunar_parts(), Some((1901, 1, false, 1)));
+        assert_eq!(Date::new(2024, 2, 9).lunar_parts(), Some((2023, 12, false, 30)));
+        assert_eq!(Date::new(2024, 2, 10).lunar(true).as_deref(), Some("甲辰年 正月初一"));
+        assert_eq!(Date::new(2024, 9, 17).lunar(false).as_deref(), Some("八月十五"));
+        assert_eq!(Date::new(2025, 7, 25).lunar_parts(), Some((2025, 6, true, 1)));
+        assert_eq!(Date::new(2025, 8, 23).lunar_parts(), Some((2025, 7, false, 1)));
+        assert_eq!(Date::new(2033, 12, 22).lunar_parts(), Some((2033, 11, true, 1)));
+        assert_eq!(Date::new(2101, 1, 28).lunar_parts(), Some((2100, 12, false, 29)));
+        assert_eq!(Date::new(2101, 1, 29).lunar_parts(), None);
+    }
+    #[test]
+    fn lunar_months_span_the_supported_range_without_gaps() {
+        let mut d = Date::new(1901, 2, 19);
+        for year in 1901..=2100 {
+            let mut month = 1;
+            while let Some((y, m, leap, day)) = d.lunar_parts() {
+                if y != year {
+                    break;
+                }
+                assert_eq!((m, day), (month - usize::from(leap), 1));
+                month += usize::from(!leap);
+                d = d.add(29);
+                if d.lunar_parts().is_some_and(|(_, _, _, day)| day == 30) {
+                    d = d.add(1);
+                }
+            }
+            assert_eq!(month, 13);
+        }
+        assert_eq!(d, Date::new(2101, 1, 29));
+    }
     #[test]
     fn civil_hijri_includes_the_last_day_of_leap_years() {
         let epoch = Date::new(622, 7, 19);

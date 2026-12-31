@@ -1723,6 +1723,9 @@ impl State {
             DateShows::Day => format!("{d} {}", day.d),
             DateShows::Windows => os::util::short_date(day),
             DateShows::Full => format!("{d} {}", os::util::short_date(day)),
+            DateShows::Lunar => day.lunar(false).unwrap_or_default(),
+            DateShows::Hijri => day.civil_hijri().unwrap_or_default(),
+            DateShows::Bangla => day.bangla().unwrap_or_default(),
             DateShows::Off => String::new(),
         }
     }

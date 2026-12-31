@@ -844,6 +844,7 @@ Starts by itself = Tự bắt đầu
 Break = Nghỉ
 Remind before events = Nhắc trước sự kiện
 Civil Hijri = Lịch Hijri dân sự
+Chinese lunar calendar = Âm lịch Trung Quốc
 Tabular dates, not moon sightings = Ngày tính theo bảng, không theo quan sát trăng
 Bengali calendar = Lịch Bengal
 Bangladesh, 2019 revision = Bangladesh, bản sửa đổi năm 2019

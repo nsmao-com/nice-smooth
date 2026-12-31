@@ -843,6 +843,7 @@ Starts by itself = Beginnt von selbst
 Break = Pause
 Remind before events = Vor Terminen erinnern
 Civil Hijri = Islamischer Kalender
+Chinese lunar calendar = Chinesischer Mondkalender
 Tabular dates, not moon sightings = Tabellarisch berechnet, nicht nach Mondsichtung
 Bengali calendar = Bengalischer Kalender
 Bangladesh, 2019 revision = Bangladesch, Fassung von 2019

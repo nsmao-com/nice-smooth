@@ -842,6 +842,7 @@ Starts by itself = Zaczyna się sama
 Break = Przerwa
 Remind before events = Przypominaj przed wydarzeniami
 Civil Hijri = Kalendarz hidżry
+Chinese lunar calendar = Chiński kalendarz księżycowy
 Tabular dates, not moon sightings = Daty obliczone, bez obserwacji Księżyca
 Bengali calendar = Kalendarz bengalski
 Bangladesh, 2019 revision = Bangladesz, wersja z 2019 r.

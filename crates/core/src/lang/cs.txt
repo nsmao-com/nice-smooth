@@ -843,6 +843,7 @@ Starts by itself = Začne sama
 Break = Přestávka
 Remind before events = Připomenout události předem
 Civil Hijri = Islámský občanský kalendář
+Chinese lunar calendar = Čínský lunární kalendář
 Tabular dates, not moon sightings = Podle výpočtu, ne podle pozorování Měsíce
 Bengali calendar = Bengálský kalendář
 Bangladesh, 2019 revision = Bangladéš, úprava z roku 2019

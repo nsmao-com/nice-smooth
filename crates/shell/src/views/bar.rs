@@ -1271,7 +1271,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let long = smooth_core::i18n::long_date(day);
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
             let mut tip = smooth_core::i18n::capital(&long);
-            if f.ui.is_some() && st.cfg.status.world.iter().any(|s| !s.is_empty()) {
+            let h = &st.cfg.home;
+            if f.ui.is_some() && (h.lunar || h.hijri || h.bangla || st.cfg.status.world.iter().any(|s| !s.is_empty())) {
                 tip = clock_tip(st, tip, utc(st));
             }
             chunk(f, tr(name), format!("{long}, {}", st.clock(minutes(st.now))), Some(tip), Act::Toggle(opens), &mut |f| {
@@ -1566,6 +1567,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
 
 pub(crate) fn clock_tip(st: &State, mut tip: String, now: i64) -> String {
     use smooth_platform::world;
+    // The flyout may be browsing a different day. The clock always describes today.
+    for (name, date) in super::home::extra_dates(st, st.today()) {
+        tip.push_str(&format!("\n{name}\t{date}"));
+    }
     let now = now.div_euclid(60) * 60;
     for key in st.cfg.status.world.iter().filter(|s| !s.is_empty()) {
         let Some(wall) = world::clock(key, now) else { continue };
