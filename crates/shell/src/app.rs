@@ -40,6 +40,29 @@ fn next_minute(local: i64, millis: u32) -> u64 {
     (60 - local.rem_euclid(60)) as u64 * 1000 - u64::from(millis) + 20
 }
 
+/// Sample only on the existing minute wakeup. Ignore sleep and don't count
+/// repeated wakeups from a wall-clock or time zone change as whole minutes.
+#[derive(Default)]
+struct WaterReminder {
+    last: Option<Instant>,
+    active: Duration,
+}
+impl WaterReminder {
+    fn due(&mut self, now: Instant, minutes: u8, active: bool, free: bool) -> bool {
+        let Some(last) = self.last.replace(now) else { return false };
+        let elapsed = now.saturating_duration_since(last);
+        if minutes == 0 || !active || elapsed > Duration::from_secs(90) {
+            return false;
+        }
+        self.active += elapsed;
+        if !free || self.active < Duration::from_secs(u64::from(minutes) * 60) {
+            return false;
+        }
+        self.active = Duration::ZERO;
+        true
+    }
+}
+
 fn reading_meter(visible: bool, panel: Option<&What>) -> bool {
     visible && (panel == Some(&What::Meters) || matches!(panel, Some(What::Widget(i)) if i.meter()))
 }
@@ -619,6 +642,7 @@ pub struct App {
     visible: bool,
     /// Only the minute tick advances this, not a clock refresh or an open panel.
     minute_day: i64,
+    water: WaterReminder,
     /// How often the computer was measured since the numbers came into view.
     looks: u32,
     /// The player whose sound moves the bars.
@@ -771,6 +795,7 @@ impl App {
         let mut a = App {
             gfx,
             minute_day: st.now.div_euclid(86_400),
+            water: WaterReminder::default(),
             st,
             motion: Motion::default(),
             run,
@@ -1415,6 +1440,14 @@ impl App {
                 }
                 let was_day = std::mem::replace(&mut self.minute_day, self.st.now.div_euclid(86_400));
                 self.remind(self.st.now, now.as_secs() as i64);
+                let minutes = self.st.cfg.home.water_minutes;
+                if minutes != 0 {
+                    let active = self.visible && !self.game && !self.fullscreen_game && util::idle_seconds() < 180;
+                    let free = active && self.st.toast.is_none() && self.st.code.is_none() && !self.st.waiting() && !self.quiet();
+                    if self.water.due(Instant::now(), minutes, active, free) {
+                        self.say(tr("Water reminder"), tr("Time to drink some water"));
+                    }
+                }
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
@@ -5504,6 +5537,9 @@ impl App {
                 self.later(Tick::Calendars, 0);
             }
         }
+        if was.home.water_minutes != now.home.water_minutes {
+            self.water = WaterReminder { last: Some(Instant::now()), ..Default::default() };
+        }
         if was.home.remind_minutes != now.home.remind_minutes && now.home.remind_minutes > 0 {
             self.check_reminders();
             self.after(Tick::Calendars, 10 * 60_000);
@@ -6251,6 +6287,21 @@ mod tests {
         assert_eq!(waits, 4);
     }
 
+    #[test]
+    fn water_waits_for_active_time_and_a_free_notification_slot() {
+        let mut water = WaterReminder::default();
+        let start = Instant::now();
+        let mut due = |s, active, free| water.due(start + Duration::from_secs(s), 30, active, free);
+        for minute in 0..30 {
+            assert!(!due(minute * 60, true, true));
+        }
+        assert!(!due(1740, true, true));
+        assert!(!due(1800, false, true));
+        assert!(!due(9000, true, true));
+        assert!(!due(9060, true, false));
+        assert!(due(9120, true, true));
+        assert!(!due(9180, true, true));
+    }
     #[test]
     fn minute_checks_do_not_drift_by_the_subsecond_remainder() {
         assert_eq!(next_minute(3599, 999), 21);

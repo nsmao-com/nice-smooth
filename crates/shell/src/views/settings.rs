@@ -112,7 +112,7 @@ fn fill(ui: &mut Ui, a: Rect, dry: bool, p: Page) -> (f32, Vec<&'static str>) {
         return (l.a.h, l.groups);
     }
     for p in Page::ALL {
-        l.find = Some(Find { page: Some(p), section: "", group: "" });
+        l.find = Some(Find::new(p));
         rows(&mut l, p);
     }
     (l.a.h, l.groups)
@@ -132,10 +132,16 @@ struct List<'u, 'a, 'p> {
     hidden: bool,
 }
 struct Find {
-    /// Whose name goes above the next row; none once it stands there.
-    page: Option<Page>,
+    page: Page,
+    index: usize,
+    headed: bool,
     group: &'static str,
     section: &'static str,
+}
+impl Find {
+    fn new(page: Page) -> Self {
+        Self { page, index: 0, headed: false, group: "", section: "" }
+    }
 }
 
 type Pick<'x> = (&'x str, bool, Change);
@@ -143,6 +149,8 @@ type Pick<'x> = (&'x str, bool, Change);
 impl List<'_, '_, '_> {
     fn group(&mut self, name: &'static str) {
         if let Some(find) = &mut self.find {
+            find.index += 1;
+            find.headed = false;
             find.group = name;
             find.section = name;
             return;
@@ -165,7 +173,7 @@ impl List<'_, '_, '_> {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
         }
     }
-    /// Whether this row has to do with what is looked for. Above the first one of a page goes the name of the page.
+    /// Put a link to the exact tab above its first matching row.
     fn wanted(&mut self, title: &str, sub: &str) -> bool {
         let Some(f) = &mut self.find else { return !self.hidden };
         // Those who read about a setting in English find it in every language.
@@ -173,16 +181,18 @@ impl List<'_, '_, '_> {
         if !mentions(self.ui.st.draft(Field::Find), &texts) {
             return false;
         }
-        if let Some(p) = f.page.take() {
+        if !f.headed {
+            f.headed = true;
             self.a.cut_top(8.0);
             let r = self.a.cut_top(28.0);
             if !self.dry {
-                let (name, c) = (page(p).1, self.ui.c);
-                let w = self.ui.p.measure(name, 12.5, 600) + 30.0;
-                let r = rect(r.x - 4.0, r.y, w, r.h);
-                self.ui.spot(r, name, 9.0, Act::Open(What::Settings(p)));
-                self.ui.text(name, r.inset(8.0, 0.0), 12.5, 600, c.dim);
-                self.ui.p.icon(g::RIGHT, rect(r.right() - 20.0, r.y, 12.0, r.h), 9.0, c.dim);
+                let (name, c) = (page(f.page).1, self.ui.c);
+                let label = if f.group.is_empty() || f.group == name { name.to_owned() } else { format!("{name} › {}", f.group) };
+                let w = (self.ui.p.measure(&label, 12.5, 600) + 30.).min(r.w + 4.);
+                let hit = rect(r.x - 4., r.y, w, r.h);
+                self.ui.spot(hit, &label, 9., Act::OpenSettingsGroup(f.page, f.index));
+                self.ui.text(&label, rect(hit.x + 8., hit.y, (hit.w - 30.).max(0.), hit.h), 12.5, 600, c.dim);
+                self.ui.p.icon(g::RIGHT, rect(hit.right() - 18., hit.y, 12., hit.h), 9., c.dim);
             }
         }
         true
@@ -494,6 +504,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.devices",
             "status.keyboard",
             "status.compact_language",
+            "status.compact_icons",
             "status.keyboard_name",
             "status.keyboard_case",
             "status.keyboard_pill",
@@ -523,6 +534,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.player",
             "pill.lyrics",
             "pill.pill_lyrics",
+            "pill.small_text",
             "pill.lyric_colour",
             "pill.lyric_offset",
             "home.new_songs",
@@ -573,6 +585,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.calendar",
             "home.focus_minutes",
             "home.focus_rounds",
+            "home.water_minutes",
             "home.break_minutes",
             "home.timers",
             "home.remind_minutes",
@@ -661,6 +674,12 @@ fn rows(l: &mut List, p: Page) {
         return;
     }
     let (what, keys) = reset(p);
+    if let Some(find) = &mut l.find {
+        // A page reset is not part of the last tab.
+        if find.index != 0 {
+            *find = Find::new(p);
+        }
+    }
     let cfg = &l.ui.st.cfg;
     // While something is looked for this is done for every page, and then only what is found is worth the time.
     if l.find.is_some() || cfg.reset(&keys) != *cfg {
@@ -1314,6 +1333,7 @@ fn islands(l: &mut List) {
     });
     l.group(tr("Clock and status"));
     l.section(island_name(Island::Status));
+    l.toggle(tr("Compact status icons"), "", cfg.status.compact_icons, |c| c.status.compact_icons ^= true);
     let symbol = |l: &mut List, name: &str, s: Symbol| {
         let on = cfg.status.shows(s);
         l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));
@@ -1408,6 +1428,7 @@ fn pill(l: &mut List) {
     l.section(tr("Music"));
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
+        l.toggle(tr("Smaller music text"), "", cfg.pill.small_text, |c| c.pill.small_text ^= true);
         l.toggle(tr("Scroll to adjust player volume"), tr("On the music pill, change only the playing app, not system volume"), cfg.pill.player_wheel, |c| c.pill.player_wheel ^= true);
         l.toggle(tr("Only selected players"), "", cfg.pill.only_selected, |c| c.pill.only_selected ^= true);
         if !cfg.pill.pinned_player.is_empty() {
@@ -1617,6 +1638,7 @@ fn home(l: &mut List) {
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
     l.group(tr("Timer and focus"));
     l.section(tr("Timer and focus"));
+    l.pick(tr("Water reminder"), tr("Minutes"), picks!(cfg.home.water_minutes, home.water_minutes; tr("Off") => 0, "30" => 30, "45" => 45, "60" => 60, "90" => 90));
     l.toggle(tr("Pause timers on exit"), tr("Resume manually when Smooth reopens"), cfg.home.pause_on_exit, |c| c.home.pause_on_exit ^= true);
     l.toggle(tr("Remember recent timers"), tr("Keeps the last six durations on this PC"), cfg.home.timer_history, |c| c.home.timer_history ^= true);
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
@@ -2347,6 +2369,37 @@ mod tests {
             let out = easel.draw(&st, screen(900.), (W, H), |ui| draw(ui, page));
             assert!(out.spots.iter().any(|s| s.label == label && matches!(s.act, Act::SettingsGroup(n) if n == group) && matches!(s.role, Role::Radio(true))), "{label}");
         }
+    }
+    #[test]
+    fn search_heading_opens_the_tab_with_the_matching_control() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, e) = (state(), Easel::new());
+        let rows = |st: &State, page| e.draw(st, screen(900.), (612., 1800.), |ui| body(ui, page)).spots;
+        for (page, title, label) in [(Page::Home, "Water reminder", "Timer and focus"), (Page::Islands, "Smaller music text", "Music"), (Page::Islands, "Compact status icons", "Clock and status")] {
+            st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new(title));
+            let hits = rows(&st, Page::General);
+            let links = hits
+                .iter()
+                .filter_map(|s| match s.act {
+                    Act::OpenSettingsGroup(p, group) if p == page && s.label.ends_with(tr(label)) => Some(group),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(links.len(), 1, "{title}");
+            st.drafts.clear();
+            st.settings_group = links[0];
+            assert_ne!(st.settings_group, 0);
+            let tab = rows(&st, page);
+            let item = tab.iter().find(|s| s.label == tr(title) || s.detail == tr(title) && s.label == "45").unwrap();
+            let Act::Set(apply) = &item.act else { panic!() };
+            apply(&mut st.cfg);
+        }
+        let saved = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!(saved.home.water_minutes, 45);
+        assert!(saved.status.compact_icons && saved.pill.small_text);
+        assert_eq!(saved.reset(keys_of(Page::Home)).home.water_minutes, 0);
+        let reset = saved.reset(keys_of(Page::Islands));
+        assert!(!reset.status.compact_icons && !reset.pill.small_text);
     }
     #[test]
     fn settings_tabs_isolate_rows_but_search_reaches_other_groups() {

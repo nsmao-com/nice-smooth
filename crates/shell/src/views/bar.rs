@@ -1118,13 +1118,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         Island::RecycleBin => return f.add(H, |ui, r| bin_icon(ui, r, 18.)),
         Island::Status | Island::Clock => {
+            let compact = st.cfg.status.compact_icons && i != Island::Clock;
+            let (edge_gap, group_gap, cam_gap) = if compact { (6., 5., 4.) } else { (9., 8., 7.) };
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
-                f.gap(9.0);
+                f.gap(edge_gap);
                 draw(f);
-                f.gap(9.0);
+                f.gap(edge_gap);
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
@@ -1187,12 +1189,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         if st.cfg.alerts.do_not_disturb {
                             f.icon(g::BELL, 13.0, c.dim);
                             if !shown.is_empty() {
-                                f.gap(8.0);
+                                f.gap(group_gap);
                             }
                         }
                         for (n, s) in shown.iter().enumerate() {
                             if n > 0 {
-                                f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
+                                f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { cam_gap } else { group_gap });
                             }
                             match (s, &st.battery) {
                                 (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
@@ -1976,18 +1978,33 @@ fn playback_keys(f: &mut Flow, t: &smooth_platform::media::Track) {
     }
 }
 
+fn song_sizes(st: &State) -> (f32, f32) {
+    if st.cfg.pill.small_text {
+        (12., 11.)
+    } else {
+        (13., 11.5)
+    }
+}
+
 fn song(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let (text, dim) = song_colours(st);
     let marquee = t.playing && t.duration > 0.0 && st.cfg.look.marquee && st.moves() && !st.saving();
-    let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, r.cy() - 17.0, r.w, 18.0), Some(rect(r.x, r.cy(), r.w, 16.0))) };
-    let style = Ui::style(13.0, 600, text, Align::Left);
-    if marquee && ui.p.measure(&t.title, 13.0, 600) > r.w {
+    let (title_sz, artist_sz) = song_sizes(st);
+    let (title, artist) = if t.artist.is_empty() {
+        (r, None)
+    } else if st.cfg.pill.small_text {
+        (rect(r.x, r.cy() - 15., r.w, 16.), Some(rect(r.x, r.cy() - 0.5, r.w, 14.5)))
+    } else {
+        (rect(r.x, r.cy() - 17.0, r.w, 18.0), Some(rect(r.x, r.cy(), r.w, 16.0)))
+    };
+    let style = Ui::style(title_sz, 600, text, Align::Left);
+    if marquee && ui.p.measure(&t.title, title_sz, 600) > r.w {
         ui.out.marquee = Some((title, t.title.clone(), style));
     } else {
         ui.p.text(&t.title, title, style);
     }
     if let Some(a) = artist {
-        ui.text(&t.artist, a, 11.5, 400, dim);
+        ui.text(&t.artist, a, artist_sz, 400, dim);
     }
 }
 
@@ -2008,7 +2025,8 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
         None => (t.title.as_str(), t.artist.as_str()),
     };
     // A long line is written smaller before it is cut short.
-    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
+    let sizes = if st.cfg.pill.small_text { [12., 11.5, 11.] } else { [13.5, 12.5, 11.5] };
+    let size = sizes.into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(sizes[2]);
     let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, r.cy() - 18.0, r.w, 20.0) };
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ink, Align::Center)));
     if !below.is_empty() {
@@ -2158,7 +2176,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(8.);
                 return;
             }
-            let w = if t.duration > 0.0 { f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0 } else { 210.0 };
+            let (title_sz, artist_sz) = song_sizes(st);
+            let w = if t.duration > 0.0 { f.sh.measure(&t.title, title_sz, 600, None).0.max(f.sh.measure(&t.artist, artist_sz, 400, None).0).ceil() + 2.0 } else { 210.0 };
             let shown = w.clamp(60.0, 210.0);
             let stay = st.cfg.pill.persistent_keys();
             let Some(keys) = st.keys.filter(|k| !stay && k.monitor == ctx.monitor) else {
@@ -2981,6 +3000,28 @@ mod tests {
         }
     }
     #[test]
+    fn compact_status_keeps_separate_clock_and_click_targets() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let ctx = screen(768.);
+        let measure = |st: &State, i| size(st, &e.gfx.shared, ctx, i);
+        let draw_status = |st: &State| e.draw(st, ctx, measure(st, Island::Status), |ui| draw(ui, Island::Status)).spots;
+        let before = draw_status(&st);
+        let normal = measure(&st, Island::Status);
+        let clock = measure(&st, Island::Clock);
+        st.cfg.status.compact_icons = true;
+        assert!(measure(&st, Island::Status).0 < normal.0);
+        assert_eq!(measure(&st, Island::Clock), clock);
+        let after = draw_status(&st);
+        assert_eq!(before.len(), after.len());
+        for (a, b) in before.iter().zip(after) {
+            assert_eq!(a.label, b.label);
+            assert!(b.r.w >= 24.);
+        }
+    }
+    #[test]
     fn lyrics_center_only_the_sung_line_and_restore_the_title_in_gaps() {
         use super::*;
         use crate::ui::tests::{screen, Easel};
@@ -2997,6 +3038,10 @@ mod tests {
             assert_eq!(style.color, if active { st.lyric_ink(st.pal) } else { st.pal.text });
             assert_eq!(r.cy() == area.cy(), active);
             assert_eq!(label, if active { words } else { &t.title });
+            st.cfg.pill.small_text = true;
+            let small = e.draw(&st, screen(768.), (area.w, area.h), |ui| sung(ui, &st, t, area));
+            assert!(small.verse.unwrap().2.size < style.size);
+            st.cfg.pill.small_text = false;
         }
     }
     #[test]

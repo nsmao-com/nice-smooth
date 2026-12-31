@@ -1485,6 +1485,7 @@ pub struct Status {
     pub devices: bool,
     pub keyboard: Shows,
     pub compact_language: bool,
+    pub compact_icons: bool,
     pub keyboard_name: bool,
     pub keyboard_case: bool,
     /// Briefly name a change of keyboard language or input mode in the pill.
@@ -1542,6 +1543,7 @@ pub struct PillCfg {
     pub music: bool,
     /// Route the volume wheel on a music pill to its player rather than the system.
     pub player_wheel: bool,
+    pub small_text: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
@@ -1653,6 +1655,8 @@ pub struct Home {
     pub calendar: bool,
     pub focus_minutes: i64,
     pub focus_rounds: u8,
+    /// Active minutes between water reminders. Zero disables them.
+    pub water_minutes: u8,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
     /// Minutes on the two buttons for a timer.
@@ -2027,6 +2031,7 @@ impl Default for Status {
             keyboard: Shows::Auto,
             keyboard_case: false,
             compact_language: false,
+            compact_icons: false,
             keyboard_name: false,
             keyboard_pill: true,
         }
@@ -2059,6 +2064,7 @@ impl Default for PillCfg {
             return_from: String::new(),
             music: true,
             player_wheel: false,
+            small_text: false,
             quiet: vec![],
             keys: true,
             always_keys: false,
@@ -2088,6 +2094,7 @@ impl Default for Home {
             calendar: true,
             focus_minutes: 25,
             focus_rounds: 1,
+            water_minutes: 0,
             break_minutes: 0,
             timers: [5, 15],
             remind_minutes: 0,
@@ -2423,6 +2430,9 @@ impl Config {
         }
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.focus_rounds = self.home.focus_rounds.clamp(1, 6);
+        if !matches!(self.home.water_minutes, 0 | 30 | 45 | 60 | 90) {
+            self.home.water_minutes = 0;
+        }
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
