@@ -961,7 +961,7 @@ impl Overlay {
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
-            self.carry(st, motion, None, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, true, |i| self.side.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -1671,7 +1671,7 @@ impl Overlay {
     }
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
-    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
+    fn carry(&self, st: &State, motion: Motion, from: Option<f32>, initial: bool, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         // The pill alone comes out from below itself.
@@ -1686,7 +1686,8 @@ impl Overlay {
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
                 let after = motion.wave(f - first);
-                if i == Island::Apps {
+                // On reveal the carrier already moves the glass, dots and pictures together.
+                if initial && i == Island::Apps {
                     let _ = s.page.emerge(&cx, x - s.rect.x, after);
                 }
                 // What grows from less swings further, so the place of the pointer stands out.
@@ -1713,7 +1714,7 @@ impl Overlay {
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
+        let time = self.carry(st, motion, from, false, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
@@ -2345,6 +2346,34 @@ mod tests {
         assert_ne!(s.island(Island::Apps), Some(before));
         Ok(())
     }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn revealing_apps_moves_only_the_carrier_after_startup() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        use smooth_compose::glass::settle_springs;
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.tasks = vec![smooth_core::tasks::Task { id: "Notes".into(), pinned: true, windows: vec![1] }];
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let motion = Motion::default();
+        s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
+        let carrier = &s.carriers.iter().find(|c| c.0 == Island::Apps).unwrap().1;
+        for (initial, from) in [(true, None), (false, None), (false, Some(200.))] {
+            settle_springs(Instant::now() + Duration::from_secs(30));
+            carrier.stow()?;
+            s.carry(&st, motion, from, initial, |i| (i == Island::Apps).then_some(true));
+            assert!(settle_springs(Instant::now()).is_some());
+            carrier.settle()?;
+            // Only the first entrance may leave staggered picture springs behind.
+            assert_eq!(settle_springs(Instant::now()).is_some(), initial);
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
     fn app_glass_grows_around_the_same_click_targets() -> Result<()> {
