@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.62
+
+### Nice Smooth
+
+- App icons refresh after installed shortcuts change, and dragging a file keeps Smooth over Explorer after the drop hand-off finishes.
+- Window previews keep the foreground app first when sorting by last used, while tray pins survive programs that change their icon id after a restart.
+- Opening tray quick settings retries icons that were unavailable during startup, and screen readers announce apps asking for attention.
+- Lossless Scaling's full-screen output is treated like a covered game so the bar does not float over the scaled picture.
+- Settings mutations no longer retain a separate full configuration copy at every caller.
+
 ## 0.6.61
 
 ### Nice Smooth
