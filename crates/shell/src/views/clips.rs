@@ -66,27 +66,13 @@ pub fn draw(ui: &mut Ui) {
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
 
-    let mut foot = a.cut_bottom(20.0);
-    a.cut_bottom(12.0);
-    let n = plural(st.clips.len() as u64, "item", "items");
-    let w = ui.p.measure(&n, 11.5, 400) + 4.0;
-    ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
-    // With something typed, the space belongs to the search.
-    let space = (!st.peek && st.draft(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
-    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy"))].into_iter().chain(space).chain([
-        ("Ctrl + P", tr("Keep")),
-        ("Del", tr("Delete")),
-        ("Esc", if st.peek { tr("Back") } else { tr("Close") }),
-    ]) {
-        if foot.w < ui.p.measure(key, 11.0, 600) + ui.p.measure(what, 11.5, 400) + 19.0 {
-            break;
-        }
-        let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
-        ui.plate(k, 6.0, c.track);
-        ui.center(key, k, 11.0, 600, c.dim);
-        foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+    if st.picks.is_empty() {
+        let foot = a.cut_bottom(20.0);
+        a.cut_bottom(12.0);
+        shortcuts(ui, foot);
+    } else {
+        batch_bar(ui, a.cut_bottom(28.0));
+        a.cut_bottom(4.0);
     }
 
     if st.clips.is_empty() {
@@ -118,6 +104,67 @@ pub fn draw(ui: &mut Ui) {
     if let Some(i) = chosen {
         closer(ui, i, side);
     }
+}
+
+fn shortcuts(ui: &mut Ui, mut foot: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let n = plural(st.clips.len() as u64, "item", "items");
+    let w = ui.p.measure(&n, 11.5, 400) + 4.0;
+    ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
+    // With something typed, the space belongs to the search.
+    let space = (!st.peek && st.draft(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
+    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy"))].into_iter().chain(space).chain([
+        ("Ctrl + P", tr("Keep")),
+        ("Del", tr("Delete")),
+        ("Esc", if st.peek { tr("Back") } else { tr("Close") }),
+    ]) {
+        if foot.w < ui.p.measure(key, 11.0, 600) + ui.p.measure(what, 11.5, 400) + 19.0 {
+            break;
+        }
+        let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
+        ui.plate(k, 6.0, c.track);
+        ui.center(key, k, 11.0, 600, c.dim);
+        foot.cut_left(7.0);
+        let w = ui.p.measure(what, 11.5, 400) + 18.0;
+        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+    }
+}
+
+pub(super) fn badge(ui: &Ui, id: u64, tile: Rect) {
+    if let Some(n) = ui.st.picks.number(id) {
+        let label = n.to_string();
+        let h = 20.0;
+        let w = (ui.p.measure(&label, 11.0, 600) + 10.0).max(h).min(tile.w);
+        let pad = ((tile.w.min(tile.h) - h) * 0.5).clamp(4.0, 6.0);
+        let r = rect(tile.x + pad.min(tile.w - w), tile.y + pad, w, h);
+        ui.p.fill(r, 6.0, ui.c.accent);
+        ui.center(&label, r, 11.0, 600, ui.c.on_accent);
+    }
+}
+
+pub(super) fn batch_bar(ui: &mut Ui, mut row: Rect) {
+    let wide = row.w >= 520.0;
+    let paste = format!("{} · {}", tr("Paste"), ui.st.picks.len());
+    let copy = tr("Only copy");
+    ui.icon_button(row.cut_right(28.0), g::CLOSE, tr("Cancel"), Act::ClearPicks).tip = Some("Esc".into());
+    row.cut_right(6.0);
+    let (paste_r, copy_r) = if wide {
+        let pr = row.cut_right((ui.p.measure(&paste, 13.0, 600) + 24.0).max(88.0));
+        row.cut_right(6.0);
+        let cr = row.cut_right((ui.p.measure(copy, 13.0, 600) + 22.0).max(84.0));
+        row.cut_right(12.0);
+        if ui.st.picks.mixed(&ui.st.stash) {
+            ui.text(tr("Select text separately from pictures and files"), row, 11.5, 400, ui.c.text);
+        } else {
+            ui.text(tr("Ctrl+click to select · Shift+click for a range"), row, 11.5, 400, ui.c.faint);
+        }
+        (pr, cr)
+    } else {
+        let cols = row.columns(2, 6.0);
+        (cols[1], cols[0])
+    };
+    ui.button(copy_r, None, copy, Kind::Normal, Act::CopyPicks).tip = Some("Ctrl+Enter / Ctrl+C".into());
+    ui.button(paste_r, None, &paste, Kind::Primary, Act::PastePicks).tip = Some("Enter".into());
 }
 
 fn sort_name(s: Sort) -> &'static str {
@@ -297,8 +344,10 @@ fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
         ui.out.ring = Some((q, radius));
     }
     let label = format!("{}, {}", title(i), ago(ui.st, i.at));
+    let picks = &ui.st.picks;
     let s = ui.spot(q, &label, radius, Act::Paste(i.id));
-    s.role = Role::Radio(on);
+    s.role = if picks.is_empty() { Role::Radio(on) } else { Role::Toggle(picks.number(i.id).is_some()) };
+    s.tip = Some(tr("Ctrl+click to select · Shift+click for a range").into());
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
 }
@@ -310,7 +359,9 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
         return;
     }
     let mut r = q.inset(5.0, 0.0);
-    tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
+    let icon = r.cut_left(44.0).center(43.0, 43.0);
+    tile(ui, i, icon, 10.0);
+    badge(ui, i.id, icon);
     r.cut_left(12.0);
     r.cut_right(5.0);
     if n == st.selected {
@@ -332,6 +383,7 @@ fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     let mut a = q.inset(5.0, 5.0);
     let line = a.cut_bottom(20.0);
     tile(ui, i, a, 11.0);
+    badge(ui, i.id, a);
     if i.pinned {
         let b = rect(a.right() - 25.0, a.y + 5.0, 20.0, 20.0);
         ui.p.fill(b, 10.0, c.accent);
@@ -493,7 +545,11 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             }
         }
     }
-    ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
+    if st.picks.is_empty() {
+        ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
+    } else {
+        ui.button(row, None, tr("Paste one"), Kind::Normal, Act::Paste(i.id));
+    }
     a.cut_bottom(10.0);
 
     let mut facts = vec![ago(st, i.at), about(i)];

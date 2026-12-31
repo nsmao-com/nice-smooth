@@ -57,7 +57,7 @@ fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()
 }
 /// The tab on show; the chosen one may have been switched off.
-fn tab(st: &State) -> Option<Tab> {
+pub(crate) fn tab(st: &State) -> Option<Tab> {
     // The words have their button where the song is.
     if st.tab == Tab::Lyrics && has_lyrics(st) {
         return Some(Tab::Lyrics);
@@ -275,14 +275,18 @@ pub(super) fn list(ui: &mut Ui, mut list: Rect, on: Tab) {
     if on == Tab::Stash && rows > 0 {
         let row = list.cut_bottom(28.0);
         list.cut_bottom(6.0);
-        let more = if st.stash.items.iter().any(|i| !i.pinned) {
-            let buttons = row.columns(2, 8.0);
-            ui.button(buttons[1], Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::StashClear);
-            buttons[0]
+        if !st.picks.is_empty() {
+            super::clips::batch_bar(ui, row);
         } else {
-            row.center(200.0, 28.0)
-        };
-        ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
+            let more = if st.stash.items.iter().any(|i| !i.pinned) {
+                let buttons = row.columns(2, 8.0);
+                ui.button(buttons[1], Some(g::DELETE), tr("Clear everything"), Kind::Quiet, Act::StashClear);
+                buttons[0]
+            } else {
+                row.center(200.0, 28.0)
+            };
+            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
+        }
     }
     if let Some(n) = reading {
         reader(ui, list, n);
@@ -809,10 +813,16 @@ pub(super) fn list_body(ui: &mut Ui, t: Tab) {
                 let title = super::clips::title(i);
                 let sub = if matches!(i.kind, StashKind::Code { .. }) { super::clips::about(i) } else { String::new() };
                 let s = ui.spot(hit, &format!("{}: {title}", tr("Copy")), 12.0, Act::StashCopy(i.id));
+                s.tip = Some(tr("Ctrl+click to select · Shift+click for a range").into());
+                if !st.picks.is_empty() {
+                    s.role = Role::Toggle(st.picks.number(i.id).is_some());
+                }
                 s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
                 s.take = Some(i.id);
                 r.cut_left(6.0);
-                super::clips::tile(ui, i, r.cut_left(34.0).center(34.0, 34.0), 9.0);
+                let icon = r.cut_left(34.0).center(34.0, 34.0);
+                super::clips::tile(ui, i, icon, 9.0);
+                super::clips::badge(ui, i.id, icon);
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
                 if i.pinned {
@@ -1270,6 +1280,18 @@ mod tests {
         let pinned = paint(&st);
         assert!(clear(&pinned).is_none());
         assert!(pinned.spots.iter().any(|s| matches!(s.act, Act::Open(What::Clips)) && s.r.y >= area.bottom()));
+        let ids: Vec<_> = st.stash.items.iter().map(|i| i.id).collect();
+        st.picks.choose(&ids, ids[2], false);
+        st.picks.choose(&ids, ids[0], true);
+        st.clips = ids;
+        for out in [paint(&st), e.draw(&st, ctx, crate::views::clips::size(ctx), crate::views::clips::draw)] {
+            let bottom = out.body.unwrap().0.bottom();
+            let mut actions: Vec<_> = out.spots.iter().filter(|s| matches!(s.act, Act::CopyPicks | Act::PastePicks | Act::ClearPicks)).collect();
+            actions.sort_by(|a, b| a.r.x.total_cmp(&b.r.x));
+            assert_eq!(actions.len(), 3);
+            assert!(actions.iter().all(|s| s.r.y >= bottom));
+            assert!(actions.windows(2).all(|pair| pair[0].r.right() <= pair[1].r.x));
+        }
     }
     #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {

@@ -121,6 +121,14 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if let Some(order) = val("picks").filter(|_| matches!(name, "clips" | "clips-pictures" | "home")) {
+            let ids = if name == "home" { st.stash.items.iter().map(|i| i.id).collect() } else { st.clips.clone() };
+            for n in order.split(',').filter_map(|s| s.parse::<usize>().ok()) {
+                if let Some(&id) = ids.get(n) {
+                    st.picks.choose(&ids, id, false);
+                }
+            }
+        }
         if name == "clips-emoji" {
             st.drafts.insert(Field::Emoji, TextBox::new(val("query").unwrap_or_default()));
             st.emoji.group = val("group").and_then(|v| v.parse().ok()).filter(|&i| i < smooth_core::emoji::GROUPS.len()).unwrap_or(0);

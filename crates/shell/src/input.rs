@@ -36,6 +36,7 @@ pub enum Grab {
         button: Button,
         /// Whether Shift was held.
         shift: bool,
+        ctrl: bool,
         admin: bool,
         wait_for_double: bool,
         x: f32,
@@ -1197,9 +1198,10 @@ impl App {
                 };
                 let target = press_target(&self.st, &spot.act, &spot.label);
                 let shift = win::held(VK_SHIFT);
-                let admin = shift && win::held(VK_CONTROL) && !win::held(VK_MENU);
+                let ctrl = win::held(VK_CONTROL);
+                let admin = shift && ctrl && !win::held(VK_MENU);
                 let wait_for_double = button == Button::Left && !shift && slot == Slot::Bar(Island::Apps) && wait_for_launch(&self.st, &spot.act, self.screens[n].m.id, click, previous.as_ref());
-                Grab::Press { win: h, slot, place, target, button, shift, admin, wait_for_double, x, y, drag, pin, take: spot.take }
+                Grab::Press { win: h, slot, place, target, button, shift, ctrl, admin, wait_for_double, x, y, drag, pin, take: spot.take }
             }
         };
     }
@@ -1242,13 +1244,13 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, target, button: b, shift, admin, wait_for_double, pin, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, target, button: b, shift, ctrl, admin, wait_for_double, pin, take, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || target != press_target(&self.st, &spot.act, &spot.label) {
+                if hit != Some((slot, Some(place))) || take != spot.take || target != press_target(&self.st, &spot.act, &spot.label) {
                     return;
                 }
                 if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
@@ -1257,6 +1259,12 @@ impl App {
                 let at = At { monitor, slot, from, x, y };
                 match button {
                     Button::Left => {
+                        if let Some(id) = take.filter(|_| (ctrl || shift) && matches!(place, Place::Body(_)) && matches!(spot.act, Act::Paste(_) | Act::StashCopy(_))) {
+                            if self.soft {
+                                self.keep_open(h);
+                            }
+                            return self.pick_clip(id, shift);
+                        }
                         if wait_for_double {
                             if let Act::App(id) = spot.act {
                                 self.launch_click = Some((monitor, id));
@@ -2390,6 +2398,7 @@ impl App {
                 return self.show_folder(None);
             }
             VK_ESCAPE if self.st.qr.is_some() && !self.st.private_previews(self.st.monitor) => return self.qr_back(),
+            VK_ESCAPE if !self.st.picks.is_empty() => return self.act(Act::ClearPicks, self.keyboard()),
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) && !self.st.private_previews(self.st.monitor) => return self.peek(),
             VK_ESCAPE if matches!(self.panel(), Some(What::Home | What::Widget(Island::Notifications))) && self.st.reading().is_some() && !self.st.private_previews(self.st.monitor) => {
                 self.st.reading_id = None;

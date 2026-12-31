@@ -4458,6 +4458,7 @@ impl App {
 
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
+        self.st.picks.clear();
         self.st.edit_app = None;
         self.st.drafts.remove(&Field::AppName);
         self.st.edit_section = None;
@@ -4574,6 +4575,7 @@ impl App {
 
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.st.picks.clear();
         self.leave_start_hover();
         self.close_more_preview();
         self.st.qr = None;

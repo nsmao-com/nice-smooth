@@ -660,6 +660,7 @@ impl App {
                 }
             }
             Act::Tab(t) => {
+                self.st.picks.clear();
                 self.set_field(None);
                 self.st.reading_id = None;
                 self.st.tab = t;
@@ -681,6 +682,12 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
+            Act::PastePicks => self.deliver_picks(true),
+            Act::CopyPicks => self.deliver_picks(false),
+            Act::ClearPicks => {
+                self.st.picks.clear();
+                self.dirty |= topic::VIEW;
+            }
             Act::StashCopy(id) => self.copy_item(id),
             Act::ReadQr(id) => self.read_qr(id),
             Act::QrBack => self.qr_back(),

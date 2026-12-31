@@ -33,7 +33,134 @@ pub struct Pasting {
 }
 enum Delivery {
     Clipboard(Option<StashKind>),
+    Picks { pid: u32, sequence: u32 },
     Emoji { id: usize, pid: u32 },
+}
+
+/// The order of the clicks, independent of hover, pinning and new arrivals.
+#[derive(Default)]
+pub struct Picks {
+    ids: Vec<u64>,
+    anchor: Option<u64>,
+}
+
+impl Picks {
+    pub fn clear(&mut self) {
+        self.ids.clear();
+        self.anchor = None;
+    }
+
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    pub fn number(&self, id: u64) -> Option<usize> {
+        self.ids.iter().position(|&v| v == id).map(|n| n + 1)
+    }
+
+    fn retain(&mut self, visible: &[u64]) {
+        self.ids.retain(|id| visible.contains(id));
+        if self.anchor.is_some_and(|a| !self.ids.contains(&a)) {
+            self.anchor = self.ids.last().copied();
+        }
+    }
+
+    pub fn choose(&mut self, visible: &[u64], id: u64, range: bool) {
+        let Some(end) = visible.iter().position(|&v| v == id) else { return };
+        self.retain(visible);
+        if range {
+            if let Some(start) = self.anchor.and_then(|a| visible.iter().position(|&v| v == a)) {
+                for step in 0..=start.abs_diff(end) {
+                    let next = visible[if start <= end { start + step } else { start - step }];
+                    if !self.ids.contains(&next) {
+                        self.ids.push(next);
+                    }
+                }
+                return;
+            }
+        }
+        if let Some(n) = self.number(id) {
+            self.ids.remove(n - 1);
+            self.anchor = self.ids.last().copied();
+        } else {
+            self.ids.push(id);
+            self.anchor = Some(id);
+        }
+    }
+
+    pub fn mixed(&self, stash: &Stash) -> bool {
+        let mut kinds = self.ids.iter().filter_map(|id| stash.get(*id)).map(|i| matches!(i.kind, StashKind::Text(_) | StashKind::Code { .. }));
+        kinds.next().is_some_and(|first| kinds.any(|next| next != first))
+    }
+
+    // A single clipboard transaction: never silently discard part of a selection.
+    fn contents(&self, stash: &Stash) -> Result<clipboard::Clip, &'static str> {
+        let mut text = Vec::new();
+        let mut files = Vec::new();
+        let missing = "The file was moved or deleted";
+        for id in &self.ids {
+            match &stash.get(*id).ok_or(missing)?.kind {
+                StashKind::Text(s) | StashKind::Code { code: s, .. } => text.push(s.as_str()),
+                StashKind::Files(paths) if paths.is_empty() => return Err(missing),
+                StashKind::Files(paths) => files.extend_from_slice(paths),
+                StashKind::Image(path) => files.push(path.clone()),
+            }
+        }
+        match (text.is_empty(), files.is_empty()) {
+            (false, false) => Err("Select text separately from pictures and files"),
+            (false, true) => Ok(clipboard::Clip::Text(text.join("\r\n"))),
+            (true, false) if self.len() == 1 && matches!(stash.get(self.ids[0]).map(|i| &i.kind), Some(StashKind::Image(_))) => std::fs::read(&files[0]).map(clipboard::Clip::Png).map_err(|_| missing),
+            (true, false) if files.iter().all(|p| std::path::Path::new(p).exists()) => Ok(clipboard::Clip::Files(files)),
+            _ => Err(missing),
+        }
+    }
+}
+
+#[test]
+fn selection_is_ordered_by_click_and_anchored_by_id() {
+    let mut picks = Picks::default();
+    let visible = [40, 8, 5, 12, 7];
+    picks.choose(&visible, 8, false);
+    picks.choose(&visible, 7, false);
+    picks.choose(&visible, 8, true);
+    assert_eq!(picks.ids, [8, 7, 12, 5]);
+    picks.choose(&visible, 7, false);
+    assert_eq!(picks.number(12), Some(2));
+    picks.retain(&[42, 12, 8]);
+    assert_eq!(picks.ids, [8, 12]);
+    picks.choose(&[42, 12, 8], 42, true);
+    assert_eq!(picks.ids, [8, 12, 42]);
+    picks.clear();
+    picks.choose(&visible, 5, true);
+    assert_eq!(picks.ids, [5]);
+}
+
+#[test]
+fn clipboard_groups_are_complete_and_do_not_add_history_entries() {
+    let mut stash = Stash::default();
+    for kind in [
+        StashKind::Text("hello".into()),
+        StashKind::Code { code: "1234".into(), from: String::new() },
+        StashKind::Files(vec![env!("CARGO_MANIFEST_DIR").into()]),
+        StashKind::Image(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml").into()),
+        StashKind::Files(vec![String::new()]),
+    ] {
+        stash.push(kind, 0, None);
+    }
+    let batch = |ids: &[u64]| Picks { ids: ids.to_vec(), anchor: None }.contents(&stash);
+    for (ids, mixed) in [([2, 1], false), ([4, 3], false), ([4, 1], true)] {
+        assert_eq!(Picks { ids: ids.into(), anchor: None }.mixed(&stash), mixed);
+    }
+    assert!(matches!(batch(&[2, 1]), Ok(clipboard::Clip::Text(t)) if t == "1234\r\nhello"));
+    assert!(matches!(batch(&[4, 3]), Ok(clipboard::Clip::Files(p)) if p.len() == 2 && p[0].ends_with("Cargo.toml")));
+    for ids in [&[1, 3], &[4, 5], &[1, 99]] {
+        assert!(batch(ids).is_err());
+    }
+    assert_eq!(stash.items.len(), 5);
 }
 
 fn paste_target(to: isize) -> Option<u32> {
@@ -224,6 +351,8 @@ impl App {
         }
         if self.panel() == Some(&What::Clips) {
             self.list_clips();
+        } else if !self.st.picks.is_empty() {
+            self.st.picks.retain(&self.st.stash.items.iter().map(|i| i.id).collect::<Vec<_>>());
         }
         self.unsaved.stash = true;
         self.after(Tick::Save, 500);
@@ -258,6 +387,7 @@ impl App {
         }
         let on = st.clips.get(st.selected).copied();
         st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+        st.picks.retain(&st.clips);
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;
@@ -275,6 +405,7 @@ impl App {
         self.first_clip();
     }
     pub fn peek(&mut self) {
+        self.st.picks.clear();
         self.st.peek = !self.st.peek && !self.st.clips.is_empty();
         // The list comes back where it was left.
         self.reveal = true;
@@ -282,6 +413,7 @@ impl App {
     }
     /// Another list: begin at its top.
     pub fn first_clip(&mut self) {
+        self.st.picks.clear();
         self.st.peek = false;
         self.st.clips.clear();
         if self.st.sort == Sort::Emoji {
@@ -310,8 +442,41 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    fn picking(&self) -> bool {
+        if self.st.qr.is_some() || self.st.private_previews(self.st.monitor) || self.shown.menu.is_some() {
+            return false;
+        }
+        match self.panel() {
+            Some(What::Clips) => !self.st.peek && self.st.sort != Sort::Emoji,
+            Some(What::Home) => crate::views::home::tab(&self.st) == Some(Tab::Stash),
+            _ => false,
+        }
+    }
+
+    pub fn pick_clip(&mut self, id: u64, range: bool) {
+        if !self.picking() {
+            return;
+        }
+        self.show_focus(None);
+        if self.panel() == Some(&What::Home) {
+            self.set_field(None);
+            let visible: Vec<_> = self.st.stash.items.iter().map(|i| i.id).collect();
+            self.st.picks.choose(&visible, id, range);
+        } else {
+            self.st.picks.choose(&self.st.clips, id, range);
+        }
+        self.dirty |= topic::VIEW;
+    }
+
     /// The keyboard in the list; `false` when the key means nothing there.
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+        if !self.st.picks.is_empty() && self.focus.is_none() && self.picking() && matches!(self.st.field, None | Some(Field::Clips)) {
+            let copy = k == VK_C && ctrl && self.st.field.and_then(|f| self.st.drafts.get(&f)).is_none_or(|t| t.selected().is_empty());
+            if copy || k == VK_RETURN {
+                self.deliver_picks(!ctrl);
+                return true;
+            }
+        }
         if self.st.qr.is_some() || self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() || self.st.private_previews(self.st.monitor) {
             return false;
         }
@@ -353,6 +518,38 @@ impl App {
     }
 
     // Using it.
+
+    pub fn deliver_picks(&mut self, paste: bool) {
+        if !self.picking() || self.st.picks.is_empty() || self.run.hands_off {
+            return;
+        }
+        let clip = match self.st.picks.contents(&self.st.stash) {
+            Ok(clip) => clip,
+            Err(reason) => return self.say(tr("Stash"), tr(reason)),
+        };
+        let to = self.before();
+        let target = paste.then(|| paste_target(to)).flatten().filter(|&pid| pid != std::process::id());
+        // A combination can contain login codes. Keep it out of both histories and cloud sync.
+        let written = match &clip {
+            clipboard::Clip::Text(text) => clipboard::write_secret(self.link_host(), text),
+            _ => clipboard::write(self.link_host(), &clip),
+        };
+        if !written {
+            return self.say(tr("Stash"), tr("Windows did not allow it"));
+        }
+        let Some(pid) = target else {
+            self.close(true);
+            return self.say(tr("Copied"), if paste { tr("Ctrl+V puts it where you want it") } else { "" });
+        };
+        let sequence = clipboard::sequence();
+        self.close(false);
+        if paste_target(to) != Some(pid) || clipboard::owner() != self.link_host() {
+            return;
+        }
+        wins::activate(to);
+        self.pasting = Some(Pasting { what: Delivery::Picks { pid, sequence }, to, since: Instant::now(), there: None });
+        self.later(Tick::Paste, 0);
+    }
 
     /// Put it on the clipboard, if it is still there.
     fn put(&mut self, k: &StashKind) -> bool {
@@ -406,6 +603,7 @@ impl App {
         self.show_focus(None);
         self.set_field(None);
         let turn = crate::jobs::read_qr(&self.link, path);
+        self.st.picks.clear();
         self.st.qr = Some(QrScan { source, turn, result: None, copied: None });
         self.dirty |= topic::VIEW;
     }
@@ -465,6 +663,11 @@ impl App {
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
+        if let Delivery::Picks { sequence, .. } = p.what {
+            if clipboard::sequence() != sequence || clipboard::owner() != self.link_host() || keys::pasting_by_hand() {
+                return;
+            }
+        }
         if let Delivery::Clipboard(clip) = &mut p.what {
             if let Some(k) = clip.take() {
                 if !self.put(&k) {
@@ -480,7 +683,7 @@ impl App {
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
-            if matches!(p.what, Delivery::Emoji { .. }) && p.there.is_some() {
+            if matches!(p.what, Delivery::Picks { .. }) || matches!(p.what, Delivery::Emoji { .. }) && p.there.is_some() {
                 return;
             }
             p.there = None;
@@ -497,6 +700,11 @@ impl App {
                         self.say(tr("Emoji"), tr("Windows did not allow it"));
                     }
                     return;
+                }
+                if let Delivery::Picks { pid, sequence } = p.what {
+                    if paste_target(p.to) != Some(pid) || wins::foreground() != p.to || clipboard::sequence() != sequence {
+                        return;
+                    }
                 }
                 return keys::paste();
             }

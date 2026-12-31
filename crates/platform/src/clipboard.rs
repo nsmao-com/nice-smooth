@@ -46,6 +46,9 @@ impl Drop for Open {
 pub fn owner() -> isize {
     unsafe { GetClipboardOwner() }.map_or(0, crate::util::id)
 }
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
 /// The program that window belongs to, if it can be told.
 pub fn owner_program() -> Option<String> {
     program_of(owner())
@@ -142,7 +145,7 @@ fn read_from(reader: isize, last: &mut u32, source: Option<isize>) -> Option<Cli
     }
     let (data, sequence) = capture_changed(
         *last,
-        || unsafe { GetClipboardSequenceNumber() },
+        sequence,
         || Open::within(reader, 400),
         || {
             if !same_owner() || secret() {

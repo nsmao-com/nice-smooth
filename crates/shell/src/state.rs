@@ -404,6 +404,9 @@ pub enum Act {
     Only(Option<String>),
     /// Copy it and put it where the user was writing.
     Paste(u64),
+    PastePicks,
+    CopyPicks,
+    ClearPicks,
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),
@@ -1275,6 +1278,7 @@ pub struct State {
     pub naming: Option<u32>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
+    pub picks: crate::clips::Picks,
     pub sort: Sort,
     pub emoji: smooth_core::emoji::Picker,
     /// Which of them, in search and in that list.
@@ -1578,6 +1582,7 @@ impl State {
             app_drag: None,
             naming: None,
             clips: vec![],
+            picks: Default::default(),
             sort: Sort::All,
             emoji: Default::default(),
             selected: 0,
