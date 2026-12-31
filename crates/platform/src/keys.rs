@@ -135,6 +135,8 @@ struct Machine {
     eaten: [bool; 256],
     /// Keep a repeated number out of the desktop or menu it just opened.
     held_digits: [bool; 9],
+    /// Toggle bits before the first press of Caps, Num and Scroll Lock.
+    locks: [Option<bool>; 3],
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -158,6 +160,7 @@ impl Default for Machine {
             down: [false; 256],
             eaten: [false; 256],
             held_digits: [false; 9],
+            locks: [None; 3],
         }
     }
 }
@@ -608,6 +611,29 @@ pub fn pasting_by_hand() -> bool {
     [VK_CONTROL, VK_V].iter().all(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
+impl Machine {
+    // A later hook may consume the press or substitute another key. Only the
+    // toggle bit seen at release tells us what Windows actually did.
+    fn lock_change(&mut self, key: VIRTUAL_KEY, down: bool, held: bool, modifiers: Held, on: bool) -> Option<Key> {
+        let before = match key {
+            VK_CAPITAL => &mut self.locks[0],
+            VK_NUMLOCK => &mut self.locks[1],
+            VK_SCROLL => &mut self.locks[2],
+            // Insert is an app command, not a system lock.
+            VK_INSERT if down && !held => return Some(Key::Lock(lock_hint(key, modifiers)?, !on)),
+            _ => return None,
+        };
+        if down {
+            if !held {
+                *before = lock_hint(key, modifiers).map(|_| on);
+            }
+            return None;
+        }
+        let was = before.take()?;
+        (was != on).then_some(Key::Lock(lock_hint(key, modifiers)?, on))
+    }
+}
+
 fn lock_hint(key: VIRTUAL_KEY, h: Held) -> Option<&'static str> {
     match key {
         VK_CAPITAL => Some("Caps Lock"),
@@ -658,15 +684,15 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let modifiers = || Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
                 let mut h = modifiers();
-                if matches!(v, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_INSERT) && LOCKS.load(Relaxed) {
-                    // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
-                    let was = GetKeyState(v.0 as i32) & 1 != 0;
-                    if down && !held(v) {
-                        // The key has not done its work yet.
-                        if let Some(label) = lock_hint(v, h) {
-                            STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(label, !was))));
+                if matches!(v, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL | VK_INSERT) {
+                    let on = GetKeyState(v.0 as i32) & 1 != 0;
+                    STATE.with_borrow_mut(|(m, post)| {
+                        if !LOCKS.load(Relaxed) {
+                            m.locks = [None; 3];
+                        } else if let (Some(p), Some(key)) = (post.as_ref(), m.lock_change(v, down, held(v), h, on)) {
+                            p(key);
                         }
-                    }
+                    });
                 }
                 // A remapper or Windows can start its own switcher after our
                 // first Tab. Leave this chord to it, including the Alt release.
@@ -810,6 +836,22 @@ mod tests {
         locked: false,
     };
 
+    #[test]
+    fn lock_hints_follow_the_observed_change_not_the_physical_key() {
+        let mut m = Machine::default();
+        let plain = Held { win: false, alt: false, ctrl: false, shift: false };
+        for (key, label) in [(VK_CAPITAL, "Caps Lock"), (VK_NUMLOCK, "Num Lock"), (VK_SCROLL, "Scroll Lock")] {
+            for on in [false, true] {
+                assert_eq!(m.lock_change(key, true, false, plain, on), None);
+                assert_eq!(m.lock_change(key, false, false, plain, on), None);
+                assert_eq!(m.lock_change(key, true, false, plain, on), None);
+                assert_eq!(m.lock_change(key, true, true, plain, !on), None);
+                assert_eq!(m.lock_change(key, false, true, plain, !on), Some(Key::Lock(label, !on)));
+                assert_eq!(m.lock_change(key, false, false, plain, on), None);
+            }
+        }
+        assert_eq!(m.lock_change(VK_INSERT, true, false, plain, false), Some(Key::Lock("Overtype", true)));
+    }
     #[test]
     fn insert_and_scroll_shortcuts_are_not_lock_changes() {
         let plain = Held { win: false, alt: false, ctrl: false, shift: false };
