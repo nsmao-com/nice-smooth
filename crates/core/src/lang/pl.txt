@@ -851,6 +851,7 @@ At the bar = Przy pasku
 Only windows of this screen = Tylko okna tego ekranu
 The one the pointer is on = Tego, na którym jest wskaźnik
 Choose only by click = Wybieraj tylko kliknięciem
+Let Windows activate the selected window = Pozwól systemowi Windows aktywować wybrane okno
 Pointing at a window does not select it = Wskazanie okna go nie zaznacza
 Shows a window while pointing at its preview, and the desktop at its button = Pokazuje okno po wskazaniu jego miniatury, a pulpit po wskazaniu jego przycisku
 Show new songs in the pill = Pokazuj nowe utwory w pigułce

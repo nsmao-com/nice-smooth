@@ -1,4 +1,4 @@
-//! Dragging something from the stash into another program. Windows runs such a drag in a loop of its
+//! Dragging something from Start or the stash into another program. Windows runs such a drag in a loop of its
 //! own until the button is let go. That happens on another thread, so that ours goes on living and
 //! can move the picture: Windows itself draws one only over programs that ask for it.
 use crate::jobs::{Link, Msg};
@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 pub enum Load {
     Files(Vec<String>),
     Text(String),
+    Shortcut { id: String, name: String },
 }
 
 /// One of ours is under way, so our own windows do not want it.
@@ -44,33 +45,43 @@ impl IDropSource_Impl for Source_Impl {
     }
 }
 
-/// Begin, while the button is down. The answer is `Msg::Taken`; `false` if there will be none.
+/// Begin while the button is down. Only a stash drag needs pointer updates and Msg::Taken.
 pub fn start(link: &Link, load: Load) -> bool {
+    if OURS.swap(true, Relaxed) {
+        return false;
+    }
+    let stash = !matches!(load, Load::Shortcut { .. });
     let link = link.clone();
     let ui = unsafe { GetCurrentThreadId() };
-    OURS.store(true, Relaxed);
     let eyes = link.clone();
     let run = move || unsafe {
         let ole = OleInitialize(None);
+        let initialized = ole.is_ok();
         let me = GetCurrentThreadId();
         // The button went down in one of our windows. Sharing the state of the input with that
         // thread lets this one take over the pointer.
         let shared = AttachThreadInput(me, ui, true).as_bool();
-        let done = drag(&load);
+        let done = ole.and_then(|_| drag(&load));
         if shared {
             let _ = AttachThreadInput(me, ui, false);
         }
         OURS.store(false, Relaxed);
-        link.send(Msg::Taken(done.unwrap_or(false)));
-        if ole.is_ok() {
+        if let Load::Shortcut { name, .. } = load {
+            if done.is_err() {
+                link.send(Msg::NotOpened(name));
+            }
+        } else {
+            link.send(Msg::Taken(done.unwrap_or(false)));
+        }
+        if initialized {
             OleUninitialize();
         }
     };
     let ok = std::thread::Builder::new().name("drag".into()).spawn(run).is_ok();
-    if ok {
-        thread("pointer", move || watch(&eyes));
-    } else {
+    if !ok {
         OURS.store(false, Relaxed);
+    } else if stash {
+        thread("pointer", move || watch(&eyes));
     }
     ok
 }
@@ -91,21 +102,50 @@ fn watch(link: &Link) {
     }
 }
 
+unsafe fn payload(load: &Load) -> Result<(IDataObject, DROPEFFECT)> {
+    unsafe {
+        // Only Explorer decides the destination, position and collision policy.
+        // Start never offers MOVE or COPY, even when modifier keys are held.
+        Ok(match load {
+            Load::Shortcut { id, .. } => (smooth_platform::apps::shortcut_drag(id)?, DROPEFFECT_LINK),
+            Load::Files(f) => (files(f)?, DROPEFFECT_COPY),
+            Load::Text(t) => (text(t)?, DROPEFFECT_COPY),
+        })
+    }
+}
+
 unsafe fn drag(load: &Load) -> Result<bool> {
     unsafe {
-        let data = match load {
-            Load::Files(f) => files(f)?,
-            Load::Text(t) => text(t)?,
-        };
+        let (data, allowed) = payload(load)?;
         let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         if GetAsyncKeyState(button.0 as i32) >= 0 {
             return Ok(false);
         }
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT_NONE;
-        // Only ever a copy: the picture belongs to the stash, and what was copied stays where it is.
-        let r = DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect);
+        let r = DoDragDrop(&data, &source, allowed, &mut effect);
+        r.ok()?;
         Ok(r == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE)
+    }
+}
+
+#[test]
+#[ignore = "Requires the interactive Windows shell"]
+fn desktop_accepts_a_start_app_as_a_link_without_dropping_it() {
+    unsafe {
+        OleInitialize(None).unwrap();
+        {
+            let desktop: IShellItem = SHGetKnownFolderItem(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).unwrap();
+            let target: IDropTarget = desktop.BindToHandler(None, &BHID_SFUIObject).unwrap();
+            let app = Load::Shortcut { id: smooth_core::tasks::EXPLORER.into(), name: "Explorer".into() };
+            let (data, mut effect) = payload(&app).unwrap();
+            assert_eq!(effect, DROPEFFECT_LINK);
+            target.DragEnter(&data, MK_LBUTTON, POINTL::default(), &mut effect).unwrap();
+            target.DragLeave().unwrap();
+            assert_eq!(effect, DROPEFFECT_LINK);
+            assert_eq!(payload(&Load::Text("example".into())).unwrap().1, DROPEFFECT_COPY);
+        }
+        OleUninitialize();
     }
 }
 

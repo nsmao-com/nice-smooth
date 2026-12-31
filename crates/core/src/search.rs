@@ -116,7 +116,7 @@ pub(crate) fn romanized(name: &str, initials: bool) -> Option<String> {
     out
 }
 
-/// A fallback for display names in Start, never for commands or paths.
+/// A fallback for display names, never for commands or paths.
 pub enum Reading {
     Latin { forms: Vec<String>, russian: bool },
     Kana(String),
@@ -248,7 +248,15 @@ fn rank(query: &str, name: &str, slips: bool) -> Option<i32> {
 /// Whether each word of `query` is somewhere in one of the texts.
 pub fn mentions(query: &str, texts: &[&str]) -> bool {
     let texts: Vec<String> = texts.iter().map(|t| plain(t)).collect();
-    query.split_whitespace().map(plain).all(|w| texts.iter().any(|t| t.contains(&w)))
+    // Only compute readings for a word that wasn't in any of the labels.
+    // A single initial would match nearly every settings group.
+    let mut readings = None;
+    query.split_whitespace().map(plain).all(|w| {
+        texts.iter().any(|t| t.contains(&w))
+            || w.len() >= 2
+                && w.bytes().all(|b| b.is_ascii_alphabetic())
+                && readings.get_or_insert_with(|| texts.iter().flat_map(|t| [false, true].into_iter().filter_map(move |short| romanized(t, short))).collect::<Vec<_>>()).iter().any(|t| t.contains(&w))
+    })
 }
 
 fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option<i32> {
@@ -500,6 +508,12 @@ mod tests {
         let row = ["Automatyczne ukrywanie", "Hide by itself", "Dotknij krawędzi"];
         assert!(["ukryw", "HIDE", "krawedzi hide", " "].iter().all(|q| mentions(q, &row)));
         assert!(!mentions("hide clock", &row));
+        let bar = ["任务栏", "阴影", "Shadow"];
+        for q in ["rwl 阴影", "renwulan YINYING", "rwl shadow", "任务栏 yy"] {
+            assert!(mentions(q, &bar), "{q}");
+        }
+        assert!(!mentions("r", &bar));
+        assert!(!mentions("rwl ziti", &bar));
         for (typed, text) in [("grösse", "Größe"), ("grosse", "Größe"), ("schliessen", "Fenster schließen"), ("größe", "Groesse, Grösse"), ("kich thuoc", "Ki\u{301}ch thu\u{31b}o\u{301}c")] {
             assert!(mentions(typed, &[text]), "{typed}");
         }

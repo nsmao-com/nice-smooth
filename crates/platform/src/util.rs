@@ -634,9 +634,15 @@ fn retry_switch(target: HWND, before: HWND, after: HWND, granted: bool) -> bool 
 
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
+    request_foreground(w);
+}
+
+/// A successful return can precede the actual handoff. Report an unchanged
+/// foreground only in that case, never after the native fallback already ran.
+pub(crate) fn request_foreground(w: HWND) -> Option<HWND> {
     unsafe {
         if !IsWindow(Some(w)).as_bool() {
-            return;
+            return None;
         }
         let before = GetForegroundWindow();
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
@@ -646,9 +652,11 @@ pub fn foreground(w: HWND) {
         let granted = SetForegroundWindow(w).as_bool();
         // Keep the fallback for blocked input. Only extend it to ordinary
         // app windows, not our own non-activating bars and overlays.
-        if retry_switch(w, before, GetForegroundWindow(), granted) && (!sent || crate::wins::pid(w) != GetCurrentProcessId()) && IsWindowVisible(w).as_bool() {
+        let after = GetForegroundWindow();
+        if retry_switch(w, before, after, granted) && (!sent || crate::wins::pid(w) != GetCurrentProcessId()) && IsWindowVisible(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
+        (granted && before == after && before != w && !before.is_invalid()).then_some(before)
     }
 }
 
@@ -702,13 +710,17 @@ pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Seconds since the last key press or mouse move.
-pub fn idle_seconds() -> u32 {
+pub(crate) fn last_input() -> Option<u32> {
     unsafe {
         let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        let _ = GetLastInputInfo(&mut i);
-        windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) / 1000
+        GetLastInputInfo(&mut i).as_bool().then_some(i.dwTime)
     }
+}
+
+/// Seconds since the last key press or mouse move.
+pub fn idle_seconds() -> u32 {
+    let input = last_input().unwrap_or_default();
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(input) / 1000
 }
 
 pub fn user_name() -> String {

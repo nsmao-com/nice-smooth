@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.67
+
+### Nice Smooth
+
+- Drag an app from All apps or a Start search result onto the desktop to create a shortcut without moving the original (#2439).
+- Adjust Start's height without widening it. The list can use up to the available screen height, even when searching (#2443).
+- Page Up and Page Down in Start search now follow the number of full rows in view instead of always jumping seven results.
+- Smooth retries missing notification-area icons when an app registers them late or uses a child window for updates (#2437, #2415).
+- If a maximized window stays in front after you choose another one, Smooth can try once more unless your input or the foreground has changed (#2436).
+- Keep Smooth's Alt+Tab previews but let Windows activate the window you choose. Turn this on in Apps and windows → Switch windows (#2442).
+- Filter the switcher by pinyin or initials of app names and visible window titles. Home and End select the first and last matches.
+- In the local font list, search by pinyin or initials such as wryh for 微软雅黑. Exact family names still come first.
+- Settings search understands pinyin, initials and mixed words such as rwl 阴影. Press Down or Enter to focus the first matching group.
+- Ctrl+F selects the current search in Start, Settings, the font menu or clipboard history.
+- Navigate long menus and font results with Page Up, Page Down, Home and End.
+- Arrow keys no longer get stuck on border width, recent app count or taskbar text size. Home and End reach the limits of a Settings slider.
+
 ## 0.6.66
 
 ### Nice Smooth

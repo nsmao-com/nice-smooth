@@ -22,7 +22,7 @@ struct Item {
     act: Act,
     bad: bool,
 }
-const ROW: f32 = 34.0;
+pub(crate) const ROW: f32 = 34.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
@@ -67,6 +67,7 @@ fn font_items(st: &State) -> Vec<Option<Item>> {
         }
     }
     let words: Vec<_> = query.split_whitespace().collect();
+    let reading = smooth_core::search::Reading::new(&query);
     let mut matches = vec![];
     for f in &st.fonts {
         let selected = !now.is_empty() && f.names().any(|name| name.eq_ignore_ascii_case(now));
@@ -88,7 +89,7 @@ fn font_items(st: &State) -> Vec<Option<Item>> {
                 } else if words.iter().all(|word| name.contains(word)) {
                     Some(2)
                 } else {
-                    None
+                    reading.as_ref()?.score(&name).map(|_| 3)
                 }
             })
             .min();
@@ -1390,7 +1391,7 @@ mod tests {
         ];
         st.cfg.look.font = "Microsoft YaHei".into();
         assert_eq!(font_items(&st).iter().flatten().count(), 4);
-        for q in [" 微软 ", "yaHEI", "microsoft  hei"] {
+        for q in [" 微软 ", "yaHEI", "microsoft  hei", "wryh", "weiruanyahei", "wei ruan ya hei"] {
             st.drafts.insert(Field::Font, TextBox::new(q));
             let results = font_items(&st);
             assert_eq!(results.len(), 1);
@@ -1401,6 +1402,9 @@ mod tests {
         }
         st.drafts.insert(Field::Font, TextBox::new("sans"));
         assert_eq!(font_items(&st)[0].as_ref().unwrap().label, "Sans");
+        st.fonts.push(FontFamily { name: "WRYH".into(), aliases: vec![] });
+        st.drafts.insert(Field::Font, TextBox::new("wryh"));
+        assert_eq!(font_items(&st)[0].as_ref().unwrap().label, "WRYH");
         st.drafts.insert(Field::Font, TextBox::new("absent"));
         assert!(font_items(&st).is_empty() && first_font(&st).is_none());
     }

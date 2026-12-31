@@ -500,6 +500,12 @@ fn item(id: &str) -> Result<IShellItem> {
     }
 }
 
+/// Keep the AppsFolder identity (including Store apps and shortcuts with arguments).
+/// Never substitute the executable of a shared launcher.
+pub fn shortcut_drag(id: &str) -> Result<IDataObject> {
+    unsafe { item(id)?.BindToHandler(None, &BHID_DataObject) }
+}
+
 /// The program behind a shortcut, and the arguments it is started with.
 fn behind(id: &str) -> (String, String) {
     let Some(i) = item(id).ok().and_then(|i| i.cast::<IShellItem2>().ok()) else { return Default::default() };

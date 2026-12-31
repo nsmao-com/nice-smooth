@@ -853,6 +853,7 @@ At the bar = Çubuğun yanında
 Only windows of this screen = Yalnızca bu ekranın pencereleri
 The one the pointer is on = İşaretçinin bulunduğu ekran
 Choose only by click = Yalnızca tıklayarak seç
+Let Windows activate the selected window = Seçilen pencereyi Windows'un etkinleştirmesine izin ver
 Pointing at a window does not select it = Bir pencerenin üzerine gelmek onu seçmez
 Shows a window while pointing at its preview, and the desktop at its button = Önizlemesinin üzerine gelince pencereyi, düğmesinin üzerine gelince masaüstünü gösterir
 Show new songs in the pill = Yeni şarkıları kapsülde göster

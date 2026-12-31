@@ -850,6 +850,7 @@ At the bar = 바 옆
 Only windows of this screen = 이 화면의 창만
 The one the pointer is on = 포인터가 있는 화면
 Choose only by click = 클릭으로만 선택
+Let Windows activate the selected window = 선택한 창 활성화를 Windows에 맡기기
 Pointing at a window does not select it = 창을 가리키기만 해서는 선택되지 않습니다
 Shows a window while pointing at its preview, and the desktop at its button = 축소판에 포인터를 올리면 창을, 버튼에 올리면 바탕 화면을 보여 줍니다
 Show new songs in the pill = 새 곡을 캡슐에 표시

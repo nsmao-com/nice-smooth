@@ -235,6 +235,17 @@ pub fn site(address: &str) -> Option<&str> {
 }
 
 impl SearchCfg {
+    /// The first slider stop keeps the original content-driven size. The rest
+    /// select 40–100% of the room on this display in five-point steps.
+    pub fn height_at(fraction: f32) -> u8 {
+        match (fraction.clamp(0., 1.) * 13.).round() as u8 {
+            0 => 0,
+            step => 35 + 5 * step,
+        }
+    }
+    pub fn height_fraction(&self) -> f32 {
+        f32::from(self.start_height.saturating_sub(35)) / 65.
+    }
     /// A floating panel cannot replace a bar island. Preserve the original
     /// choice so it can take effect again when floating panels are disabled.
     pub fn start_position(&self, bar: &Bar) -> StartAt {
@@ -560,6 +571,8 @@ pub struct Switcher {
     pub desktops: DeskScope,
     /// Pointing at a window does not choose it.
     pub by_click: bool,
+    /// Keep the Smooth switcher but leave its final activation to Windows.
+    pub native_activation: bool,
     /// Leave out the windows on other screens.
     pub this_screen: bool,
     /// Alt and the key above Tab goes through the windows of the app in front.
@@ -1813,6 +1826,8 @@ pub struct SearchCfg {
     /// Signed percentage of the space above or below the centred Start panel.
     pub start_y: i8,
     pub start_size: StartSize,
+    /// Percentage of usable height, or zero to follow the size preset.
+    pub start_height: u8,
     /// Keep the panel bounds independent of the query and the number of results.
     pub fixed_start: bool,
     /// Scale shortcut art without changing the grid or the button on the taskbar.
@@ -2267,6 +2282,7 @@ impl Default for SearchCfg {
             start_at: StartAt::Pill,
             start_y: 0,
             start_size: StartSize::Normal,
+            start_height: 0,
             fixed_start: false,
             icon_size: StartSize::Normal,
             pinned: true,
@@ -2584,6 +2600,9 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.pill.lyric_offset = self.pill.lyric_offset.clamp(-3000, 3000);
         self.search.start_y = self.search.start_y.clamp(-100, 100);
+        if self.search.start_height != 0 {
+            self.search.start_height = self.search.start_height.clamp(40, 100);
+        }
         if Color::parse(&self.pill.lyric_colour).is_none() {
             self.pill.lyric_colour.clear();
         }
@@ -3242,6 +3261,22 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(c.bar.right[0], ShowDesktop);
         let b = Config::parse("[bar]\nshadow = 130\npreview_order = 'unknown'").bar;
         assert_eq!((b.shadow, b.preview_order, b.desktop_by_apps), (100, PreviewOrder::Front, false));
+    }
+    #[test]
+    fn start_height_and_switch_activation_are_independent_opt_ins() {
+        let mut c = Config::default();
+        assert_eq!(c.search.start_height, 0);
+        assert!(!c.switcher.native_activation);
+        c.switcher.native_activation = true;
+        for value in std::iter::once(0).chain((40..=100).step_by(5)) {
+            c.search.start_height = value;
+            assert_eq!(SearchCfg::height_at(c.search.height_fraction()), value);
+        }
+        let saved = Config::parse(&c.text().unwrap());
+        assert_eq!(saved.search.start_height, 100);
+        assert!(saved.switcher.native_activation && !saved.bar.native_restore);
+        assert_eq!(Config::parse("[search]\nstart_height = 3").search.start_height, 40);
+        assert_eq!(Config::parse("[search]\nstart_height = 150").search.start_height, 100);
     }
     #[test]
     fn start_is_embedded_by_default_and_keeps_its_own_position_when_detached() {

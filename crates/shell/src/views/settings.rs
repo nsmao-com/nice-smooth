@@ -301,7 +301,7 @@ impl List<'_, '_, '_> {
         self.amount_with_hint(title, "", label, at, slide);
     }
     fn amount_with_hint(&mut self, title: &str, hint: &str, label: &str, at: f32, slide: Slide) {
-        let label_w = if matches!(slide, Slide::PreviewSize) { 116.0 } else { 58.0 };
+        let label_w = if matches!(slide, Slide::PreviewSize | Slide::StartHeight) { 116.0 } else { 58.0 };
         let Some(q) = self.row(title, hint, 192.0 + label_w) else { return };
         self.ui.slider(rect(q.right() - label_w - 140.0, q.cy() - 14.0, 132.0, 28.0), at, None, title, slide);
         let color = self.ui.c.text;
@@ -612,6 +612,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.peek",
             "switcher.place",
             "switcher.by_click",
+            "switcher.native_activation",
             "switcher.this_screen",
             "switcher.desktops",
         ],
@@ -651,6 +652,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.start_at",
             "search.start_y",
             "search.start_size",
+            "search.start_height",
             "search.fixed_start",
             "search.icon_size",
             "search.pinned",
@@ -1738,6 +1740,7 @@ fn switcher(l: &mut List) {
     l.pick(tr("Place on the screen"), "", picks!(cfg.switcher.place, switcher.place; tr("Middle") => SwitcherAt::Middle, tr("At the bar") => SwitcherAt::Bar));
     l.toggle(tr("Only windows of this screen"), tr("The one the pointer is on"), cfg.switcher.this_screen, |c| c.switcher.this_screen ^= true);
     l.toggle(tr("Choose only by click"), tr("Pointing at a window does not select it"), cfg.switcher.by_click, |c| c.switcher.by_click ^= true);
+    l.toggle(tr("Let Windows activate the selected window"), "", cfg.switcher.native_activation, |c| c.switcher.native_activation ^= true);
 }
 
 fn home(l: &mut List) {
@@ -1932,6 +1935,14 @@ fn search(l: &mut List) {
     let widest = choices.iter().map(|&(name, ..)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
     let label = choices.iter().find(|x| x.3).unwrap().0;
     l.select(tr("Size of Start"), "", label, widest, Menu::StartSize);
+    let height_pct;
+    let height_label = if cfg.search.start_height == 0 {
+        tr("Automatic")
+    } else {
+        height_pct = smooth_core::i18n::percent(cfg.search.start_height);
+        &height_pct
+    };
+    l.amount(tr("Panel height"), height_label, cfg.search.height_fraction(), Slide::StartHeight);
     l.pick(
         tr("Start icon size"),
         "",
@@ -2796,6 +2807,26 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::BorderWidth))));
         let reset = st.cfg.reset(keys_of(Page::Look));
         assert_eq!((reset.look, reset.bar.island_gap), (Look::default(), 8));
+    }
+    #[test]
+    fn start_height_and_native_switching_reset_with_their_own_pages() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.settings_group = 2;
+        st.cfg.search.start_height = 90;
+        let start = easel.draw(&st, screen(900.), (612., 1500.), |ui| body(ui, Page::Search));
+        assert!(start.spots.iter().any(|s| matches!(s.act, Act::Slide(Slide::StartHeight))));
+        st.settings_group = 4;
+        st.cfg.general.alt_tab = true;
+        let apps = easel.draw(&st, screen(900.), (612., 1500.), |ui| body(ui, Page::Apps));
+        let choice = apps.spots.iter().find(|s| s.label == tr("Let Windows activate the selected window")).unwrap();
+        let Act::Set(set) = &choice.act else { panic!() };
+        set(&mut st.cfg);
+        assert!(st.cfg.switcher.native_activation);
+        let reset = st.cfg.reset(keys_of(Page::Apps));
+        assert!(!reset.switcher.native_activation);
+        assert_eq!(reset.search.start_height, 90);
+        assert_eq!(reset.reset(keys_of(Page::Search)).search.start_height, 0);
     }
     #[test]
     fn native_restore_does_not_require_taking_over_alt_tab() {

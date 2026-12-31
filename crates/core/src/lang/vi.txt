@@ -853,6 +853,7 @@ At the bar = Cạnh thanh
 Only windows of this screen = Chỉ cửa sổ của màn hình này
 The one the pointer is on = Màn hình có con trỏ
 Choose only by click = Chỉ chọn bằng cách nhấp
+Let Windows activate the selected window = Để Windows kích hoạt cửa sổ đã chọn
 Pointing at a window does not select it = Trỏ vào một cửa sổ không chọn cửa sổ đó
 Shows a window while pointing at its preview, and the desktop at its button = Hiện cửa sổ khi trỏ vào hình xem trước, và màn hình nền khi trỏ vào nút của nó
 Show new songs in the pill = Hiện bài hát mới ở nút trung tâm

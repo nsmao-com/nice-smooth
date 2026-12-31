@@ -379,12 +379,31 @@ impl App {
                     self.drag_pin(n, x, y);
                 }
             }
-            Grab::Press { slot, place, x: px, y: py, drag, button, target, .. } => {
+            Grab::Press { win, slot, place, x: px, y: py, drag, button, target, .. } => {
                 let far = (x - px).hypot(y - py);
                 if *button != Button::Left {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    // Start can be floating or expanded in place from the pill or the apps island.
+                    (_, None)
+                        if far > TAKE_DRAG
+                            && *win == h
+                            && !self.run.hands_off
+                            && matches!(target, PressTarget::Launch(..))
+                            && self.screens[n].surface(*slot).is_some_and(|s| s.what == What::Start) =>
+                    {
+                        let Some((spot, _)) = self.screens[n].spot(*slot, *place) else { return };
+                        let Some(app) = start_drag(&self.st, &spot.act, &spot.label, target) else { return };
+                        let load = crate::take::Load::Shortcut { id: app.id.clone(), name: app.name.clone() };
+                        self.let_go();
+                        win::capture(None);
+                        self.point(n, None);
+                        self.hide_tip();
+                        if crate::take::start(&self.link, load) {
+                            self.close(false);
+                        }
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && !self.st.cfg.bar.locked => {
                         let place = *place;
                         self.hide_tip();
@@ -1496,6 +1515,7 @@ impl App {
             Slide::ShadowOffset => self.set(|c| c.look.shadow_offset = (v * 24.0).round() as i8 - 12),
             Slide::LyricOffset => self.set(|c| c.pill.lyric_offset = ((v * 60.).round() as i16 - 30) * 100),
             Slide::StartY => self.set(|c| c.search.start_y = (v * 200. - 100.).round() as i8),
+            Slide::StartHeight => self.set(|c| c.search.start_height = SearchCfg::height_at(v)),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::BarText => self.set(|c| c.bar.text_size = Bar::TEXT_MIN + ((Bar::TEXT_MAX - Bar::TEXT_MIN) as f32 * v / 5.).round() as u8 * 5),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
@@ -2291,6 +2311,24 @@ impl App {
         }
     }
 
+    /// Only reach a search field on the front surface. In particular, don't
+    /// cancel an in-place rename or reach through a menu or privacy cover.
+    fn focus_search(&mut self) {
+        let Some(field @ (Field::Search | Field::Find | Field::Font | Field::Clips | Field::Emoji)) = self.home_field() else { return };
+        if self.st.edit_section.is_some() || self.st.naming.is_some() || self.st.edit_app.is_some() {
+            return;
+        }
+        let Some((n, slot)) = self.front() else { return };
+        if !self.screens[n].surface(slot).is_some_and(|s| s.page.edit(field).is_some()) {
+            return;
+        }
+        self.show_focus(None);
+        self.set_field(Some(field));
+        self.st.drafts.entry(field).or_default().select_all();
+        self.dirty |= topic::EDIT;
+        self.key_used = true;
+    }
+
     // The keyboard.
 
     fn key_down(&mut self, k: u16, repeat: bool) {
@@ -2367,6 +2405,9 @@ impl App {
         }
         let fonts = self.font_menu();
         let letters = self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
+        if ctrl && k == VK_F && !shift && !win::held(VK_MENU) && !win::held(VK_LWIN) && !win::held(VK_RWIN) && (!menu || fonts) {
+            return self.focus_search();
+        }
         if let Some(y) = self.st.year.filter(|_| !menu && self.panel() == Some(&What::Calendar)) {
             match k {
                 VK_ESCAPE => return self.act(Act::Day(self.st.day), self.keyboard()),
@@ -2502,11 +2543,28 @@ impl App {
             }
             VK_UP | VK_DOWN if !menu && self.st.field == Some(Field::Run) && self.focus.is_none() && !ctrl && !shift => return self.recall_run(k == VK_DOWN),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
+            VK_DOWN | VK_RETURN if !menu && !ctrl && !shift && self.focus.is_none() && self.st.field == Some(Field::Find) && !self.st.draft(Field::Find).trim().is_empty() => {
+                // Focus a group link, never invoke the first matching setting.
+                self.key_used = true;
+                let Some((n, slot)) = self.front() else { return };
+                let Some(s) = self.screens[n].surface(slot) else { return };
+                if let Some(p) = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| matches!(s.act, Act::OpenSettingsGroup(..)))) {
+                    self.focus_on(n, slot, p);
+                }
+                return;
+            }
             // The letters stand in rows, other menus are one column.
-            VK_UP | VK_DOWN if fonts => return self.step_font(k == VK_DOWN),
+            VK_UP | VK_DOWN if fonts => return self.step_menu(k, true),
+            VK_HOME | VK_END | VK_PRIOR | VK_NEXT if menu && !letters && !ctrl && !shift && (!fonts || self.focus.is_some() || matches!(k, VK_PRIOR | VK_NEXT)) => return self.step_menu(k, fonts),
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if searching && !menu && self.focus.is_none() => {
-                if let Some(index) = search_step(self.st.results.len(), self.st.selected, k) {
+                let page = self
+                    .front()
+                    .and_then(|(n, slot)| self.screens[n].surface(slot))
+                    .filter(|s| s.what == What::Start)
+                    .and_then(|s| s.page.out.body)
+                    .map_or(crate::views::start::ROWS, |(r, _)| crate::views::start::page_rows(r.h));
+                if let Some(index) = search_step(self.st.results.len(), self.st.selected, k, page) {
                     self.st.selected = index;
                     self.reveal = true;
                     self.dirty |= topic::SEARCH;
@@ -2546,7 +2604,10 @@ impl App {
             }
         }
         match k {
-            VK_LEFT | VK_RIGHT if self.nudge(if k == VK_LEFT { -0.05 } else { 0.05 }) => {}
+            VK_LEFT | VK_RIGHT if self.nudge(k) => {}
+            VK_HOME | VK_END if !menu && !ctrl && !shift && matches!(self.panel(), Some(What::Settings(_))) => {
+                self.nudge(k);
+            }
             VK_LEFT => self.go(-1.0, 0.0),
             VK_RIGHT => self.go(1.0, 0.0),
             VK_UP => self.go(0.0, -1.0),
@@ -2621,17 +2682,20 @@ impl App {
         let slot = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().find(|s| self.screens[n].surface(*s).is_some());
         Some((n, slot.or_else(|| crate::overlay::grows_from(&self.st, &p.what, p.monitor).map(Slot::Bar))?))
     }
-    /// Up and Down stay in the results; Tab also reaches the header buttons.
-    fn step_font(&mut self, down: bool) {
-        let Some((n, Slot::Menu)) = self.front() else { return };
-        let Some(s) = self.screens[n].surface(Slot::Menu) else { return };
-        let rows: Vec<_> = s.page.order().into_iter().filter(|p| matches!(p, Place::Body(_))).collect();
-        if rows.is_empty() {
-            return;
+    /// Stay in font results; Tab also reaches the header buttons.
+    fn step_menu(&mut self, key: VIRTUAL_KEY, fonts: bool) {
+        let Some((n, slot @ (Slot::Menu | Slot::Flyout))) = self.front() else { return };
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let mut rows = s.page.order();
+        if fonts {
+            rows.retain(|p| matches!(p, Place::Body(_)));
         }
-        let current = self.focus.and_then(|(_, _, p)| rows.iter().position(|row| *row == p));
-        let index = if down { current.map_or(0, |i| (i + 1) % rows.len()) } else { (current.unwrap_or(0) + rows.len() - 1) % rows.len() };
-        self.focus_on(n, Slot::Menu, rows[index]);
+        let current = self.focus.filter(|f| f.1 == slot).and_then(|(_, _, p)| rows.iter().position(|row| *row == p));
+        let page = s.page.out.body.map_or(rows.len(), |(r, _)| (r.h / crate::views::menu::ROW).floor().max(1.) as usize);
+        let at = current.unwrap_or_else(|| if key == VK_DOWN { rows.len().saturating_sub(1) } else { 0 });
+        if let Some(index) = search_step(rows.len(), at, key, page) {
+            self.focus_on(n, slot, rows[index]);
+        }
     }
     /// Move the focus along the reading order.
     fn step(&mut self, by: isize) {
@@ -2762,12 +2826,11 @@ impl App {
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.
-    fn nudge(&mut self, by: f32) -> bool {
+    fn nudge(&mut self, key: VIRTUAL_KEY) -> bool {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
-        let by = if matches!(s, Slide::ScreenSize(_)) { by.signum() / (General::SIZE_MAX - General::SIZE_MIN) } else { by };
-        self.slide_to(&s, (v + by).clamp(0.0, 1.0));
+        self.slide_to(&s, slider_key(&s, v, key));
         self.slide_end(&s);
         true
     }
@@ -3154,6 +3217,13 @@ impl App {
             VK_ESCAPE => return self.end_switch(true),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
+            VK_HOME | VK_END => {
+                if let Some(i) = preview_destination(k, self.st.switch_selected, self.st.switch.len()) {
+                    self.st.switch_selected = i;
+                    self.dirty |= topic::VIEW;
+                }
+                return;
+            }
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.switch_selected).copied() {
@@ -3194,16 +3264,14 @@ impl App {
         }
     }
     fn filter_switcher(&mut self) {
-        use smooth_core::search::{other_layout, score, score_exact};
         let q = self.st.draft(Field::Filter).trim().to_string();
-        let other = other_layout(&q);
+        let matches = switch_filter(&q);
         let st = &self.st;
         let fits = |h: &isize| {
             let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) else { return false };
             let app = st.owner.get(h).map(|o| st.app_name(o)).unwrap_or_default();
             let title = st.window_label(self.switch_on, w);
-            let mistaken = |o: &str| score_exact(o, &app).or(score_exact(o, &title)).is_some();
-            q.is_empty() || score(&q, &app).or(score_exact(&q, &title)).is_some() || other.as_deref().is_some_and(mistaken)
+            matches(&app, &title)
         };
         let v: Vec<isize> = self.switch_all.iter().filter(|h| fits(h)).copied().collect();
         self.st.switch = v;
@@ -3659,15 +3727,50 @@ fn opens_result(act: &Act, role: Role, selected: usize) -> bool {
     role == Role::Button && matches!(act, Act::Result(i) if *i == selected)
 }
 
+/// Prepare the query once per keystroke. Only search the label the user can see.
+fn switch_filter(q: &str) -> impl Fn(&str, &str) -> bool + '_ {
+    use smooth_core::search::{other_layout, score, score_exact, Reading};
+    let other = other_layout(q);
+    let reading = Reading::new(q);
+    move |app, label| {
+        q.is_empty()
+            || score(q, app).is_some()
+            || score_exact(q, label).is_some()
+            || other.as_deref().is_some_and(|o| score_exact(o, app).is_some() || score_exact(o, label).is_some())
+            || reading.as_ref().is_some_and(|r| r.score(app).is_some() || r.score(label).is_some())
+    }
+}
+
+/// A five-percent change can round back to the same discrete slider stop.
+fn slider_key(slide: &Slide, value: f32, key: VIRTUAL_KEY) -> f32 {
+    let step = match slide {
+        Slide::ScreenSize(_) => 1. / (General::SIZE_MAX - General::SIZE_MIN),
+        Slide::BorderWidth => 1. / 3.,
+        Slide::Recent => 1. / Bar::RECENT_MAX as f32,
+        Slide::BarText => 5. / (Bar::TEXT_MAX - Bar::TEXT_MIN) as f32,
+        Slide::StartHeight => 1. / 13.,
+        _ => 0.05,
+    };
+    match key {
+        VK_HOME => 0.,
+        VK_END => 1.,
+        VK_LEFT => (value - step).max(0.),
+        VK_RIGHT => (value + step).min(1.),
+        _ => value,
+    }
+}
+
 /// Arrow keys wrap; a page at either end stops there.
-fn search_step(n: usize, at: usize, key: VIRTUAL_KEY) -> Option<usize> {
+fn search_step(n: usize, at: usize, key: VIRTUAL_KEY, page: usize) -> Option<usize> {
     let last = n.checked_sub(1)?;
     let at = at.min(last);
     match key {
         VK_UP => Some(at.checked_sub(1).unwrap_or(last)),
         VK_DOWN => Some((at + 1) % n),
-        VK_PRIOR => Some(at.saturating_sub(crate::views::start::ROWS)),
-        VK_NEXT => Some((at + crate::views::start::ROWS).min(last)),
+        VK_HOME => Some(0),
+        VK_END => Some(last),
+        VK_PRIOR => Some(at.saturating_sub(page)),
+        VK_NEXT => Some((at + page).min(last)),
         _ => None,
     }
 }
@@ -3730,7 +3833,29 @@ fn admin_click_only_targets_app_launches() {
     }
 }
 
+fn start_launch<'a>(st: &'a State, act: &'a Act) -> Option<&'a str> {
+    let action = if let Act::Result(index) = act { &st.results.get(*index)?.act } else { act };
+    if let Act::Launch(id) = action {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+/// Recheck both the row and its identity: a search may have finished since button down.
+/// Pinned tiles use their own reorder gesture. Steam library URIs are not shell items.
+fn start_drag<'a>(st: &'a State, act: &Act, label: &str, target: &PressTarget) -> Option<&'a apps::App> {
+    let PressTarget::Launch(id, name) = target else { return None };
+    if name != label || id.starts_with("steam:") || start_launch(st, act)? != id {
+        return None;
+    }
+    st.app(id)
+}
+
 fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
+    if let Some(id) = start_launch(st, act) {
+        return PressTarget::Launch(id.to_owned(), label.into());
+    }
     if let Some(Act::Admin(id)) = admin_click(st, act) {
         if !matches!(act, Act::App(_) | Act::One(..)) {
             return PressTarget::Launch(id, label.into());
@@ -3759,6 +3884,27 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
         }
     }
     PressTarget::Label(label.to_owned())
+}
+
+#[test]
+fn start_drag_keeps_the_pressed_identity_and_leaves_pins_alone() {
+    let mut st = crate::ui::tests::state();
+    st.apps = ["One", "Two", "steam://rungameid/123", r"C:\Games\Play.url"].into_iter().map(|id| apps::App { id: id.into(), name: "Play".into(), ..Default::default() }).collect();
+    let first = Act::Launch("One".into());
+    let target = press_target(&st, &first, "Play");
+    assert_eq!(start_drag(&st, &first, "Play", &target).unwrap().id, "One");
+    for action in [Act::Launch("Two".into()), Act::Result(usize::MAX), Act::StartTile(Tile::App("One".into())), Act::Url("One".into())] {
+        assert!(start_drag(&st, &action, "Play", &target).is_none());
+    }
+    st.results = crate::search::results(&st, "Play");
+    let index = st.results.iter().position(|r| matches!(&r.act, Act::Launch(id) if id == "One")).unwrap();
+    assert!(start_drag(&st, &Act::Result(index), "Play", &target).is_some());
+    st.results[index].act = Act::Launch("Two".into());
+    assert!(start_drag(&st, &Act::Result(index), "Play", &target).is_none());
+    for (id, supported) in [("steam://rungameid/123", false), (r"C:\Games\Play.url", true)] {
+        let act = Act::Launch(id.into());
+        assert_eq!(start_drag(&st, &act, "Play", &press_target(&st, &act, "Play")).is_some(), supported);
+    }
 }
 
 /// The window a button is about.
@@ -4083,8 +4229,35 @@ mod tests {
         assert_eq!(peek_change(None, None, false), Peek::Keep);
     }
     #[test]
+    fn discrete_slider_keys_reach_every_stop_in_both_directions() {
+        for (s, stops) in [(Slide::BorderWidth, 3), (Slide::Recent, 5), (Slide::BarText, 9), (Slide::StartHeight, 13), (Slide::ScreenSize(String::new()), 80)] {
+            for at in 0..=stops {
+                let to = |k| (slider_key(&s, at as f32 / stops as f32, k) * stops as f32).round() as i32;
+                assert_eq!(to(VK_LEFT), (at - 1).max(0));
+                assert_eq!(to(VK_RIGHT), (at + 1).min(stops));
+                assert_eq!(to(VK_HOME), 0);
+                assert_eq!(to(VK_END), stops);
+            }
+        }
+    }
+    #[test]
+    fn switcher_matches_readings_of_displayed_names() {
+        assert!(switch_filter("wx")("微信", ""));
+        assert!(switch_filter("weixin")("App", "微信"));
+        assert!(!switch_filter("weixin")("App", "Window 1"));
+        assert!(switch_filter("edge")("Microsoft Edge", ""));
+        assert!(switch_filter("")("", ""));
+    }
+    #[test]
     fn search_moves_through_the_full_list() {
+        let page = crate::views::start::page_rows;
+        assert_eq!(search_step(30, 2, VK_NEXT, page(637.)), Some(14));
+        assert_eq!(search_step(30, 20, VK_PRIOR, page(221.)), Some(16));
+        let search_step = |n, at, key| search_step(n, at, key, crate::views::start::ROWS);
         assert_eq!(search_step(0, 0, VK_DOWN), None);
+        assert_eq!(search_step(0, 0, VK_END), None);
+        assert_eq!(search_step(22, 9, VK_HOME), Some(0));
+        assert_eq!(search_step(22, 9, VK_END), Some(21));
         assert_eq!(search_step(22, 6, VK_DOWN), Some(7));
         assert_eq!(search_step(22, 0, VK_UP), Some(21));
         assert_eq!(search_step(22, 21, VK_DOWN), Some(0));

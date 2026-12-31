@@ -466,6 +466,20 @@ pub fn front(h: isize) {
 pub struct Activation {
     window: isize,
     process: u32,
+    pending: Option<PendingSwitch>,
+}
+
+struct PendingSwitch {
+    previous: isize,
+    pid: u32,
+    input: u32,
+    since: Instant,
+}
+
+impl PendingSwitch {
+    fn unchanged(&self, front: isize, pid: u32, input: Option<u32>, now: Instant) -> bool {
+        self.previous == front && self.pid != 0 && self.pid == pid && input == Some(self.input) && now.duration_since(self.since) < Duration::from_millis(350)
+    }
 }
 
 fn ordinary(ex: WINDOW_EX_STYLE) -> bool {
@@ -477,23 +491,41 @@ fn native_switch(name: &str, restore: bool, main: bool, iconic: impl FnOnce() ->
     open_with(name) || restore && main && name != "Credential Dialog Xaml Host" && iconic()
 }
 
+/// A switcher choice may be a modal dialog. Follow that target rather than
+/// raising its owner. Leave credential prompts on their existing path.
+fn switcher_target(main: &str, target: &str) -> bool {
+    ![main, target].contains(&"Credential Dialog Xaml Host")
+}
+
 impl Activation {
     /// Only for an explicit window selection, not a background launch.
     pub fn select(window: isize, native_restore: bool) -> Option<Self> {
+        Self::select_with(window, native_restore, false)
+    }
+
+    pub fn select_with(window: isize, native_restore: bool, via_windows: bool) -> Option<Self> {
         let main = hwnd(window);
         let target = activation_target(main);
-        if native_switch(&class(target), native_restore, target == main, || unsafe { IsIconic(main).as_bool() }) {
+        let name = class(target);
+        if via_windows && switcher_target(&class(main), &name) || native_switch(&name, native_restore, target == main, || unsafe { IsIconic(main).as_bool() }) {
             // One Windows switch, including restore, with no synthetic mouse
             // input or subsequent attempt to raise the owner over its picker.
             unsafe { SwitchToThisWindow(target, true) };
             return None;
         }
-        Some(Self::choose(window))
+        if target != main || minimized(window) || name == "Credential Dialog Xaml Host" {
+            return Some(Self::choose(window));
+        }
+        let mut choice = Self::observe(window);
+        if let Some(previous) = crate::util::request_foreground(main).filter(|w| unsafe { IsZoomed(*w).as_bool() }) {
+            choice.pending = crate::util::last_input().map(|input| PendingSwitch { previous: id(previous), pid: pid(previous), input, since: Instant::now() });
+        }
+        Some(choice)
     }
 
     /// Remember an app that took focus on its own, without asking for it a second time.
     pub fn observe(window: isize) -> Self {
-        Self { window, process: pid(hwnd(window)) }
+        Self { window, process: pid(hwnd(window)), pending: None }
     }
 
     pub fn choose(window: isize) -> Self {
@@ -506,11 +538,37 @@ impl Activation {
         self.window == front && self.process != 0 && self.process == process
     }
 
-    /// One check after a switch or launch. Never retry focus, change the
-    /// topmost band, or raise a parent over a dialog that needs an answer.
+    pub fn foreground_changed(&mut self, front: isize) {
+        if self.pending.as_ref().is_some_and(|p| p.previous != front) {
+            self.pending = None;
+        }
+    }
+
+    /// One check after a switch or launch. Only an explicit choice can have an
+    /// unfinished handoff; never take focus back from a new choice or a dialog.
     pub fn check(self) {
         let w = hwnd(self.window);
         let style = |h| WINDOW_EX_STYLE(unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32);
+        if let Some(p) = &self.pending {
+            let previous = hwnd(p.previous);
+            if foreground() == p.previous
+                && self.process != 0
+                && self.process == pid(w)
+                && ordinary(style(w))
+                && ordinary(style(previous))
+                && stays(self.window)
+                && stays(p.previous)
+                && !minimized(self.window)
+                && activation_target(w) == w
+                && activation_target(previous) == previous
+                && root_owner(self.window) != root_owner(p.previous)
+                && unsafe { IsZoomed(previous).as_bool() }
+                && p.unchanged(foreground(), pid(previous), crate::util::last_input(), Instant::now())
+            {
+                unsafe { SwitchToThisWindow(w, true) };
+                return;
+            }
+        }
         if !self.still_chosen(foreground(), pid(w)) || !ordinary(style(w)) || !stays(self.window) || minimized(self.window) || activation_target(w) != w {
             return;
         }
@@ -1423,18 +1481,40 @@ mod tests {
     }
     #[test]
     fn a_later_choice_and_topmost_windows_are_left_alone() {
-        let chosen = Activation { window: 1, process: 32 };
+        let chosen = Activation { window: 1, process: 32, pending: None };
         assert!(chosen.still_chosen(1, 32));
         assert!(!chosen.still_chosen(2, 32));
         assert!(!chosen.still_chosen(1, 33));
-        assert!(!Activation { window: 1, process: 0 }.still_chosen(1, 0));
+        assert!(!Activation { window: 1, process: 0, pending: None }.still_chosen(1, 0));
         assert!(ordinary(WS_EX_APPWINDOW));
         for style in [WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
             assert!(!ordinary(style | WS_EX_APPWINDOW));
         }
     }
     #[test]
+    fn a_delayed_handoff_expires_on_any_new_input_or_window_change() {
+        let since = Instant::now();
+        let p = PendingSwitch { previous: 12, pid: 23, input: u32::MAX, since };
+        let now = since + Duration::from_millis(100);
+        assert!(p.unchanged(12, 23, Some(u32::MAX), now));
+        assert!(!p.unchanged(12, 23, Some(0), now));
+        assert!(!p.unchanged(12, 23, None, now));
+        assert!(!p.unchanged(14, 23, Some(u32::MAX), now));
+        assert!(!p.unchanged(12, 24, Some(u32::MAX), now));
+        assert!(!p.unchanged(12, 23, Some(u32::MAX), now + Duration::from_secs(1)));
+        let mut choice = Activation { window: 13, process: 24, pending: Some(p) };
+        choice.foreground_changed(12);
+        assert!(choice.pending.is_some());
+        choice.foreground_changed(13);
+        choice.foreground_changed(12);
+        assert!(choice.pending.is_none());
+    }
+    #[test]
     fn native_restore_only_switches_an_iconic_main_window() {
+        assert!(switcher_target("WeChat", "WeChat"));
+        assert!(switcher_target("WeChat", "Dialog"));
+        assert!(!switcher_target("WeChat", "Credential Dialog Xaml Host"));
+        assert!(!switcher_target("Credential Dialog Xaml Host", "Dialog"));
         let remote = "RedWindowDuiFrame_101";
         assert!(native_switch(remote, true, true, || true));
         assert!(!native_switch(remote, true, true, || false));

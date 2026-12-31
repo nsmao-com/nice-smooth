@@ -849,6 +849,7 @@ At the bar = Près de la barre
 Only windows of this screen = Uniquement les fenêtres de cet écran
 The one the pointer is on = Celui où se trouve le pointeur
 Choose only by click = Choisir uniquement d'un clic
+Let Windows activate the selected window = Laisser Windows activer la fenêtre sélectionnée
 Pointing at a window does not select it = Survoler une fenêtre ne la sélectionne pas
 Shows a window while pointing at its preview, and the desktop at its button = Affiche la fenêtre au survol de sa miniature, et le bureau au survol de son bouton
 Show new songs in the pill = Afficher les nouveaux titres dans la pilule

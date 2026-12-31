@@ -853,6 +853,7 @@ At the bar = У панели
 Only windows of this screen = Только окна этого экрана
 The one the pointer is on = Того, на котором находится указатель
 Choose only by click = Выбирать только щелчком
+Let Windows activate the selected window = Позволить Windows активировать выбранное окно
 Pointing at a window does not select it = Наведение на окно его не выбирает
 Shows a window while pointing at its preview, and the desktop at its button = Показывает окно при наведении на миниатюру, а рабочий стол — на его кнопку
 Show new songs in the pill = Показывать новые песни в капсуле

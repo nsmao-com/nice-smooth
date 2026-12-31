@@ -174,6 +174,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
+        if let Some(q) = val("query").filter(|_| name == "find") {
+            st.drafts.insert(Field::Find, TextBox::new(q));
+        }
         if let Some(q) = val("query").filter(|_| name == "search") {
             st.drafts.insert(Field::Search, TextBox::new(q));
             st.results = crate::search::results(&st, q);

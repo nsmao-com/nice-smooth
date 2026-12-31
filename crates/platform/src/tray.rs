@@ -534,18 +534,27 @@ impl Restart {
 /// How often each window was asked for its icon. Most programs never had one, so there has to be an end to it. What is new
 /// since is asked like any other.
 #[derive(Default)]
-struct Asked(HashMap<isize, (u32, u8)>);
+struct Asked(HashMap<isize, Attempts>);
+#[derive(Default)]
+struct Attempts {
+    owner: u32,
+    discovery: u8,
+    picture: u8,
+}
 const TRIES: u8 = 8;
 impl Asked {
     /// A new process can inherit an old handle between two passes, but not its retry count.
-    fn again(&mut self, w: isize, pid: u32) -> bool {
+    fn again(&mut self, w: isize, pid: u32, missing_picture: bool) -> bool {
         if w == 0 || pid == 0 || pid == std::process::id() {
             return false;
         }
-        let (owner, n) = self.0.entry(w).or_default();
-        if *owner != pid {
-            (*owner, *n) = (pid, 0);
+        let attempts = self.0.entry(w).or_default();
+        if attempts.owner != pid {
+            *attempts = Attempts { owner: pid, ..Default::default() };
         }
+        // Late registration is progress, even if startup spent every discovery attempt.
+        // Never reset the picture allowance on a repeated incomplete ADD.
+        let n = if missing_picture { &mut attempts.picture } else { &mut attempts.discovery };
         let more = *n < TRIES;
         *n += more as u8;
         more
@@ -573,9 +582,7 @@ impl Asked {
     }
     /// Message-only windows miss broadcasts. Explorer also hosts unrelated
     /// senders: a volume icon is not an answer from the Bluetooth window.
-    fn unanswered(&mut self, Owners { windows, messages, shell }: Owners, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
-        let there: HashSet<isize> = windows.iter().copied().collect();
-        self.0.retain(|w, _| there.contains(w));
+    fn unanswered(&mut self, Owners { mut windows, messages, shell }: Owners, icons: &[Icon], pid: impl Fn(isize) -> u32) -> Vec<isize> {
         // Don't make healthy programs delete and re-add their icons. When only the image
         // failed, ask just the registered window, not every window in its process.
         let known: HashSet<_> = icons.iter().map(|i| pid(i.hwnd)).collect();
@@ -583,13 +590,19 @@ impl Asked {
         // ADD may register just the callback. If the first picture went to
         // Explorer, neither the startup pass nor Refresh would ask again.
         // A blink keeps its image, and explicitly hidden icons stay hidden.
-        let retry: HashSet<_> = icons.iter().filter(|i| i.image.is_none() && (i.missing_picture || i.callback != 0) && !i.hidden && !i.of_windows()).map(|i| i.hwnd).collect();
+        let retry: HashSet<_> =
+            icons.iter().filter(|i| i.image.is_none() && (i.missing_picture || i.callback != 0 || i.version >= 3 && !i.tip.is_empty()) && !i.hidden && !i.of_windows()).map(|i| i.hwnd).collect();
+        // An icon can belong to a child window, absent from both top-level enumerations.
+        let mut there: HashSet<_> = windows.iter().copied().collect();
+        windows.extend(retry.iter().copied().filter(|w| there.insert(*w)));
+        self.0.retain(|w, _| there.contains(w));
         windows
             .into_iter()
             .filter(|w| {
                 let owner = pid(*w);
                 let missed = (messages.contains(w) || Some(owner) == shell) && !registered.contains(w);
-                (!known.contains(&owner) || missed || retry.contains(w)) && self.again(*w, owner)
+                let missing = retry.contains(w);
+                (!known.contains(&owner) || missed || missing) && self.again(*w, owner, missing)
             })
             .collect()
     }
@@ -597,7 +610,7 @@ impl Asked {
     /// Explorer accepted the original ADD. SETVERSION can be the only follow-up
     /// a silent startup sends to our window; it has no picture to adopt.
     fn missed_add(&mut self, r: &Request, accepted: bool, pid: impl Fn(isize) -> u32) -> bool {
-        accepted && matches!(r.what, MODIFY | SETVERSION) && self.again(r.hwnd, pid(r.hwnd))
+        accepted && matches!(r.what, MODIFY | SETVERSION) && self.again(r.hwnd, pid(r.hwnd), false)
     }
 }
 
@@ -1687,6 +1700,42 @@ mod tests {
             assert_eq!(asked.unanswered(candidates(), &icons, owner), [2]);
         }
         assert!(asked.unanswered(candidates(), &icons, owner).is_empty());
+    }
+    #[test]
+    fn a_late_registration_still_gets_a_bounded_chance_to_supply_its_picture() {
+        let mut asked = Asked::default();
+        let pid = |_| 1_000_001;
+        for _ in 0..TRIES {
+            assert_eq!(asked.missing(vec![2], &[], pid), [2]);
+        }
+        assert!(asked.missing(vec![2], &[], pid).is_empty());
+        let mut icons = vec![];
+        let mut req = parse(&wire(ADD, 7, NIF_TIP.0, "Notifier")).unwrap();
+        req.hwnd = 2;
+        apply(&mut icons, &req, |_| None, drop);
+        assert!(asked.missing(vec![2], &icons, pid).is_empty());
+        req.what = SETVERSION;
+        req.version = 4;
+        apply(&mut icons, &req, |_| None, drop);
+        for _ in 0..TRIES {
+            assert_eq!(asked.missing(vec![2], &icons, pid), [2]);
+        }
+        assert!(asked.missing(vec![2], &icons, pid).is_empty());
+        assert_eq!(Asked::default().refresh(Owners { windows: vec![2], messages: HashSet::new(), shell: None }, &icons, pid), [2]);
+    }
+    #[test]
+    fn retry_the_actual_callback_child_even_when_only_its_parent_is_enumerated() {
+        let mut icons = vec![Icon { hwnd: 2, callback: 1234, ..Default::default() }];
+        icons.push(Icon { uid: 1, ..icons[0].clone() });
+        let mut asked = Asked::default();
+        let pid = |_| 1_000_001;
+        assert_eq!(asked.missing(vec![1], &icons, pid), [2]);
+        assert_eq!(asked.missing(vec![1, 2], &icons, pid), [2]);
+        assert!(asked.missing(vec![1], &icons, |_| 0).is_empty());
+        for icon in &mut icons {
+            icon.hidden = true;
+        }
+        assert!(asked.missing(vec![1], &icons, pid).is_empty());
     }
     #[test]
     fn retry_a_callback_registered_before_its_first_picture() {

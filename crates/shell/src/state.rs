@@ -250,6 +250,7 @@ pub enum Slide {
     ShadowOffset,
     LyricOffset,
     StartY,
+    StartHeight,
     Corners,
     IconSize,
     BarText,

@@ -2527,6 +2527,9 @@ impl App {
     /// Another window came to the front.
     fn activated(&mut self) {
         let front = wins::foreground();
+        if let Some(choice) = &mut self.choice {
+            choice.foreground_changed(front);
+        }
         let h = wins::root_owner(front);
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
@@ -4952,7 +4955,9 @@ impl App {
     pub(crate) fn activate_choice(&mut self, h: isize) {
         self.end_peek();
         if !self.run.hands_off {
-            if let Some(choice) = wins::Activation::select(h, self.st.cfg.bar.native_restore) {
+            // A quick Alt+Tab may finish before the switcher panel is drawn.
+            let native = self.st.cfg.switcher.native_activation && self.st.switch.contains(&h);
+            if let Some(choice) = wins::Activation::select_with(h, self.st.cfg.bar.native_restore, native) {
                 self.check_choice_later(choice);
             } else {
                 self.choice = None;

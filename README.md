@@ -112,7 +112,16 @@ Scroll through all matches or use ↑/↓ and Page Up/Page Down. Choosing an app
 one you meant by those letters. If Smooth itself runs as administrator, normal launches go through the desktop's Explorer
 instead of inheriting Smooth's privileges. Choose **Run as administrator** explicitly when you need it.
 Pinned apps can be dragged into order, and onto one another to make a folder.
-Below them are all apps, as tiles or as a list with letters. Choose **Recent** beside **All apps** in the grid to put
+
+For a longer list without a wider menu, go to *Start and search → Start → Panel height*.
+Choose 40–100% of the available height or **Automatic** to fit the contents. Smooth leaves
+room for the search controls. Page Up and Page Down move by the number of full results in view.
+
+To create a desktop shortcut, drag an app from **All apps** or a Start search result onto the desktop.
+Windows places the shortcut and keeps the original in Start. Press **Esc** to cancel. Steam games listed
+only by their library address need a shortcut from Steam first.
+
+Below the pins are all apps, as tiles or as a list with letters. Choose **Recent** beside **All apps** in the grid to put
 the programs you just used first. Smooth keeps the order of up to 256 app IDs locally, without window titles or timestamps.
 Turn on **Recently used apps** in **Start and search** for a separate row above recent files, even without the grid.
 It skips open apps, visible pins and hidden apps. Until the first recorded visit, it uses existing screen-time totals.
@@ -137,6 +146,9 @@ If you use Everything, enable it under *Settings → Start and search → Find f
 run count (most first), or a date (newest first). Smooth asks the Windows index instead if Everything is unavailable.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete or Ctrl+W to close.
+For Chinese names, try `wx` or `weixin` for 微信. **Home** and **End** go to the first and last matches.
+If a window won't come forward, try *Apps and windows → Switch windows → Let Windows activate the selected window*.
+You still choose from Smooth's previews.
 Click a gap between windows or press Esc to cancel without switching. For a close button on each tile,
 turn on **Close buttons in Alt+Tab** in Settings.
 
@@ -170,6 +182,12 @@ and no movement when Windows is told to show no animations, or when you switch t
 While Windows saves energy, Smooth does too: calmer, with glass made from the wallpaper and nothing that keeps moving.
 If you use a contrast theme in Windows, Smooth takes on its colours, with plain backgrounds instead of glass and outlines around cards,
 buttons and fields.
+
+Press **Ctrl+F** in Settings, Start, the font menu or clipboard history to select the current search.
+In Settings, try `rwl 阴影` to find the taskbar shadow in Chinese. Press **↓** or **Enter** to focus
+the first matching group and **Enter** to open it. In the font menu, try `wryh` for 微软雅黑.
+Use **Page Up** and **Page Down** in long menus. On a Settings slider, use **←** and **→**
+to adjust it or **Home** and **End** to go to its limits.
 
 **Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
 简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
@@ -238,6 +256,8 @@ apps are running. Drag them to change their order or to take one off the bar, an
 select the count to see the rest in quick settings. Switch on *An arrow for the other tray icons* there to open all that are not pinned
 in a small panel at the bar instead. Drop an overflow icon on the middle of a visible icon to swap them, or between icons to insert it.
 To replace a pin from the bar, drag it onto the centre of an unpinned background icon. Dropping at the edge still unpins it.
+If an app started with Windows but its icon is missing, try **Refresh** under *Settings → Islands → Tray icons*.
+Check the hidden icons there too.
 
 For a notification at the top centre without moving the bar, choose *Settings → Notifications → Show new ones → Top island*.
 Click *Preview* to try it. Point at the island to keep it open, or use the down arrow to read a saved message in full.
@@ -250,6 +270,20 @@ Reconnect it or choose *All screens*, *Main screen* or *The one in use* to chang
 If a message shows twice, as a banner of Windows and in Smooth, choose one of them under *Settings → Notifications*. To keep Smooth’s message,
 switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
 leave its notifications in the notification center on: Smooth reads them there.
+
+### If a thin line appears under maximised windows
+
+For a fixed bottom bar on every display, open *Settings → Bar → Display*. With *Keep space for the bar*
+enabled, try *Avoid the white line under maximised windows*. This keeps the Windows taskbar reservation
+instead of asking Windows for an auto-hide edge. *Flush with maximised windows* adjusts a different gap:
+the space between the islands and the window.
+
+### If Microsoft Pinyin shows no candidates
+
+Quit Smooth and try typing Chinese in Notepad. If the list is still missing, open Windows Settings →
+Time & language → Language & region → Chinese (Simplified) → Language options → Microsoft Pinyin →
+Keyboard options → General. Under *Compatibility*, try *Use previous version of Microsoft Pinyin*.
+This affects all apps. Turn it back off to return to the current input method.
 
 ## Your taskbar always comes back
 

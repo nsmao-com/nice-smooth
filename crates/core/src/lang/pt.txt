@@ -857,6 +857,7 @@ At the bar = Junto à barra
 Only windows of this screen = Só as janelas desta tela
 The one the pointer is on = A tela em que está o ponteiro
 Choose only by click = Escolher só com um clique
+Let Windows activate the selected window = Deixar o Windows ativar a janela selecionada
 Pointing at a window does not select it = Apontar para uma janela não a seleciona
 Shows a window while pointing at its preview, and the desktop at its button = Mostra a janela ao apontar para a sua pré-visualização e o ambiente de trabalho ao apontar para o seu botão
 Show new songs in the pill = Mostrar músicas novas na pílula

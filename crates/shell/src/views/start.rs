@@ -14,6 +14,9 @@ const HEADER: f32 = 38.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
+pub fn page_rows(height: f32) -> usize {
+    ((height / ROW).floor() as usize).max(1)
+}
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
@@ -197,12 +200,39 @@ fn shown_height(st: &State, ctx: Ctx) -> f32 {
     pins_height(st, cols(st, ctx, false), pins) + recent_height(st, ctx.monitor) + shown
 }
 
+fn panel_height(preferred: f32, room: f32, percent: u8, minimum: f32) -> f32 {
+    if percent == 0 {
+        return preferred;
+    }
+    let avail = room.max(0.0);
+    (avail * f32::from(percent) / 100.0).round().max(minimum).min(avail)
+}
+
+/// Use the same height when search changes the width. The compact result card
+/// needs 292 units for six actions, plus the search field, footer and padding.
+fn custom_height(st: &State, ctx: Ctx, preferred: f32) -> f32 {
+    let percent = st.cfg.search.start_height;
+    if percent == 0 {
+        return preferred;
+    }
+    let room = match st.cfg.search.start_position(&st.cfg.bar) {
+        StartAt::Button | StartAt::Dock => crate::layout::popover_room(st, ctx),
+        StartAt::Bottom => {
+            let (top, bottom) = bottom_bounds(st, ctx);
+            bottom - top
+        }
+        StartAt::Middle => ctx.h - (2. * crate::layout::deepest(st, ctx.monitor)).max(120.),
+        _ => crate::layout::room(st, ctx),
+    };
+    panel_height(preferred, room, percent, 420.)
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let (w, h) = if !st.cfg.search.fixed_start && searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD)
+        (800.0f32.min(ctx.w - 24.0), custom_height(st, ctx, PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD))
     } else {
         rest(st, ctx)
     };
@@ -256,10 +286,12 @@ fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
     if st.cfg.search.fixed_start {
         let floating = matches!(st.cfg.search.start_position(&st.cfg.bar), StartAt::Button | StartAt::Dock);
         let room = if floating { room.min(crate::layout::popover_room(st, ctx)) } else { room };
-        return fixed_size(st.cfg.search.start_size, ctx, room);
+        let (w, h) = fixed_size(st.cfg.search.start_size, ctx, room);
+        return (w, custom_height(st, ctx, h));
     }
     let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
-    (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st, ctx) + 10.0 + 40.0 + PAD).min(room))
+    let h = (PAD + 48.0 + 12.0 + shown_height(st, ctx) + 10.0 + 40.0 + PAD).min(room);
+    (w.min(ctx.w - 24.0), custom_height(st, ctx, h))
 }
 fn vertical_bounds(st: &State, ctx: Ctx, height: f32) -> (f32, f32) {
     use smooth_core::config::Edge;
@@ -854,7 +886,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.text(what, foot.cut_left(caption), 11.5, 400, c.faint);
     }
     let total = st.results.len();
-    if total > ROWS {
+    if total > page_rows(a.h - 12.) {
         let count = format!("{} / {total}", st.selected + 1);
         if foot.w >= ui.p.measure(&count, 11.5, 400) + 8. {
             ui.right(&count, foot, 11.5, 400, c.faint);
@@ -910,7 +942,7 @@ fn result_card(ui: &mut Ui, mut side: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
-    let compact = (st.cfg.search.fixed_start || st.cfg.search.start_at == StartAt::Bottom) && side.h < CARD + LINE * h.more.len() as f32;
+    let compact = (st.cfg.search.fixed_start || st.cfg.search.start_height > 0 || st.cfg.search.start_at == StartAt::Bottom) && side.h < CARD + LINE * h.more.len() as f32;
     if compact {
         side = side.inset(14.0, 10.0);
         ui.center(&h.title, side.cut_top(22.0), 15.0, 600, c.text);
@@ -1156,6 +1188,40 @@ mod tests {
                 st.drafts.clear();
             }
         }
+    }
+    #[test]
+    fn taller_start_shows_more_list_rows_without_widening_and_keeps_search_aligned() {
+        use crate::ui::tests::Easel;
+        let mut st = state(Config::default());
+        st.cfg.search.apps_as = AppsAs::List;
+        st.cfg.search.pinned = false;
+        st.apps = (0..45).map(|i| smooth_platform::apps::App { id: format!("A{i}"), name: format!("Alpha {i}"), ..Default::default() }).collect();
+        let ctx = desktop(1);
+        let e = Easel::new();
+        let viewport = |st: &State| e.draw(st, ctx, size(st, ctx), draw).body.unwrap().0;
+        let (natural, short) = (size(&st, ctx), viewport(&st));
+        st.cfg.search.start_height = 90;
+        let tall = viewport(&st);
+        assert_eq!(size(&st, ctx).0, natural.0);
+        assert!(tall.h >= short.h + 4. * APP);
+        let list = list_height(&st, ctx);
+        assert!(list > tall.h);
+        for at in [StartAt::Middle, StartAt::Apps, StartAt::Dock, StartAt::Button, StartAt::Pill, StartAt::Bottom] {
+            st.cfg.search.start_at = at;
+            for split in [true, false] {
+                st.cfg.bar.split = split;
+                for fixed in [true, false] {
+                    st.cfg.search.fixed_start = fixed;
+                    st.drafts.clear();
+                    let before = size(&st, ctx);
+                    assert!(before.1 > 500. && before.1 <= ctx.h - 24.);
+                    st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("Alpha"));
+                    assert_eq!(size(&st, ctx).1, before.1);
+                }
+            }
+        }
+        assert_eq!(panel_height(540., 380., 40, 420.), 380.);
+        assert_eq!(panel_height(540., 800., 40, 420.), 420.);
     }
     #[test]
     fn fixed_search_leaves_actions_and_scrolling_available_on_a_short_screen() {

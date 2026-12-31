@@ -851,6 +851,7 @@ At the bar = 工具列旁
 Only windows of this screen = 僅此螢幕的視窗
 The one the pointer is on = 指標所在的螢幕
 Choose only by click = 僅以點擊選取
+Let Windows activate the selected window = 讓 Windows 啟用所選視窗
 Pointing at a window does not select it = 指向視窗時不會選取它
 Shows a window while pointing at its preview, and the desktop at its button = 指向預覽時顯示視窗，指向按鈕時顯示桌面
 Show new songs in the pill = 在膠囊列中顯示新歌曲
