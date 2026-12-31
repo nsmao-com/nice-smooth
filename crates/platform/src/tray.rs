@@ -502,7 +502,7 @@ impl Restart {
             return;
         }
         let pid = owner(i.hwnd);
-        if pid != 0 && pid != std::process::id() {
+        if pid != 0 && pid != std::process::id() && !self.removed.iter().any(|r| r.pid == pid && r.hwnd == i.hwnd && i.matches(r.guid, r.hwnd, r.uid)) {
             self.removed.push(Removed { guid: i.guid, hwnd: i.hwnd, uid: i.uid, pid });
         }
     }
@@ -514,20 +514,16 @@ impl Restart {
             self.wait = 2;
             return vec![];
         }
-        if self.wait == 0 {
-            self.removed.clear();
-            return vec![];
-        }
-        self.wait -= 1;
-        if self.wait > 0 {
+        self.wait = self.wait.saturating_sub(1);
+        // Explorer may take longer than two timer ticks to return. A request
+        // made before we are in front would go straight back to Explorer.
+        self.removed.retain(|r| pid(r.hwnd) == r.pid && !icons.iter().any(|i| i.matches(r.guid, r.hwnd, r.uid)));
+        if self.wait > 0 || bar == 0 || !in_front {
             return vec![];
         }
         let mut ask = vec![];
         for r in self.removed.drain(..) {
-            if bar == 0 || !in_front || icons.iter().any(|i| i.matches(r.guid, r.hwnd, r.uid)) {
-                continue;
-            }
-            if !ask.contains(&r.hwnd) && pid(r.hwnd) == r.pid {
+            if !ask.contains(&r.hwnd) {
                 ask.push(r.hwnd);
             }
         }
@@ -1571,6 +1567,23 @@ mod tests {
         assert!(restart.tick(12, true, &list, owner).is_empty());
         assert_eq!(restart.tick(12, true, &list, owner), [42], "one message even for two icons");
         assert!(restart.tick(12, true, &list, owner).is_empty());
+    }
+    #[test]
+    fn a_slow_explorer_restart_waits_for_the_listener_to_be_in_front() {
+        let mut restart = Restart { bar: 10, ..Default::default() };
+        let icon = Icon { hwnd: 42, guid: 123, image: Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into()), ..Default::default() };
+        let owner = |w| if w == 42 { 7 } else { 0 };
+        restart.remember(&icon, owner);
+        restart.remember(&icon, owner);
+        for _ in 0..8 {
+            assert!(restart.tick(0, true, &[], owner).is_empty());
+        }
+        assert_eq!(restart.removed.len(), 1);
+        for _ in 0..5 {
+            assert!(restart.tick(11, false, &[], owner).is_empty());
+        }
+        assert_eq!(restart.tick(11, true, &[], owner), [42]);
+        assert!(restart.tick(11, true, &[], owner).is_empty());
     }
     #[test]
     fn stale_icons_are_requeried_once_after_regaining_the_tray() {
