@@ -53,6 +53,7 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Meters,
+    Processes,
     Weather,
     /// The windows of one app.
     Windows(String),
@@ -145,7 +146,7 @@ pub enum Menu {
     Reset(Page),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
-    Tray(Option<u32>, String),
+    Tray(Option<(os::tray::IconId, os::stats::TaskTarget)>, String),
     /// The virtual desktops.
     Desktops,
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
@@ -369,9 +370,12 @@ pub enum Act {
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
-    EndTask(String),
-    EndProcess(u32),
+    EndTask(String, os::stats::TaskTarget, bool),
+    EndProcess(os::tray::IconId, os::stats::TaskTarget),
     EndProgram(os::stats::Process),
+    PauseProcesses,
+    ProcessFilter(bool),
+    SortProcesses(ProcessSort),
     Window(isize),
     ShowDesktop,
     ToggleDesktopIcons,
@@ -1139,6 +1143,21 @@ impl BatteryHub {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ProcessSort {
+    Name,
+    Cpu,
+    #[default]
+    Memory,
+}
+
+#[derive(Default)]
+pub struct ProcessList {
+    pub paused: bool,
+    pub apps_only: bool,
+    pub sort: ProcessSort,
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -1195,6 +1214,7 @@ pub struct State {
     pub jumps: Vec<Group>,
     /// Keep the row in place while the menu is open. Recheck the owner on click.
     pub app_menu_tray: Option<os::tray::IconId>,
+    pub app_menu_target: Option<(os::stats::TaskTarget, bool)>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -1249,6 +1269,7 @@ pub struct State {
     /// Those to choose from, as they were when somebody last wanted to.
     pub adapters: Vec<os::stats::Adapter>,
     pub top: Vec<os::stats::Process>,
+    pub process_list: ProcessList,
 
     pub notes: Vec<os::notify::Note>,
     last_local_note: u64,
@@ -1554,6 +1575,7 @@ impl State {
             tasks: vec![],
             jumps: vec![],
             app_menu_tray: None,
+            app_menu_target: None,
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
@@ -1597,6 +1619,7 @@ impl State {
             usage: Default::default(),
             adapters: vec![],
             top: vec![],
+            process_list: ProcessList::default(),
             notes: vec![],
             last_local_note: u32::MAX.into(),
             reminded: HashSet::new(),
@@ -1981,6 +2004,21 @@ impl State {
         }
         None
     }
+    pub fn owns_icon(&self, key: &str, window: crate::icons::Window) -> bool {
+        let id = if let Some((pid, hwnd, id)) = crate::icons::window_source(key) {
+            if (pid, hwnd) != (window.pid, window.hwnd) {
+                return false;
+            }
+            id
+        } else {
+            key
+        };
+        self.owner.get(&window.hwnd).is_some_and(|o| o == id) && self.wins.iter().any(|w| w.hwnd == window.hwnd && w.pid == window.pid)
+    }
+    /// Reuse a shared launcher's last title match only for the original process.
+    pub fn previous_owner(&self, w: &os::wins::Win) -> &str {
+        self.owner.get(&w.hwnd).filter(|_| w.pid != 0 && self.opening_order.contains(&(w.hwnd, w.pid))).map_or("", String::as_str)
+    }
     /// Retry only sources used by bar tasks, never old search or clipboard pictures.
     pub fn task_icon_source(&self, key: &str) -> bool {
         if let Some((pid, h, id)) = crate::icons::window_source(key) {
@@ -2129,6 +2167,16 @@ impl State {
         }
         self.removing_device = self.forget_device.take();
         true
+    }
+    pub fn process_rows(&self) -> Vec<&os::stats::Process> {
+        let mut rows: Vec<_> = self.top.iter().filter(|p| !self.process_list.apps_only || p.window).collect();
+        // The worker already orders the full snapshot by memory and path. Retain those tie breaks.
+        match self.process_list.sort {
+            ProcessSort::Memory => {}
+            ProcessSort::Cpu => rows.sort_by(|a, b| b.cpu.total_cmp(&a.cpu)),
+            ProcessSort::Name => rows.sort_by_cached_key(|p| self.app_name(&p.exe).to_lowercase()),
+        }
+        rows
     }
     /// The app a program is part of, or else the program itself.
     pub fn app_of(&self, exe: String) -> String {
@@ -2581,6 +2629,30 @@ impl State {
         } else {
             own
         }
+    }
+    /// A display group is not a process tree. An individual button can identify one
+    /// process, but a grouped button must never fan out to several processes.
+    pub fn end_window(&self, id: &str, monitor: isize, one: Option<isize>) -> Option<&os::wins::Win> {
+        if id.is_empty() || id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+            return None;
+        }
+        let windows = self.windows_on(id, monitor);
+        let w = windows.iter().copied().filter(|w| one.is_none_or(|h| h == w.hwnd)).min_by_key(|w| w.hwnd)?;
+        if w.pid == 0 || w.exe.is_empty() || one.is_none() && windows.iter().any(|other| other.pid != w.pid) {
+            return None;
+        }
+        if self.app(id).is_some_and(|a| a.shared || !a.target.is_empty() && !a.target.eq_ignore_ascii_case(&w.exe) && !id.eq_ignore_ascii_case(&w.aumid)) {
+            return None;
+        }
+        // A shared host can contain unrelated apps, even when the image paths agree.
+        if self
+            .wins
+            .iter()
+            .any(|other| other.pid == w.pid && (self.owner.get(&other.hwnd).is_none_or(|owner| owner != id) || !other.exe.eq_ignore_ascii_case(&w.exe) || !other.aumid.eq_ignore_ascii_case(&w.aumid)))
+        {
+            return None;
+        }
+        Some(w)
     }
     /// Only the preview cards change order, not the window chosen by a click or by Alt+Tab.
     pub fn previews_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -3579,6 +3651,47 @@ pub mod tests {
         assert_eq!(st.pin_file("Console"), Some(file));
         st.cfg.bar.pins = Some(vec![]);
         assert_eq!(st.pin_file("Console"), None);
+    }
+    #[test]
+    fn end_task_rejects_mixed_groups_and_shared_hosts_but_respects_a_single_button() {
+        let mut st = with(vec![]);
+        let window = |hwnd, pid, name: &str| os::wins::Win { hwnd, pid, exe: format!(r"C:\{name}.exe"), aumid: name.into(), title: name.into(), topmost: false, minimized: false, monitor: 1 };
+        st.wins = vec![window(10, 1, "ChatGPT"), window(20, 2, "Orca")];
+        st.owner.extend([(10, "Group".into()), (20, "Group".into())]);
+        assert!(st.end_window("Group", 1, None).is_none());
+        assert_eq!(st.end_window("Group", 1, Some(20)).unwrap().pid, 2);
+        assert!(st.end_window("Group", 1, Some(30)).is_none());
+        st.owner.insert(20, "Orca".into());
+        assert_eq!(st.end_window("Group", 1, None).unwrap().pid, 1);
+        st.wins[1].pid = 1;
+        assert!(st.end_window("Group", 1, Some(10)).is_none());
+        st.owner.insert(20, "Group".into());
+        assert!(st.end_window("Group", 1, None).is_none());
+        st.wins[1] = window(20, 1, "ChatGPT");
+        assert_eq!(st.end_window("Group", 1, None).unwrap().pid, 1);
+        st.wins.reverse();
+        assert_eq!(st.end_window("Group", 1, None).unwrap().hwnd, 10);
+    }
+    #[test]
+    fn late_pictures_and_previous_owners_do_not_cross_window_reuse() {
+        let mut st = with(vec![]);
+        let mut w = os::wins::Win { hwnd: 9, pid: 8, exe: String::new(), aumid: String::new(), title: String::new(), topmost: false, minimized: false, monitor: 1 };
+        let source = crate::icons::Window::from(&w);
+        st.owner.insert(9, "Travel".into());
+        st.wins.push(w.clone());
+        st.opening_order.push((9, 8));
+        assert_eq!(st.previous_owner(&w), "Travel");
+        assert!(st.owns_icon("Travel", source));
+        assert!(st.owns_icon("window:8:9:Travel", source));
+        w.pid = 11;
+        assert_eq!(st.previous_owner(&w), "");
+        st.wins[0] = w;
+        assert!(!st.owns_icon("Travel", source));
+        st.wins[0].pid = 8;
+        st.owner.insert(9, "Game".into());
+        assert!(!st.owns_icon("window:8:9:Travel", source));
+        assert!(!st.owns_icon("Travel", source));
+        assert!(st.owns_icon("Game", source));
     }
     #[test]
     fn hosted_windows_keep_separate_icons_and_respect_explicit_pictures() {

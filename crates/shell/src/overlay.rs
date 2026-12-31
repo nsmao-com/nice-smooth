@@ -1,4 +1,5 @@
 //! One screen: its two windows, the islands and whatever is open above them.
+use crate::band::{Art, Request, Tones};
 use crate::clips::Flight;
 use crate::layout;
 use crate::state::*;
@@ -10,7 +11,7 @@ use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape, Thumbs};
 use smooth_core::color::Color;
-use smooth_core::config::{Backing, Corner, Edge, Island, LevelAt, StartAt, SwitcherAt, TrayDrop};
+use smooth_core::config::{Backing, BackingStyle, Corner, Edge, Island, LevelAt, StartAt, SwitcherAt, TrayDrop};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -98,7 +99,7 @@ pub fn floats(st: &State, w: &What) -> bool {
         StartAt::Apps => false,
         StartAt::Middle | StartAt::Button | StartAt::Dock | StartAt::Bottom => true,
     };
-    *w == What::Meters || panel_owner(w).is_some() && (st.cfg.bar.panels_float() || *w == What::Start && start_floats)
+    matches!(w, What::Meters | What::Processes) || panel_owner(w).is_some() && (st.cfg.bar.panels_float() || *w == What::Start && start_floats)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -330,6 +331,9 @@ pub struct Overlay {
     feeler: SpriteVisual,
     /// A separate piece of glass per active edge; the space between stays transparent.
     bands: [Option<Glass>; 2],
+    decoration: Option<(Layer, Option<Art>)>,
+    pub band_wall: Option<Rc<Bitmap>>,
+    pub tones: Tones,
     dock: Option<Shape>,
     /// The thin line where a hidden bar is, and its colour.
     line: Option<(Frame, Color)>,
@@ -447,6 +451,9 @@ impl Overlay {
             _target: target,
             feeler,
             bands: [None, None],
+            decoration: None,
+            band_wall: None,
+            tones: Tones::default(),
             dock: None,
             line: None,
             bars,
@@ -535,6 +542,9 @@ impl Overlay {
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+        if let Some((_, cache)) = &mut self.decoration {
+            *cache = None;
+        }
         let backdrop = match wall {
             _ if solid => Backdrop::Solid,
             Some(b) => {
@@ -626,6 +636,40 @@ impl Overlay {
         };
         wanted && self.side == Side::Here && !st.cfg.pill.alone()
     }
+    fn joined(&self, st: &State) -> bool {
+        self.whole(st) && st.cfg.bar.effective_style() == BackingStyle::Original
+    }
+    pub fn edge_request(&self, st: &State, windows: impl Iterator<Item = isize>) -> Option<Request> {
+        if !self.whole(st) || st.private_previews(self.m.id) {
+            return None;
+        }
+        let edge = st.edges_on(self.m.id).next()?;
+        Request::new(&self.m, edge, self.band_place(st, edge), windows)
+    }
+    fn decorate(&mut self, st: &State, places: &[(Island, Rect)]) -> Result<()> {
+        if !self.whole(st) || self.joined(st) {
+            if let Some((layer, _)) = self.decoration.take() {
+                self.bars.Children()?.Remove(&layer.visual)?;
+            }
+            return Ok(());
+        }
+        let edge = st.edge_for(self.m.id, Island::Apps);
+        let band = self.band_place(st, edge);
+        let art = Art::new(st, self.ctx, edge, places, &self.tones);
+        if self.decoration.is_none() {
+            let layer = self.gfx.layer()?;
+            self.bars.Children()?.InsertAtBottom(&layer.visual)?;
+            self.decoration = Some((layer, None));
+        }
+        let (layer, cache) = self.decoration.as_mut().unwrap();
+        if layer.stale() || cache.as_ref() != Some(&art) {
+            let wall = self.band_wall.as_deref().map(|b| (b, rect(0., -art.area.y, self.ctx.w, self.ctx.h)));
+            layer.visual.SetOffset(Vector3 { X: 0., Y: band.y, Z: 0. })?;
+            layer.paint(band.w / self.scale, band.h / self.scale, self.scale, |p| art.paint(p, p.area(), st, wall))?;
+            *cache = Some(art);
+        }
+        Ok(())
+    }
     /// Match the physical boundary of the work area even when Explorer keeps more than requested.
     fn band_place(&self, st: &State, edge: Edge) -> Rect {
         let h = (layout::band(st, self.m.id, edge) * self.scale).round();
@@ -644,7 +688,7 @@ impl Overlay {
     }
     /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
-        self.whole(st) && st.edges_on(self.m.id).filter_map(|edge| self.band_shape(st, edge)).any(|s| s.rect.contains(x * self.scale, y * self.scale))
+        self.joined(st) && st.edges_on(self.m.id).filter_map(|edge| self.band_shape(st, edge)).any(|s| s.rect.contains(x * self.scale, y * self.scale))
     }
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
@@ -662,7 +706,7 @@ impl Overlay {
     }
     /// One strip of glass with everything on it, or a piece for each island.
     fn unite(&mut self, st: &State, motion: Motion, held: Option<Island>) -> Result<()> {
-        let (whole, time) = (self.whole(st), motion.popover());
+        let (whole, time) = (self.joined(st), motion.popover());
         let mut used = 0;
         for (idx, edge) in st.edges_on(self.m.id).enumerate() {
             used = idx + 1;
@@ -803,6 +847,7 @@ impl Overlay {
             }
         }
         self.dock = layout::dock_frame(st, self.ctx, &places).map(|(r, radius)| Shape { rect: px(r, self.scale), radius: radius * self.scale });
+        self.decorate(st, &places)?;
         let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
         if let Some((i, x)) = held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
@@ -1398,7 +1443,7 @@ impl Overlay {
                 v.push((0, y, self.m.w - self.spared, y + strip, 0));
             }
         }
-        if self.whole(st) {
+        if self.joined(st) {
             for shape in st.edges_on(self.m.id).filter_map(|edge| self.band_shape(st, edge)) {
                 let r = shape.rect;
                 v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, shape.radius.round() as i32));
@@ -2516,6 +2561,20 @@ mod tests {
         let band = s.bands[0].as_ref().unwrap();
         assert!(band.visible() && !band.leaving());
         assert_eq!(band.shape(Instant::now()).rect.w, full.rect.w);
+        let y = s.ctx.h - 2.;
+        assert!(s.on_band(&st, 100., y));
+        let shown = Shown::default();
+        for style in [BackingStyle::Match, BackingStyle::Fade, BackingStyle::Frost, BackingStyle::Dock] {
+            st.cfg.bar.backing_style = style;
+            s.refresh(&st, Motion { reduced: true, ..motion }, &shown, views::topic::ALL)?;
+            assert!(s.whole(&st) && !s.on_band(&st, 100., y));
+            assert!(s.decoration.is_some());
+            let apps = s.surface(Slot::Bar(Island::Apps)).unwrap().rect;
+            assert_eq!(s.hit(&st, apps.cx(), apps.cy()).unwrap().0, Slot::Bar(Island::Apps));
+        }
+        st.filled.clear();
+        s.refresh(&st, motion, &shown, views::topic::ALL)?;
+        assert!(s.decoration.is_none());
         Ok(())
     }
 

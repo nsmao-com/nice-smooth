@@ -760,10 +760,6 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
-/// End a program, but never the desktop.
-pub fn end_task(pid: u32) -> bool {
-    !is_shell(pid) && end(pid)
-}
 pub fn end(pid: u32) -> bool {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
@@ -960,6 +956,14 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
         let Some(frame) = seen(w).filter(|q| overlaps(*q)) else { return false };
         visible_bounds(w, frame, None, WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32)).is_some_and(overlaps)
     }
+}
+/// Ignore minimised windows even while the cached window list is catching up.
+pub fn visible_frame(id: isize) -> Option<RECT> {
+    let w = hwnd(id);
+    if unsafe { IsIconic(w).as_bool() || !IsWindowVisible(w).as_bool() } {
+        return None;
+    }
+    seen(w)
 }
 /// Where a window is, without the invisible edges that are there to be grabbed.
 fn seen(w: HWND) -> Option<RECT> {

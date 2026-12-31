@@ -85,6 +85,7 @@ pub fn title(st: &State, w: &What, monitor: isize) -> String {
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Meters => tr("Meters").into(),
+        What::Processes => tr("Processes").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| st.window_label(monitor, x).into_owned()),
         What::Settings(_) => tr("Settings").into(),
@@ -149,6 +150,7 @@ pub fn topics(w: &What) -> u32 {
         What::Quick(_) => SOUND | NET | POWER | PRIVACY | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER | VIEW,
         What::Meters => STATS | VIEW,
+        What::Processes => STATS | VIEW | ICONS,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
@@ -226,6 +228,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}:{:?}", st.tab, st.reading().map(|n| n.id))),
+        What::Processes => ("processes".into(), format!("{:?}:{}", st.process_list.sort, st.process_list.apps_only)),
         // Mixer and tiles have unrelated scrolling lists and different controls.
         What::Quick(Quick::Main) if st.mixer => ("mixer".into(), String::new()),
         What::Quick(Quick::Sound) => ("sound".into(), st.preset_draft.is_some().to_string()),
@@ -272,7 +275,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Meters | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Meters | What::Processes | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh, ctx),
@@ -334,7 +337,7 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
                 28.
             }
         }
-        What::Widget(_) | What::BarFolder(_) | What::Meters | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
+        What::Widget(_) | What::BarFolder(_) | What::Meters | What::Processes | What::Weather | What::Calendar | What::Windows(_) | What::Note => 24.0,
         _ => 28.0,
     };
     let percent = match w {
@@ -385,7 +388,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
-        What::Widget(_) | What::Meters | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
+        What::Widget(_) | What::Meters | What::Processes | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
         What::Level { light } => bar::level_hud(ui, *light),
@@ -461,7 +464,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Menu(m) => menu::body(ui, m),
-        What::Widget(_) | What::Meters | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Widget(_) | What::Meters | What::Processes | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }
 }

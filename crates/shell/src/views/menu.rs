@@ -223,9 +223,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
-                // Explorer is also the desktop.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
-                    v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
+                if let Some((target, single)) = st.app_menu_target {
+                    v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone(), target, single)));
                 }
                 // Last, where Windows has it.
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
@@ -386,6 +385,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SCREEN, tr("Toggle desktop icons"), Act::ToggleDesktopIcons),
                 i(if st.cfg.bar.focus_layout { g::CHECK } else { NONE }, tr("Focus layout"), Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.select_layout(!c.bar.focus_layout)))),
                 None,
+                i(g::APPS, tr("Processes"), Act::Open(What::Processes)),
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
@@ -644,7 +644,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
-        Menu::Tray(pid, key) => {
+        Menu::Tray(target, key) => {
             let pinned = st.cfg.bar.tray_pins.contains(key);
             let (glyph, label) = if pinned { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone())), i(g::HIDE, tr("Hide this icon"), super::quick::toggle_hidden(key.clone()))];
@@ -652,8 +652,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 let label = super::quick::text_action(st.cfg.bar.tray_text.contains(key));
                 rows.push(i(g::TEXT, label, super::quick::toggle_text(key.clone())));
             }
-            if let Some(pid) = pid {
-                rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
+            if let Some((id, task)) = target {
+                rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*id, *task)));
             }
             rows
         }
@@ -1030,6 +1030,10 @@ mod tests {
         let menu = |m| items(&st, crate::ui::tests::screen(768.), &m).into_iter().flatten().map(|row| row.act).collect::<Vec<_>>();
         assert!(!menu(Menu::Bar).iter().any(|a| matches!(a, Act::Configure(_))));
         assert!(menu(Menu::Bar).iter().any(|a| matches!(a, Act::ToggleDesktopIcons)));
+        for m in [Menu::Bar, Menu::BarIsland(Island::Cpu)] {
+            assert!(menu(m.clone()).iter().any(|a| matches!(a, Act::Open(What::Processes))));
+            assert!(menu(m).iter().any(|a| matches!(a,Act::Url(path) if path.ends_with("taskmgr.exe"))));
+        }
         assert!(menu(Menu::BarIsland(Island::Clock)).iter().any(|a| matches!(a, Act::OpenSettingsGroup(Page::Islands, _))));
         for island in Island::ALL {
             let actions = menu(Menu::BarIsland(*island));

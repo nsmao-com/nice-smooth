@@ -228,8 +228,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::ResetName(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
-            | Act::EndTask(_)
-            | Act::EndProcess(_)
+            | Act::EndTask(..)
+            | Act::EndProcess(..)
             | Act::EndProgram(_)
             | Act::Set(_)
             | Act::Timer(_)
@@ -579,19 +579,32 @@ impl App {
                     wins::close(h);
                 }
             }
-            Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
-                pids.sort_unstable();
-                pids.dedup();
-                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
-                if failed > 0 {
+            Act::EndTask(id, target, single) => {
+                let window = self.st.end_window(&id, at.monitor, single.then_some(target.hwnd));
+                if !window.is_some_and(|w| target.end_if_current(w.hwnd, w.pid, &w.exe)) {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
                 }
             }
-            Act::EndProcess(pid) => {
-                if !wins::end_task(pid) {
+            Act::EndProcess(id, target) => {
+                let icon = self.st.tray.iter().find(|i| i.id() == id && i.available());
+                if !icon.is_some_and(|i| target.end_if_current(i.hwnd, tray::owner_pid(i), &i.owner_exe)) {
                     self.say(tr("Windows did not allow it"), "");
                 }
+            }
+            Act::PauseProcesses => {
+                self.st.process_list.paused ^= true;
+                if !self.st.process_list.paused {
+                    self.later(Tick::Stats, 0);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::ProcessFilter(apps) => {
+                self.st.process_list.apps_only = apps;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SortProcesses(sort) => {
+                self.st.process_list.sort = sort;
+                self.dirty |= topic::VIEW;
             }
             Act::EndProgram(p) => {
                 if !stats::end(&p) {

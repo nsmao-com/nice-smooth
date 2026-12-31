@@ -109,6 +109,7 @@ fn disk_list_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
+        What::Processes => (480_f32.min(ctx.w - 32.), (2. * PAD + 112. + 10. * PROCESS_ROW).min(crate::layout::popover_room(st, ctx)).min(max)),
         What::Meters => {
             let (cols, height) = meter_grid(st, ctx);
             let width = (cols as f32 * 210. - 10. + 2. * PAD).min(ctx.w - 32.);
@@ -277,6 +278,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
+        What::Processes => return processes(ui, a),
         What::Meters => return overview(ui, a),
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
@@ -484,6 +486,77 @@ fn share(v: f32) -> String {
     let p = v * 100.0;
     smooth_core::i18n::percent(if p < 9.95 { tenths(p as f64) } else { format!("{p:.0}") })
 }
+fn process_columns(mut r: Rect) -> (Rect, Rect, Rect) {
+    let mem = r.cut_right(86.);
+    r.cut_right(8.);
+    let cpu = r.cut_right(64.);
+    r.cut_right(8.);
+    (r, cpu, mem)
+}
+
+fn processes(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let pl = &st.process_list;
+    let count = st.top.iter().filter(|p| !pl.apps_only || p.window).count();
+    let mut top = a.cut_top(30.);
+    let manager = top.cut_right(28.).center(28., 28.);
+    top.cut_right(4.);
+    let pause = top.cut_right(28.).center(28., 28.);
+    top.cut_right(8.);
+    ui.text(&format!("{} ({count})", tr("Processes")), top, 15., 600, c.text);
+    let (glyph, label) = if pl.paused { (g::PLAY, tr("Resume updates")) } else { (g::PAUSE, tr("Pause updates")) };
+    ui.icon_button(pause, glyph, label, Act::PauseProcesses);
+    ui.icon_button(manager, g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe")));
+    a.cut_top(8.);
+    ui.segments(a.cut_top(32.), &[(tr("All").into(), !pl.apps_only, Act::ProcessFilter(false)), (tr("Open apps").into(), pl.apps_only, Act::ProcessFilter(true))]);
+    a.cut_top(8.);
+    let (name, cpu, mem) = process_columns(a.cut_top(28.).inset(8., 0.));
+    for (r, label, kind) in [(name, tr("Programs"), ProcessSort::Name), (cpu, "CPU", ProcessSort::Cpu), (mem, tr("Memory"), ProcessSort::Memory)] {
+        let active = kind == pl.sort;
+        let ink = if active { c.accent } else { c.dim };
+        let arrow = if kind == ProcessSort::Name { "↑" } else { "↓" };
+        let text = if active { format!("{label} {arrow}") } else { label.to_string() };
+        ui.spot(r, label, 6., Act::SortProcesses(kind));
+        if kind == ProcessSort::Name {
+            ui.text(&text, r, 12.5, 600, ink);
+        } else {
+            ui.right(&text, r, 12.5, 600, ink);
+        }
+    }
+    a.cut_top(6.);
+    if count > 0 && a.h > 0. {
+        ui.out.body = Some((a, count as f32 * PROCESS_ROW));
+    } else if pl.apps_only {
+        ui.text(tr("No windows"), a.cut_top(PROCESS_ROW).inset(8., 0.), 13., 400, c.dim);
+    }
+}
+
+fn process_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for p in st.process_rows() {
+        let row = a.cut_top(PROCESS_ROW);
+        let name = st.app_name(&p.exe);
+        let (cpu_s, mem_s) = (share(p.cpu), bytes(p.memory));
+        if let Some(act) = super::menu::program(p) {
+            let s = ui.spot(row, &name, 8., act.clone());
+            s.alt = act;
+            s.detail = format!("{cpu_s} · {mem_s}");
+            s.tip = Some(p.exe.clone());
+        }
+        if !ui.p.sees(row) {
+            continue;
+        }
+        let (mut inner, cpu, mem) = process_columns(row.inset(8., 0.));
+        ui.picture(&IconRef::App(p.exe.clone()), inner.cut_left(22.).center(20., 20.));
+        inner.cut_left(8.);
+        ui.text(&name, inner, 13., 400, c.text);
+        let ink = |sort| if st.process_list.sort == sort { c.text } else { c.dim };
+        ui.right(&cpu_s, cpu, 12.5, 500, ink(ProcessSort::Cpu));
+        ui.right(&mem_s, mem, 12.5, 500, ink(ProcessSort::Memory));
+    }
+}
+
 fn top(ui: &mut Ui, mut a: Rect, by: By) {
     let (st, c) = (ui.st, ui.c);
     let head = match by {
@@ -1314,6 +1387,9 @@ fn task_progress(ui: &mut Ui) {
 }
 
 pub fn body(ui: &mut Ui, w: &What) {
+    if *w == What::Processes {
+        return process_body(ui);
+    }
     if *w == What::Widget(Island::Progress) {
         return task_progress(ui);
     }
@@ -1516,6 +1592,36 @@ mod tests {
             assert!(matches!(&last.act,Act::Url(url) if url==r"Z:\"));
             assert!(last.r.bottom() <= height && last.r.bottom() > height - view.h);
         }
+    }
+    #[test]
+    fn process_list_filters_sorts_and_keeps_the_selected_snapshot() {
+        let mut st = example();
+        let easel = Easel::new();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 800., h: 600. };
+        st.top = [("Zeta", 30, 0.02, true), ("Beta", 20, 0.5, false), ("Alpha", 10, 0.15, true)]
+            .map(|(name, memory, cpu, window)| smooth_platform::stats::Process { exe: format!(r"C:\{name}.exe"), memory, cpu, window, ..Default::default() })
+            .into();
+        let panel = What::Processes;
+        let header = |st: &State| easel.draw(st, ctx, size(st, ctx, &panel), |ui| draw(ui, &panel));
+        let out = header(&st);
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::PauseProcesses)));
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::ProcessFilter(true))));
+        assert_eq!(out.spots.iter().filter(|s| matches!(s.act, Act::SortProcesses(_))).count(), 3);
+        assert_eq!(st.process_rows()[0].memory, 30);
+        st.process_list.sort = ProcessSort::Cpu;
+        assert_eq!(st.process_rows()[0].memory, 20);
+        st.process_list.apps_only = true;
+        let (area, height) = header(&st).body.unwrap();
+        assert_eq!(height, 2. * PROCESS_ROW);
+        let list = easel.draw(&st, ctx, (area.w, height), |ui| body(ui, &panel));
+        assert_eq!(list.spots.len(), 2);
+        let first = &list.spots[0];
+        assert!(matches!(&first.act,Act::Open(What::Menu(Menu::Program(p))) if p.memory==10));
+        st.process_list.sort = ProcessSort::Name;
+        st.process_list.apps_only = false;
+        assert_eq!(st.process_rows().iter().map(|p| p.memory).collect::<Vec<_>>(), [10, 20, 30]);
+        st.top.clear();
+        assert!(matches!(&first.alt,Act::Open(What::Menu(Menu::Program(p))) if p.memory==10));
     }
     #[test]
     fn memory_scrolls_to_the_last_program_and_keeps_both_menu_actions() {

@@ -92,6 +92,7 @@ pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+static RESET_CHORD: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
@@ -112,7 +113,7 @@ struct Machine {
     by_hand: bool,
     /// Windows itself has seen a Win key held during this press.
     win_async: bool,
-    /// Hardware timestamp when `win` became true.
+    /// Hardware timestamp of Win, or the last window positioning shortcut while hidden.
     win_at: u32,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
@@ -237,7 +238,7 @@ impl Machine {
             return;
         }
         if self.win && !win && self.hidden {
-            // Windows is no help here. Long after the last key it was let go of where we could not see it.
+            // Windows never saw Win. Ordinary typing must not keep a lost press alive.
             if now.wrapping_sub(self.win_at) >= 5000 {
                 (self.win, self.used, self.hidden) = (false, true, false);
                 self.down[VK_LWIN.0 as usize] = false;
@@ -467,9 +468,13 @@ impl Machine {
                 self.used = true;
             }
             if self.hidden {
-                self.win_at = now;
                 let alone = !self.alt && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
                 if alone && native(v, self.shift) {
+                    // A sequence of window moves can outlast the timeout. Letters (even
+                    // those that double as shortcuts) are not evidence Win is still held.
+                    if down && matches!(v, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT) {
+                        self.win_at = now;
+                    }
                     return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Native(vk, self.shift)) };
                 }
             }
@@ -509,6 +514,18 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
 
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
+}
+
+/// A session transition can take every outstanding key release away from the hook.
+pub fn reset_chord() {
+    SWITCHING.store(false, Relaxed);
+    RESET_CHORD.store(true, Relaxed);
+}
+
+fn begin_event() {
+    if RESET_CHORD.load(Relaxed) && RESET_CHORD.swap(false, Relaxed) {
+        STATE.with_borrow_mut(|(m, _)| *m = Machine::default());
+    }
 }
 
 const OURS: usize = 0x534d_4f4f;
@@ -665,6 +682,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             if k.dwExtraInfo != OURS {
+                begin_event();
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let mut on = On {
@@ -1085,6 +1103,46 @@ mod tests {
             at(VK_UP.0, false, t + 50);
         }
         assert_eq!(at(VK_E.0, true, 20_000), Verdict::default(), "nobody holds it for that long");
+    }
+    #[test]
+    fn typing_does_not_renew_a_lost_hidden_win() {
+        let on = On { deaf: true, ..ALL };
+        let none = Held { win: false, alt: false, shift: false, ctrl: false };
+        let mut m = Machine::default();
+        let start = u32::MAX - 3500;
+        let mut at = |vk: u16, down: bool, elapsed: u32| {
+            let now = start.wrapping_add(elapsed);
+            m.agree(vk, none, now);
+            m.step(vk, down, &on, now, false)
+        };
+        assert!(at(LWIN, true, 0).swallow);
+        assert!(at(LWIN, true, 1000).swallow);
+        for t in [2000, 4000, 5500] {
+            at(VK_W.0, true, t);
+            at(VK_W.0, false, t + 10);
+        }
+        assert_eq!(at(VK_E.0, true, 5700).key, Some(Key::Native(VK_E.0, false)));
+        assert!(at(VK_E.0, false, 5800).swallow);
+        assert_eq!(at(VK_R.0, true, 6000), Verdict::default());
+        assert_eq!(at(VK_R.0, false, 6100), Verdict::default());
+    }
+    #[test]
+    fn session_change_forgets_swallowed_digits_and_function_keys_once() {
+        let on = On { desk_keys: true, profile_key: VK_F9.0 as u8, ..ALL };
+        let press = |vk| {
+            begin_event();
+            STATE.with_borrow_mut(|(m, _)| m.step(vk, true, &on, 0, false))
+        };
+        press(LWIN);
+        press(VK_LCONTROL.0);
+        assert_eq!(press(0x31).key, Some(Key::Desktop(0)));
+        assert_eq!(press(VK_F9.0).key, Some(Key::BarProfile));
+        reset_chord();
+        assert_eq!(press(0x31), Verdict::default());
+        assert_eq!(press(VK_F9.0), Verdict::default());
+        press(ALT);
+        assert_eq!(press(TAB).key, Some(Key::Switch(false)));
+        STATE.set((Machine::default(), None));
     }
     #[test]
     fn a_deferred_alt_must_reach_windows_before_the_first_switch_is_taken() {

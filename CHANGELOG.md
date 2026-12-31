@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.66
+
+### Nice Smooth
+
+- In Bar → Layout, keep the islands separate over a full-width background. Match follows areas of window colour, Fade blends into the wallpaper, Dock adds a rounded base and Frost uses blurred wallpaper. Original still joins the islands (#2393).
+- Right-click the bar and choose Processes to compare CPU and memory by program. Sort by a column, show only open apps or pause the readings while you inspect a row (#2427).
+- End task on the bar targets one identified process, not every process grouped with it. When the target is unclear, use Close or Close all windows instead (#2433).
+- Shift-right-click a tray icon to end its task only if the icon still belongs to the same running process when you click.
+- Late icon updates no longer put the previous program’s icon on a new window with a reused window number.
+- Apps sharing a launcher no longer inherit another process’s last window title match.
+- A launcher named Update.exe higher up the folder tree no longer groups unrelated tools under one taskbar button.
+- Apps such as Discord can match their pinned updater shortcut even before they report an app ID, when the installation and program name identify a single pin (#2137).
+- Rounded glass edges leave a pixel of room for the outline to reduce thin seams at high display scales (#2417).
+- If Smooth misses the release of a Windows key it intercepted, continued typing no longer keeps turning letters into shortcuts indefinitely (#2434).
+- Locking the PC or putting it to sleep cancels an unfinished window switch and clears held shortcuts so the next digit or function key reaches the app (#2434).
+
 ## 0.6.65
 
 ### Nice Smooth

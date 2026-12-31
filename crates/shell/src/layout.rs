@@ -462,7 +462,7 @@ pub fn widget_owner(what: &What) -> Option<Island> {
 }
 /// Opening one panel closes the one before, which can move its island.
 pub fn anchored(what: &What, from: Rect, places: &[(Island, Rect)]) -> Rect {
-    if *what == What::Meters {
+    if matches!(what, What::Meters | What::Processes) {
         return places.iter().find(|(i, _)| i.meter()).map_or(from, |p| p.1);
     }
     if matches!(what, What::Calendar | What::Clips) {

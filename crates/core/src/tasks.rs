@@ -284,7 +284,20 @@ pub fn match_app(aumid: &str, exe: &str, apps: &[(&str, &str)]) -> Option<usize>
     // Launchers that update themselves: `…\Name\Update.exe` or `…\Name\Name.exe` starts `…\Name\app-1.2\Name.exe`.
     let split = |p: &str| p.rfind('\\').map(|i| (p[..=i].to_lowercase(), p[i + 1..].to_lowercase()));
     let (dir, name) = split(exe)?;
-    let same_name = apps.iter().position(|a| split(a.1).is_some_and(|(d, n)| (n == "update.exe" || n == name) && dir.starts_with(&d)));
+    // A generic updater in a parent directory is not the owner of every
+    // executable below it. Prefer a nearer installation over an outer one.
+    let same_name = apps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            let (d, n) = split(a.1)?;
+            let subdir = dir.strip_prefix(&d)?;
+            let version = subdir.trim_end_matches('\\');
+            let update = n == "update.exe" && version.starts_with("app-") && !version.contains('\\');
+            (n == name || update).then_some((d.len(), n == name, std::cmp::Reverse(i)))
+        })
+        .max()
+        .map(|(_, _, i)| i.0);
     // Games are below the folder of Steam, but they are not Steam.
     if same_name.is_some() || dir.contains("\\steamapps\\") {
         return same_name;
@@ -407,6 +420,8 @@ pub struct Shortcut {
     pub file: String,
     /// Windows supplied arguments. An empty program alone can also mean a Store app.
     pub with_args: bool,
+    /// Update.exe --processStart names the actual window executable, never a launch command.
+    pub updated_app: Option<(String, String)>,
 }
 
 /// A game launcher is a link, not an executable that can receive files,
@@ -420,9 +435,44 @@ pub fn link_path(path: &str) -> bool {
 }
 
 impl Shortcut {
+    pub fn updated_app(target: &str, args: &str) -> Option<(String, String)> {
+        let (root, updater) = target.rsplit_once('\\')?;
+        if !updater.eq_ignore_ascii_case("Update.exe") || root.len() < 4 {
+            return None;
+        }
+        let (flag, value) = args.trim().split_once(char::is_whitespace)?;
+        let value = value.trim();
+        let name = match value.strip_prefix('"') {
+            Some(quoted) => quoted.strip_suffix('"')?,
+            None if value.contains(char::is_whitespace) => return None,
+            None => value,
+        };
+        if !flag.eq_ignore_ascii_case("--processStart") || name.contains(['\\', '/', ':', '"']) || !name.to_ascii_lowercase().ends_with(".exe") || name.len() <= 4 {
+            return None;
+        }
+        Some((root.into(), name.into()))
+    }
+
     fn parameterized(&self) -> bool {
         self.with_args && link_path(&self.file)
     }
+}
+
+/// Without a window app ID, a versioned install can still be joined to a
+/// unique pinned updater shortcut. Never infer profiles from a title or basename.
+pub fn updated_pin<'a, 's>(exe: &str, pins: &'a [String], links: impl Iterator<Item = &'s Shortcut>) -> Option<&'a str> {
+    let (folder, name) = exe.rsplit_once('\\')?;
+    let mut matches = links
+        .filter(|s| {
+            let Some((root, program)) = &s.updated_app else { return false };
+            if !program.eq_ignore_ascii_case(name) || !folder.get(..root.len()).is_some_and(|d| d.eq_ignore_ascii_case(root)) {
+                return false;
+            }
+            folder.len() == root.len() || folder[root.len()..].starts_with('\\')
+        })
+        .flat_map(|s| pins.iter().filter(move |p| !p.is_empty() && (p.eq_ignore_ascii_case(&s.file) || !s.id.contains('\\') && p.eq_ignore_ascii_case(&s.id))));
+    let pin = matches.next()?;
+    matches.all(|p| p == pin).then_some(pin)
 }
 
 /// A taskbar app keeps its id for grouping, but the shortcut knows which
@@ -982,6 +1032,25 @@ mod tests {
         assert_eq!(artwork_window("音乐", &[(1, "正在播放音乐"), (2, "Calendar")]), Some(1));
     }
     #[test]
+    fn an_updater_pin_requires_the_exact_program_and_install_folder() {
+        let target = r"C:\Apps\Discord\Update.exe";
+        let id = "com.squirrel.Discord.Discord";
+        let link = Shortcut { id: id.into(), file: r"C:\Pins\Chat.lnk".into(), with_args: true, updated_app: Shortcut::updated_app(target, r#"--processStart "Discord.exe""#), ..Default::default() };
+        let pins = s(&[id, "other"]);
+        let lookup = |exe| updated_pin(exe, &pins, std::iter::once(&link));
+        assert_eq!(lookup(r"C:\Apps\Discord\phoenix\Discord.exe"), Some(id));
+        assert_eq!(lookup(r"C:\apps\DISCORD\app-1.0\discord.exe"), Some(id));
+        assert_eq!(lookup(r"C:\Apps\DiscordPTB\app-1.0\Discord.exe"), None);
+        assert_eq!(lookup(r"C:\Apps\Discord\app-1.0\Utility.exe"), None);
+        let other = Shortcut { id: "other".into(), file: r"C:\Pins\Other.lnk".into(), ..link.clone() };
+        assert_eq!(updated_pin(r"C:\Apps\Discord\phoenix\Discord.exe", &pins, [&link, &other].into_iter()), None);
+        assert_eq!(Shortcut::updated_app(target, "--processStart Discord.exe --profile work"), None);
+        assert_eq!(Shortcut::updated_app(target, "--processStart Discord.exe --other Helper.exe"), None);
+        assert_eq!(updated_pin(r"C:\Apps\Discord\Discord.exe", &s(&[id, &link.file]), std::iter::once(&link)), None);
+        assert_eq!(Shortcut::updated_app(target, r"--processStart ..\Other.exe"), None);
+        assert_eq!(Shortcut::updated_app(r"C:\Apps\Discord\Launcher.exe", "--processStart Discord.exe"), None);
+    }
+    #[test]
     fn whose_window() {
         let apps = [
             ("Brave", r"C:\Brave\brave.exe"),
@@ -994,6 +1063,10 @@ mod tests {
         assert_eq!(match_app("brave", r"C:\other.exe", &apps), Some(0));
         assert_eq!(match_app("", r"c:\edge\MSEDGE.exe", &apps), Some(2));
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Discord.exe", &apps), Some(1));
+        assert_eq!(match_app("", r"C:\L\Discord\Tools\Editor.exe", &apps), None);
+        assert_eq!(match_app("", r"C:\L\Discord\Other.exe", &apps), None);
+        let nested = [("Outer", r"C:\L\Update.exe"), ("Inner", r"C:\L\Discord\Update.exe")];
+        assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Discord.exe", &nested), Some(1));
         let apps = [("Discord.Discord", r"C:\L\Discord\Discord.exe")];
         assert_eq!(match_app("", r"C:\L\discord\app-1.0\Discord.exe", &apps), Some(0));
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);

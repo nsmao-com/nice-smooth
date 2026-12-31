@@ -23,6 +23,12 @@ that can be dragged to where the window should go, a program that wants you turn
 the bottom or at the top. It can hide by itself, always or only while a window reaches it: touch the edge of the screen
 and it comes out from under the pointer, spreading to both sides.
 
+In *Settings → Bar → Layout*, choose *When maximised* or *Always* under *Background behind the bar*.
+*Original* joins the islands into one strip. To keep them separate, choose *Match* to extend broad areas of
+window colour, *Fade* to blend one colour into the wallpaper, *Dock* to add a rounded tray, or *Frost* for
+blurred wallpaper. Match, Fade and Dock sample nine rows of pixels next to the bar after windows settle.
+No images are saved. Screens with private previews use the theme colour instead. Split bars keep their own layout.
+
 Under *Settings → Apps*, adjust *App icon spacing* (38–62 px, normally 42) without resizing icons or the bar.
 Turn on *Separate pinned and running apps* to keep pins first, with a divider before the other open apps.
 Drag within either group to reorder it. Opening a pinned app does not add it to the second group.
@@ -33,6 +39,14 @@ Enable *Task View* in the same section to open Windows Task View with a click. R
 When Start or Search replaces the pill, the search box shows volume and brightness changes.
 Turn on *Small changes* to see Scroll Lock and Insert alongside Caps Lock and Num Lock.
 Insert shows the Windows toggle state; individual editors may handle overtyping differently.
+
+Right-click the bar and choose *Processes* to compare memory and CPU use by program.
+Choose *Open apps* to filter out background programs, or click a column heading to sort.
+Pause the readings to keep rows still while you inspect them. Select a program to open its
+folder or, where allowed, confirm *End task*. The speedometer opens Task Manager.
+
+On a taskbar button, *End task* is offered only when Smooth can identify one process.
+Use *Close* or *Close all windows* to give the app a chance to save your work.
 
 Choose *Islands → On the disk island → Speed* for read (R) and write (W) rates in bytes per second.
 Open the disk panel to compare drives. A dash means there is no reading yet, not zero traffic.

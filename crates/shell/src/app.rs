@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::config::{
-    Agents, AppsAs, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
+    Agents, AppsAs, Backing, BackingStyle, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
 };
 use smooth_core::config::{HotAction, Tool};
 use smooth_core::edit::TextBox;
@@ -63,13 +63,17 @@ impl WaterReminder {
     }
 }
 
+fn live_meter(panel: Option<&What>, paused: bool) -> Option<&What> {
+    panel.filter(|w| !paused || **w != What::Processes)
+}
+
 fn reading_meter(visible: bool, panel: Option<&What>) -> bool {
-    visible && (panel == Some(&What::Meters) || matches!(panel, Some(What::Widget(i)) if i.meter()))
+    visible && (matches!(panel, Some(What::Meters | What::Processes)) || matches!(panel, Some(What::Widget(i)) if i.meter()))
 }
 
 fn ranking(panel: Option<&What>) -> Option<stats::By> {
     match panel {
-        Some(What::Widget(Island::Memory)) => Some(stats::By::Memory),
+        Some(What::Processes | What::Widget(Island::Memory)) => Some(stats::By::Memory),
         Some(What::Widget(Island::Cpu)) => Some(stats::By::Cpu),
         Some(What::Widget(Island::Gpu)) => Some(stats::By::Gpu),
         _ => None,
@@ -256,6 +260,7 @@ fn hide_deadline(since: &mut Option<Instant>, leaving: bool, ms: u16, now: Insta
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    Band,
     HotCorner,
     FullscreenEdge,
     DeskKey,
@@ -640,6 +645,7 @@ pub struct App {
     pub desktop: taskbar::Desktop,
     pub minimized_groups: taskbar::Desktop,
     walls: HashMap<isize, Rc<Bitmap>>,
+    sampler: crate::band::Sampler,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -909,6 +915,7 @@ impl App {
             desktop: taskbar::Desktop::default(),
             minimized_groups: taskbar::Desktop::default(),
             walls: HashMap::new(),
+            sampler: Default::default(),
             used_up: HashMap::new(),
             agents_at: None,
             unanswered: None,
@@ -1274,11 +1281,11 @@ impl App {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if let std::collections::hash_map::Entry::Vacant(slot) = self.st.icons.borrow_mut().entry(k.clone()) {
                 slot.insert(None);
-                let window = if let Some((pid, hwnd, id)) = crate::icons::window_source(&k) {
-                    let live = self.st.owner.get(&hwnd).is_some_and(|owner| owner == id) && self.st.wins.iter().any(|w| w.hwnd == hwnd && w.pid == pid);
-                    live.then_some(hwnd)
+                let window = if let Some((pid, hwnd, _)) = crate::icons::window_source(&k) {
+                    let source = crate::icons::Window { pid, hwnd };
+                    self.st.owns_icon(&k, source).then_some(source)
                 } else {
-                    self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied())
+                    self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first()).and_then(|h| self.st.wins.iter().find(|w| w.hwnd == *h)).map(Into::into)
                 };
                 self.to.loader.load(k, window);
             }
@@ -1314,7 +1321,7 @@ impl App {
     }
 
     fn schedule_stats(&mut self) {
-        let reading = reading_meter(self.visible, self.panel());
+        let reading = reading_meter(self.visible, live_meter(self.panel(), self.st.process_list.paused));
         if let Some(ms) = measure_every(self.shows(Island::meter), reading, self.game, self.looks) {
             self.cancel(Tick::MeterAlerts);
             if !self.waiting(Tick::Stats) {
@@ -1640,7 +1647,7 @@ impl App {
                     graphics_card: self.st.cfg.bar.graphics_card.clone(),
                     gpu: card || gpu,
                     celsius: card || gpu && matches!(self.st.cfg.bar.gpu, GpuShows::Temperature | GpuShows::All),
-                    top: ranking(self.panel()).map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
+                    top: ranking(live_meter(self.panel(), self.st.process_list.paused)).map(|by| (by, self.st.wins.iter().map(|w| w.pid).collect())),
                 };
                 let _ = self.to.stats.send(Some(ask));
             }
@@ -1698,6 +1705,12 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Band => {
+                // Recheck privacy, visibility and geometry immediately before dispatch.
+                self.look_around();
+                self.sampler.start(&self.link);
+                self.schedule_band();
+            }
             Tick::Look => {
                 if self.last_cover_check.elapsed() >= Duration::from_secs(2) && !self.waiting(Tick::CheckCover) {
                     self.check_taskbar(self.dropping);
@@ -2034,6 +2047,7 @@ impl App {
                 self.later(Tick::Calendars, 250);
             }
             Ev::Suspend => {
+                self.reset_shortcuts();
                 self.cancel(Tick::SettleDisplay);
                 let enabled = self.st.cfg.general.release_on_sleep && !self.run.trial && !self.run.hands_off && self.st.cfg.replaces_taskbar() && !util::win11();
                 if self.sleep_handoff.suspend(enabled) {
@@ -2043,6 +2057,7 @@ impl App {
                 }
             }
             Ev::Resumed => {
+                self.reset_shortcuts();
                 self.sleep_handoff.wake(Instant::now());
                 self.after(Tick::Display, 800);
                 self.later(Tick::WakeDisplay, 5000);
@@ -2057,6 +2072,7 @@ impl App {
             }
             Ev::Locked(locked) => {
                 self.session_locked = locked;
+                self.reset_shortcuts();
                 self.event(Ev::Visible(!locked));
             }
             Ev::Visible(on) => {
@@ -2066,6 +2082,9 @@ impl App {
                 let returning = on && !self.visible;
                 self.screen_time();
                 self.visible = on;
+                if !on {
+                    self.update_band(&[]);
+                }
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
@@ -2576,6 +2595,7 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
+            Msg::Key(_) if self.session_locked => {}
             Msg::Key(k) => self.key(k),
             Msg::Players(players) => {
                 st.players = players;
@@ -2781,6 +2801,15 @@ impl App {
                 self.dirty |= topic::APPS;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::Band(sample) => {
+                if let Some((id, tones)) = self.sampler.finish(sample, Instant::now()) {
+                    if let Some(s) = self.screens.iter_mut().find(|s| s.m.id == id && s.tones != tones) {
+                        s.tones = tones;
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+                self.schedule_band();
+            }
             Msg::Tray(e) => self.tray(e),
             Msg::TaskbarSpace(bars) => {
                 if st.cfg.replaces_taskbar() && st.cfg.bar.effective_backing() != Backing::Off {
@@ -2794,6 +2823,9 @@ impl App {
                     if st.kept != kept {
                         st.kept = kept;
                         self.dirty |= topic::VIEW;
+                        if st.cfg.bar.effective_style().samples() {
+                            self.after(Tick::Look, 0);
+                        }
                     }
                 }
             }
@@ -2810,14 +2842,19 @@ impl App {
                 self.tray_foreground(false);
                 self.replace_start();
                 self.look_at_keyboard();
-                if self.st.cfg.bar.follows_active() {
+                if self.st.cfg.bar.effective_style().samples() {
+                    self.after(Tick::Look, 0);
+                } else if self.st.cfg.bar.follows_active() {
                     self.after(Tick::Look, 80);
                 }
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
             }
-            Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Moved) => {
+                let delay = if st.cfg.bar.effective_style().samples() { 0 } else { 60 };
+                self.after(Tick::Look, delay);
+            }
             Msg::Windows(wins::Change::Banner) => {
                 self.to.notes(notify::Cmd::Look);
                 if self.banner.shown(Instant::now()) {
@@ -2870,11 +2907,12 @@ impl App {
                     }
                 }
                 apply_sample(&mut st.stats, s, disks_scanned);
-                if let Some((_, t)) = top.filter(|(by, _)| Some(*by) == ranking(self.shown.panel.as_ref().map(|p| &p.what))) {
+                let panel = live_meter(self.shown.panel.as_ref().map(|p| &p.what), st.process_list.paused);
+                if let Some((_, t)) = top.filter(|(by, _)| Some(*by) == ranking(panel)) {
                     st.top = t;
                 }
                 // A curve always moves on, and a panel shows more than the bar.
-                self.dirty |= if st.cfg.bar.combined() || matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Widget(_) | What::Meters)) {
+                self.dirty |= if st.cfg.bar.combined() || matches!(panel, Some(What::Widget(_) | What::Meters | What::Processes)) {
                     topic::STATS
                 } else {
                     views::bar::meters(st).iter().zip(&was).filter(|(now, was)| now != was).fold(views::bar::curves(st), |all, (m, _)| all | m.0)
@@ -2913,7 +2951,17 @@ impl App {
                 self.place_launches();
             }
             Msg::Dropped(all, after, screen) => self.pin_dropped(&all, after.as_deref(), screen.as_deref()),
-            Msg::Icon(k, p) => {
+            Msg::Icon(k, window, p) => {
+                if window.is_some_and(|w| !st.owns_icon(&k, w)) {
+                    // The profile may have changed while a slow icon query was outstanding.
+                    // Retry a pending entry only. A newer successful picture always wins.
+                    let mut cache = st.icons.borrow_mut();
+                    if cache.get(&k).is_some_and(Option::is_none) {
+                        cache.remove(&k);
+                        self.dirty |= topic::ICONS;
+                    }
+                    return;
+                }
                 if let Some(path) = k.strip_prefix("wall:") {
                     if !st.gallery.as_ref().is_some_and(|g| g.visible(st.wall_page).iter().any(|p| p == path)) {
                         return;
@@ -3355,12 +3403,13 @@ impl App {
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
+            s.band_wall = self.walls.get(&s.m.id).filter(|_| self.st.cfg.bar.effective_style() == BackingStyle::Frost).cloned();
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let glass = self.wallpaper_glass();
+        let glass = self.wallpaper_glass() || self.st.cfg.bar.effective_style() == BackingStyle::Frost;
         // The accent colour needs the main screen only.
         let count = if glass || self.st.cfg.bar.zone(Island::Wallpaper).is_some() { usize::MAX } else { 1 };
         let area = |m: &util::Monitor| (m.id, m.x, m.y, m.w, m.h);
@@ -3435,6 +3484,7 @@ impl App {
     fn build(&mut self) -> Result<()> {
         smooth_compose::glass::clear_springs();
         self.screens.clear();
+        self.update_band(&[]);
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
         let mut screens = Vec::new();
@@ -3802,7 +3852,7 @@ impl App {
             Hide::Always => self.st.edge_for(id, Island::Apps) == Edge::Top,
             Hide::Never => self.bar_toggle.hidden.contains(&id) && self.st.edge_for(id, Island::Apps) == Edge::Top,
         };
-        wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
+        wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || c.bar.effective_style().samples() || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
         let on = c.bar.reserve_space && c.replaces_taskbar() && !self.run.trial && !self.xbox;
         if !self.run.trial && c.replaces_taskbar() {
             taskbar::update_edge(self.bar_toggle.native_edge(&self.st, on));
@@ -3929,10 +3979,11 @@ impl App {
         let pins = st.all_pins();
         let mut owner = HashMap::new();
         for (w, _) in &all {
-            let was = st.owner.get(&w.hwnd).map_or("", |o| o);
             let own = smooth_core::tasks::exact_pin(&w.aumid, &pins, st.shortcuts.iter().chain(&st.pin_links))
                 .or_else(|| smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps))
+                .or_else(|| if w.aumid.is_empty() { smooth_core::tasks::updated_pin(&w.exe, &pins, st.shortcuts.iter().chain(&st.pin_links)) } else { None })
                 .map(str::to_string);
+            let matched = if own.is_none() { smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, st.previous_owner(w), &apps, &shared) } else { None };
             // The profiles of a browser stay apart, as soon as they say what they are.
             let mut profile = |app: &str| {
                 if smooth_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid) {
@@ -3941,7 +3992,7 @@ impl App {
                 st.profiles.contains_key(&w.aumid)
             };
             let id = own.unwrap_or_else(|| {
-                let app = match smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, was, &apps, &shared) {
+                let app = match matched {
                     Some(i) if profile(apps[i].0) => &w.aumid,
                     Some(i) => apps[i].0,
                     // A pinned program that is not in the app list goes by its path.
@@ -3992,7 +4043,8 @@ impl App {
                 continue;
             }
             // Its picture was looked for while there was no window to ask.
-            self.to.loader.load(t.id.clone(), t.windows.first().copied());
+            let window = t.windows.first().and_then(|h| list.iter().find(|w| w.hwnd == *h)).map(Into::into);
+            self.to.loader.load(t.id.clone(), window);
         }
         let changed = tasks != st.tasks || list != st.wins;
         if changed {
@@ -4178,6 +4230,34 @@ impl App {
             }
         }
         self.aside();
+        if self.st.cfg.bar.effective_style().samples() {
+            self.update_band(&behind);
+        }
+    }
+    fn schedule_band(&mut self) {
+        self.cancel(Tick::Band);
+        if let Some(when) = self.sampler.next() {
+            self.at(Tick::Band, when);
+        }
+    }
+    fn update_band(&mut self, behind: &[isize]) {
+        let enabled = self.st.cfg.bar.effective_style().samples() && self.visible && !self.game && !self.fullscreen_game && !self.run.hands_off && !self.solid() && !wins::front_is_locked();
+        let mut requests = Vec::new();
+        for s in &mut self.screens {
+            if enabled && !self.covered.contains(&s.m.id) {
+                let windows = in_sight(&self.st.wins, behind).map(|w| w.hwnd);
+                if let Some(request) = s.edge_request(&self.st, windows) {
+                    requests.push((s.m.id, request));
+                    continue;
+                }
+            }
+            if s.tones != Default::default() {
+                s.tones = Default::default();
+                self.dirty |= topic::VIEW;
+            }
+        }
+        self.sampler.update(requests, Instant::now());
+        self.schedule_band();
     }
     fn normally_hidden(&self, id: isize) -> bool {
         self.st.hide_on(id) == Hide::Always || self.reached.contains(&id)
@@ -4601,7 +4681,7 @@ impl App {
             None => self.here(),
         });
         let island = match &what {
-            What::Meters => self.st.islands_on(monitor).find(|i| i.meter()).unwrap_or(Island::Status),
+            What::Meters | What::Processes => self.st.islands_on(monitor).find(|i| i.meter()).unwrap_or(Island::Status),
             What::Quick(_) | What::Widget(Island::Tray) => crate::overlay::quick_origin(&self.st, monitor, &what),
             What::Widget(i) => *i,
             What::Calendar if self.st.islands_on(monitor).any(|i| i == Island::Clock) => Island::Clock,
@@ -4833,7 +4913,11 @@ impl App {
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => self.load_gallery(),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
-            What::Meters => {
+            What::Meters | What::Processes => {
+                if *w == What::Processes {
+                    self.st.top.clear();
+                    self.st.process_list.paused = false;
+                }
                 self.looks = 0;
                 self.later(Tick::Stats, 0);
             }
@@ -4902,6 +4986,7 @@ impl App {
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),
+            What::Processes => self.st.top.clear(),
             What::Widget(Island::Wallpaper) => self.clear_gallery(),
             What::Start => self.theirs.closed(),
             What::Run => {
@@ -4985,6 +5070,7 @@ impl App {
             }
             self.st.jumps.clear();
             self.st.app_menu_tray = None;
+            self.st.app_menu_target = None;
             self.show_focus(None);
             self.dirty |= topic::VIEW;
         }
@@ -5016,6 +5102,8 @@ impl App {
         }
         self.clear_tray_menu();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
+            let one = if let What::Menu(Menu::One(_, h)) = &what { Some(*h) } else { None };
+            self.st.app_menu_target = self.st.end_window(id, monitor, one).and_then(|w| stats::TaskTarget::identify(w.hwnd, w.pid, &w.exe)).map(|target| (target, one.is_some()));
             self.st.app_menu_tray = self.st.app_tray_menu(id);
             self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(id) } else { vec![] };
         }
@@ -5765,12 +5853,13 @@ impl App {
         {
             self.st.sync_accent();
         }
-        if was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons || was.bar.styles != now.bar.styles {
+        let style_changed = was.bar.effective_style() != now.bar.effective_style();
+        if style_changed || was.look != now.look || was.general.language != now.general.language || was.bar.round_icons != now.bar.round_icons || was.bar.styles != now.bar.styles {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
             }
             self.look();
-            if (was.look.glass, was.look.saving) != (now.look.glass, now.look.saving) {
+            if (was.look.glass, was.look.saving, was.bar.effective_style() == BackingStyle::Frost) != (now.look.glass, now.look.saving, now.bar.effective_style() == BackingStyle::Frost) {
                 self.wallpaper();
             }
             self.after(Tick::Restyle, 25);
@@ -5816,6 +5905,9 @@ impl App {
             self.take_over();
             self.look_around();
         } else {
+            if style_changed {
+                self.reserve();
+            }
             if was.bar.fullscreen_edge != now.bar.fullscreen_edge || self.st.displays.iter().any(|d| was.bar.kept_on(&d.key) != now.bar.kept_on(&d.key)) {
                 self.look_around();
             }
@@ -5828,6 +5920,13 @@ impl App {
                 || was.general.pass_through != now.general.pass_through
             {
                 self.take_keys();
+            }
+        }
+        if style_changed || now.bar.effective_style().samples() && (was.bar.screens != now.bar.screens || was.look.glass != now.look.glass) {
+            if now.bar.effective_style().samples() {
+                self.look_around();
+            } else {
+                self.update_band(&[]);
             }
         }
         if let Some(privacy) = &self.to.privacy {
@@ -6942,7 +7041,7 @@ mod tests {
 
     #[test]
     fn open_meters_stop_when_the_display_sleeps_and_restart_with_two_samples() {
-        for panel in [What::Meters, What::Widget(Island::Cpu), What::Widget(Island::Memory), What::Widget(Island::Disk)] {
+        for panel in [What::Meters, What::Processes, What::Widget(Island::Cpu), What::Widget(Island::Memory), What::Widget(Island::Disk)] {
             let delay = |visible, looks| measure_every(false, reading_meter(visible, Some(&panel)), false, looks);
             assert_eq!(delay(false, 12), None);
             assert_eq!([0, 1, 2].map(|n| delay(true, n)), [Some(0), Some(250), Some(1000)]);
@@ -6950,6 +7049,9 @@ mod tests {
         assert!(!reading_meter(true, Some(&What::Widget(Island::Ai))));
         assert_eq!(ranking(Some(&What::Widget(Island::Cpu))), Some(stats::By::Cpu));
         assert_eq!(ranking(Some(&What::Meters)), None);
+        assert_eq!(ranking(live_meter(Some(&What::Processes), false)), Some(stats::By::Memory));
+        assert_eq!(ranking(live_meter(Some(&What::Processes), true)), None);
+        assert_eq!(ranking(live_meter(Some(&What::Widget(Island::Cpu)), true)), Some(stats::By::Cpu));
     }
 
     #[test]

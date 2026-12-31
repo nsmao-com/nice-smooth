@@ -1317,7 +1317,7 @@ impl App {
                             (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
                                 let Some(icon) = self.st.tray.get(*i) else { return };
                                 let pid = smooth_platform::tray::owner_pid(icon);
-                                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
+                                let end = smooth_platform::stats::TaskTarget::identify(icon.hwnd, pid, &icon.owner_exe).map(|target| (icon.id(), target));
                                 Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
                             }
                             _ => spot.alt,
@@ -3100,6 +3100,12 @@ impl App {
         }
         self.end_switch(false);
         true
+    }
+    pub(crate) fn reset_shortcuts(&mut self) {
+        keys::reset_chord();
+        if self.panel() == Some(&What::Switcher) || !self.st.switch.is_empty() {
+            self.end_switch(false);
+        }
     }
     fn end_switch(&mut self, back: bool) {
         if self.panel() == Some(&What::Switcher) {

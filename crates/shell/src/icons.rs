@@ -101,8 +101,32 @@ fn preferred_icon(app: Option<Pixels>, own: Option<Pixels>) -> Option<Pixels> {
     }
 }
 
+/// A queued read may start after the window has closed. Never ask a new
+/// occupant of the same handle for the old application's fallback picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Window {
+    pub hwnd: isize,
+    pub pid: u32,
+}
+
+impl From<&wins::Win> for Window {
+    fn from(w: &wins::Win) -> Self {
+        Self { hwnd: w.hwnd, pid: w.pid }
+    }
+}
+
+impl Window {
+    fn read(self) -> Option<Pixels> {
+        let current = || self.pid != 0 && wins::foreground_app_pid(self.hwnd) == self.pid;
+        if !current() {
+            return None;
+        }
+        wins::icon(self.hwnd).filter(|_| current())
+    }
+}
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
-pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
+pub fn load(key: &str, window: Option<Window>) -> Option<Pixels> {
     if let Some(resource) = key.strip_prefix("jump-icon:") {
         let (index, path) = resource.split_once(':')?;
         return apps::jump_icon(path, index.parse().ok()?, SIZE.load(Relaxed));
@@ -124,10 +148,10 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     let round = |p| if ROUND.load(Relaxed) { image::round_off(p) } else { p };
     if let Some((pid, hwnd, id)) = window_source(key) {
-        if window != Some(hwnd) || pid == 0 || smooth_platform::tray::window_pid(hwnd) != pid {
+        if window != Some(Window { hwnd, pid }) || pid == 0 {
             return None;
         }
-        let own = wins::icon(hwnd);
+        let own = window.and_then(Window::read);
         let app = || apps::icon(id, SIZE.load(Relaxed), LIGHT.load(Relaxed)).or_else(|| apps::sender_icon(id));
         // No icon resource: Windows would just give a generic document.
         if own.is_some() && id.contains(":\\") && !apps::has_icon(id) {
@@ -141,9 +165,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
         return image::load(key, SIZE.load(Relaxed).max(96) as u32).ok().map(round);
     }
     // Without an icon in the program Windows would only give a blank one.
-    let own = window.filter(|_| matches!(ext.as_str(), "exe" | "lnk") && !apps::has_icon(key)).and_then(wins::icon);
+    let own = window.filter(|_| matches!(ext.as_str(), "exe" | "lnk") && !apps::has_icon(key)).and_then(Window::read);
     let app = || apps::icon(key, SIZE.load(Relaxed), LIGHT.load(Relaxed));
-    own.or_else(app).or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(wins::icon)).map(round)
+    own.or_else(app).or_else(|| apps::sender_icon(key)).or_else(|| window.and_then(Window::read)).map(round)
 }
 
 #[test]

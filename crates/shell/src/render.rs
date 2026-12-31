@@ -283,6 +283,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "meters" => What::Meters,
+        "processes" => What::Processes,
         "menu-meters" => What::Menu(Menu::Meters),
         "hidden-clock" => What::Island(Island::Clock),
         "status" => What::Island(Island::Status),
@@ -1364,7 +1365,14 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
                 let whole = !st.cfg.pill.alone() && st.cfg.bar.effective_backing() == Backing::Always;
-                if whole {
+                let decorated = whole && st.cfg.bar.effective_style() != smooth_core::config::BackingStyle::Original;
+                if decorated {
+                    for edge in st.edges_on(ctx.monitor) {
+                        let art = crate::band::Art::new(st, ctx, edge, &all, &Default::default());
+                        let r = art.area.offset(0., if edge == smooth_core::config::Edge::Bottom { h - ctx.h } else { 0. });
+                        art.paint(p, r, st, None);
+                    }
+                } else if whole {
                     for edge in st.edges_on(ctx.monitor) {
                         let strip = layout::band(st, ctx.monitor, edge);
                         let bottom = edge == smooth_core::config::Edge::Bottom;
@@ -1386,7 +1394,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     let bottom = st.edge_for(ctx.monitor, i) == smooth_core::config::Edge::Bottom;
                     let r = r.offset(0.0, if bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
-                    if !whole || i == Island::Pill && st.cfg.pill.detached() {
+                    if !whole || decorated || i == Island::Pill && st.cfg.pill.detached() {
                         glass(p, st, ctx, r, views::radius(st, &what, r.h), &what);
                     }
                     let out = view(p, st, ctx, &what, r, 0.0);

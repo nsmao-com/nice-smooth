@@ -179,7 +179,10 @@ impl Glass {
         let pos2 = expr(&HSTRING::from(POS))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
+        // Leave one physical pixel between arcs, even during a width spring.
+        // Coincident endpoints can leave a hairline down the middle of a capsule.
+        let corner = "Min(g.r, Max(Min(g.w, g.h) * 0.5 - 0.5, 0))";
+        let radius = expr(&HSTRING::from(format!("Vector2({corner}, {corner})")))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
@@ -208,7 +211,8 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + g.stroke * 0.5, g.py - g.h * g.ay + g.stroke * 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - g.stroke, 0), Max(g.h - g.stroke, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - g.stroke * 0.5, 0), Max(Min(g.r, g.h / 2) - g.stroke * 0.5, 0))"))?)?;
+        let inset = format!("Max({corner} - g.stroke * 0.5, 0)");
+        line.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2({inset}, {inset})")))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;

@@ -963,8 +963,10 @@ fn shortcut_of(i: &IShellItem2) -> Option<Shortcut> {
     if id.is_empty() {
         id = file.clone();
     }
-    let with_args = !prop(i, &PKEY_Link_Arguments).trim().is_empty();
-    (!id.is_empty()).then_some(Shortcut { id, program: if with_args { String::new() } else { target }, file, with_args })
+    let args = prop(i, &PKEY_Link_Arguments);
+    let with_args = !args.trim().is_empty();
+    let updated_app = Shortcut::updated_app(&target, &args);
+    (!id.is_empty()).then_some(Shortcut { id, program: if with_args { String::new() } else { target }, file, with_args, updated_app })
 }
 
 /// What is pinned in the Start menu of Windows 11, through the command Windows itself has for writing that down.

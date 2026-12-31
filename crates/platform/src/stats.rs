@@ -339,6 +339,39 @@ pub fn may_end(p: &Process) -> bool {
     let (windows, own) = (crate::util::explorer(), std::env::current_exe().unwrap_or_default());
     smooth_core::stats::may_end(p, windows.trim_end_matches("explorer.exe"), &own.to_string_lossy())
 }
+/// A menu can outlive its window, and Windows can reuse both window and process numbers.
+/// Keep the start time from when the menu opened, not from the later click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskTarget {
+    pub hwnd: isize,
+    instance: Instance,
+}
+
+impl TaskTarget {
+    pub fn identify(hwnd: isize, pid: u32, exe: &str) -> Option<Self> {
+        if hwnd == 0 || pid == std::process::id() || crate::wins::is_shell(pid) || !may_end(&Process { exe: exe.into(), window: true, ..Default::default() }) {
+            return None;
+        }
+        unsafe {
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let (mut started, mut b, mut c, mut d) = Default::default();
+            let mut critical = BOOL(1);
+            let known = GetProcessTimes(p, &mut started, &mut b, &mut c, &mut d).is_ok()
+                && ft(started) != 0
+                && IsProcessCritical(p, &mut critical).is_ok()
+                && !critical.as_bool()
+                && process_path(pid).is_some_and(|path| path.eq_ignore_ascii_case(exe))
+                && crate::wins::foreground_app_pid(hwnd) == pid;
+            let _ = CloseHandle(p);
+            known.then_some(Self { hwnd, instance: Instance { pid, started: ft(started) } })
+        }
+    }
+
+    pub fn end_if_current(self, hwnd: isize, pid: u32, exe: &str) -> bool {
+        self.hwnd == hwnd && self.instance.pid == pid && Self::identify(hwnd, pid, exe) == Some(self) && end_one(&self.instance)
+    }
+}
+
 /// End a program and all that works for it. The list it comes from may be old by now. `false` if something is left.
 pub fn end(p: &Process) -> bool {
     may_end(p) && p.all.iter().filter(|i| !end_one(i)).count() == 0
@@ -682,6 +715,10 @@ mod tests {
         let (mut a, mut b, mut c, mut d) = Default::default();
         unsafe { GetProcessTimes(HANDLE(child.as_raw_handle()), &mut a, &mut b, &mut c, &mut d) }.unwrap();
         let i = Instance { pid: child.id(), started: ft(a) };
+        let owner = TaskTarget { hwnd: 1, instance: i };
+        assert!(!owner.end_if_current(2, i.pid, "ping.exe"));
+        assert!(!owner.end_if_current(1, std::process::id(), "ping.exe"));
+        assert!(TaskTarget::identify(0, i.pid, "ping.exe").is_none());
         assert!(end_one(&Instance { started: i.started + 1, ..i }), "one that is gone counts as ended");
         assert!(child.try_wait().unwrap().is_none(), "but nobody else is");
         assert!(end_one(&i));

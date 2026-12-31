@@ -80,6 +80,12 @@ choice!(
     /// Whether the bar lies on one strip of glass from side to side: never, while a window fills the screen, or always.
     Backing { Off, Filled, Always }
 );
+choice!(BackingStyle { Original, Match, Fade, Frost, Dock });
+impl BackingStyle {
+    pub fn samples(self) -> bool {
+        matches!(self, Self::Match | Self::Fade | Self::Dock)
+    }
+}
 choice!(
     /// Where Alt+Tab opens.
     SwitcherAt { Middle, Bar }
@@ -712,6 +718,7 @@ pub struct Bar {
     /// Vertical gap with the background visible. Until adjusted, follow the normal gap.
     pub strip_distance: Option<f32>,
     pub backing: Backing,
+    pub backing_style: BackingStyle,
     /// Percentage of the theme's normal island shadow.
     pub shadow: u8,
     pub preview_order: PreviewOrder,
@@ -1010,6 +1017,13 @@ impl Bar {
         std::iter::once(self.edge_on(screen, Island::Apps))
             .chain(self.split.then_some(Edge::Top))
             .filter(move |&edge| !self.split || self.islands().any(|i| self.edge_for(i) == edge && self.is_on(i, screen)))
+    }
+    pub fn effective_style(&self) -> BackingStyle {
+        if self.split || self.backing == Backing::Off {
+            BackingStyle::Original
+        } else {
+            self.backing_style
+        }
     }
     pub fn effective_backing(&self) -> Backing {
         if self.split {
@@ -2044,6 +2058,7 @@ impl Default for Bar {
             island_gap: 8,
             strip_distance: None,
             backing: Backing::Off,
+            backing_style: BackingStyle::Original,
             shadow: 100,
             preview_order: PreviewOrder::Front,
             preview_list: false,

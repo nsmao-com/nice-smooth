@@ -48,6 +48,7 @@ static QR: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
+    Band(crate::band::Sample),
     /// What is pinned in the Start menu of Windows, if it tells.
     StartPins(Option<Vec<smooth_core::tasks::Shortcut>>),
     Key(os::keys::Key),
@@ -103,7 +104,7 @@ pub enum Msg {
     Dropped(Vec<smooth_core::tasks::Shortcut>, Option<String>, Option<String>),
     /// A file that could not be written.
     NotSaved(PathBuf),
-    Icon(String, Option<Pixels>),
+    Icon(String, Option<crate::icons::Window>, Option<Pixels>),
     /// The id and the name of an app that is gone, or what went wrong.
     Uninstalled(String, String, Result<(), String>),
     Apps(Vec<os::apps::App>),
@@ -214,22 +215,22 @@ pub fn exclusive(link: &Link) -> Sender<isize> {
 }
 
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+pub struct Loader(Sender<(String, Option<crate::icons::Window>)>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
+        let (tx, rx) = channel::<(String, Option<crate::icons::Window>)>();
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..4 {
             let (rx, link) = (rx.clone(), link.clone());
             thread("pictures", move || loop {
                 let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
                 let p = crate::icons::load(&key, window);
-                link.send(Msg::Icon(key, p));
+                link.send(Msg::Icon(key, window, p));
             });
         }
         Loader(tx)
     }
-    pub fn load(&self, key: String, window: Option<isize>) {
+    pub fn load(&self, key: String, window: Option<crate::icons::Window>) {
         let _ = self.0.send((key, window));
     }
 }

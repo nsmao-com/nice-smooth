@@ -176,6 +176,40 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
     }
 }
 
+pub const EDGE_ROWS: i32 = 9;
+
+/// Only the narrow strip facing the bar. Never include layered windows via CAPTUREBLT.
+pub fn edge_pixels(x: i32, y: i32, width: i32) -> Option<Pixels> {
+    if width <= 0 {
+        return None;
+    }
+    unsafe {
+        let display = GetDC(None);
+        if display.is_invalid() {
+            return None;
+        }
+        let dc = CreateCompatibleDC(Some(display));
+        let mut pixels = None;
+        if !dc.is_invalid() {
+            let bitmap = CreateCompatibleBitmap(display, width, EDGE_ROWS);
+            if !bitmap.is_invalid() {
+                let previous = SelectObject(dc, bitmap.into());
+                if !previous.is_invalid() {
+                    let copied = BitBlt(dc, 0, 0, width, EDGE_ROWS, Some(display), x, y, SRCCOPY).is_ok();
+                    SelectObject(dc, previous);
+                    if copied {
+                        pixels = from_hbitmap(bitmap);
+                    }
+                }
+                let _ = DeleteObject(bitmap.into());
+            }
+            let _ = DeleteDC(dc);
+        }
+        ReleaseDC(None, display);
+        pixels
+    }
+}
+
 /// Pixels of a GDI bitmap. Frees nothing.
 pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
     if b.is_invalid() {

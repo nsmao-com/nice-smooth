@@ -492,6 +492,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.center_pill",
             "bar.wide",
             "bar.backing",
+            "bar.backing_style",
             "bar.shadow",
             "bar.locked",
             "bar.scrolling",
@@ -1139,9 +1140,21 @@ fn bar(l: &mut List) {
     if !cfg.bar.split {
         l.pick(
             tr("Background behind the bar"),
-            tr("One strip of glass from side to side"),
+            if cfg.bar.backing_style == BackingStyle::Original { tr("One strip of glass from side to side") } else { "" },
             picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
         );
+        if cfg.bar.backing != Backing::Off {
+            l.pick(
+                tr("Background style"),
+                "",
+                picks!(cfg.bar.backing_style, bar.backing_style;
+                    tr("Original") => BackingStyle::Original, tr("Match") => BackingStyle::Match,
+                    tr("Fade") => BackingStyle::Fade, tr("Frost") => BackingStyle::Frost, tr("Dock") => BackingStyle::Dock),
+            );
+            if cfg.bar.backing_style.samples() {
+                l.note(tr("Uses colours from the screen edge. No images are saved."));
+            }
+        }
     }
     if cfg.bar.effective_backing() != Backing::Off {
         let gap = cfg.bar.strip_gap();
