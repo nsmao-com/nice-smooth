@@ -256,11 +256,14 @@ impl App {
         });
     }
     pub fn recall_run(&mut self, older: bool) {
+        self.browse_runs(|history, draft| history.recall(draft, older));
+    }
+    fn browse_runs(&mut self, change: impl FnOnce(&mut RunHistory, &str) -> Option<String>) {
         if self.panel() != Some(&What::Run) || self.composing() || !self.st.run_history.visible(self.st.monitor, &self.st) {
             return;
         }
         let draft = self.st.draft(Field::Run).to_owned();
-        if let Some(line) = self.st.run_history.recall(&draft, older) {
+        if let Some(line) = change(&mut self.st.run_history, &draft) {
             self.st.drafts.insert(Field::Run, TextBox::new(&line));
             self.show_focus(None);
             self.set_field(Some(Field::Run));
@@ -1260,6 +1263,7 @@ impl App {
             }
             Act::RunDialog => self.run_dialog(),
             Act::EarlierRun => self.recall_run(true),
+            Act::ForgetRun => self.browse_runs(RunHistory::forget),
             Act::ClearRuns => {
                 self.st.run_history.clear();
                 self.show_focus(None);
@@ -1770,6 +1774,25 @@ impl App {
         self.dirty |= topic::VIEW;
     }
 
+    pub fn submit_run(&mut self, admin: bool) {
+        let text = self.st.draft(Field::Run).trim().to_string();
+        if text.is_empty() || self.composing() || self.panel() != Some(&What::Run) || self.run.hands_off {
+            return;
+        }
+        let link = self.link.clone();
+        let remember = self.st.cfg.general.run_key && !self.st.private_previews(self.st.monitor);
+        let epoch = self.st.run_history.epoch;
+        self.expect();
+        self.close(false);
+        util::thread("run", move || {
+            if !apps::run_entry(&text, admin) {
+                link.send(jobs::Msg::RunFinished(epoch, None));
+            } else if remember {
+                link.send(jobs::Msg::RunFinished(epoch, Some(text)));
+            }
+        });
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -1779,23 +1802,7 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Find | Field::Font => {}
-            Field::Run => {
-                if text.is_empty() || self.composing() || self.panel() != Some(&What::Run) {
-                    return;
-                }
-                let link = self.link.clone();
-                let remember = self.st.cfg.general.run_key && !self.st.private_previews(self.st.monitor);
-                let epoch = self.st.run_history.epoch;
-                self.expect();
-                self.close(false);
-                util::thread("run", move || {
-                    if !apps::run_entry(&text) {
-                        link.send(jobs::Msg::RunFinished(epoch, None));
-                    } else if remember {
-                        link.send(jobs::Msg::RunFinished(epoch, Some(text)));
-                    }
-                });
-            }
+            Field::Run => self.submit_run(false),
             Field::FolderName => self.set_field(None),
             Field::AppName => {
                 if self.composing() {

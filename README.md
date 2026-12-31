@@ -107,6 +107,17 @@ Private screens omit the row and always show the grid by name.
 Start opens out of the pill, at its button or in the middle of the screen, and the web is
 searched with the engine you like, or with an address of your own.
 
+Type `%TEMP%`, `%APPDATA%` or `~/Downloads` in Start to open a folder directly, even if
+indexed search is off. Select a file or folder and press **Ctrl+Shift+C** to copy its path.
+For an executable on a drive, **Ctrl+Enter** requests administrator access; Enter opens it normally.
+Game shortcuts from Epic, GOG, Ubisoft, Battle.net and EA can also appear in Start when
+Windows leaves their `.url` files out of All apps.
+
+Enable **Win+R** in keyboard shortcuts to use Smooth Run. Press **Ctrl+Shift+Enter** to
+request administrator access. To forget just one command, type its first few letters,
+use **↓** to recall it and press **Shift+Delete**. Your original text comes back.
+The history is local to this session and hidden on private displays.
+
 If you use Everything, enable it under *Settings → Start and search → Find files*. Try `ext:pdf report` or
 `*.png | *.jpg`. Choose **Everything results** to sort files by name or path (A–Z), size (largest first),
 run count (most first), or a date (newest first). Smooth asks the Windows index instead if Everything is unavailable.
@@ -314,7 +325,7 @@ else talks to the network only once you switch it on:
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
-| AI plan limits | the `https://` addresses you add, if any |
+| AI plan limits | the `https://` addresses you add and, if enabled, OpenCode Go through your selected CLI |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
@@ -340,6 +351,13 @@ The Antigravity editor alone does not provide this cache.
 History stays in memory by default. Enable **Keep limit history** in AI limits settings to keep it across restarts.
 The local `limit-history.json` stores numeric IDs, percentages and times for up to 32 days, without account names or
 source URLs. Switching it off clears the saved history. A new reset period or Codex sign-in starts a new series.
+
+**OpenCode Go:** In *Settings → AI limits → OpenCode Go*, choose a trusted, signed-in
+`opencode.exe` or `opencode-cli.exe`. Smooth runs `api GET /api/experimental/usage/limits`
+in the background to show the workspace's five-hour, weekly and monthly limits.
+The CLI handles authentication. Automatic queries run at most once every five minutes;
+**Refresh** queries immediately. **Reset** stops queries and removes the current reading.
+This is off by default and independent of the OpenCode Quota plugin.
 
 **OpenCode Quota:** Enable it under *Settings → AI limits* or paste the full path of the
 `opencode-quota` folder or its `settings.jsonc` file into *Something else*. Smooth pairs enabled

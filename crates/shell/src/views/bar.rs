@@ -928,13 +928,13 @@ pub(super) fn meter_text(st: &State, i: Island) -> (String, String) {
 
 fn compact_network(f: &mut Flow, st: &State) {
     let c = f.c;
-    let lines = [('↑', st.stats.up, -14.5), ('↓', st.stats.down, 0.5)].map(|(way, v, y)| (way.to_string(), speed(&st.cfg.bar, v), y));
+    let lines = [("↑", speed(&st.cfg.bar, st.stats.up), -14.5, c.good), ("↓", speed(&st.cfg.bar, st.stats.down), 0.5, c.accent)];
     let w = lines.iter().map(|l| f.wide(&l.1, 11.5, 400)).fold(f.wide(&wide_speed(&st.cfg.bar), 11.5, 400), f32::max).ceil() + 1.0;
     let k = f.text_scale;
     f.add(13.0 * k + w, |ui, r| {
-        for (way, v, y) in &lines {
+        for (way, v, y, col) in &lines {
             let l = line(r, *y, 14., k);
-            ui.text(way, l, 11.5 * k, 600, c.accent);
+            ui.text(way, l, 11.5 * k, 600, *col);
             ui.text(v, rect(l.x + 13.0 * k, l.y, w, l.h), 11.5 * k, 400, c.text);
         }
     });

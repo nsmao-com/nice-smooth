@@ -167,11 +167,19 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             if let Some(value) = val("recent") {
                 st.run_history.remember(0, value.into());
+                if has("recall") {
+                    if let Some(line) = st.run_history.recall(val("query").unwrap_or_default(), true) {
+                        st.drafts.insert(Field::Run, TextBox::new(&line));
+                    }
+                }
             }
         }
         if let Some(q) = val("query").filter(|_| name == "search") {
             st.drafts.insert(Field::Search, TextBox::new(q));
             st.results = crate::search::results(&st, q);
+            if let Some(os::files::Address::Local(path)) = os::files::address(q) {
+                st.results.extend(os::files::by_path(&path).iter().map(crate::search::file_hit));
+            }
             st.selected = val("index").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(st.results.len().saturating_sub(1));
         }
         if let Some(path) = val("qr").filter(|_| matches!(name, "shot" | "clips-picture")) {

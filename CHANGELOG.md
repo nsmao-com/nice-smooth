@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.65
+
+### Nice Smooth
+
+- Network arrows match their graph lines. Changing adapters or reconnecting starts a fresh graph without losing daily totals (#2420).
+- Choose a trusted OpenCode CLI in AI limits to see OpenCode Go's five-hour, weekly and monthly limits. This is off by default and separate from OpenCode Quota (#2419).
+- Start search and file previews use the local icon specified by a shortcut instead of a blank document when available (#2418).
+- Start finds game shortcuts from Epic, GOG, Ubisoft, Battle.net and EA even when Windows leaves them out of All apps.
+- Smooth notices edits to existing Start and desktop shortcuts, not just renames or replacements (#2396).
+- Type %TEMP%, %APPDATA% or ~/Downloads in Start to open a folder directly, even with indexed file search off.
+- In Start, press Ctrl+Shift+C to copy the selected file or folder path.
+- Select an .exe file on a drive in Start and press Ctrl+Enter to request administrator access. Other files no longer show the administrator hint.
+- In Smooth Run (Win+R), use Ctrl+Shift+Enter to request administrator access. Enter still opens normally (#2374).
+- Recall a Run command with the arrow keys, then use Shift+Delete to remove just that entry and return to your draft (#2374).
+
 ## 0.6.64
 
 ### Nice Smooth

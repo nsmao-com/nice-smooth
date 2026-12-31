@@ -510,6 +510,7 @@ pub enum Act {
     ScreenDay(i64),
     RunDialog,
     EarlierRun,
+    ForgetRun,
     ClearRuns,
     /// As administrator?
     Terminal(bool),
@@ -1086,6 +1087,18 @@ impl RunHistory {
     pub fn visible(&self, monitor: isize, st: &State) -> bool {
         !self.entries.is_empty() && !st.private_previews(monitor)
     }
+    pub fn recalled(&self, draft: &str) -> bool {
+        self.cursor.as_ref().is_some_and(|(_, i)| self.entries.get(*i).is_some_and(|s| s == draft))
+    }
+    pub fn forget(&mut self, draft: &str) -> Option<String> {
+        if !self.recalled(draft) {
+            return None;
+        }
+        let (prefix, index) = self.cursor.take()?;
+        self.entries.remove(index);
+        self.epoch += 1;
+        Some(prefix)
+    }
     /// Both arrows can start a lookup. Up from the newest match and
     /// Down past the oldest restore the exact draft, including its case.
     pub fn recall(&mut self, draft: &str, older: bool) -> Option<String> {
@@ -1301,6 +1314,9 @@ pub struct State {
     pub magpie_total: Option<usize>,
     pub last_provider: Option<String>,
     pub refreshing_magpie: bool,
+    pub refreshing_go: bool,
+    pub go_checked: Option<Instant>,
+    pub go_error: Option<&'static str>,
     pub reading_limits: bool,
     pub routes: Option<Vec<smooth_core::usage::magpie::Route>>,
     pub live: Option<String>,
@@ -1464,8 +1480,15 @@ pub struct NoteRow {
     pub open: bool,
 }
 impl State {
+    pub fn reset_traffic(&mut self) {
+        self.traffic.clear();
+        self.stats.counters = None;
+        self.stats.adapter.clear();
+        (self.stats.down, self.stats.up) = (0., 0.);
+    }
+
     pub fn limits_busy(&self) -> bool {
-        self.reading_limits || self.refreshing_magpie
+        self.reading_limits || self.refreshing_magpie || self.refreshing_go
     }
 
     pub fn palette(&self) -> Palette {
@@ -1622,6 +1645,9 @@ impl State {
             last_provider: None,
             refreshing_magpie: false,
             reading_limits: false,
+            refreshing_go: false,
+            go_checked: None,
+            go_error: None,
             routes: None,
             live: None,
             live_loading: false,
@@ -2456,7 +2482,7 @@ impl State {
         let before = icons.len();
         icons.retain(|key, _| {
             let app = crate::icons::window_source(key).map(|(_, _, id)| id).unwrap_or(key.as_str());
-            !ids.contains(app)
+            !ids.contains(app) && !key.strip_prefix("preview:").is_some_and(|path| ids.contains(path))
         });
         before != icons.len()
     }
@@ -2535,10 +2561,10 @@ impl State {
     }
     /// Unlike open_here, placing windows works with a single bar on a multi-screen desktop.
     pub fn route_launch(&self, id: &str, monitor: isize) -> bool {
-        self.cfg.bar.open_on_screen != smooth_core::config::OpenOnScreen::Off && self.displays.len() > 1 && self.bars.contains(&monitor) && !id.starts_with("steam:")
+        self.cfg.bar.open_on_screen != smooth_core::config::OpenOnScreen::Off && self.displays.len() > 1 && self.bars.contains(&monitor) && !smooth_core::tasks::launcher_link(id)
     }
     pub fn launch_here(&self, id: &str, monitor: isize) -> bool {
-        self.cfg.bar.open_here && self.bars.len() > 1 && self.bars.contains(&monitor) && !id.starts_with("steam:")
+        self.cfg.bar.open_here && self.bars.len() > 1 && self.bars.contains(&monitor) && !smooth_core::tasks::launcher_link(id)
     }
     pub fn opens_here(&self, id: &str, monitor: isize) -> bool {
         if !self.launch_here(id, monitor) || self.cfg.bar.open_on_screen == smooth_core::config::OpenOnScreen::All {
@@ -3359,6 +3385,13 @@ pub mod tests {
         assert_eq!(history.recall("Notepad notes.txt", true).as_deref(), Some("notepad"));
         assert_eq!(history.recall("notepad", false).as_deref(), Some("Notepad notes.txt"));
         assert_eq!(history.recall("Notepad notes.txt", false).as_deref(), Some("NO"));
+        assert_eq!(history.forget("NO"), None);
+        assert_eq!(history.recall("NO", true).as_deref(), Some("Notepad notes.txt"));
+        assert_eq!(history.forget("edited"), None);
+        assert_eq!(history.forget("Notepad notes.txt").as_deref(), Some("NO"));
+        history.remember(0, "Notepad notes.txt".into());
+        assert_eq!(history.recall("NO", true).as_deref(), Some("notepad"));
+        assert_eq!(history.recall("notepad", false).as_deref(), Some("NO"));
         assert_eq!(history.recall("", false).as_deref(), Some("calc"));
         history.clear();
         history.remember(0, "old".into());

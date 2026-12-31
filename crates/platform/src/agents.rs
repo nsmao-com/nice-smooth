@@ -152,6 +152,32 @@ fn bounded_output(c: &mut Command, timeout: Duration, most: u64) -> Option<Vec<u
     None
 }
 
+pub fn opencode_cli(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_absolute() && !path.starts_with(['\\', '/']) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("opencode.exe") || n.eq_ignore_ascii_case("opencode-cli.exe"))
+}
+
+pub fn opencode_go(path: &str) -> Result<smooth_core::usage::Plan, &'static str> {
+    if !opencode_cli(path) || !Path::new(path).is_file() {
+        return Err("Choose opencode.exe or opencode-cli.exe to query your limits");
+    }
+    // Avoid inheriting a project's working directory. The CLI owns authentication.
+    let mut cmd = Command::new(path);
+    cmd.current_dir(system("")).args(["api", "GET", "/api/experimental/usage/limits"]);
+    let bytes = bounded_output(&mut cmd, Duration::from_secs(10), 256 << 10).ok_or("Could not query OpenCode Go. Check the CLI and sign-in.")?;
+    smooth_core::usage::opencode::go(&bytes, crate::util::now()).ok_or("No limits in there")
+}
+
+#[test]
+fn go_requires_an_explicit_local_cli() {
+    for path in [r"C:\Program Files\OpenCode.exe", r"D:\Tools\opencode-cli.EXE"] {
+        assert!(opencode_cli(path));
+    }
+    for path in ["opencode.exe", r"C:opencode.exe", r"\\host\share\opencode.exe", "C:/opencode.cmd", "D:/opencode.exe --help", "D:/opencode-desktop.exe"] {
+        assert!(!opencode_cli(path));
+    }
+}
+
 pub fn battery_reader(path: &str) -> bool {
     let p = Path::new(path);
     p.is_absolute() && !path.starts_with(['\\', '/']) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("batteryhub-json.exe"))

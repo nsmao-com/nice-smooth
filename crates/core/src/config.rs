@@ -434,6 +434,7 @@ pub enum Tool {
     Settings,
     Search,
     BatteryHub,
+    OpenCodeGo,
 }
 /// Those programs. Empty is the one of Windows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -447,6 +448,8 @@ pub struct Tools {
     pub settings: String,
     /// Optional, explicitly selected one-shot peripheral reader. Never searched for on PATH.
     pub battery_hub: String,
+    /// Opt-in CLI. Imported settings may not select an executable.
+    pub opencode_go: String,
 }
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
@@ -456,6 +459,7 @@ impl Tools {
             Tool::Search => &mut self.search,
             Tool::Settings => &mut self.settings,
             Tool::BatteryHub => &mut self.battery_hub,
+            Tool::OpenCodeGo => &mut self.opencode_go,
         }
     }
     /// The path of the program that was chosen. "Copy as path" puts quotes around it.
@@ -466,6 +470,7 @@ impl Tools {
             Tool::Search => &self.search,
             Tool::Settings => &self.settings,
             Tool::BatteryHub => &self.battery_hub,
+            Tool::OpenCodeGo => &self.opencode_go,
         };
         Some(p.trim().trim_matches('"').trim()).filter(|p| !p.is_empty())
     }
@@ -2796,6 +2801,9 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert_eq!(all.map(|t| c.tools.chosen(t)), [Some(r"C:\Tools\Tasks.exe"), None, None]);
         *c.tools.slot(Tool::Settings) = r"D:\Set.exe".into();
         assert_eq!(c.tools.chosen(Tool::Search), None);
+        assert_eq!(c.tools.chosen(Tool::OpenCodeGo), None);
+        *c.tools.slot(Tool::OpenCodeGo) = r"C:\Tools\opencode.exe".into();
+        assert_eq!(c.tools.chosen(Tool::OpenCodeGo), Some(r"C:\Tools\opencode.exe"));
         assert_eq!(c.bar.zone(Island::SearchButton), None);
         c.bar.move_to(Island::SearchButton, Zone::Middle, Some(Island::TaskView));
         *c.tools.slot(Tool::Search) = r"D:\Flow Launcher\Flow.Launcher.exe".into();

@@ -181,7 +181,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let pinned = st.pins_on(ctx.monitor).contains(id);
             let windows = st.windows_on(id, ctx.monitor).len();
             let open = windows > 0;
-            let game = id.starts_with("steam:");
+            let game = smooth_core::tasks::launcher_link(id);
             let mut v = vec![];
             // Above the rest, as on the taskbar of Windows. The other lines need about 400 pixels.
             let groups = grouping(st, id, ctx.monitor);

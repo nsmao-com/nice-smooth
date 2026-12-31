@@ -476,6 +476,8 @@ mod tests {
         st.displays = [(1, "desk"), (2, "tv")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
         st.cfg.bar.on_screen("tv", |s| s.private_previews = true);
         st.run_history.remember(0, "notepad".into());
+        let line = st.run_history.recall("no", true).unwrap();
+        st.drafts.insert(Field::Run, smooth_core::edit::TextBox::new(&line));
         for (monitor, w) in [(1, 320.), (1, 480.), (2, 480.)] {
             let ctx = Ctx { monitor, ..screen(800.) };
             let out = easel.draw(&st, ctx, (w, 172.), |ui| draw(ui, &What::Run));
@@ -484,6 +486,7 @@ mod tests {
             assert!(out.spots.iter().any(|s| matches!(s.act, Act::Close)));
             assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::EarlierRun)), monitor == 1);
             assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::ClearRuns)), monitor == 1);
+            assert_eq!(out.spots.iter().any(|s| matches!(s.act, Act::ForgetRun) && s.tip.as_deref().unwrap().contains("Shift + Del")), monitor == 1);
             assert!(out.spots.iter().all(|s| s.r.x >= 0. && s.r.right() <= w && s.r.bottom() <= 172.));
         }
     }

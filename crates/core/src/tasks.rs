@@ -409,6 +409,12 @@ pub struct Shortcut {
     pub with_args: bool,
 }
 
+/// A game launcher is a link, not an executable that can receive files,
+/// request elevation or create a window directly.
+pub fn launcher_link(id: &str) -> bool {
+    id.starts_with("steam:") || id.as_bytes().get(1..3) == Some(b":\\") && id.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("url"))
+}
+
 pub fn link_path(path: &str) -> bool {
     path.as_bytes().get(1..3) == Some(b":\\") && path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("lnk"))
 }

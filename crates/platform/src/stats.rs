@@ -193,6 +193,8 @@ impl Sampler {
     }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
+        self.net = Default::default();
+        self.net_at = None;
         (self.cards, self.utility) = (None, None);
         self.rates = None;
         self.drives.clear();

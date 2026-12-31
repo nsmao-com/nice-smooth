@@ -9,7 +9,9 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::DeleteObject;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::Storage::FileSystem::{FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
 use windows::Win32::Storage::Packaging::Appx::{GetStagedPackageOrigin, PackageOrigin, PackageOrigin_Inbox};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
@@ -94,9 +96,24 @@ fn own_targets(v: Vec<(App, bool)>) -> Vec<App> {
 }
 
 /// The shortcuts on the desktop, the user's own and those for everybody.
-fn shortcuts(dir: &Path) -> Vec<PathBuf> {
-    let ours = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url"));
-    let mut v: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(ours).collect();
+type DesktopLinks = Vec<(PathBuf, u64, u64)>;
+fn shortcuts(dir: &Path) -> DesktopLinks {
+    use std::os::windows::fs::MetadataExt;
+    // DirEntry already carries these attributes on Windows. An icon or target
+    // can change in place, with no rename and no change in the list of paths.
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| {
+            let p = f.path();
+            if !link_path(&p) {
+                return None;
+            }
+            let m = f.metadata().ok()?;
+            Some((p, m.last_write_time(), m.len()))
+        })
+        .collect();
     v.sort();
     v
 }
@@ -106,14 +123,14 @@ fn desktops() -> impl Iterator<Item = PathBuf> {
 /// Many games put a shortcut there and none into the Start menu.
 fn on_desktop(known: &[(App, bool)]) -> Vec<(App, bool)> {
     let names: std::collections::HashSet<_> = known.iter().map(|(a, _)| a.name.to_lowercase()).collect();
-    let found = desktops().flat_map(|d| shortcuts(&d)).filter_map(|path| {
+    let found = desktops().flat_map(|d| shortcuts(&d)).filter_map(|(path, _, _)| {
         // Resolve neither a shell item nor a URL file for a name that
         // new_ones would discard regardless of its target and arguments.
         let name = desktop_name(&path, &names)?;
         let id = path.to_string_lossy().into_owned();
         let app = App { name, ..Default::default() };
         if path.extension()?.eq_ignore_ascii_case("url") {
-            return starts_a_game(&crate::util::read(&path)?).then_some((App { id, ..app }, false));
+            return starts_a_game(&internet_shortcut(&path)?).then_some((App { id, ..app }, false));
         }
         let i = item(&id).ok()?.cast::<IShellItem2>().ok()?;
         let target = prop(&i, &PKEY_Link_TargetParsingPath);
@@ -181,7 +198,7 @@ fn start_links(localized_only: bool) -> Vec<StartLink> {
                     let name = if localized_only { None } else { folder.map(str::to_string).or_else(|| shown(&p)) };
                     walk(&p, name.as_deref(), depth + 1, skip, out, localized_only);
                 }
-            } else if read_links && p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("url") || read_links && ["lnk", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
                 out.extend(shown(&p).map(|name| StartLink { name, folder: folder.map(str::to_string), path: p }));
             }
         }
@@ -195,9 +212,42 @@ fn start_links(localized_only: bool) -> Vec<StartLink> {
     out
 }
 
-/// One pass for both search and optional folder grouping.
-pub fn start_names(apps: &mut [App], folders: bool) {
+// AppsFolder sometimes omits .url games. Keep the real link as the launch
+// target so indexed searches, pins and the shortcut artwork agree.
+fn add_game_links(apps: &mut Vec<App>, links: &[StartLink]) {
+    let mut names: std::collections::HashSet<_> = apps.iter().map(|a| a.name.to_lowercase()).collect();
+    for link in links {
+        if !link.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("url")) || names.contains(&link.name.to_lowercase()) {
+            continue;
+        }
+        let id = link.path.to_string_lossy();
+        if !smooth_core::jumps::drive_path(&id) || !crate::stats::fixed_drive(id.chars().next().unwrap()) {
+            continue;
+        }
+        let Some(text) = internet_shortcut(&link.path) else { continue };
+        let Some(url) = internet_values(&text).find_map(|(key, value)| key.eq_ignore_ascii_case("URL").then_some(value)) else { continue };
+        let Some((scheme, rest)) = url.split_once("://") else { continue };
+        if rest.is_empty() || !matches!(scheme.to_ascii_lowercase().as_str(), "com.epicgames.launcher" | "goggalaxy" | "uplay" | "battlenet" | "origin" | "link2ea") {
+            continue;
+        }
+        if !apps.iter().any(|a| a.id.eq_ignore_ascii_case(&id) || a.target == url) {
+            names.insert(link.name.to_lowercase());
+            apps.push(App { id: id.into_owned(), name: link.name.clone(), ..Default::default() });
+        }
+    }
+}
+
+pub fn start_catalogue(apps: &mut Vec<App>, folders: bool) {
     let links = start_links(!folders);
+    add_game_links(apps, &links);
+    apply_names(apps, folders, links);
+}
+
+pub fn start_names(apps: &mut [App], folders: bool) {
+    apply_names(apps, folders, start_links(!folders));
+}
+
+fn apply_names(apps: &mut [App], folders: bool, links: Vec<StartLink>) {
     name_apps(apps, &links);
     if folders {
         let homes = smooth_core::applist::homes(links.into_iter().map(|l| (l.name, l.folder)).collect());
@@ -510,6 +560,70 @@ fn bare(id: &str, px: i32, light: bool) -> Option<Pixels> {
     })
 }
 
+fn internet_shortcut(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    std::fs::File::open(path).ok()?.take(65537).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 65536 {
+        return None;
+    }
+    if let Some(wide) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let (units, tail) = wide.as_chunks::<2>();
+        if !tail.is_empty() {
+            return None;
+        }
+        return String::from_utf16(&units.iter().copied().map(u16::from_le_bytes).collect::<Vec<_>>()).ok();
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn internet_values(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut inside = false;
+    text.trim_start_matches('\u{feff}').lines().map(str::trim).filter_map(move |line| {
+        if line.starts_with('[') {
+            inside = line.eq_ignore_ascii_case("[InternetShortcut]");
+            return None;
+        }
+        let (key, value) = line.split_once('=')?;
+        inside.then_some((key.trim(), value.trim()))
+    })
+}
+
+fn internet_icon(text: &str) -> Option<(&str, i32)> {
+    let (mut file, mut index) = (None, 0);
+    for (key, value) in internet_values(text) {
+        if key.eq_ignore_ascii_case("IconFile") {
+            file = Some(value.trim_matches('"'));
+        } else if key.eq_ignore_ascii_case("IconIndex") {
+            index = value.parse().ok()?;
+        }
+    }
+    Some((file?, index))
+}
+
+// Game launchers often put the artwork on a shortcut rather than on the
+// executable. A generic document from the shell counts as a successful load.
+fn shortcut_icon(path: &str, px: i32) -> Option<Pixels> {
+    let link = Path::new(path);
+    if !link_path(link) || !smooth_core::jumps::drive_path(path) || !crate::stats::fixed_drive(path.chars().next()?) {
+        return None;
+    }
+    let (file, index) = if link.extension()?.eq_ignore_ascii_case("url") {
+        let text = internet_shortcut(link)?;
+        let (file, index) = internet_icon(&text)?;
+        (file.to_owned(), index)
+    } else {
+        unsafe {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+            l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
+            let (mut file, mut index) = ([0u16; 4096], 0);
+            l.GetIconLocation(&mut file, &mut index).ok()?;
+            (crate::util::text(&file), index)
+        }
+    };
+    jump_icon(&expand_run(&file)?, index, px)
+}
+
 /// The icon of an app id or of any file. `px` is the wanted size in pixels, `light` what it is to be seen on.
 pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(app) = id.strip_prefix(STEAM) {
@@ -518,8 +632,16 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(p) = bare(id, px, light) {
         return Some(image::trim(p));
     }
+    if let Some(p) = shortcut_icon(id, px) {
+        return Some(p);
+    }
     unsafe {
         let it = item(id).ok()?;
+        if !Path::new(id).is_absolute() {
+            if let Some(p) = it.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take).and_then(|file| shortcut_icon(&file, px)) {
+                return Some(p);
+            }
+        }
         if let Some(p) = drawn(&it, px) {
             return Some(image::trim(p));
         }
@@ -590,6 +712,9 @@ fn in_file(path: impl Param<PCWSTR>, index: i32, px: i32) -> Option<Pixels> {
 }
 /// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
 pub fn preview(path: &str, px: i32) -> Option<Pixels> {
+    if let Some(p) = shortcut_icon(path, px) {
+        return Some(p);
+    }
     unsafe {
         let f: IShellItemImageFactory = item(path).ok()?.cast().ok()?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT).ok()?;
@@ -718,12 +843,12 @@ fn run_parts(line: &str) -> Option<(String, String)> {
     (!target.trim().is_empty()).then_some((target, args))
 }
 
-pub fn run_entry(line: &str) -> bool {
-    run_parts(line).is_some_and(|(target, args)| crate::util::run(&target, &args, false))
+pub fn run_entry(line: &str, admin: bool) -> bool {
+    run_parts(line).is_some_and(|(target, args)| crate::util::run(&target, &args, admin))
 }
 
 pub fn launch(id: &str, admin: bool) -> bool {
-    if id.starts_with("steam:") {
+    if smooth_core::tasks::launcher_link(id) {
         return crate::util::open(id);
     }
     let direct = id.contains(":\\");
@@ -740,7 +865,7 @@ pub fn launch(id: &str, admin: bool) -> bool {
 
 /// Whether files can be handed to it. A game of Steam is a link, and Explorer shows files but opens none itself.
 pub fn opens_files(id: &str) -> bool {
-    !id.starts_with("steam:") && id != EXPLORER
+    !smooth_core::tasks::launcher_link(id) && id != EXPLORER
 }
 /// Open files with an app. `exe` is what its windows belong to, for an app that Windows has no entry for.
 pub fn open_files(id: &str, exe: &str, files: &[String]) -> bool {
@@ -860,7 +985,7 @@ pub fn start_pins() -> Option<Vec<Shortcut>> {
 }
 /// A game is known by its link.
 fn game_link(file: &str) -> Option<Shortcut> {
-    let text = file.to_lowercase().ends_with(".url").then(|| crate::util::read(file))??;
+    let text = file.to_lowercase().ends_with(".url").then(|| internet_shortcut(Path::new(file)))??;
     Some(Shortcut { id: game(&text)?.into(), ..Default::default() })
 }
 fn game(shortcut: &str) -> Option<&str> {
@@ -964,20 +1089,24 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
 enum Source {
     Dir(HANDLE),
     /// Files come and go there all day, so only the shortcuts among them are news.
-    Desktop(HANDLE, PathBuf, Vec<PathBuf>),
+    Desktop(HANDLE, PathBuf, DesktopLinks),
     Reg(HKEY, HANDLE),
 }
 impl Source {
     fn dir(path: &Path, subtree: bool) -> Option<Source> {
-        Source::changes(path, subtree).map(Source::Dir)
+        Source::changes(path, subtree, subtree).map(Source::Dir)
     }
     fn desktop(path: PathBuf) -> Option<Source> {
-        let h = Source::changes(&path, false)?;
+        let h = Source::changes(&path, false, true)?;
         let there = shortcuts(&path);
         Some(Source::Desktop(h, path, there))
     }
-    fn changes(path: &Path, subtree: bool) -> Option<HANDLE> {
-        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
+    fn changes(path: &Path, subtree: bool, writes: bool) -> Option<HANDLE> {
+        let mut flags = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
+        if writes {
+            flags |= FILE_NOTIFY_CHANGE_LAST_WRITE;
+        }
+        let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, flags) }.ok()?;
         (!h.is_invalid()).then_some(h)
     }
     fn reg(root: HKEY, path: &str) -> Option<Source> {
@@ -1261,6 +1390,8 @@ mod tests {
         assert!(!s.news());
         std::fs::write(dir.join("Game.LNK"), "").unwrap();
         assert!(s.news() && !s.news());
+        std::fs::write(dir.join("Game.LNK"), "different target").unwrap();
+        assert!(s.news() && !s.news());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1319,6 +1450,28 @@ mod tests {
         }
         assert!(!has_icon(&bare.to_string_lossy()), "the program and its shortcut icon have none");
         assert!(has_icon(&custom.to_string_lossy()), "the shortcut names an icon of its own");
+        let explorer = jump_icon(&format!(r"{windows}\explorer.exe"), 0, 64).unwrap();
+        assert_eq!(shortcut_icon(&custom.to_string_lossy(), 64).as_ref(), Some(&explorer));
+        let game = dir.join("Play.URL");
+        let text = "\u{feff}[InternetShortcut]\r\nURL=com.epicgames.launcher://apps/x\r\nIconIndex=0\r\nIconFile=\"%SystemRoot%\\explorer.exe\"";
+        std::fs::write(&game, text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()).unwrap();
+        let web = dir.join("Guide.url");
+        std::fs::write(&web, "[InternetShortcut]\nURL=https://example.org").unwrap();
+        let links = [("Play", game.clone()), ("Guide", web)].map(|(name, path)| StartLink { name: name.into(), path, folder: Some("Games".into()) });
+        let mut catalogue = Vec::new();
+        add_game_links(&mut catalogue, &links);
+        add_game_links(&mut catalogue, &links);
+        assert_eq!(catalogue.len(), 1);
+        assert_eq!(catalogue[0].id, game.to_string_lossy());
+        assert!(!opens_files(&catalogue[0].id));
+        apply_names(&mut catalogue, true, links.into());
+        assert_eq!(catalogue[0].folder, "Games");
+        let game = game.to_string_lossy();
+        assert_eq!(icon(&game, 64, false).as_ref(), Some(&explorer));
+        assert_eq!(preview(&game, 64).as_ref(), Some(&explorer));
+        assert_eq!(internet_icon("[other]\nIconFile=a.ico"), None);
+        assert_eq!(internet_icon("[InternetShortcut]\niconfile = C:\\A,B.ico\nIconIndex=-42\n[other]\nIconIndex=3"), Some((r"C:\A,B.ico", -42)));
+        assert_eq!(internet_icon("[InternetShortcut]\nIconFile=a.ico\nICONINDEX=bad"), None);
         assert!(has_icon(&format!(r"{windows}\explorer.exe")));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1377,6 +1530,9 @@ mod tests {
         let file = dir.join("demo.lnk");
         std::fs::write(&file, b"x").unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "adding a shortcut notifies");
+        while rx.try_recv().is_ok() {}
+        std::fs::write(&file, b"new target").unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "editing a shortcut in place notifies");
         while rx.try_recv().is_ok() {}
         std::fs::remove_file(&file).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "removing a shortcut notifies");

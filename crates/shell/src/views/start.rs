@@ -832,19 +832,26 @@ fn list(ui: &mut Ui, mut a: Rect) {
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
-    let is_copy = st.results.get(st.selected).is_some_and(|h| matches!(h.act, Act::Copy(_)));
-    for (key, what) in
-        [Some(("Enter", if is_copy { tr("Copy") } else { tr("Open") })), (!is_copy).then(|| ("Ctrl + Enter", tr("As administrator"))), Some(("↑ ↓", tr("Choose"))), Some(("Esc", tr("Close")))]
-            .into_iter()
-            .flatten()
-    {
+    let selected = st.results.get(st.selected);
+    let is_copy = selected.is_some_and(|h| matches!(h.act, Act::Copy(_)));
+    let extra = selected.and_then(|h| {
+        h.more.iter().find_map(|(_, _, act)| match act {
+            Act::Admin(_) => Some(("Ctrl + Enter", tr("As administrator"))),
+            Act::Copy(_) if matches!(h.icon, IconRef::File(_)) => Some(("Ctrl + Shift + C", tr("Copy the path"))),
+            _ => None,
+        })
+    });
+    for (key, what) in [Some(("Enter", if is_copy { tr("Copy") } else { tr("Open") })), extra, Some(("↑ ↓", tr("Choose"))), Some(("Esc", tr("Close")))].into_iter().flatten() {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
+        let caption = ui.p.measure(what, 11.5, 400) + 18.0;
+        if foot.w < w + 7.0 + caption {
+            continue;
+        }
         let k = foot.cut_left(w);
         ui.plate(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
-        ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
+        ui.text(what, foot.cut_left(caption), 11.5, 400, c.faint);
     }
     let total = st.results.len();
     if total > ROWS {

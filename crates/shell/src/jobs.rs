@@ -39,6 +39,7 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static MAGPIE: Turn = Turn(AtomicU64::new(0));
+pub static OPENCODE_GO: Turn = Turn(AtomicU64::new(0));
 pub static LIMITS: Turn = Turn(AtomicU64::new(0));
 pub static ROUTES: Turn = Turn(AtomicU64::new(0));
 pub static LIVE: Turn = Turn(AtomicU64::new(0));
@@ -80,6 +81,7 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats {
         sample: os::stats::Stats,
+        requested_adapter: String,
         disks_scanned: bool,
         top: Option<(os::stats::By, Vec<os::stats::Process>)>,
     },
@@ -125,6 +127,7 @@ pub enum Msg {
     Github(u64, Vec<(Date, u8, u32)>),
     Limits(u64, Option<(Vec<Plan>, Found)>),
     Magpie(u64, Option<usage::magpie::Reading>),
+    OpenCodeGo(u64, Result<Plan, &'static str>),
     Routes(u64, Vec<usage::magpie::Route>),
     Applied(u64, bool),
     Live(u64, Option<usage::magpie::Activity>),
@@ -368,7 +371,7 @@ pub fn stats(link: &Link) -> Sender<Option<os::stats::Ask>> {
                     None
                 }
             };
-            link.send(Msg::Stats { sample: now, disks_scanned: ask.disks, top: list });
+            link.send(Msg::Stats { sample: now, requested_adapter: ask.adapter, disks_scanned: ask.disks, top: list });
         }
     });
     tx
@@ -383,7 +386,7 @@ pub fn apps(link: &Link, folders: bool) {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
-        os::apps::start_names(&mut v, folders);
+        os::apps::start_catalogue(&mut v, folders);
         let games = os::apps::steam();
         fn key(a: &os::apps::App) -> (&str, &str) {
             (&a.id, &a.name)
@@ -507,7 +510,7 @@ pub fn files(link: &Link, query: String, everything: Option<smooth_core::config:
         let current = || QUERY.load(SeqCst) == turn;
         if let Some(address) = os::files::address(&query) {
             let os::files::Address::Local(path) = address else { return };
-            let hits = os::files::by_path(path).into_iter().collect();
+            let hits = os::files::by_path(&path).into_iter().collect();
             if current() {
                 link.send(Msg::Files(query, hits));
             }
@@ -725,6 +728,17 @@ pub fn agents(link: &Link) {
 pub fn unpair(link: &Link, device: u128) {
     let link = link.clone();
     thread("unpair", move || link.send(Msg::Unpaired(device, os::net::unpair(device).unwrap_or(false))));
+}
+
+pub fn opencode_go(link: &Link, path: String) {
+    let (send, turn) = (link.clone(), OPENCODE_GO.next());
+    if !os::util::try_thread("OpenCode Go", move || {
+        if OPENCODE_GO.counts(turn) {
+            send.send(Msg::OpenCodeGo(turn, os::agents::opencode_go(&path)));
+        }
+    }) {
+        link.send(Msg::OpenCodeGo(turn, Err("Could not query OpenCode Go. Check the CLI and sign-in.")));
+    }
 }
 
 pub fn magpie(link: &Link) -> bool {

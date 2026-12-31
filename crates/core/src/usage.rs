@@ -143,7 +143,7 @@ impl Window {
 impl Plan {
     /// A cached gateway window past its reset is unknown, not a full allowance.
     pub fn available(&self, w: &Window, now: i64) -> bool {
-        w.resets_at == 0 || w.resets_at > now || !(self.id.starts_with("magpie:") || self.id.starts_with("gemini:") || self.id.starts_with("opencode:"))
+        w.resets_at == 0 || w.resets_at > now || !["magpie:", "gemini:", "opencode:", "opencode-go:"].iter().any(|prefix| self.id.starts_with(prefix))
     }
 
     /// The one number that stands for the whole plan.

@@ -90,6 +90,24 @@ fn measure_every(on_bar: bool, opened: bool, game: bool, looks: u32) -> Option<u
     }
 }
 
+// Never scale a new connection against peaks recorded on the previous one.
+fn traffic_sample(history: &mut std::collections::VecDeque<(f32, f32)>, last: &stats::Stats, next: &mut stats::Stats, current: bool) {
+    if !current {
+        next.counters = None;
+        next.adapter.clear();
+    }
+    if !next.counters.zip(last.counters).is_some_and(|(now, was)| now.follows(was)) {
+        history.clear();
+        (next.down, next.up) = (0., 0.);
+    }
+    if next.counters.is_some() {
+        history.push_back((next.down as f32, next.up as f32));
+        if history.len() > 60 {
+            history.pop_front();
+        }
+    }
+}
+
 /// A sample for another meter says nothing about drives. A completed scan with
 /// no drives, on the other hand, must forget a drive that has been removed.
 fn apply_sample(last: &mut stats::Stats, mut next: stats::Stats, disks_scanned: bool) {
@@ -1315,6 +1333,7 @@ impl App {
             }
             if std::mem::take(&mut self.looks) > 0 {
                 self.st.usage.observe(self.st.today(), None);
+                self.st.reset_traffic();
                 let _ = self.to.stats.send(None);
             }
         }
@@ -2822,7 +2841,7 @@ impl App {
                 }
             }
             Msg::Stats { .. } if !self.visible => {}
-            Msg::Stats { sample: s, disks_scanned, top } => {
+            Msg::Stats { sample: mut s, requested_adapter, disks_scanned, top } => {
                 if self.watches(Island::Memory) {
                     self.meter_sample(Island::Memory, s.mem_used, s.mem_total);
                 }
@@ -2832,9 +2851,9 @@ impl App {
                 }
                 let st = &mut self.st;
                 let was = views::bar::meters(st);
+                traffic_sample(&mut st.traffic, &st.stats, &mut s, self.looks > 0 && requested_adapter == st.cfg.bar.adapter);
                 let changed = st.cfg.bar.data_usage && st.cfg.bar.zone(Island::Network).is_some() && self.looks > 0 && st.usage.observe(st.today(), s.counters);
                 st.cpu.push_back(s.cpu);
-                st.traffic.push_back((s.down as f32, s.up as f32));
                 if st.stats.gpus.first().map(|g| &g.name) != s.gpus.first().map(|g| &g.name) {
                     st.gpu.clear();
                 }
@@ -2849,9 +2868,6 @@ impl App {
                     while load.len() > 60 {
                         load.pop_front();
                     }
-                }
-                while st.traffic.len() > 60 {
-                    st.traffic.pop_front();
                 }
                 apply_sample(&mut st.stats, s, disks_scanned);
                 if let Some((_, t)) = top.filter(|(by, _)| Some(*by) == ranking(self.shown.panel.as_ref().map(|p| &p.what))) {
@@ -3127,6 +3143,22 @@ impl App {
                 }
             }
             Msg::PanelFailed => self.say("Magpie", tr("Magpie unavailable")),
+            Msg::OpenCodeGo(turn, result) => {
+                if jobs::OPENCODE_GO.counts(turn) && st.cfg.tools.chosen(Tool::OpenCodeGo).is_some() {
+                    st.refreshing_go = false;
+                    st.accounts.retain(|p| !p.id.starts_with("opencode-go:"));
+                    match result {
+                        Ok(plan) => {
+                            st.go_error = None;
+                            let at = st.accounts.iter().position(|p| p.id.starts_with("magpie:")).unwrap_or(st.accounts.len());
+                            st.accounts.insert(at, plan);
+                        }
+                        Err(error) => st.go_error = Some(error),
+                    }
+                    self.dirty |= topic::LIMITS;
+                    self.limits();
+                }
+            }
             Msg::Magpie(turn, reading) => {
                 if jobs::MAGPIE.counts(turn) && st.cfg.ai.magpie {
                     st.refreshing_magpie = false;
@@ -3147,7 +3179,7 @@ impl App {
                     self.after(Tick::Limits, 0);
                     return;
                 };
-                accounts.extend(st.accounts.iter().filter(|p| p.id.starts_with("magpie:")).cloned());
+                accounts.extend(st.accounts.iter().filter(|p| p.id.starts_with("magpie:") || p.id.starts_with("opencode-go:")).cloned());
                 if st.found.codex_since != found.codex_since {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
@@ -3239,6 +3271,7 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
+            Msg::ChosenTool(Tool::OpenCodeGo, path) if !os::agents::opencode_cli(&path) => self.say("OpenCode Go", tr("Choose opencode.exe or opencode-cli.exe to query your limits")),
             Msg::ChosenTool(Tool::BatteryHub, path) if !os::agents::battery_reader(&path) => self.say("BatteryHub", tr("Choose batteryhub-json.exe for 2.4 GHz devices")),
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
             Msg::ClipboardExclusion(path) => self.set(move |c| c.feeds.exclude_clipboard_app(&path)),
@@ -5370,6 +5403,13 @@ impl App {
         if self.st.cfg.ai.magpie && !self.st.refreshing_magpie {
             self.st.refreshing_magpie = jobs::magpie(&self.link);
         }
+        if !self.st.refreshing_go && (manual || self.st.go_checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(300))) {
+            if let Some(path) = self.st.cfg.tools.chosen(Tool::OpenCodeGo) {
+                self.st.refreshing_go = true;
+                self.st.go_checked = Some(Instant::now());
+                jobs::opencode_go(&self.link, path.into());
+            }
+        }
         self.dirty |= topic::LIMITS;
     }
 
@@ -5900,6 +5940,18 @@ impl App {
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
+        if was.tools.opencode_go != now.tools.opencode_go {
+            jobs::OPENCODE_GO.next();
+            self.st.refreshing_go = false;
+            self.st.go_error = None;
+            self.st.go_checked = None;
+            self.st.accounts.retain(|p| !p.id.starts_with("opencode-go:"));
+            self.used_up.retain(|(id, _, _), _| !id.starts_with("opencode-go:"));
+            self.dirty |= topic::LIMITS;
+            if now.tools.chosen(Tool::OpenCodeGo).is_some() {
+                self.after(Tick::Limits, 0);
+            }
+        }
         if was.ai != now.ai {
             jobs::LIMITS.next();
             if was.ai.sources != now.ai.sources {
@@ -5982,7 +6034,7 @@ impl App {
         }
         if was.bar.adapter != now.bar.adapter || was.bar.data_usage != now.bar.data_usage || was.bar.zone(Island::Network).is_some() != now.bar.zone(Island::Network).is_some() {
             self.st.usage.observe(self.st.today(), None);
-            self.st.traffic.clear();
+            self.st.reset_traffic();
             self.later(Tick::Stats, 0);
         }
         let shows = |c: &Config, i| c.bar.zone(i).map(|_| (c.bar.disk, c.bar.gpu));
@@ -6692,6 +6744,31 @@ mod tests {
         assert_eq!(cpu_interval((10, 120), (60, 140)), (0, 0));
         assert_eq!(cpu_interval((10, 120), (19, 220)), (91, 100));
         assert_eq!(cpu_interval((10, 120), (110, 220)), (0, 100));
+    }
+    #[test]
+    fn traffic_peaks_belong_to_one_continuous_connection() {
+        let sample = |adapter, down| stats::Stats { counters: Some(smooth_core::flow::Count { adapter, down, up: 12 }), down: 60., up: 3., ..Default::default() };
+        let mut history = Default::default();
+        let mut last = sample(1, 10);
+        for i in 11..80 {
+            let mut next = sample(1, i);
+            traffic_sample(&mut history, &last, &mut next, true);
+            last = next;
+        }
+        assert_eq!(history.len(), 60);
+        for mut next in [sample(2, 180), sample(2, 5)] {
+            traffic_sample(&mut history, &last, &mut next, true);
+            assert_eq!(history, [(0., 0.)]);
+            last = next;
+        }
+        let mut offline = stats::Stats::default();
+        traffic_sample(&mut history, &last, &mut offline, true);
+        assert!(history.is_empty());
+        traffic_sample(&mut history, &offline, &mut last, true);
+        assert_eq!(history, [(0., 0.)]);
+        let mut late = sample(2, 8);
+        traffic_sample(&mut history, &last, &mut late, false);
+        assert!(history.is_empty() && late.counters.is_none());
     }
     #[test]
     fn skipped_disk_scan_preserves_the_reading_but_an_empty_scan_clears_it() {

@@ -2480,6 +2480,26 @@ impl App {
             }
             _ if self.clips_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
+            VK_DELETE if !menu && self.st.field == Some(Field::Run) && self.focus.is_none() && shift && !ctrl && self.st.run_history.recalled(self.st.draft(Field::Run)) => {
+                if !repeat {
+                    self.act(Act::ForgetRun, self.keyboard());
+                }
+                return;
+            }
+            VK_RETURN if !menu && self.st.field == Some(Field::Run) && self.focus.is_none() && ctrl && shift => {
+                if !repeat && !win::held(VK_MENU) && !win::held(VK_LWIN) && !win::held(VK_RWIN) {
+                    self.submit_run(true);
+                }
+                return;
+            }
+            VK_C if searching && !menu && self.focus.is_none() && ctrl && shift && !win::held(VK_MENU) => {
+                if let Some(IconRef::File(path)) = self.st.results.get(self.st.selected).map(|h| &h.icon) {
+                    if !repeat {
+                        self.act(Act::Copy(path.clone()), self.keyboard());
+                    }
+                    return;
+                }
+            }
             VK_UP | VK_DOWN if !menu && self.st.field == Some(Field::Run) && self.focus.is_none() && !ctrl && !shift => return self.recall_run(k == VK_DOWN),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k == VK_RIGHT) => return,
             // The letters stand in rows, other menus are one column.
@@ -2957,7 +2977,7 @@ impl App {
                         return self.act(Act::Toggle(What::BarFolder(f)), at);
                     }
                     let act = match k {
-                        Key::AppAdmin(_) if !id.starts_with("steam:") => Act::Admin(id),
+                        Key::AppAdmin(_) if !smooth_core::tasks::launcher_link(&id) => Act::Admin(id),
                         Key::App(_, true) => Act::NewWindow(id),
                         _ => Act::App(id),
                     };
@@ -3687,7 +3707,7 @@ fn wait_for_launch(st: &State, act: &Act, monitor: isize, click: Click, previous
 
 fn admin_click(st: &State, act: &Act) -> Option<Act> {
     match act {
-        Act::App(id) | Act::One(id, _) | Act::NewWindow(id) | Act::Launch(id) | Act::StartTile(Tile::App(id)) if !id.starts_with("steam:") => Some(Act::Admin(id.clone())),
+        Act::App(id) | Act::One(id, _) | Act::NewWindow(id) | Act::Launch(id) | Act::StartTile(Tile::App(id)) if !smooth_core::tasks::launcher_link(id) => Some(Act::Admin(id.clone())),
         Act::Result(i) => st.results.get(*i)?.more.iter().find(|m| matches!(m.2, Act::Admin(_))).map(|m| m.2.clone()),
         _ => None,
     }

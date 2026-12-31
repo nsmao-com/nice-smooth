@@ -151,7 +151,7 @@ fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, scor
 
 fn app_hit(st: &State, app: &App, score: i32) -> Hit {
     let id = app.id.as_str();
-    let game = id.starts_with("steam:");
+    let game = smooth_core::tasks::launcher_link(id);
     let title = st.cfg.search.name_for(id, &app.name);
     let sub = if title == app.name { "" } else { &app.name };
     let mut h = hit(title, sub, IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
@@ -165,7 +165,7 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
 fn app_place(id: &str, a: Option<&App>) -> Option<(char, &'static str, Act)> {
     let act = match a {
         // A pinned program goes by its path.
-        None if id.contains(":\\") => Act::Reveal(id.into()),
+        _ if id.contains(":\\") && (a.is_none() || smooth_core::tasks::launcher_link(id)) => Act::Reveal(id.into()),
         Some(a) if a.target.contains(":\\") => Act::Reveal(a.target.clone()),
         Some(a) if !a.place.is_empty() => Act::Url(a.place.clone()),
         _ => return None,
@@ -178,11 +178,11 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
 }
 fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut run = vec![];
-    if !id.starts_with("steam:") {
+    if !smooth_core::tasks::launcher_link(id) {
         run.push((g::SHIELD, tr("Run as administrator"), Act::Admin(id.into())));
     }
     run.extend(app_place(id, app));
-    if let Some((family, _)) = id.split_once('!') {
+    if let Some((family, _)) = id.split_once('!').filter(|_| !id.contains(":\\")) {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
     let mut v = vec![];
@@ -211,7 +211,10 @@ pub fn pins_changed(st: &mut State) {
 pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
-    h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
+    if !f.folder && smooth_core::jumps::drive_path(&f.path) && f.path.to_ascii_lowercase().ends_with(".exe") {
+        h.more.push((g::SHIELD, tr("Run as administrator"), Act::Admin(f.path.clone())));
+    }
+    h.more.extend([(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))]);
     h
 }
 
@@ -273,7 +276,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         // Resolve a share only after an explicit click or Enter. A drive path
         // arrives through the same worker as other local file results.
         return match address {
-            Address::Share(path) => vec![hit(path, "", IconRef::Glyph(g::NETWORK), tr("Open"), Act::Url(path.into()), 60)],
+            Address::Share(path) => vec![hit(&path, "", IconRef::Glyph(g::NETWORK), tr("Open"), Act::Url(path.to_string()), 60)],
             _ => vec![],
         };
     }
@@ -433,7 +436,7 @@ pub fn reselect(results: &[Hit], at: usize, prior: Option<&Hit>) -> usize {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     match files::address(query) {
-        Some(Address::Local(path)) => return previous.iter().filter(|h| matches!(&h.icon, IconRef::File(p) if std::path::Path::new(p) == path)).cloned().collect(),
+        Some(Address::Local(path)) => return previous.iter().filter(|h| matches!(&h.icon, IconRef::File(p) if std::path::Path::new(p) == path.as_ref())).cloned().collect(),
         Some(_) => return results(st, query),
         None => {}
     }
@@ -832,6 +835,27 @@ mod tests {
         assert_eq!(names(&hits), ["a.txt", "quarterly report.txt"]);
     }
     #[test]
+    fn launcher_links_keep_the_shortcut_and_skip_program_only_actions() {
+        let mut st = state();
+        let id = r"D:\Games!\Fortnite.URL";
+        st.apps.push(App { id: id.into(), name: "Fortnite".into(), ..Default::default() });
+        let hits = results(&st, "fortnite");
+        let first = &hits[0];
+        assert!(matches!(&first.act, Act::Launch(path) if path == id));
+        assert!(matches!(&first.icon, IconRef::App(path) if path == id));
+        assert!(first.more.iter().any(|m| matches!(&m.2, Act::Reveal(path) if path == id)));
+        assert!(!first.more.iter().any(|m| matches!(m.2, Act::Admin(_) | Act::Url(_))));
+    }
+    #[test]
+    fn start_only_offers_elevation_for_executable_file_results() {
+        for (path, folder, admin) in [(r"C:\A B\app.EXE", false, true), (r"\\server\share\app.exe", false, false), (r"C:\app.exe", true, false), (r"C:\app.exe.txt", false, false)] {
+            let hit = file_hit(&files::Hit { path: path.into(), name: "app".into(), folder });
+            assert_eq!(hit.more.iter().any(|m| matches!(&m.2, Act::Admin(p) if p == path)), admin);
+            assert!(matches!(hit.act, Act::Url(p) if p == path));
+            assert!(hit.more.iter().any(|m| matches!(&m.2, Act::Copy(p) if p == path)));
+        }
+    }
+    #[test]
     fn exact_paths_skip_web_and_index_and_survive_an_app_refresh() {
         let mut st = state();
         st.cfg.search.files = false;
@@ -840,7 +864,7 @@ mod tests {
             let query = format!(" \"{}\" ", path.display());
             assert!(results(&st, &query).is_empty());
             let Some(Address::Local(local)) = files::address(&query) else { panic!() };
-            let found = files::by_path(local).unwrap();
+            let found = files::by_path(&local).unwrap();
             assert_eq!(found.folder, path == dir);
             let refreshed = refresh(&st, &query, &[file_hit(&found)]);
             assert!(matches!(&refreshed[0].act, Act::Url(url) if url == &found.path));
@@ -858,6 +882,24 @@ mod tests {
         assert!(habit(&v[0]).is_none());
         assert!(files::address("https://example.com").is_none());
         assert!(!results(&st, "https://example.com").is_empty());
+    }
+    #[test]
+    fn start_resolves_directory_abbreviations_without_a_web_fallback() {
+        let mut st = state();
+        st.cfg.search.files = false;
+        for (query, name, suffix) in [(r#""%temp%""#, "TEMP", ""), (r"%AppData%\A B", "APPDATA", "A B"), ("~", "USERPROFILE", ""), ("~/Downloads", "USERPROFILE", "Downloads")] {
+            let Some(Address::Local(path)) = files::address(query) else { panic!("{query}") };
+            let base = std::path::PathBuf::from(std::env::var_os(name).unwrap());
+            assert_eq!(path.as_ref(), base.join(suffix));
+            assert!(results(&st, query).is_empty());
+            let file = files::Hit { name: "dir".into(), path: path.to_string_lossy().into_owned(), folder: true };
+            assert_eq!(refresh(&st, query, &[file_hit(&file)]).len(), 1);
+        }
+        for query in ["%user", "%PATH%", "%SOME_KEY%\\x", "%TEMP%x", "\"%TEMP%"] {
+            assert_eq!(files::address(query), Some(Address::Incomplete));
+            assert!(results(&st, query).is_empty());
+        }
+        assert_eq!(files::address("~song"), None);
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {

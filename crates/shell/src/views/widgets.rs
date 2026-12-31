@@ -1654,6 +1654,9 @@ mod tests {
         st.refreshing_magpie = true;
         assert!(!refresh(&st));
         st.refreshing_magpie = false;
+        st.refreshing_go = true;
+        assert!(!refresh(&st));
+        st.refreshing_go = false;
         assert!(refresh(&st));
     }
 

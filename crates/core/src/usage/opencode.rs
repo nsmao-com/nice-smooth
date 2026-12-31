@@ -1,6 +1,70 @@
-//! OpenCode Quota v6. Definitions describe limits, not remaining allowances.
+//! The official Go CLI response and the separate OpenCode Quota v6 plugin cache.
 use super::{moment, percentage, Plan, Value, Window};
+use crate::date::{Date, DAY};
 use std::collections::BTreeMap;
+
+/// `opencode api GET /api/experimental/usage/limits`. Percentages are used, not left.
+pub fn go(bytes: &[u8], now: i64) -> Option<Plan> {
+    let reply: Value = serde_json::from_slice(bytes).ok()?;
+    let data = &reply["data"];
+    let workspace = &data["workspace"];
+    let id = workspace["id"].as_str()?.trim();
+    if id.is_empty() || id.len() > 128 || id.contains(char::is_control) {
+        return None;
+    }
+    let name = workspace["name"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 128 && !s.contains(char::is_control));
+    let read = |key: &str| {
+        let meter = &data["go"][key];
+        let percent = meter["percent"].as_f64().filter(|p| (0.0..=100.0).contains(p))?;
+        let used = if meter["limited"].as_bool()? { 100. } else { percent as f32 };
+        let resets_at = meter["resetsAt"].as_i64()? / 1000;
+        if resets_at <= now || resets_at > now + 32 * DAY {
+            return None;
+        }
+        let length = match key {
+            "rolling" => 5 * 3600,
+            "weekly" => 7 * DAY,
+            _ => {
+                let end = Date::of(resets_at);
+                (end.days() - end.add_months(-1).days()) * DAY
+            }
+        };
+        Some(Window { seen: now, label: String::new(), used, resets_at, length })
+    };
+    let windows: Vec<_> = ["rolling", "weekly", "monthly"].into_iter().filter_map(read).collect();
+    (!windows.is_empty()).then(|| Plan { id: format!("opencode-go:{id}"), maker: "OpenCode Go".into(), name: name.unwrap_or("OpenCode Go").into(), windows, seen: now, ..Default::default() })
+}
+
+#[test]
+fn go_respects_the_workspace_and_individual_resets() {
+    use crate::config::Number;
+    let now = 1798725000;
+    let mut reply = serde_json::json!({"data":{"workspace":{"id":"org_one","name":"Personal"},"go":{
+        "rolling":{"percent":1,"limited":false,"resetsAt":1798726926000_i64},
+        "weekly":{"percent":99.9,"limited":true,"resetsAt":1799020800000_i64},
+        "monthly":{"percent":3,"limited":false,"resetsAt":1801288512000_i64}
+    }}});
+    let read = |v: &Value| go(&serde_json::to_vec(v).unwrap(), now);
+    let plan = read(&reply).unwrap();
+    assert_eq!((&*plan.id, &*plan.name), ("opencode-go:org_one", "Personal"));
+    assert_eq!(plan.windows.len(), 3);
+    assert_eq!(plan.windows[2].length, 31 * DAY);
+    assert_eq!(plan.main(Number::Session, now).unwrap().used, 1.);
+    assert_eq!(plan.main(Number::Week, now).unwrap().used, 100.);
+    assert_eq!(plan.main(Number::Fullest, 1799020800).unwrap().used, 3.);
+    assert!(plan.main(Number::Fullest, 1801288512).is_none());
+    reply["data"]["workspace"]["id"] = "org_two".into();
+    reply["data"]["go"]["rolling"]["percent"] = (-1).into();
+    reply["data"]["go"]["weekly"]["resetsAt"] = (now * 1000).into();
+    let other = read(&reply).unwrap();
+    assert_ne!(other.id, plan.id);
+    assert_eq!(other.windows, plan.windows[2..]);
+    reply["data"]["workspace"] = Value::Null;
+    assert!(read(&reply).is_none());
+    for bytes in ["not JSON", r#"{"data":null}"#, r#"{"data":{"workspace":{"id":"org_one"},"budgets":[]}}"#] {
+        assert!(go(bytes.as_bytes(), now).is_none());
+    }
+}
 
 // Strip comments as whitespace, preserving slashes and escaped quotes inside strings.
 pub(super) fn jsonc(text: &str) -> Option<Value> {

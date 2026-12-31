@@ -1,6 +1,8 @@
 //! Finding files through an index that is there already. Nothing is indexed here.
 mod everything;
 pub use everything::{ordered as everything_ordered, search as everything};
+use std::borrow::Cow;
+use std::path::Path;
 
 use windows::core::*;
 use windows::Storage::Search::*;
@@ -37,17 +39,39 @@ pub struct Hit {
 /// an incomplete or unsupported one, to a search provider.
 #[derive(Debug, PartialEq)]
 pub enum Address<'a> {
-    Local(&'a std::path::Path),
-    Share(&'a str),
+    Local(Cow<'a, Path>),
+    Share(Cow<'a, str>),
     Incomplete,
+}
+
+// Keep variable-shaped paths out of web and index queries even while typing.
+// Only resolve well-known directories, never arbitrary environment values.
+fn short_path(text: &str) -> Option<String> {
+    let (root, tail) = if let Some(tail) = text.strip_prefix('~') { ("USERPROFILE", tail) } else { text.strip_prefix('%')?.split_once('%')? };
+    if !tail.is_empty() && !tail.starts_with(['\\', '/']) {
+        return None;
+    }
+    let allowed = ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PUBLIC"];
+    let name = allowed.iter().find(|s| root.eq_ignore_ascii_case(s))?;
+    let path = std::env::var(name).ok()?;
+    Path::new(&path).is_absolute().then(|| if tail.is_empty() { path } else { format!("{}{tail}", path.trim_end_matches(['\\', '/'])) })
 }
 
 pub fn address(query: &str) -> Option<Address<'_>> {
     let raw = query.trim();
     let text = raw.trim_matches('"');
-    let path = std::path::Path::new(text);
+    let short = text.starts_with('%') || text == "~" || text.starts_with("~/") || text.starts_with("~\\");
+    let text = if short {
+        let Some(path) = short_path(text) else { return Some(Address::Incomplete) };
+        Cow::Owned(path)
+    } else {
+        Cow::Borrowed(text)
+    };
     let share = [r"\\", "//", r"\/", r"/\"].iter().any(|prefix| text.starts_with(prefix));
-    if !share && !path.is_absolute() {
+    if !share && !Path::new(text.as_ref()).is_absolute() {
+        if short {
+            return Some(Address::Incomplete);
+        }
         return None;
     }
     if raw.starts_with('"') != raw.ends_with('"') || text.contains(['"', '\0', '\n', '\r']) {
@@ -59,7 +83,10 @@ pub fn address(query: &str) -> Option<Address<'_>> {
         let server = parts.next()?;
         return Some(if matches!(server, "" | "." | "?" | "..") || parts.next().is_none_or(str::is_empty) { Address::Incomplete } else { Address::Share(text) });
     }
-    Some(Address::Local(path))
+    Some(Address::Local(match text {
+        Cow::Owned(path) => Cow::Owned(path.into()),
+        Cow::Borrowed(path) => Cow::Borrowed(Path::new(path)),
+    }))
 }
 
 pub fn by_path(path: &std::path::Path) -> Option<Hit> {

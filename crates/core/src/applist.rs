@@ -19,7 +19,7 @@ pub enum Category {
 /// Password). Use the original shortcut name even when the user renamed it.
 pub fn category(name: &str, english: &str, executable: &str, id: &str) -> Category {
     use Category::*;
-    if id.starts_with("steam:") {
+    if crate::tasks::launcher_link(id) {
         return Entertainment;
     }
     for label in [name, english, executable] {

@@ -12,6 +12,12 @@ pub struct Count {
     pub up: u64,
 }
 
+impl Count {
+    pub fn follows(self, last: Self) -> bool {
+        self.adapter == last.adapter && self.down >= last.down && self.up >= last.up
+    }
+}
+
 #[derive(Default)]
 pub struct Flow {
     last: Option<Count>,
@@ -27,11 +33,11 @@ impl Flow {
     fn delta(&mut self, now: Option<Count>) -> (u64, u64) {
         let last = std::mem::replace(&mut self.last, now);
         let (Some(a), Some(b)) = (last, now) else { return (0, 0) };
-        if a.adapter != b.adapter {
+        // Both counters belong to the same interface lifetime.
+        if !b.follows(a) {
             return (0, 0);
         }
-        // An adapter that was started again counts from the beginning.
-        (b.down.saturating_sub(a.down), b.up.saturating_sub(a.up))
+        (b.down - a.down, b.up - a.up)
     }
 }
 
@@ -92,6 +98,8 @@ mod tests {
         assert_eq!(f.speed(count(1, 5_000_000, 700), 2.0), (0.0, 0.0), "nothing to compare with yet");
         assert_eq!(f.speed(count(1, 5_003_000, 900), 2.0), (1500.0, 100.0));
         assert_eq!(f.speed(count(1, 10, 10), 2.0), (0.0, 0.0), "started again");
+        assert_eq!(f.speed(count(1, 5, 5000), 2.0), (0.0, 0.0), "only one counter visibly reset");
+        assert_eq!(f.speed(count(1, 25, 5010), 2.0), (10.0, 5.0));
     }
     #[test]
     fn no_spike_after_the_network_was_away_or_another_took_over() {
