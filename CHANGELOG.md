@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.64
+
+### Nice Smooth
+
+- Choose which Windows shortcuts Smooth handles. Keep the others for Windows or another app without turning the whole group off (#2414).
+- For 2.4 GHz device batteries, choose a trusted local `batteryhub-json.exe` in Clock and status. This reader is built separately from the BatteryHub installer. Click the battery rings for details and Refresh (#2408).
+- Apps such as WeChat can locate their tray icons before the first click, including on a scaled secondary display (#2412).
+- If Explorer takes a while to restart, Smooth waits until it can receive missing tray icons before asking their owners to restore them (#2415).
+- When an auto-hidden bar returns, app icons appear with the glass instead of trailing behind it (#2400).
+- Short pills stack the volume or brightness percentage above the slider to leave more room for neighbouring apps (#2309).
+- Fine wheel movements over one app no longer carry over to the next. Separate window buttons target their own program, and unknown programs cannot change system sounds.
+- Smooth checks icon scaling again after displays wake, without closing a newly opened panel on an unchanged screen (#2398).
+- AI limits accepts local JSONC files with comments and trailing commas. You can also paste the OpenCode Quota folder instead of the full settings file path (#2134).
+- Removing an AI limit source clears its cached readings immediately. The remaining sources keep their own account counts while refreshing.
+
 ## 0.6.63
 
 ### Nice Smooth
