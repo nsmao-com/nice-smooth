@@ -573,7 +573,10 @@ impl Asked {
         let shell = owners.shell;
         let mut ask = self.unanswered(owners, icons, &pid);
         let mut seen: HashSet<_> = ask.iter().copied().collect();
-        for icon in icons.iter().filter(|i| i.available()) {
+        // A registration with no picture is still a tray owner. Re-query it on
+        // an explicit refresh as well; startup races otherwise leave apps such
+        // as Focusrite Notifier invisible until they are restarted.
+        for icon in icons.iter().filter(|i| !i.hidden && !i.of_windows() && (i.available() || i.image.is_none())) {
             if icon.hwnd == 0 || !seen.insert(icon.hwnd) {
                 continue;
             }
@@ -1640,6 +1643,13 @@ mod tests {
         assert_eq!(asked.unanswered(candidates(), &icons, pid), [7]);
         assert_eq!(asked.refresh(candidates(), &icons, pid), [7, 2]);
         assert!(!asked.0.contains_key(&2));
+    }
+    #[test]
+    fn refresh_requeries_a_registered_owner_without_a_picture() {
+        let icons = [Icon { hwnd: 8, image: None, ..Default::default() }];
+        let owners = Owners { windows: vec![8], messages: HashSet::new(), shell: None };
+        let pid = |w: isize| (w == 8).then_some(1_000_008).unwrap_or(0);
+        assert_eq!(Asked::default().refresh(owners, &icons, pid), [8]);
     }
     #[test]
     fn a_balloon_needs_an_owner_or_an_explicit_guid() {

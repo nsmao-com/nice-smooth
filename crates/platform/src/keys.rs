@@ -344,7 +344,7 @@ impl Machine {
                         if !self.kept && !self.with {
                             // Still mask the Windows menu for an echo. A second
                             // physical tap or a standalone injected Win is real.
-                            let replay = injected && self.last_tap.take().is_some_and(|(key, at)| key == vk && now.wrapping_sub(at) <= 100);
+                            let replay = replay_tap(&mut self.last_tap, vk, now, injected);
                             if !replay {
                                 out.key = Some(Key::Win);
                                 if !injected && self.by_hand {
@@ -495,6 +495,18 @@ impl Machine {
         }
         out
     }
+}
+
+/// Consume only the injected Win event that matches the physical tap we just
+/// handed to Windows.  Remappers can emit the other Win key in the same burst;
+/// that event must not erase the pending replay marker or the real tap may open
+/// Start twice.
+fn replay_tap(last: &mut Option<(u16, u32)>, vk: u16, now: u32, injected: bool) -> bool {
+    if !injected || !last.is_some_and(|(key, at)| key == vk && now.wrapping_sub(at) <= 100) {
+        return false;
+    }
+    *last = None;
+    true
 }
 
 /// Whether Windows may type differently after this key. `h` is from before it. Nobody has to be right here: whoever is told
@@ -1026,6 +1038,17 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
         assert!(v.iter().all(|v| !v.swallow));
+    }
+    #[test]
+    fn a_mismatched_injected_win_does_not_consume_the_pending_tap() {
+        let mut tap = Some((LWIN, 100));
+        assert!(!replay_tap(&mut tap, VK_RWIN.0, 120, true));
+        assert_eq!(tap, Some((LWIN, 100)));
+        assert!(!replay_tap(&mut tap, LWIN, 201, true), "the replay window is only 100 ms");
+        assert_eq!(tap, Some((LWIN, 100)));
+        assert!(replay_tap(&mut tap, LWIN, 150, true));
+        assert!(tap.is_none());
+        assert!(!replay_tap(&mut tap, LWIN, 151, true));
     }
     #[test]
     fn only_some_keys_change_the_language() {
