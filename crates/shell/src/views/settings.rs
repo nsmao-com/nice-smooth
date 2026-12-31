@@ -687,6 +687,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Keys => &[
             "general.win_key",
+            "general.pass_through",
             "general.desk_keys",
             "general.profile_key",
             "general.bar_key",
@@ -1889,7 +1890,9 @@ fn search(l: &mut List) {
         buttons.push((tr("No button").into(), now == StartButton::Hidden, look(StartButton::Hidden)));
     }
     l.choose(tr("Start button"), if now == StartButton::Hidden && cfg.general.win_key { tr("The Windows key still opens Start") } else { "" }, &buttons);
-    l.toggle(tr("Use the Start menu of Windows"), if cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| c.search.windows_start ^= true);
+    l.toggle(tr("Use the Start menu of Windows"), if cfg.general.win_key && cfg.general.search_key { tr("Win+S still opens this one") } else { "" }, cfg.search.windows_start, |c| {
+        c.search.windows_start ^= true
+    });
     if !cfg.search.windows_start {
         l.toggle(tr("Type to search while pointing at Start"), "", cfg.search.start_on_hover, |c| c.search.start_on_hover ^= true);
     }
@@ -2016,7 +2019,31 @@ fn keys(l: &mut List) {
     let cfg = &st.cfg;
     l.group("Windows");
     l.section(tr("Taken over from Windows"));
-    l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
+    l.toggle(tr("Windows key"), tr("Choose which shortcuts Smooth handles"), cfg.general.win_key, |c| c.general.win_key ^= true);
+    if cfg.general.win_key {
+        let item = |l: &mut List, title: &str, sub: &str, key: WinShortcut| {
+            l.switch(title, sub, !cfg.general.pass_through.contains(&key), Act::Set(Rc::new(move |c| c.general.toggle_pass_through(key))));
+        };
+        if !cfg.search.windows_start {
+            item(l, "Win / Ctrl+Esc", tr("Start and search"), WinShortcut::Start);
+        }
+        l.section(tr("Apps"));
+        item(l, "Win+1–9", tr("Open or switch to an app on the bar"), WinShortcut::App);
+        item(l, "Win+Shift+1–9", tr("New window of that app"), WinShortcut::NewWindow);
+        item(l, "Win+Alt+1–9", tr("Menu"), WinShortcut::AppMenu);
+        item(l, "Win+Ctrl+Shift+1–9", tr("Run as administrator"), WinShortcut::Admin);
+        l.section(tr("System tools"));
+        item(l, "Win+A", tr("Quick settings"), WinShortcut::Quick);
+        item(l, "Win+B", tr("Apps in the background"), WinShortcut::Tray);
+        item(l, "Win+X", tr("System tools"), WinShortcut::System);
+        if cfg.home.notifications {
+            item(l, "Win+N", tr("Notifications"), WinShortcut::Notifications);
+        }
+        item(l, "Win+Ctrl+V", tr("Sound"), WinShortcut::Sound);
+        l.toggle("Win+S / Win+Q", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
+    }
+    l.group(tr("More shortcuts"));
+    l.section(tr("More shortcuts"));
     l.toggle("Ctrl+Win+1–9", tr("Switch directly to a desktop"), cfg.general.desk_keys, |c| c.general.desk_keys ^= true);
     l.toggle("Win+T", tr("Hides the bar or shows it"), cfg.general.bar_key, |c| c.general.bar_key ^= true);
     l.toggle("Win+R", tr("Use Smooth Run and keep history until exit"), cfg.general.run_key, |c| c.general.run_key ^= true);
@@ -2037,9 +2064,6 @@ fn keys(l: &mut List) {
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
         c.general.clips_key ^= true
     });
-    if cfg.general.win_key {
-        l.toggle("Win+S", tr("Opens this search. Switched off, that of Windows"), cfg.general.search_key, |c| c.general.search_key ^= true);
-    }
     l.group(tr("Shortcuts"));
     l.section(tr("All shortcuts"));
     for (k, t) in [
@@ -2779,6 +2803,34 @@ mod tests {
             assert_eq!(reset.bar.open_on_screen, OpenOnScreen::Off);
             assert!(reset.bar.open_here);
         }
+    }
+    #[test]
+    fn windows_shortcut_exceptions_survive_a_master_toggle_and_reset_with_the_page() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg = Config::parse("[general]\nwin_key = true\nsearch_key = false");
+        st.cfg.home.notifications = true;
+        let spots = easel.draw(&st, screen(900.), (612., 2400.), |ui| body(ui, Page::Keys)).spots;
+        let toggle = |cfg: &mut Config, label: &str| {
+            let Act::Set(change) = &spots.iter().find(|s| s.label == label).unwrap().act else { panic!() };
+            change(cfg);
+        };
+        assert!(st.cfg.general.pass_through.is_empty());
+        toggle(&mut st.cfg, "Win+1–9");
+        assert!(st.cfg.takes_start_key());
+        toggle(&mut st.cfg, tr("Windows key"));
+        let mut saved = Config::parse(&st.cfg.text().unwrap());
+        assert!(!saved.general.win_key && !saved.general.search_key);
+        toggle(&mut saved, tr("Windows key"));
+        assert_eq!(saved.general.pass_through, [WinShortcut::App]);
+        toggle(&mut saved, "Win+1–9");
+        for label in ["Win / Ctrl+Esc", "Win+1–9", "Win+Shift+1–9", "Win+Alt+1–9", "Win+Ctrl+Shift+1–9", "Win+A", "Win+B", "Win+X", "Win+N", "Win+Ctrl+V"] {
+            toggle(&mut saved, label);
+        }
+        assert_eq!(saved.general.pass_through, WinShortcut::ALL);
+        assert!(!saved.takes_start_key());
+        let reset = saved.reset(keys_of(Page::Keys));
+        assert!(reset.general.pass_through.is_empty() && reset.takes_start_key());
     }
     #[test]
     fn run_is_opt_in_and_resets_with_the_shortcuts() {

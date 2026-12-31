@@ -77,7 +77,7 @@ enum NativeStart {
 fn native_start(run: crate::app::Run, cfg: &smooth_core::config::Config) -> NativeStart {
     if run.trial || run.hands_off {
         NativeStart::Leave
-    } else if cfg.general.win_key && !cfg.search.windows_start {
+    } else if cfg.takes_start_key() {
         NativeStart::Replace
     } else if cfg.replaces_taskbar() {
         NativeStart::CoverBar
@@ -156,6 +156,12 @@ mod tests {
             cfg.search.windows_start = false;
             assert_eq!(native_start(run, &cfg), if win { NativeStart::Replace } else { NativeStart::Leave });
         }
+        cfg.general.win_key = true;
+        cfg.general.toggle_pass_through(smooth_core::config::WinShortcut::Start);
+        assert_eq!(native_start(run, &cfg), NativeStart::Leave);
+        cfg.general.replace_taskbar = true;
+        assert_eq!(native_start(run, &cfg), NativeStart::CoverBar);
+        assert!(!cfg.search.windows_start, "the bar button still opens Smooth Start");
     }
     #[test]
     fn a_delayed_native_close_keeps_search_and_respects_a_new_panel() {

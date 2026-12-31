@@ -22,6 +22,13 @@ choice!(OpenOnScreen { Off, New, All });
 choice!(LevelAt { Pill, Top, Bottom, Left, Right });
 choice!(PillPlace { Bar, Top, Only });
 choice!(ProfileKey { Off, F9, F10, F11 });
+choice!(WinShortcut { Start, App, NewWindow, AppMenu, Admin, Quick, Tray, System, Notifications, Sound });
+impl WinShortcut {
+    /// Only the hook uses a mask. Settings store the names, not the bit positions.
+    pub fn bit(self) -> u32 {
+        1 << self as u32
+    }
+}
 choice!(HotAction { Off, Desktop, Peek, Start, Notes, Quick, TaskView, Previous, Next });
 choice!(DeskScope { System, Current, All });
 impl DeskScope {
@@ -505,6 +512,8 @@ pub struct General {
     /// Windows 10 S3 workaround: let Explorer own the bar across sleep.
     pub release_on_sleep: bool,
     pub win_key: bool,
+    /// Exceptions to the Windows key group, kept even while the group is off.
+    pub pass_through: Vec<WinShortcut>,
     pub desk_keys: bool,
     /// With Ctrl+Win, switch between the standard and focus bar profiles.
     pub profile_key: ProfileKey,
@@ -1902,6 +1911,14 @@ pub struct Ai {
 }
 
 impl General {
+    pub fn toggle_pass_through(&mut self, key: WinShortcut) {
+        if self.pass_through.contains(&key) {
+            self.pass_through.retain(|&item| item != key);
+        } else {
+            self.pass_through.push(key);
+        }
+    }
+
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
     /// The size for a place on the slider. It moves in steps, so that a whole number is easy to hit.
@@ -1918,6 +1935,7 @@ impl Default for General {
             replace_taskbar: true,
             release_on_sleep: false,
             win_key: true,
+            pass_through: vec![],
             desk_keys: false,
             profile_key: ProfileKey::Off,
             bar_key: false,
@@ -2388,6 +2406,10 @@ impl Ai {
     }
 }
 impl Config {
+    pub fn takes_start_key(&self) -> bool {
+        self.general.win_key && !self.search.windows_start && !self.general.pass_through.contains(&WinShortcut::Start)
+    }
+
     /// Pill-only mode temporarily hands the bar back without changing the saved preference.
     pub fn replaces_taskbar(&self) -> bool {
         self.general.replace_taskbar && !self.pill.alone()

@@ -1,6 +1,7 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
 use crate::Post;
+use smooth_core::config::WinShortcut;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
@@ -62,6 +63,7 @@ pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 /// The foreground window that covered a screen on the last shell check.
 pub static FULLSCREEN: AtomicIsize = AtomicIsize::new(0);
 pub static WIN: AtomicBool = AtomicBool::new(false);
+pub static PASS_THROUGH: AtomicU32 = AtomicU32::new(0);
 pub static DESK_KEYS: AtomicBool = AtomicBool::new(false);
 pub static PROFILE_KEY: AtomicU8 = AtomicU8::new(0);
 pub fn profile_vk(key: smooth_core::config::ProfileKey) -> u8 {
@@ -174,6 +176,7 @@ struct Verdict {
     key: Option<Key>,
 }
 struct On {
+    pass_through: u32,
     desk_keys: bool,
     profile_key: u8,
     win_only: bool,
@@ -195,6 +198,12 @@ struct On {
     deaf: bool,
     /// What is in front gives way to nobody but Windows.
     locked: bool,
+}
+
+impl On {
+    fn takes(&self, key: WinShortcut) -> bool {
+        self.win && self.pass_through & key.bit() == 0
+    }
 }
 
 /// The modifiers as Windows sees them.
@@ -413,12 +422,12 @@ impl Machine {
                 return out;
             }
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
-            if self.alt && !ctrl && !self.shift && on.win && (0x31..=0x39).contains(&vk) {
+            if self.alt && !ctrl && !self.shift && on.takes(WinShortcut::AppMenu) && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
                 self.alt_kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppMenu((vk - 0x31) as usize)) };
             }
-            if ctrl && !self.alt && self.shift && on.win && (0x31..=0x39).contains(&vk) {
+            if ctrl && !self.alt && self.shift && on.takes(WinShortcut::Admin) && (0x31..=0x39).contains(&vk) {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::AppAdmin((vk - 0x31) as usize)) };
             }
@@ -430,7 +439,7 @@ impl Machine {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Desktop((vk - 0x31) as usize)) };
             }
-            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
+            if !self.alt && ctrl && !self.shift && vk == 0x56 && on.takes(WinShortcut::Sound) {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
             }
@@ -439,14 +448,13 @@ impl Machine {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x54 if on.bar && !self.shift => Some(Key::Bar),
                     0x52 if on.run && !self.shift => Some(Key::Run),
-                    _ if !on.win => None,
-                    0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
-                    0x41 if !self.shift => Some(Key::Quick),
-                    0x42 if !self.shift => Some(Key::Tray),
-                    0x58 if !self.shift => Some(Key::System),
-                    0x4E if on.notes && !self.shift => Some(Key::Notifications),
+                    0x31..=0x39 if on.takes(if self.shift { WinShortcut::NewWindow } else { WinShortcut::App }) => Some(Key::App(vk as usize - 0x31, self.shift)),
+                    0x41 if !self.shift && on.takes(WinShortcut::Quick) => Some(Key::Quick),
+                    0x42 if !self.shift && on.takes(WinShortcut::Tray) => Some(Key::Tray),
+                    0x58 if !self.shift && on.takes(WinShortcut::System) => Some(Key::System),
+                    0x4E if on.notes && !self.shift && on.takes(WinShortcut::Notifications) => Some(Key::Notifications),
                     // Win+Shift+S is a screenshot and stays with Windows.
-                    0x53 | 0x51 if on.search && !self.shift => Some(Key::Search),
+                    0x53 | 0x51 if on.win && on.search && !self.shift => Some(Key::Search),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -660,6 +668,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
                 let mut on = On {
+                    pass_through: PASS_THROUGH.load(Relaxed),
                     desk_keys: DESK_KEYS.load(Relaxed),
                     profile_key: PROFILE_KEY.load(Relaxed),
                     win_only: WIN_ONLY.load(Relaxed),
@@ -825,6 +834,7 @@ pub fn stop() {
 mod tests {
     use super::*;
     const ALL: On = On {
+        pass_through: 0,
         desk_keys: false,
         profile_key: 0,
         win_only: false,
@@ -1144,6 +1154,35 @@ mod tests {
         let v = run(&mut Machine::default(), &ALL, &[(c, true), (VK_RMENU.0, true), (s, true), (w, true), (0x31, true)]);
         assert_eq!(v[4], Verdict::default());
     }
+    #[test]
+    fn windows_exceptions_pass_the_entire_chord_but_not_start_or_other_bindings() {
+        use WinShortcut::*;
+        let shift = VK_LSHIFT.0;
+        let ctrl = VK_LCONTROL.0;
+        for (binding, chord) in [
+            (App, vec![LWIN, 0x31]),
+            (NewWindow, vec![shift, LWIN, 0x39]),
+            (AppMenu, vec![LWIN, VK_LMENU.0, 0x32]),
+            (Admin, vec![ctrl, LWIN, shift, 0x35]),
+            (Quick, vec![LWIN, VK_A.0]),
+            (Tray, vec![LWIN, VK_B.0]),
+            (System, vec![LWIN, VK_X.0]),
+            (Notifications, vec![LWIN, VK_N.0]),
+            (Sound, vec![LWIN, ctrl, VK_V.0]),
+        ] {
+            let press = chord.iter().map(|&v| (v, true)).chain(chord.iter().rev().map(|&v| (v, false))).collect::<Vec<_>>();
+            let on = On { pass_through: binding.bit(), ..ALL };
+            let mut m = Machine::default();
+            assert!(run(&mut m, &on, &press).iter().all(|v| *v == Verdict::default()), "{binding:?}");
+            assert_eq!(run(&mut m, &on, &[(LWIN, true), (LWIN, false)])[1].key, Some(Key::Win));
+            for key in WinShortcut::ALL {
+                let other = On { pass_through: key.bit(), ..ALL };
+                let handled = run(&mut Machine::default(), &other, &press);
+                assert_eq!(handled[chord.len() - 1].swallow, *key != binding, "{binding:?}, {key:?}");
+            }
+        }
+    }
+
     #[test]
     fn numbered_apps() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);

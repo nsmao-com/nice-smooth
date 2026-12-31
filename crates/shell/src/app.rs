@@ -3628,13 +3628,14 @@ impl App {
         }
         let g = &self.st.cfg.general;
         let on = !self.run.trial && !self.game;
-        let win_only = !self.run.trial && self.game && g.win_key;
+        let win_only = !self.run.trial && self.game && self.st.cfg.takes_start_key();
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
+        keys::PASS_THROUGH.store(g.pass_through.iter().fold(0, |bits, key| bits | key.bit()), Relaxed);
         keys::DESK_KEYS.store(on && g.desk_keys, Relaxed);
         let profile = if on { keys::profile_vk(g.profile_key) } else { 0 };
         keys::PROFILE_KEY.store(profile, Relaxed);
-        keys::THEIR_START.store(self.st.cfg.search.windows_start, Relaxed);
+        keys::THEIR_START.store(!self.st.cfg.takes_start_key(), Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::SAME_APP.store(alt_tab && self.st.cfg.switcher.same_app, Relaxed);
@@ -5713,7 +5714,11 @@ impl App {
             if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush || was.bar.window_gap != now.bar.window_gap || was.bar.native_edge != now.bar.native_edge {
                 self.reserve();
             }
-            if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible || was.general.profile_key != now.general.profile_key {
+            if was.pill.changes != now.pill.changes
+                || was.pill.visible != now.pill.visible
+                || was.general.profile_key != now.general.profile_key
+                || was.general.pass_through != now.general.pass_through
+            {
                 self.take_keys();
             }
         }
