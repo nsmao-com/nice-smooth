@@ -1789,9 +1789,15 @@ impl App {
                 return;
             }
             if slot == Slot::Sheet && self.panel() == Some(&What::Switcher) {
-                let steps = self.window_steps(turn.delta);
-                if steps != 0 {
-                    self.choose(-(steps as isize));
+                let by = switch_turn(&mut self.switch_steps, turn, Instant::now());
+                if by != 0 && !self.st.switch.is_empty() {
+                    // If the cards reflow, the one under the stationary pointer
+                    // must not undo a deliberate wheel choice.
+                    if !self.st.cfg.switcher.by_click {
+                        self.switch_cursor = Some((sx, sy));
+                        self.st.pointed = None;
+                    }
+                    self.choose(by);
                 }
                 return;
             }
@@ -2923,6 +2929,7 @@ impl App {
     /// Gather the windows to choose from. `same`: only those of the app in front.
     fn gather_switch(&mut self, monitor: isize, back: bool, same: bool) {
         use smooth_core::tasks::{begin, by_use, nearby};
+        self.switch_steps = Default::default();
         self.windows();
         self.switch_on = monitor;
         let st = &mut self.st;
@@ -3383,6 +3390,11 @@ impl App {
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
     }
+}
+
+/// Down goes forward. Windows can merge many fine deltas into one wheel event.
+fn switch_turn(steps: &mut smooth_core::wheel::Steps, turn: win::Wheel, now: Instant) -> isize {
+    -(steps.turn(turn.delta, turn.fine, now) as isize)
 }
 
 /// Only window cards participate, never the filter or a close button between two cards.
@@ -3985,6 +3997,19 @@ mod tests {
         assert!(!beside(switcher, Some((Slot::Sheet, Some(Place::Chrome(0))))), "window tile or close button");
         assert!(!beside(Some(&What::Clips), Some((Slot::Sheet, None))));
         assert!(!beside(None, None) && !beside(Some(&What::Start), None));
+    }
+    #[test]
+    fn switcher_counts_notches_but_not_touchpad_inertia() {
+        let mut steps = smooth_core::wheel::Steps::default();
+        let now = Instant::now();
+        let mut turn = |delta, fine, ms| switch_turn(&mut steps, win::Wheel { delta, fine }, now + Duration::from_millis(ms));
+        assert_eq!(turn(-240, false, 0), 2);
+        assert_eq!(turn(120, false, 5), -1);
+        assert_eq!(turn(-60, true, 10), 0);
+        assert_eq!(turn(-60, true, 20), 1);
+        assert_eq!(turn(-480, true, 30), 0);
+        assert_eq!(turn(240, true, 40), -1);
+        assert_eq!(turn(360, true, 300), -1);
     }
     #[test]
     fn switcher_ignores_still_cursor_until_it_moves() {

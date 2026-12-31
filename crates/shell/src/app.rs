@@ -519,8 +519,10 @@ pub struct App {
     pub pointer: Option<(isize, f32, f32)>,
     /// Where the last event had it, on the desktop.
     pub last: (i32, i32),
-    /// Position at the last keyboard choice; hover selection waits until the pointer moves.
+    /// Position at the last keyboard or wheel choice; hover waits until the pointer moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// A swipe belongs to one switcher session, never to the bar underneath.
+    pub switch_steps: smooth_core::wheel::Steps,
     /// Where and when a click opened the panel.
     pub opened: Option<((i32, i32), Instant)>,
     /// The screen the windows to choose from were gathered for.
@@ -766,6 +768,7 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            switch_steps: Default::default(),
             opened: None,
             switch_on: 0,
             switch_button: false,
