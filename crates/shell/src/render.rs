@@ -616,7 +616,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             ] {
                 let Some(p) = crate::icons::load(id, None) else { continue };
                 let i = st.tray.len();
-                st.icons.borrow_mut().insert(format!("tray:{i}"), Some(Bitmap::new(p.w, p.h, p.bgra.clone())));
                 let mut icon = os::tray::Icon::default();
                 icon.tip = label.into();
                 icon.pin_key = id.into();
@@ -629,6 +628,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                 }
             }
+            st.tray_pictures(&[]);
             match name {
                 "tray-bar" | "tray-all" | "tray-text" => {
                     st.cfg.bar.tray_all = name == "tray-all";

@@ -287,8 +287,11 @@ pub fn for_light(p: &Pixels) -> Option<Pixels> {
         light += if least * 5 > a * 3 { a } else { 0 };
         colored += if (most - least) * 6 > a { a } else { 0 };
     }
-    // Dark on white can be seen already, and so can colours on a white tile. A tile fills most of the square.
-    let tile = all / 255 * 10 > p.w * p.h * 7 && (dark + colored) * 20 > all;
+    // Tall documents leave transparent gutters even with a solid white
+    // background. Require a contrasting mark so plain glyphs still invert.
+    let area = p.w * p.h;
+    let filled = all / 255 * 10 > area * 7 || (p.w.min(p.h) >= 8 && all / 255 * 2 > area);
+    let tile = filled && (dark + colored) * 20 > all;
     if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
         return None;
     }
@@ -440,6 +443,26 @@ mod tests {
             }
         }
         assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
+    }
+    #[test]
+    fn a_badged_document_is_not_a_white_tray_glyph() {
+        let mut page = Pixels { w: 16, h: 16, bgra: vec![0; 16 * 16 * 4] };
+        for y in 1..15 {
+            for x in 3..13 {
+                let pixel = if x >= 9 && y >= 11 { [32, 99, 232, 255] } else { [255; 4] };
+                page.bgra[(y * 16 + x) * 4..][..4].copy_from_slice(&pixel);
+            }
+        }
+        assert!(for_light(&page).is_none(), "keep the white page and its badge");
+        let mut glyph = page.clone();
+        for pixel in glyph.bgra.as_chunks_mut::<4>().0 {
+            if pixel[3] == 255 {
+                *pixel = [255; 4];
+            }
+        }
+        assert!(for_light(&glyph).is_some(), "plain white still needs contrast");
+        page.bgra[16 * 4..6 * 16 * 4].fill(0);
+        assert!(for_light(&page).is_some(), "a small glyph with a badge still needs contrast");
     }
     #[test]
     fn monochrome_icons_keep_their_ink_and_holes() {
