@@ -1945,7 +1945,7 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint | Pill::Battery | Pill::Copied) {
+    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Hint | Pill::Battery | Pill::Copied) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, spacing: 1.0, text_scale: 1.0 };
         says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
         below.x.ceil()
@@ -2273,20 +2273,20 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
             let mode = st.keyboard.sign.unwrap_or("");
-            hint(f, g::KEYBOARD, &l.name, mode, wide);
+            hint(f, g::KEYBOARD, &l.name, mode, None);
         }
         Pill::Battery => {
             if let (Some(b), Some(change)) = (st.battery.as_ref(), st.battery_change(ctx.monitor, true)) {
-                hint(f, battery_glyph(b), change.label(), &smooth_core::i18n::percent(b.percent), wide);
+                hint(f, battery_glyph(b), change.label(), &smooth_core::i18n::percent(b.percent), Some(wide));
             }
         }
-        Pill::Copied => hint(f, g::COPY, tr("Copied"), "", wide),
+        Pill::Copied => hint(f, g::COPY, tr("Copied"), "", Some(wide)),
         Pill::Hint => {
             let Some(Hint { glyph, what, how, restore, .. }) = &st.hint else { return };
             if restore.is_some() {
                 switch_back(f, *glyph, what);
             } else {
-                hint(f, *glyph, what, how, wide);
+                hint(f, *glyph, what, how, Some(wide));
             }
         }
         Pill::Next(start, title) => {
@@ -2324,12 +2324,18 @@ fn switch_back(f: &mut Flow, glyph: char, label: &str) {
 }
 
 /// What has changed, in the middle of the pill.
-fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
+fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: Option<f32>) {
     let c = f.c;
     let w = f.wide(what, 13.5, 600).min(230.0).ceil() + 1.0;
     let more = if how.is_empty() { 0.0 } else { 9.0 + f.wide(how, 12.5, 400).ceil() };
-    let side = ((wide - 63.0 - w - more) / 2.0).max(0.0);
-    f.gap(16.0 + side);
+    let (left, right) = match wide {
+        Some(wide) => {
+            let side = ((wide - 63.0 - w - more) / 2.0).max(0.0);
+            (16.0 + side, 18.0 + side)
+        }
+        None => (20.0, 20.0),
+    };
+    f.gap(left);
     f.icon(glyph, 16.0, c.dim);
     f.gap(11.0);
     f.add(w, |ui, r| ui.text(what, r, 13.5, 600, c.text));
@@ -2337,7 +2343,7 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
         f.gap(8.0);
         f.text(how, 12.5, 400, c.dim);
     }
-    f.gap(18.0 + side);
+    f.gap(right);
 }
 pub fn volume_tip(level: f32) -> What {
     What::Tip(format!("{} · {}", tr("Volume"), percent(level)))
@@ -3103,6 +3109,27 @@ mod tests {
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
     }
 
+    #[test]
+    fn language_pill_fits_the_name_and_mode_not_the_previous_message() {
+        use super::*;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.pill.at_rest = AtRest::Words;
+        st.keyboard_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        for (name, sign) in [("English", None), ("微软拼音", Some("中")), ("拼音", Some("英")), (&"名称".repeat(60)[..], None)] {
+            let layout = smooth_core::keyboard::Layout { id: 0x804, name: name.into(), ..Default::default() };
+            st.keyboard.current = layout.choice();
+            st.keyboard.layouts = vec![layout];
+            st.keyboard.sign = sign;
+            let title = sh.measure(name, 13.5, 600, None).0.min(230.).ceil() + 1.;
+            let mode = sign.map_or(0., |s| 9. + sh.measure(s, 12.5, 400, None).0.ceil());
+            for words in ["Hi", "A name that takes a good deal more room"] {
+                st.cfg.pill.words = words.into();
+                let width = size(&st, &sh, crate::ui::tests::screen(1080.), Island::Pill).0;
+                assert_eq!(width, 20. + 18. + 11. + title + mode + 20., "{name} over {words}");
+            }
+        }
+    }
     #[test]
     fn the_pill_keeps_its_width_while_the_volume_is_turned() {
         use super::*;

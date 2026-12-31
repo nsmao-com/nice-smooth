@@ -1969,7 +1969,7 @@ impl App {
             return;
         }
         if code == LANGUAGE {
-            return self.look_at_keyboard();
+            return self.check_keyboard(true);
         }
         if code == FLASH && self.pass_to(h) {
             return;
@@ -2097,7 +2097,7 @@ impl App {
             if case && std::mem::replace(&mut self.st.caps_lock, win::caps_lock()) != self.st.caps_lock {
                 self.dirty |= topic::KEYBOARD;
             }
-            if mode_key && smooth_core::keyboard::writes_two_ways(self.st.keyboard.current.id) {
+            if mode_key && window != 0 && self.st.keyboard.window == window {
                 self.ask_keyboard(keyboard::Ask::Mode(window));
             } else {
                 self.ask_keyboard(keyboard::Ask::Look { window, automatic: self.st.cfg.status.keyboard == Shows::Auto, case });

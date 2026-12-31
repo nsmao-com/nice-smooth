@@ -392,18 +392,28 @@ pub enum Ask {
         automatic: bool,
         case: bool,
     },
-    /// A potential script switch on the active input method, not a periodic check.
+    /// A possible language or script switch, not a periodic check.
     Mode(isize),
     Refresh,
     Choose(isize, Choice),
     /// The layout so many places further.
     Next(isize, i32),
 }
+/// A newly focused window needs time to settle. Only a switch in a window we
+/// already know should read immediately, before the next key can postpone it.
+fn read_delays(now: &Now, window: isize, switching: bool) -> &'static [u64] {
+    if !switching || window == 0 || now.window != window {
+        &[60, 240]
+    } else if writes_two_ways(now.current.id) {
+        // An IME may take longer to report a change of script.
+        &[0, 25, 80, 220]
+    } else {
+        &[0, 20, 40, 240]
+    }
+}
+
 /// Tells what the keyboard types, whenever it is asked and something is new. Sleeps in between, and ends with the sender.
 pub fn start(post: Post<Now>) -> Sender<Ask> {
-    // Deadlines from the mode key, so an IME taking time to reply cannot delay every later check.
-    const MODE: &[u64] = &[0, 25, 80, 220];
-    const LOOKS: &[u64] = &[60, 240];
     let (tx, rx) = channel();
     crate::util::thread("keyboard", move || {
         let mut now = Now::default();
@@ -434,8 +444,8 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                     let (h, to) = match ask {
                         Ask::Mode(h) => (h, None),
                         Ask::Look { window: h, automatic, case } => {
-                            // A routine check must not replace a pending immediate read.
-                            if mode_at.is_some() && h == window && automatic == auto && case == show_case {
+                            // Repeated focus notifications must not restart a pending read.
+                            if !looks.is_empty() && h == window && automatic == auto && case == show_case {
                                 continue;
                             }
                             auto = automatic;
@@ -453,12 +463,13 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
                         }
                     };
                     window = h;
-                    mode_at = mode_key.then(Instant::now);
-                    looks = if mode_key { MODE } else { LOOKS };
                     if let Some(choice) = to {
                         let tsf = services.as_ref().filter(|_| rows.iter().any(|l| l.id == choice.id && l.profile.is_some()));
                         new.refused = !rows.iter().any(|l| l.choice() == choice) || !choose(h, choice, tsf);
                     }
+                    looks = read_delays(&now, window, mode_key || to.is_some());
+                    // Fast retries are deadlines, not sleeps added to a slow IME reply.
+                    mode_at = (looks[0] == 0).then(Instant::now);
                 }
                 Err(RecvTimeoutError::Timeout) => {
                     looks = &looks[1..];
@@ -504,6 +515,17 @@ pub fn start(post: Post<Now>) -> Sender<Ask> {
 mod tests {
     use super::*;
     use crate::util::id;
+    #[test]
+    fn fast_reads_only_follow_switches_in_the_confirmed_window() {
+        let mut now = Now { window: 42, ..Default::default() };
+        now.current.id = 0x409;
+        assert_eq!(read_delays(&now, 42, true), [0, 20, 40, 240]);
+        assert_eq!(read_delays(&now, 42, false), [60, 240]);
+        assert_eq!(read_delays(&now, 7, true), [60, 240]);
+        assert_eq!(read_delays(&Now::default(), 0, true), [60, 240]);
+        now.current.id = 0x804;
+        assert_eq!(read_delays(&now, 42, true), [0, 25, 80, 220]);
+    }
     #[test]
     fn same_language_same_layout_and_same_mode_still_select_two_methods() {
         let id = 0x0804_0804;
