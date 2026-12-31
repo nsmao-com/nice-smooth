@@ -260,6 +260,40 @@ fn exchange(p: &Pixels) -> Pixels {
     }
     out
 }
+/// A pale card can have a transparent margin, so measure its fill against the
+/// alpha bounding box rather than the whole bitmap. Keep it unchanged when the
+/// card is mostly light and contains its own dark or coloured artwork.
+fn light_plate(p: &Pixels, all: u32, light: u32, dark: u32, colored: u32) -> bool {
+    if p.w == 0 || p.h == 0 {
+        return false;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (p.w, p.h, 0, 0);
+    let mut seen = false;
+    for (i, q) in p.bgra.as_chunks::<4>().0.iter().enumerate() {
+        if q[3] == 0 {
+            continue;
+        }
+        let (x, y) = (i as u32 % p.w, i as u32 / p.w);
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+        seen = true;
+    }
+    if !seen {
+        return false;
+    }
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    // Small glyphs with a badge also have a dense alpha box; keep the
+    // existing contrast path for those instead of calling them a card.
+    if w < 12 || h < 12 {
+        return false;
+    }
+    let area = u64::from(w) * u64::from(h);
+    let filled = u64::from(all) * 100 >= area * 255 * 82;
+    let pale = u64::from(light) * 100 >= u64::from(all) * 62;
+    filled && pale && (dark + colored) * 20 > all
+}
 /// An icon drawn in black for a light taskbar, with light and dark exchanged; `None` for any other. Colours stay.
 pub fn for_dark(p: &Pixels) -> Option<Pixels> {
     let (mut all, mut dark, mut light, mut seen) = (0u32, 0, 0, 0);
@@ -291,7 +325,7 @@ pub fn for_light(p: &Pixels) -> Option<Pixels> {
     // background. Require a contrasting mark so plain glyphs still invert.
     let area = p.w * p.h;
     let filled = all / 255 * 10 > area * 7 || (p.w.min(p.h) >= 8 && all / 255 * 2 > area);
-    let tile = filled && (dark + colored) * 20 > all;
+    let tile = (filled && (dark + colored) * 20 > all) || light_plate(p, all, light, dark, colored);
     if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
         return None;
     }
@@ -463,6 +497,14 @@ mod tests {
         assert!(for_light(&glyph).is_some(), "plain white still needs contrast");
         page.bgra[16 * 4..6 * 16 * 4].fill(0);
         assert!(for_light(&page).is_some(), "a small glyph with a badge still needs contrast");
+        let mut card = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };
+        for y in 6..26 {
+            for x in 6..26 {
+                let c = if (11..21).contains(&x) && (11..17).contains(&y) { [40, 70, 180, 255] } else { [248, 248, 248, 255] };
+                card.bgra[(y * 32 + x) * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        assert!(for_light(&card).is_none(), "a pale card with its own drawing stays intact");
     }
     #[test]
     fn monochrome_icons_keep_their_ink_and_holes() {
