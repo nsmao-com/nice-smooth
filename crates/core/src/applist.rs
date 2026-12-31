@@ -228,6 +228,15 @@ mod tests {
         assert_eq!(letters(["Æther", "Ä", "œuvre", "カメラ", "ゲーム", "かばん", "메모장", "메일", "힣"].into_iter()), [('A', 0), ('O', 2), ('か', 3), ('ㅁ', 6), ('ㅎ', 8)]);
     }
     #[test]
+    fn locale_headings_keep_non_latin_apps_in_stable_groups() {
+        assert_eq!(heading("中文"), 'Z');
+        assert_eq!(heading("かな"), 'か');
+        assert_eq!(heading("한글"), 'ㅎ');
+        assert_eq!(heading("Русский"), 'Р');
+        assert_eq!(heading("Éclair"), 'E');
+        assert_eq!(heading("中文"), heading("中国"));
+    }
+    #[test]
     fn accents_identify_folders_but_case_does_not() {
         let apps = [("One", "Cafe"), ("Two", "CAFE"), ("Alpha", "Café"), ("Beta", "CAFÉ")];
         assert_eq!(show(&apps, &["Café"]), ["[C]", "> Cafe 2", "v Café 2", "  Alpha", "  Beta"]);

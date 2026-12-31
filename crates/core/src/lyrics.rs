@@ -132,7 +132,12 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
 }
 /// Ask for the full credit first. A comma may be part of a band's name.
 pub fn first_credit(title: &str, artist: &str, duration: f64) -> Option<String> {
-    let (first, rest) = artist.split_once([',', '，', '、', ';'])?;
+    let (first, rest) = artist
+        .split_once([',', '，', '、', ';'])
+        // Apple Music sometimes appends the album to the artist field using
+        // an em dash. Keep the displayed metadata, but retry LRCLIB with the
+        // actual artist when the full credit has no matching recording.
+        .or_else(|| artist.split_once(['—', '–']))?;
     if first.trim().is_empty() || rest.trim().is_empty() {
         return None;
     }
@@ -220,6 +225,9 @@ mod tests {
     fn only_relax_multi_artist_credits() {
         assert_eq!(first_credit("A, B - Track (From \"Movie\")", "A, B", 100.), address("Track", "A", 100.));
         assert_eq!(first_credit("Track", "甲、乙", 100.), address("Track", "甲", 100.));
+        assert_eq!(first_credit("champagne problems", "Taylor Swift — evermore (deluxe version)", 244.), address("champagne problems", "Taylor Swift", 244.));
+        assert_eq!(first_credit("Track", "Artist – Album", 100.), address("Track", "Artist", 100.));
+        assert_eq!(first_credit("Track", "Artist—Album", 100.), address("Track", "Artist", 100.));
         for artist in ["", "Solo", ", B", "A, "] {
             assert!(first_credit("Track", artist, 100.).is_none());
         }

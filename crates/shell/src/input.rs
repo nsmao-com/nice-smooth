@@ -205,7 +205,8 @@ fn quick_hover(st: &State, slot: Slot, act: &Act) -> bool {
 /// A panel may be floating or may have replaced the island in its bar slot.
 /// A tooltip inside either presentation is not a request to leave it.
 fn hover_content(panel: &Panel, monitor: isize, content: &What) -> bool {
-    panel.monitor == monitor && panel.what == *content
+    panel.monitor == monitor
+        && (panel.what == *content || matches!((&panel.what, content), (What::Quick(_), What::Quick(_))))
 }
 
 /// A floating screenshot leaves its trigger in the pill. During the resize
@@ -4178,6 +4179,15 @@ mod tests {
         assert!(!quick_hover(&st, Slot::Pop, &quick));
         assert!(!quick_hover(&st, status, &Act::Toggle(What::Calendar)));
         assert!(!quick_hover(&st, status, &Act::Toggle(What::Quick(Quick::Bluetooth))));
+    }
+
+    #[test]
+    fn hover_quick_pages_share_the_open_panel_lifetime() {
+        let panel = Panel { what: What::Quick(Quick::Main), monitor: 1, from: Rect::default() };
+        assert!(hover_content(&panel, 1, &What::Quick(Quick::Wifi)));
+        assert!(hover_content(&panel, 1, &What::Quick(Quick::Bluetooth)));
+        assert!(!hover_content(&panel, 2, &What::Quick(Quick::Wifi)));
+        assert!(!hover_content(&panel, 1, &What::Calendar));
     }
 
     #[test]
