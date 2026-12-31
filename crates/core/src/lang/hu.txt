@@ -794,6 +794,7 @@ Middle-click to close an app = Alkalmazás bezárása középső kattintással
 Closes all its windows instead of opening a new one = Minden ablakát bezárja új megnyitása helyett
 Several windows of an app = Egy alkalmazás több ablaka
 Next one = Következő
+Minimize all = Mind kis méretre
 Show all = Mind látszik
 An icon each = Külön ikon
 Scrolling over an app = Görgetés egy alkalmazás felett

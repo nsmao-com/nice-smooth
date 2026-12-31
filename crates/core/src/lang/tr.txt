@@ -797,6 +797,7 @@ Middle-click to close an app = Orta tıkla uygulamayı kapat
 Closes all its windows instead of opening a new one = Yeni pencere açmak yerine tüm pencerelerini kapatır
 Several windows of an app = Bir uygulamanın birden çok penceresi
 Next one = Sonraki
+Minimize all = Tümünü küçült
 Show all = Tümünü göster
 An icon each = Her birine simge
 Scrolling over an app = Uygulama üzerinde kaydırma

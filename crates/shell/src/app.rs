@@ -578,6 +578,7 @@ pub struct App {
     writer: store::Writer,
     lister: wins::Lister,
     pub desktop: taskbar::Desktop,
+    pub minimized_groups: taskbar::Desktop,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -840,6 +841,7 @@ impl App {
             writer,
             lister: wins::Lister::default(),
             desktop: taskbar::Desktop::default(),
+            minimized_groups: taskbar::Desktop::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
@@ -3755,6 +3757,7 @@ impl App {
         let changed = tasks != st.tasks || list != st.wins;
         if changed {
             let stacked: Vec<_> = list.iter().map(|w| (w.hwnd, w.pid)).collect();
+            self.minimized_groups.retain_group_windows(&stacked);
             st.icons.borrow_mut().retain(|key, _| crate::icons::window_source(key).is_none_or(|(pid, hwnd, id)| stacked.contains(&(hwnd, pid)) && owner.get(&hwnd).is_some_and(|app| app == id)));
             smooth_core::tasks::track_opening(&mut st.opening_order, &stacked);
             self.dirty |= topic::APPS;
@@ -5447,6 +5450,9 @@ impl App {
         }
         if was.bar.open_on_screen != now.bar.open_on_screen || was.bar.open_here != now.bar.open_here {
             self.placements.clear();
+        }
+        if was.bar.several != now.bar.several {
+            self.minimized_groups = taskbar::Desktop::default();
         }
         // Also update the work area after resetting the page or reloading a hand-edited gap.
         if was.bar.backing == now.bar.backing && was.bar.clearance() != now.bar.clearance() {

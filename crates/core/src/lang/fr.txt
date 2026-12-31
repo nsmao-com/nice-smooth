@@ -793,6 +793,7 @@ Middle-click to close an app = Clic molette pour fermer une app
 Closes all its windows instead of opening a new one = Ferme toutes ses fenêtres au lieu d'en ouvrir une nouvelle
 Several windows of an app = Plusieurs fenêtres d'une application
 Next one = Suivante
+Minimize all = Tout réduire
 Show all = Tout afficher
 An icon each = Une icône chacune
 Scrolling over an app = Molette sur une application

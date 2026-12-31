@@ -795,6 +795,7 @@ Middle-click to close an app = 中クリックでアプリを閉じる
 Closes all its windows instead of opening a new one = 新しいウィンドウを開く代わりに、すべてのウィンドウを閉じる
 Several windows of an app = アプリに複数のウィンドウがあるとき
 Next one = 次へ
+Minimize all = すべて最小化
 Show all = すべて表示
 An icon each = 個別のアイコン
 Scrolling over an app = アプリの上でスクロール

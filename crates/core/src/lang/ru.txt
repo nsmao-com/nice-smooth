@@ -797,6 +797,7 @@ Middle-click to close an app = Закрывать средней кнопкой 
 Closes all its windows instead of opening a new one = Закрывает все окна вместо открытия нового
 Several windows of an app = Несколько окон приложения
 Next one = Следующее
+Minimize all = Свернуть все
 Show all = Показать все
 An icon each = Свой значок
 Scrolling over an app = Прокрутка над приложением

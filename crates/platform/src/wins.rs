@@ -374,6 +374,12 @@ pub fn exists(h: isize) -> bool {
 fn preview_matches(h: isize, owner: u32) -> bool {
     owner != 0 && exists(h) && !elsewhere(h) && window_pid(hwnd(h), &class(hwnd(h))) == owner
 }
+pub(crate) fn show_group_member(h: isize, owner: u32, hide: bool) -> bool {
+    if !preview_matches(h, owner) || minimized(h) == hide {
+        return false;
+    }
+    unsafe { ShowWindowAsync(hwnd(h), if hide { SW_MINIMIZE } else { SW_RESTORE }).as_bool() }
+}
 /// Use the window's own command, so apps that minimize to their tray can do so.
 pub fn minimize_preview(h: isize, owner: u32) -> bool {
     if !preview_matches(h, owner) || minimized(h) {

@@ -797,6 +797,7 @@ Middle-click to close an app = Nhấp chuột giữa để đóng ứng dụng
 Closes all its windows instead of opening a new one = Đóng tất cả các cửa sổ của nó thay vì mở một cửa sổ mới
 Several windows of an app = Nhiều cửa sổ của một ứng dụng
 Next one = Kế tiếp
+Minimize all = Thu nhỏ hết
 Show all = Hiện tất cả
 An icon each = Mỗi cái một biểu tượng
 Scrolling over an app = Cuộn trên ứng dụng

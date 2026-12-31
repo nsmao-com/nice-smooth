@@ -796,6 +796,7 @@ Middle-click to close an app = Zavřít aplikaci prostředním tlačítkem
 Closes all its windows instead of opening a new one = Zavře všechna její okna místo otevření nového
 Several windows of an app = Více oken jedné aplikace
 Next one = Další
+Minimize all = Sbalit vše
 Show all = Zobrazit všechna
 An icon each = Každé má ikonu
 Scrolling over an app = Kolečko nad aplikací

@@ -45,8 +45,8 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
-    /// An app with several windows: a click goes to the next one, shows all to choose from, or each has its own icon.
-    Several { Next, Show, Apart }
+    /// A grouped click cycles, opens previews, or minimises the active group. Apart gives each window its own icon.
+    Several { Next, Show, Minimize, Apart }
 );
 choice!(
     /// Which apps show their windows while somebody points at them.
@@ -3010,6 +3010,9 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let c = Config::parse("[bar]\npreview_order = 'oldest'");
         assert_eq!((c.bar.previews, c.bar.preview_delay), (Previews::Always, 250));
         assert_eq!((c.bar.several, c.bar.wheel, c.general.switch_close), (Several::Next, Wheel::Nothing, false));
+        let group = Config::parse("[bar]\nseveral = 'minimize'");
+        assert_eq!(group.bar.several, Several::Minimize);
+        assert_eq!(Config::parse(&group.text().unwrap()), group);
         let c = Config::parse("[general]\nswitch_close = true\n[bar]\nhover_previews = 'multiple'\npreview_delay = 2000\nclick_previews = true\nwheel_windows = true");
         assert_eq!(c.bar.preview_delay, 1000);
         assert_eq!((c.bar.several, c.bar.wheel, c.general.switch_close), (Several::Show, Wheel::Windows, true));

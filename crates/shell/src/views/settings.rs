@@ -1594,7 +1594,11 @@ fn apps(l: &mut List) {
         picks!(cfg.bar.open_on_screen, bar.open_on_screen; tr("Off") => OpenOnScreen::Off, tr("New windows") => OpenOnScreen::New, tr("All windows") => OpenOnScreen::All),
     );
     l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-    l.pick(tr("Several windows of an app"), "", picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("An icon each") => Several::Apart));
+    l.pick(
+        tr("Several windows of an app"),
+        "",
+        picks!(cfg.bar.several, bar.several; tr("Next one") => Several::Next, tr("Show all") => Several::Show, tr("Minimize all") => Several::Minimize, tr("An icon each") => Several::Apart),
+    );
     if cfg.bar.several == Several::Apart {
         l.toggle(tr("Titles next to the icons"), tr("While there is room for them"), cfg.bar.titles, |c| c.bar.titles ^= true);
     }
@@ -2681,6 +2685,18 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::BorderWidth))));
         let reset = st.cfg.reset(keys_of(Page::Look));
         assert_eq!((reset.look, reset.bar.island_gap), (Look::default(), 8));
+    }
+    #[test]
+    fn group_minimising_is_an_independent_app_choice() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.settings_group = 1;
+        let spots = easel.draw(&st, screen(900.), (612., 3400.), |ui| body(ui, Page::Apps)).spots;
+        let choice = spots.iter().find(|s| s.detail == tr("Several windows of an app") && s.label == tr("Minimize all")).unwrap();
+        let Act::Set(set) = &choice.act else { panic!() };
+        set(&mut st.cfg);
+        assert_eq!(st.cfg.bar.several, Several::Minimize);
+        assert_eq!(st.cfg.reset(keys_of(Page::Apps)).bar.several, Several::Next);
     }
     #[test]
     fn clicked_screen_choices_change_only_the_placement_policy() {

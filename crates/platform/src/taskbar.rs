@@ -63,8 +63,8 @@ pub fn toggle_desktop() -> bool {
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
 }
 
-/// When Explorer is not the shell, remember only windows we put away, in
-/// front-to-back order. The process id guards against recycled window handles.
+/// Remember only windows we put away, in front-to-back order. The process
+/// id guards against recycled handles. App groups use a separate instance.
 #[derive(Default)]
 pub struct Desktop(Vec<(isize, u32)>);
 
@@ -97,6 +97,28 @@ impl Desktop {
             }
             unsafe { ShowWindowAsync(window, if hide { SW_MINIMIZE } else { SW_RESTORE }).as_bool() }
         })
+    }
+
+    pub fn retain_group_windows(&mut self, live: &[(isize, u32)]) {
+        self.0.retain(|id| live.contains(id));
+    }
+
+    /// None means the ordinary click should bring a single window forward.
+    pub fn group(&mut self, windows: &[&crate::wins::Win], hide: bool) -> Option<bool> {
+        let here: Vec<_> = windows.iter().filter(|w| !crate::wins::elsewhere(w.hwnd)).map(|w| ((w.hwnd, w.pid), crate::wins::minimized(w.hwnd))).collect();
+        self.apply_group(&here, hide, |(h, owner), hide| crate::wins::show_group_member(h, owner, hide))
+    }
+
+    fn apply_group(&mut self, here: &[((isize, u32), bool)], hide: bool, show: impl FnMut((isize, u32), bool) -> bool) -> Option<bool> {
+        let visible = here.iter().any(|(_, minimized)| !minimized);
+        if visible != hide || !hide && !here.iter().any(|(id, _)| self.0.contains(id)) {
+            return None;
+        }
+        if hide {
+            // Replace this group's previous snapshot, not another app's.
+            self.0.retain(|old| !here.iter().any(|(id, _)| id == old));
+        }
+        Some(self.apply(here, show))
     }
 
     fn apply(&mut self, here: &[((isize, u32), bool)], mut show: impl FnMut((isize, u32), bool) -> bool) -> bool {
@@ -610,6 +632,31 @@ mod tests {
         assert_eq!(kept_depth(screen, RECT { bottom: 820, ..screen }, top), None);
         assert_eq!(kept_depth(screen, work, RECT { right: -1860, ..screen }), None);
         assert_eq!(kept_depth(screen, work, RECT { top: 880, bottom: 940, ..screen }), None);
+    }
+
+    #[test]
+    fn group_click_only_restores_its_own_minimised_windows() {
+        let mut group = Desktop::default();
+        let (a, b, c, old, other) = ((1, 10), (2, 20), (3, 30), (4, 40), (5, 50));
+        let visible = [(a, false), (old, true), (b, false), (c, false)];
+        assert_eq!(group.apply_group(&visible, false, |_, _| panic!()), None);
+        assert_eq!(group.apply_group(&visible, true, |id, hide| hide && id != old), Some(true));
+        assert_eq!(group.apply_group(&[(other, false)], true, |_, hide| hide), Some(true));
+        group.retain_group_windows(&[a, b, (3, 31), old, other]);
+        let hidden = [(old, true), ((3, 31), true), (a, true), (b, true)];
+        let mut restored = vec![];
+        assert_eq!(
+            group.apply_group(&hidden, false, |id, hide| {
+                restored.push(id);
+                !hide
+            }),
+            Some(true)
+        );
+        assert_eq!(restored, [b, a]);
+        assert_eq!(group.0, [other]);
+        assert_eq!(group.apply_group(&hidden, false, |_, _| panic!()), None);
+        assert_eq!(group.apply_group(&visible, true, |id, _| id != b), Some(false));
+        assert!(!group.0.contains(&b));
     }
 
     #[test]

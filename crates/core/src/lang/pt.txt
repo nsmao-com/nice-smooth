@@ -801,6 +801,7 @@ Middle-click to close an app = Fechar aplicativo com o botão do meio
 Closes all its windows instead of opening a new one = Fecha todas as janelas dele em vez de abrir uma nova
 Several windows of an app = Várias janelas de um aplicativo
 Next one = Próxima
+Minimize all = Minimizar tudo
 Show all = Mostrar todas
 An icon each = Um ícone cada
 Scrolling over an app = Roda sobre uma aplicação

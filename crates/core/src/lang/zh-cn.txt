@@ -795,6 +795,7 @@ Middle-click to close an app = 中键点击关闭应用
 Closes all its windows instead of opening a new one = 关闭该应用的所有窗口
 Several windows of an app = 同一应用的多个窗口
 Next one = 下一个
+Minimize all = 全部最小化
 Show all = 全部显示
 An icon each = 各有图标
 Scrolling over an app = 在应用上滚动

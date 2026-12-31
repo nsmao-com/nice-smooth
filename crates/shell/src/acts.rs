@@ -27,22 +27,52 @@ enum Launch {
     Admin,
 }
 
-/// An active app with several windows cycles to the back. Only a second
-/// click on a single window can minimise it, never a request to bring it over.
-fn window_click(windows: &[isize], active: Option<isize>, bring: impl FnOnce(isize) -> bool) -> (isize, bool) {
-    let front = active.is_some_and(|h| windows.contains(&h));
-    let target = if front { windows[windows.len() - 1] } else { windows[0] };
-    let across = bring(target);
-    (target, front && windows.len() == 1 && !across)
+#[derive(Debug, PartialEq, Eq)]
+enum WindowClick {
+    Bring(isize),
+    Minimize(isize),
+    MinimizeGroup,
+    RestoreGroupOrBring(isize),
+}
+
+/// A request to bring a window across screens must never minimise it.
+fn window_click(windows: &[isize], active: Option<isize>, several: Several, bring: impl FnOnce(isize) -> bool) -> WindowClick {
+    let active = active.filter(|h| windows.contains(h));
+    let group = several == Several::Minimize;
+    let target = match active {
+        Some(h) if group => h,
+        Some(_) => windows[windows.len() - 1],
+        None => windows[0],
+    };
+    if bring(target) {
+        WindowClick::Bring(target)
+    } else if group && windows.len() > 1 {
+        if active.is_some() {
+            WindowClick::MinimizeGroup
+        } else {
+            WindowClick::RestoreGroupOrBring(target)
+        }
+    } else if active.is_some() && windows.len() == 1 {
+        WindowClick::Minimize(target)
+    } else {
+        WindowClick::Bring(target)
+    }
 }
 
 #[test]
 fn clicked_screen_brings_an_active_window_instead_of_minimising_it() {
-    assert_eq!(window_click(&[7], Some(7), |_| true), (7, false));
-    assert_eq!(window_click(&[7], Some(7), |_| false), (7, true));
-    assert_eq!(window_click(&[7], None, |_| false), (7, false));
-    assert_eq!(window_click(&[7, 8, 9], Some(7), |h| h == 9), (9, false));
-    assert_eq!(window_click(&[7, 8, 9], Some(2), |_| false), (7, false));
+    for mode in [Several::Next, Several::Minimize, Several::Apart, Several::Show] {
+        assert_eq!(window_click(&[7], Some(7), mode, |_| true), WindowClick::Bring(7));
+        assert_eq!(window_click(&[7], Some(7), mode, |_| false), WindowClick::Minimize(7));
+        assert_eq!(window_click(&[7], None, mode, |_| false), WindowClick::Bring(7));
+    }
+    assert_eq!(window_click(&[7, 8, 9], Some(2), Several::Next, |_| false), WindowClick::Bring(7));
+    assert_eq!(window_click(&[7, 8, 9], Some(7), Several::Next, |h| h == 9), WindowClick::Bring(9));
+    assert_eq!(window_click(&[7, 8, 9], Some(7), Several::Next, |_| false), WindowClick::Bring(9));
+    assert_eq!(window_click(&[7, 8, 9], Some(8), Several::Minimize, |h| h == 8), WindowClick::Bring(8));
+    assert_eq!(window_click(&[7, 8, 9], Some(8), Several::Minimize, |_| false), WindowClick::MinimizeGroup);
+    assert_eq!(window_click(&[7, 8, 9], Some(2), Several::Minimize, |_| false), WindowClick::RestoreGroupOrBring(7));
+    assert_eq!(window_click(&[7, 8, 9], None, Several::Minimize, |_| true), WindowClick::Bring(7));
 }
 
 fn desk_target(now: isize, by: isize, count: isize, wrap: bool) -> isize {
@@ -314,7 +344,12 @@ impl App {
                     self.open(w, Some(at.monitor), Some(at.from))
                 }
             }
-            Act::App(id) if at.slot == Slot::Pop && matches!(self.panel(), Some(What::BarFolder(_))) && self.st.cfg.bar.several != Several::Next && self.windows_of(&id, at.monitor).len() > 1 => {
+            Act::App(id)
+                if at.slot == Slot::Pop
+                    && matches!(self.panel(), Some(What::BarFolder(_)))
+                    && matches!(self.st.cfg.bar.several, Several::Show | Several::Apart)
+                    && self.windows_of(&id, at.monitor).len() > 1 =>
+            {
                 let from = self.shown.panel.as_ref().map(|p| p.from);
                 self.open(What::Windows(id), Some(at.monitor), from)
             }
@@ -337,7 +372,7 @@ impl App {
                 let song = self.st.track.as_ref().map_or("", |t| &t.title);
                 self.bring(&id, smooth_core::tasks::playing(song, &own, self.st.active));
             }
-            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w], at.monitor),
+            Act::One(id, w) => self.turn_to(&self.st.icon_of(&id, w), &[w], at.monitor, Several::Apart),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, Launch::Start(at.monitor)),
             Act::Admin(id) => self.launch(id, Launch::Admin),
@@ -1385,7 +1420,8 @@ impl App {
             }
             return self.launch(id.to_string(), Launch::Bar(at.monitor));
         }
-        self.turn_to(id, &w, at.monitor);
+        let button = at.slot == Slot::Bar(Island::Apps) || at.slot == Slot::Pop && matches!(self.panel(), Some(What::BarFolder(_) | What::Widget(Island::Apps)));
+        self.turn_to(id, &w, at.monitor, if button { self.st.cfg.bar.several } else { Several::Next });
     }
     /// Even if Windows refuses a move, a click on another screen should not
     /// minimise the very window the user is asking to bring over.
@@ -1404,17 +1440,35 @@ impl App {
         true
     }
     /// The same for some windows, front to back, and the picture they share.
-    fn turn_to(&mut self, id: &str, w: &[isize], monitor: isize) {
+    fn turn_to(&mut self, id: &str, w: &[isize], monitor: isize, several: Several) {
         let active = Some(self.st.active).filter(|h| w.contains(h) && !wins::minimized(*h));
-        let (target, minimize) = window_click(w, active, |h| self.move_clicked(h, monitor));
-        if minimize {
-            self.close(false);
-            self.poke(id, Poke::Dip);
-            wins::minimize(target);
-        } else {
-            self.activate_choice(target);
-            self.close(false);
-            self.poke(id, Poke::Hop(STEP));
+        let click = window_click(w, active, several, |h| self.move_clicked(h, monitor));
+        if matches!(click, WindowClick::MinimizeGroup | WindowClick::RestoreGroupOrBring(_)) && !self.run.hands_off {
+            let minimize = click == WindowClick::MinimizeGroup;
+            self.end_peek();
+            if let Some(ok) = self.minimized_groups.group(&self.st.windows_on(id, monitor), minimize) {
+                self.close(false);
+                self.poke(id, if minimize { Poke::Dip } else { Poke::Hop(STEP) });
+                if !ok {
+                    self.say(&self.st.app_name(id), tr("Windows did not allow it"));
+                }
+                return;
+            }
+        }
+        match click {
+            WindowClick::Minimize(target) => {
+                self.close(false);
+                self.poke(id, Poke::Dip);
+                if !self.run.hands_off {
+                    wins::minimize(target);
+                }
+            }
+            WindowClick::MinimizeGroup => self.close(false),
+            WindowClick::Bring(target) | WindowClick::RestoreGroupOrBring(target) => {
+                self.activate_choice(target);
+                self.close(false);
+                self.poke(id, Poke::Hop(STEP));
+            }
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.

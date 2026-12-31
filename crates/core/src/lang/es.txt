@@ -799,6 +799,7 @@ Middle-click to close an app = Clic central para cerrar una aplicación
 Closes all its windows instead of opening a new one = Cierra todas sus ventanas en lugar de abrir una nueva
 Several windows of an app = Varias ventanas de una aplicación
 Next one = Siguiente
+Minimize all = Minimizar todo
 Show all = Mostrar todas
 An icon each = Un icono cada una
 Scrolling over an app = Rueda sobre una aplicación
