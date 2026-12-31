@@ -2990,7 +2990,7 @@ impl App {
                 }
                 let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
                 let shared = shared(&st.apps);
-                let ids: Vec<String> = v.iter().map(|p| smooth_core::tasks::mend_pin(&p.id, &v, &apps, &shared)).collect();
+                let ids = smooth_core::tasks::start_ids(&v, &apps, &shared);
                 // The pins of the bar, which Start shows until it has its own, are on the bar anyway.
                 self.set(|c| {
                     let pins = c.bar.start_pins.get_or_insert_default();

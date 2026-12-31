@@ -239,6 +239,7 @@ pub enum Slide {
     BorderWidth,
     Colour,
     BarShadow,
+    HoverStrength,
     KeptOpacity,
     PreviewDelay,
     PreviewSize,
@@ -505,6 +506,7 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     RefreshTray,
+    TrayHideTarget,
     TrayMenu(usize),
     AppTrayMenu(String, os::tray::IconId),
     Wallpaper(String),
@@ -998,6 +1000,7 @@ impl TrayDrag {
         let target = if target == self.key {
             match &self.to {
                 TrayDrop::Among(k) | TrayDrop::Swap(k) if self.pinned => k.as_str(),
+                TrayDrop::Hide => return TrayDrop::Keep,
                 _ => return self.to.clone(),
             }
         } else {
@@ -2530,15 +2533,16 @@ impl State {
         let mut icons = self.icons.borrow_mut();
         let before = icons.len();
         icons.retain(|key, _| {
-            let app = crate::icons::window_source(key).map(|(_, _, id)| id).unwrap_or(key.as_str());
-            !ids.contains(app) && !key.strip_prefix("preview:").is_some_and(|path| ids.contains(path))
+            let app = crate::icons::window_source(key).map(|(_, _, id)| id).or_else(|| key.strip_prefix("preview:")).unwrap_or(key);
+            !ids.contains(app) && !smooth_core::tasks::link_path(app)
         });
         before != icons.len()
     }
     /// The pinned tray icons, as they would be if the one on the pointer were let go now.
     pub fn tray_pins(&self) -> Vec<usize> {
         let mut bar = std::borrow::Cow::Borrowed(&self.cfg.bar);
-        if let Some(d) = self.tray_drag.as_ref().filter(|d| d.to != TrayDrop::Keep) {
+        // Hiding is committed on release; resizing the overflow grid would move the drop target.
+        if let Some(d) = self.tray_drag.as_ref().filter(|d| !matches!(d.to, TrayDrop::Keep | TrayDrop::Hide)) {
             d.pins(bar.to_mut());
         }
         let of = |key: &String| (0..self.tray.len()).filter(|i| self.tray[*i].available() && self.tray[*i].pin_key == *key && !bar.tray_hidden.contains(key)).collect::<Vec<_>>();
@@ -3539,6 +3543,12 @@ pub mod tests {
         assert_eq!(st.tray_icons(), [2, 1, 0]);
         st.tray_drag.take().unwrap().pins(&mut st.cfg.bar);
         assert_eq!(st.cfg.bar.tray_pins, ["c"]);
+        st.tray_drag = Some(TrayDrag { key: "c".into(), pinned: true, overflow: false, to: TrayDrop::Hide });
+        assert_eq!(st.tray_pins(), [2]);
+        assert_eq!(st.tray_drag.as_ref().unwrap().over_panel(&st.cfg.bar, "c", false), TrayDrop::Keep);
+        st.tray_drag = None;
+        assert!(st.cfg.bar.tray_hidden.is_empty());
+        assert_eq!(st.tray_pins(), [2]);
     }
     #[test]
     fn missing_bar_icons_are_requested_again_only_after_the_deadline() {
@@ -3738,7 +3748,11 @@ pub mod tests {
         st.icons.borrow_mut().insert("editor".into(), Some(Bitmap::new(1, 1, vec![1; 4])));
         st.icons.borrow_mut().insert("window:7:11:editor".into(), Some(Bitmap::new(1, 1, vec![2; 4])));
         st.icons.borrow_mut().insert("tray:0".into(), Some(Bitmap::new(1, 1, vec![3; 4])));
+        for key in [r"C:\Start\Work.LNK", r"preview:C:\Start\Work.lnk", r"window:7:11:C:\Start\Work.lnk"] {
+            st.icons.borrow_mut().insert(key.into(), None);
+        }
         assert!(st.invalidate_app_icons());
+        assert_eq!(st.icons.borrow().len(), 1);
         assert!(!st.icons.borrow().contains_key("editor"));
         assert!(!st.icons.borrow().contains_key("window:7:11:editor"));
         assert!(st.icons.borrow().contains_key("tray:0"));

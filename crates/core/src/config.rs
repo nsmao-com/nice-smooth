@@ -100,7 +100,7 @@ choice!(
 );
 choice!(
     /// Placement of a notification separate from the bar. Off uses the bar's pill.
-    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight, TopIsland }
+    Corner { Off, TopLeft, TopRight, BottomLeft, BottomRight, TopIsland, TopCenter, BottomCenter }
 );
 choice!(
     /// Which limit of an account stands for all of them.
@@ -751,6 +751,7 @@ pub struct Bar {
     pub separate_pins: bool,
     /// Highlight the app button under the pointer, independently of magnification.
     pub hover_background: bool,
+    pub hover_opacity: u8,
     pub magnify: bool,
     /// Grow just the icon in the pointed-at slot, without a moving lens.
     pub single_magnify: bool,
@@ -892,6 +893,19 @@ pub struct OnScreen {
 
 impl Bar {
     pub const ALL_DRIVES: &'static str = "all";
+    pub fn hover_strength(&self) -> u8 {
+        if self.hover_background {
+            self.hover_opacity.min(100)
+        } else {
+            0
+        }
+    }
+    pub fn set_hover_strength(&mut self, strength: u8) {
+        self.hover_background = strength > 0;
+        if self.hover_background {
+            self.hover_opacity = strength.min(100);
+        }
+    }
     pub fn show_desktop_icon(&self, pointed: bool) -> bool {
         !self.desktop_invisible && (!self.desktop_on_hover || pointed)
     }
@@ -1388,8 +1402,7 @@ impl Bar {
         if self.tray_hidden.iter().any(|k| k == key) {
             self.tray_hidden.retain(|k| k != key);
         } else {
-            self.tray_pins.retain(|k| k != key);
-            self.tray_hidden.push(key.to_owned());
+            self.drop_tray(key, &TrayDrop::Hide);
         }
     }
     /// What letting go of a dragged tray icon does to the pins. The order in the panels is up to `tray_order`.
@@ -1410,7 +1423,9 @@ impl Bar {
             TrayDrop::Pin(Some(before)) if before == key => return,
             _ => self.tray_pins.retain(|k| k != key),
         }
-        if let TrayDrop::Pin(before) = to {
+        if *to == TrayDrop::Hide && !key.is_empty() && !self.tray_hidden.iter().any(|k| k == key) {
+            self.tray_hidden.push(key.to_owned());
+        } else if let TrayDrop::Pin(before) = to {
             let at = before.as_ref().and_then(|b| self.tray_pins.iter().position(|k| k == b)).unwrap_or(self.tray_pins.len());
             self.tray_pins.insert(at, key.to_owned());
             self.tray_hidden.retain(|k| k != key);
@@ -1453,6 +1468,7 @@ impl Bar {
             self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
         }
         self.shadow = self.shadow.min(100);
+        self.hover_opacity = self.hover_opacity.min(100);
         self.kept_opacity = self.kept_opacity.min(100);
         self.island_gap = self.island_gap.min(Self::ISLAND_GAP_MAX);
         self.window_gap = self.window_gap.clamp(1, 4);
@@ -1521,6 +1537,8 @@ pub enum TrayDrop {
     Swap(String),
     /// Off the bar.
     Out,
+    /// Out of the overflow panel as well, until restored in Pin icons.
+    Hide,
     /// In a panel, to the place of that one.
     Among(String),
 }
@@ -1871,6 +1889,8 @@ pub struct Alerts {
     pub message_first: bool,
     /// Outline the sender on the bar for the lifetime of its notification.
     pub highlight_sender: bool,
+    /// Briefly outline a new standalone card.
+    pub pulse: bool,
     /// Preview the next two queued messages under the top island.
     pub stack: bool,
     /// Use the Windows notification sound when a message is presented.
@@ -2084,6 +2104,7 @@ impl Default for Bar {
             icon_spacing: Bar::SPACING_DEFAULT,
             separate_pins: false,
             hover_background: true,
+            hover_opacity: 100,
             magnify: true,
             single_magnify: false,
             growth: 1.4,
@@ -2312,6 +2333,7 @@ impl Default for Alerts {
             wechat_flash: false,
             message_first: false,
             highlight_sender: false,
+            pulse: false,
             stack: false,
             sound: false,
             screen: TellOn::All,
@@ -2880,12 +2902,19 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
         assert!(!c.bar.double_click_launch && c.bar.hover_background);
+        assert_eq!(c.bar.hover_strength(), 100);
+        assert_eq!(Config::parse("[bar]\nhover_background = false").bar.hover_strength(), 0);
+        assert_eq!(Config::parse("[bar]\nhover_opacity = 200").bar.hover_opacity, 100);
         c.bar.middle_click_closes = true;
         c.bar.double_click_launch = true;
-        c.bar.hover_background = false;
+        c.bar.set_hover_strength(35);
+        assert_eq!(c.bar.hover_strength(), 35);
+        c.bar.set_hover_strength(0);
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(saved.bar.double_click_launch && !saved.bar.hover_background);
+        assert_eq!(saved.bar.hover_strength(), 0);
+        assert_eq!(saved.bar.hover_opacity, 35);
         assert!(!saved.bar.magnify);
     }
 
@@ -3024,6 +3053,14 @@ resized = ["hotspot","unknown","hotspot"]"#,
         b.drop_tray("x", &TrayDrop::Out);
         assert_eq!(b.tray_pins, ["a", "b", "c"]);
         b.drop_tray("a", &TrayDrop::Out);
+        assert_eq!(b.tray_pins, ["b", "c"]);
+        for key in ["c", "x", "c", ""] {
+            b.drop_tray(key, &TrayDrop::Hide);
+        }
+        assert_eq!(b.tray_pins, ["b"]);
+        assert_eq!(b.tray_hidden, ["c", "x"]);
+        b.drop_tray("c", &TrayDrop::Pin(None));
+        assert_eq!(b.tray_hidden, ["x"]);
         assert_eq!(b.tray_pins, ["b", "c"]);
     }
     #[test]

@@ -313,7 +313,7 @@ impl App {
         }
         let done = chosen && brings_nothing(&a);
         match a {
-            Act::None | Act::Slide(_) => {}
+            Act::None | Act::TrayHideTarget | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 let mut x = at.x;
                 // A menu of the bar has nothing to do with the panel that is open next to it.
@@ -870,7 +870,12 @@ impl App {
             Act::PreviewNotice => {
                 // Do not replace a live message, snooze button or download.
                 if self.st.toast.as_ref().is_none_or(|t| t.to == To::Preview) && self.st.code.is_none() && !self.st.waiting() {
-                    self.say(tr("Top island"), tr("Only appears for notifications"));
+                    let corner = self.st.cfg.alerts.card;
+                    if corner == smooth_core::config::Corner::TopIsland {
+                        self.say(tr("Top island"), tr("Only appears for notifications"));
+                    } else {
+                        self.say(tr("Preview"), crate::views::settings::card_position(corner));
+                    }
                     if let Some(t) = self.st.toast.as_mut() {
                         t.to = To::Preview;
                         self.notice_sound(true);

@@ -172,6 +172,13 @@ struct StartLink {
     path: PathBuf,
 }
 
+fn shortcut_label(name: &str) -> &str {
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.trim().is_empty() && ext.eq_ignore_ascii_case("lnk") => stem,
+        _ => name,
+    }
+}
+
 fn link_name(parent: Option<&IShellItem>, path: &Path) -> Option<String> {
     let display = |i: IShellItem| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }.map(take).ok();
     // Ask the folder directly instead of resolving every ancestor of each
@@ -199,7 +206,12 @@ fn start_links(localized_only: bool) -> Vec<StartLink> {
                     walk(&p, name.as_deref(), depth + 1, skip, out, localized_only);
                 }
             } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("url") || read_links && ["lnk", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                out.extend(shown(&p).map(|name| StartLink { name, folder: folder.map(str::to_string), path: p }));
+                if let Some(mut name) = shown(&p) {
+                    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                        name.truncate(shortcut_label(&name).len());
+                    }
+                    out.push(StartLink { name, folder: folder.map(str::to_string), path: p });
+                }
             }
         }
     }
@@ -347,6 +359,8 @@ pub fn installed() -> Vec<App> {
                 if a.id.contains('!') {
                     a.place = get(&PACKAGE_PLACE);
                     a.remove = removable(get(&PACKAGE_NAME));
+                } else {
+                    a.name.truncate(shortcut_label(&a.name).len());
                 }
                 let args = get(&PKEY_Link_Arguments);
                 a.uninstall_only = !a.id.contains('!') && uninstall_only(&a.target, &args);
@@ -614,20 +628,25 @@ fn shortcut_icon(path: &str, px: i32) -> Option<Pixels> {
     if !link_path(link) || !smooth_core::jumps::drive_path(path) || !crate::stats::fixed_drive(path.chars().next()?) {
         return None;
     }
-    let (file, index) = if link.extension()?.eq_ignore_ascii_case("url") {
+    if link.extension()?.eq_ignore_ascii_case("url") {
         let text = internet_shortcut(link)?;
         let (file, index) = internet_icon(&text)?;
-        (file.to_owned(), index)
-    } else {
-        unsafe {
-            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-            l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
-            let (mut file, mut index) = ([0u16; 4096], 0);
-            l.GetIconLocation(&mut file, &mut index).ok()?;
-            (crate::util::text(&file), index)
+        return jump_icon(&expand_run(file)?, index, px);
+    }
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(path), STGM_READ).ok()?;
+        let (mut file, mut index) = ([0u16; 4096], 0);
+        if l.GetIconLocation(&mut file, &mut index).is_ok() && file[0] != 0 {
+            if let Some(icon) = expand_run(&crate::util::text(&file)).and_then(|file| jump_icon(&file, index, px)) {
+                return Some(icon);
+            }
         }
-    };
-    jump_icon(&expand_run(&file)?, index, px)
+        // Read the stored target without resolving or launching the shortcut.
+        file.fill(0);
+        l.GetPath(&mut file, std::ptr::null_mut(), 0).ok()?;
+        jump_icon(&expand_run(&crate::util::text(&file))?, 0, px)
+    }
 }
 
 /// The icon of an app id or of any file. `px` is the wanted size in pixels, `light` what it is to be seen on.
@@ -1439,6 +1458,12 @@ mod tests {
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
     }
     #[test]
+    fn only_the_final_shortcut_extension_is_hidden() {
+        for (name, label) in [("音乐.v2.LnK", "音乐.v2"), ("a.lnk.lnk", "a.lnk"), ("foo.lnk.exe", "foo.lnk.exe"), (".lnk", ".lnk"), ("演示", "演示")] {
+            assert_eq!(shortcut_label(name), label);
+        }
+    }
+    #[test]
     fn a_shortcut_of_a_program_without_an_icon_has_none_either() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let windows = std::env::var("SystemRoot").unwrap();
@@ -1460,6 +1485,12 @@ mod tests {
         assert!(has_icon(&custom.to_string_lossy()), "the shortcut names an icon of its own");
         let explorer = jump_icon(&format!(r"{windows}\explorer.exe"), 0, 64).unwrap();
         assert_eq!(shortcut_icon(&custom.to_string_lossy(), 64).as_ref(), Some(&explorer));
+        let profile = dir.join("Work.LNK");
+        write_link(&profile, &format!(r"{windows}\explorer.exe"), "/e", "").unwrap();
+        assert_eq!(shortcut_icon(&profile.to_string_lossy(), 64).as_ref(), Some(&explorer));
+        assert_eq!(preview(&profile.to_string_lossy(), 64).as_ref(), Some(&explorer));
+        assert!(shortcut_icon(&bare.to_string_lossy(), 64).is_none());
+        assert!(shortcut_icon(r"\\server\share\app.lnk", 64).is_none());
         let game = dir.join("Play.URL");
         let text = "\u{feff}[InternetShortcut]\r\nURL=com.epicgames.launcher://apps/x\r\nIconIndex=0\r\nIconFile=\"%SystemRoot%\\explorer.exe\"";
         std::fs::write(&game, text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()).unwrap();

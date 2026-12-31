@@ -2,7 +2,7 @@
 use super::bar::{battery_color, battery_glyph, device_color, device_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{SoundPreset, Theme, Tile};
+use smooth_core::config::{Island, SoundPreset, Theme, Tile, TrayDrop};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::net::{AccessIssue, Bluetooth, Wifi};
@@ -102,14 +102,42 @@ fn icons_behind_the_arrow_take_no_more_room_than_they_need() {
     assert_eq!([0, 1, 5, 6, 7, 11, 16, 20, 40].map(shape), [(1, 0), (1, 1), (5, 1), (3, 2), (4, 2), (6, 2), (6, 3), (5, 4), (6, 7)]);
     assert!((6..25).all(|n| n % across(n) != 1), "none is alone in the last row");
 }
+const TRAY_FOOT: f32 = 36.;
 pub fn tray_size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = super::bar::other_tray(st, ctx).len().max(1);
     let height = n.div_ceil(across(n)) as f32 * 42.0 + 14.0;
-    (across(n) as f32 * 42.0 + 14.0, height.min(crate::layout::popover_room(st, ctx).max(56.)))
+    let room = crate::layout::popover_room(st, ctx).max(56.);
+    let extra = if room >= 56. + TRAY_FOOT { TRAY_FOOT } else { 0. };
+    ((across(n) as f32 * 42.0 + 14.0).max(140.), (height + extra).min(room))
 }
 pub fn tray_panel(ui: &mut Ui) {
     let icons = super::bar::other_tray(ui.st, ui.ctx);
     let mut a = ui.p.area().inset(7.0, 7.0);
+    if a.h >= 42. + TRAY_FOOT {
+        let mut bar = a.cut_bottom(TRAY_FOOT);
+        bar.cut_top(4.);
+        if let Some(d) = &ui.st.tray_drag {
+            let label = tr("Hide this icon");
+            let kind = if d.to == TrayDrop::Hide { Kind::Primary } else { Kind::Normal };
+            let width = ui.p.measure(label, 13., 600);
+            if width + 16. <= bar.w {
+                ui.button(bar, (width + 38. <= bar.w).then_some(g::HIDE), label, kind, Act::TrayHideTarget);
+            } else {
+                ui.button(bar, Some(g::HIDE), "", kind, Act::TrayHideTarget).label = label.into();
+            }
+        } else {
+            let pin = bar.cut_right(32.);
+            bar.cut_right(4.);
+            let label = tr("Memory");
+            let act = Act::Open(What::Widget(Island::Memory));
+            if ui.p.measure(label, 13., 600) + 38. <= bar.w {
+                ui.button(bar, Some(g::MEMORY), label, Kind::Quiet, act);
+            } else {
+                ui.icon_button(bar, g::MEMORY, label, act);
+            }
+            ui.icon_button(pin, g::PIN, tr("Pin icons"), Act::Open(What::Quick(Quick::Tray)));
+        }
+    }
     let cols = across(icons.len());
     let height = icons.len().div_ceil(cols) as f32 * 42.;
     if height > a.h {
@@ -1802,6 +1830,15 @@ mod tests {
             let out = easel.draw(&st, ctx, panel, |ui| if arrow { tray_panel(ui) } else { draw(ui, Quick::Main) });
             let (area, height) = out.body.unwrap();
             assert!(area.h > 0. && area.h < height && area.bottom() <= panel.1);
+            if arrow {
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Widget(Island::Memory))) && s.r.y > area.bottom()));
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Quick(Quick::Tray)))));
+                st.tray_drag = Some(TrayDrag { key: "c".into(), pinned: false, overflow: true, to: TrayDrop::Hide });
+                let dragging = easel.draw(&st, ctx, panel, tray_panel);
+                assert_eq!(dragging.body, out.body);
+                assert!(dragging.spots.iter().any(|s| matches!(s.act, Act::TrayHideTarget) && s.r.y > area.bottom()));
+                st.tray_drag = None;
+            }
             let rows = easel.draw(&st, ctx, (area.w, height), |ui| if arrow { tray_body(ui) } else { body(ui, Quick::Main) });
             let buttons: Vec<_> = rows.spots.iter().filter(|s| matches!(s.act, Act::Tray(_))).collect();
             assert_eq!(buttons.len(), count);

@@ -583,6 +583,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.icon_spacing",
             "bar.separate_pins",
             "bar.hover_background",
+            "bar.hover_opacity",
             "bar.magnify",
             "bar.single_magnify",
             "bar.growth",
@@ -677,6 +678,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.wechat_flash",
             "alerts.message_first",
             "alerts.highlight_sender",
+            "alerts.pulse",
             "alerts.stack",
             "alerts.sound",
             "alerts.screen",
@@ -1692,7 +1694,8 @@ fn apps(l: &mut List) {
     l.amount(tr("App icon size"), &format!("{} px", size as u32), (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), Slide::IconSize);
     let spacing = cfg.bar.icon_spacing;
     l.amount(tr("App icon spacing"), &format!("{} px", spacing as u32), (spacing - Bar::SPACING_MIN) / (Bar::SPACING_MAX - Bar::SPACING_MIN), Slide::IconSpacing);
-    l.toggle(tr("Hover background"), "", cfg.bar.hover_background, |c| c.bar.hover_background ^= true);
+    let hover = cfg.bar.hover_strength();
+    l.amount(tr("Hover background"), &percent(hover), hover as f32 / 100.0, Slide::HoverStrength);
     l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
     if cfg.bar.magnify {
         l.toggle(tr("Only the hovered icon"), "", cfg.bar.single_magnify, |c| c.bar.single_magnify ^= true);
@@ -1981,6 +1984,18 @@ fn search(l: &mut List) {
     l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
 }
 
+pub(crate) fn card_position(c: Corner) -> &'static str {
+    match c {
+        Corner::TopLeft => tr("Top left"),
+        Corner::TopCenter => tr("Top center"),
+        Corner::TopRight => tr("Top right"),
+        Corner::BottomLeft => tr("Bottom left"),
+        Corner::BottomCenter => tr("Bottom center"),
+        Corner::BottomRight => tr("Bottom right"),
+        _ => tr("Notifications"),
+    }
+}
+
 fn alerts(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1994,11 +2009,13 @@ fn alerts(l: &mut List) {
         Corner::Off | Corner::TopIsland => Corner::BottomRight,
         c => c,
     };
-    let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), (tr("Top island"), Some(Corner::TopIsland)), (tr("Corner"), Some(corner))];
+    let places = [(tr("Off"), None), (tr("Pill"), Some(Corner::Off)), (tr("Top island"), Some(Corner::TopIsland)), (tr("Card"), Some(corner))];
     l.pick(tr("Show new ones"), "", &places.map(|(name, p)| (name, p == place, set(p))));
     if place == Some(corner) {
-        let corners = [("↖", Corner::TopLeft), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↘", Corner::BottomRight)];
-        l.pick(tr("Corner"), "", &corners.map(|(symbol, c)| (symbol, place == Some(c), set(Some(c)))));
+        let corners = [("↖", Corner::TopLeft), ("↑", Corner::TopCenter), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↓", Corner::BottomCenter), ("↘", Corner::BottomRight)];
+        l.pick(tr("Position"), "", &corners.map(|(symbol, c)| (symbol, place == Some(c), set(Some(c)))));
+        l.button(tr("Notifications"), card_position(corner), tr("Preview"), Act::PreviewNotice);
+        l.toggle(tr("Pulse the card outline"), "", cfg.alerts.pulse, |c| c.alerts.pulse ^= true);
     } else if place == Some(Corner::TopIsland) {
         l.button(tr("Top island"), tr("Only appears for notifications"), tr("Preview"), Act::PreviewNotice);
         l.toggle(tr("Stack incoming notifications"), tr("Up to three at a time"), cfg.alerts.stack, |c| c.alerts.stack ^= true);
@@ -3019,14 +3036,19 @@ mod tests {
         assert!(st.cfg.alerts.stack);
         select(&mut st, tr("Show message first"));
         assert!(st.cfg.alerts.message_first);
-        select(&mut st, tr("Corner"));
+        select(&mut st, tr("Card"));
+        assert!(!st.cfg.alerts.pulse);
+        select(&mut st, tr("Pulse the card outline"));
+        assert!(st.cfg.alerts.pulse);
+        assert!(!st.cfg.reset(keys_of(Page::Alerts)).alerts.pulse);
         assert!(!paint(&st).iter().any(|s| s.label == tr("Show message first")));
         assert!(!paint(&st).iter().any(|s| s.label == tr("Stack incoming notifications")));
-        for (symbol, corner) in [("↖", Corner::TopLeft), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↘", Corner::BottomRight)] {
+        for (symbol, corner) in [("↖", Corner::TopLeft), ("↑", Corner::TopCenter), ("↗", Corner::TopRight), ("↙", Corner::BottomLeft), ("↓", Corner::BottomCenter), ("↘", Corner::BottomRight)]
+        {
             select(&mut st, symbol);
             assert_eq!(st.cfg.alerts.card, corner);
+            assert!(paint(&st).iter().any(|s| matches!(s.act, Act::PreviewNotice)));
         }
-        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::PreviewNotice)));
         select(&mut st, tr("Pill"));
         assert!(st.cfg.alerts.in_pill && st.cfg.alerts.card == Corner::Off);
         select(&mut st, tr("Off"));

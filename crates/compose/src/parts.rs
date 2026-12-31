@@ -49,6 +49,7 @@ pub struct Frame {
     line: f32,
     /// Where it stands, and until when it can be seen if it is on its way out.
     at: Cell<Option<(Rect, Option<Instant>)>>,
+    opacity: Cell<f32>,
 }
 
 impl Frame {
@@ -64,7 +65,7 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, at: Cell::new(None), opacity: Cell::new(0.) };
         f.color(gfx, col)?;
         Ok(f)
     }
@@ -90,11 +91,18 @@ impl Frame {
     /// An explicit start avoids inheriting a previous frame's position when
     /// several targets are submitted before the compositor presents a frame.
     pub fn go_from(&self, from: Option<Rect>, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.move_to(from, r, radius, on, time, 1.0)
+    }
+    pub fn go_at_opacity(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration, opacity: f32) -> Result<()> {
+        self.move_to(None, r, radius, on, time, opacity)
+    }
+    fn move_to(&self, from: Option<Rect>, r: Rect, radius: f32, on: Option<Spring>, time: Duration, opacity: f32) -> Result<()> {
         let (was, shown) = (self.seen(), self.at().is_some());
-        self.at.set(Some((r, None)));
-        if !shown {
-            fade(&self.visual, None, 1.0, time, Duration::ZERO)?;
+        if !shown || self.opacity.get() != opacity {
+            fade(&self.visual, None, opacity, time, Duration::ZERO)?;
+            self.opacity.set(opacity);
         }
+        self.at.set(Some((r, None)));
         if was == Some(r) {
             return Ok(());
         }

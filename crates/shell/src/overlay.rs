@@ -1594,7 +1594,11 @@ impl Overlay {
         if let Some(s) = panels.into_iter().find(|s| s.rect.contains(x, y)) {
             let (x, y) = (x - s.rect.x, y - s.rect.y);
             if let Some(place) = s.page.hit(x, y) {
-                let Some(target) = s.page.spot(place).and_then(|spot| spot.drag.as_deref()) else { return TrayDrop::Keep };
+                let Some(spot) = s.page.spot(place) else { return TrayDrop::Keep };
+                if matches!(spot.act, Act::TrayHideTarget) {
+                    return TrayDrop::Hide;
+                }
+                let Some(target) = spot.drag.as_deref() else { return TrayDrop::Keep };
                 let centre = s.page.place(place).is_some_and(|r| r.inset(r.w * 0.22, r.h * 0.22).contains(x, y));
                 return st.tray_drag.as_ref().map_or(TrayDrop::Keep, |drag| drag.over_panel(&st.cfg.bar, target, centre));
             }
@@ -3230,7 +3234,8 @@ mod tests {
             s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
             let from = s.island(Island::Pill).unwrap();
             let panel = Some(Panel { what: What::Widget(Island::Tray), monitor: 1, from });
-            s.refresh(&st, motion, &Shown { panel, ..Default::default() }, views::topic::ALL)?;
+            let shown = Shown { panel, ..Default::default() };
+            s.refresh(&st, motion, &shown, views::topic::ALL)?;
             let slot = if floating || split { Slot::Pop } else { Slot::Bar(Island::Pill) };
             let tray = s.surface(slot).unwrap();
             assert_eq!(tray.what, What::Widget(Island::Tray));
@@ -3247,6 +3252,16 @@ mod tests {
             assert_eq!(bounds, s.on_desktop((r.cx(), r.cy()), r).2);
             assert!(bounds.left < 0);
             assert_eq!((bounds.right - bounds.left, bounds.bottom - bounds.top), (57, 57));
+            let before = tray.rect;
+            st.tray_drag = Some(TrayDrag { key: "chat".into(), pinned: false, overflow: true, to: TrayDrop::Keep });
+            s.refresh(&st, motion, &shown, views::topic::TRAY)?;
+            let tray = s.surface(slot).unwrap();
+            assert_eq!(tray.rect, before);
+            let hide = tray.page.out.spots.iter().find(|p| matches!(p.act, Act::TrayHideTarget)).unwrap().r;
+            let target = (before.x + hide.cx(), before.y + hide.cy());
+            assert_eq!(s.tray_drop(&st, target, "chat", false), TrayDrop::Hide);
+            assert_ne!(s.tray_drop(&st, (r.cx(), r.cy()), "chat", false), TrayDrop::Hide);
+            st.tray_drag = None;
         }
         Ok(())
     }

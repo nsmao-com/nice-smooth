@@ -589,11 +589,11 @@ pub fn follow_island(x: f32, was: Rect, is: Rect) -> f32 {
 pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacles: impl IntoIterator<Item = Rect>) -> Rect {
     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
     let island = c == Corner::TopIsland;
-    let top = island || matches!(c, Corner::TopLeft | Corner::TopRight);
+    let top = island || matches!(c, Corner::TopLeft | Corner::TopCenter | Corner::TopRight);
     let dist = if island { GAP } else { st.cfg.bar.distance };
     let edge = if top { Edge::Top } else { Edge::Bottom };
     let far = if bar && !st.cfg.pill.alone() && st.edges_on(ctx.monitor).any(|e| e == edge) { band(st, ctx.monitor, edge) + dist } else { dist };
-    let x = if island {
+    let x = if island || matches!(c, Corner::TopCenter | Corner::BottomCenter) {
         (ctx.w - s.0) * 0.5
     } else if left {
         dist
@@ -1049,19 +1049,24 @@ mod tests {
         let (ctx, mut st) = screen(1920.0, 1080.0);
         for edge in [Edge::Bottom, Edge::Top] {
             st.cfg.bar.edge = edge;
-            for c in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight] {
+            for c in [Corner::TopLeft, Corner::TopCenter, Corner::TopRight, Corner::BottomLeft, Corner::BottomCenter, Corner::BottomRight] {
                 for distance in [0., 8., 16., 24.] {
                     st.cfg.bar.distance = distance;
                     let place = |bar, obs| corner(&st, ctx, c, (360., 90.), bar, obs);
-                    let top = matches!(c, Corner::TopLeft | Corner::TopRight);
+                    let top = matches!(c, Corner::TopLeft | Corner::TopCenter | Corner::TopRight);
+                    let centered = matches!(c, Corner::TopCenter | Corner::BottomCenter);
                     let left = matches!(c, Corner::TopLeft | Corner::BottomLeft);
                     let offset = |r: Rect| if top { r.y } else { ctx.h - r.bottom() };
                     let hidden = place(false, None);
-                    assert_eq!(if left { hidden.x } else { ctx.w - hidden.right() }, distance);
+                    if centered {
+                        assert_eq!(hidden.cx(), ctx.w / 2.);
+                    } else {
+                        assert_eq!(if left { hidden.x } else { ctx.w - hidden.right() }, distance);
+                    }
                     assert_eq!(offset(hidden), distance);
                     assert_eq!(offset(place(true, None)), distance + if top == (edge == Edge::Top) { strip(&st) } else { 0. });
                     let y = if top { distance } else { ctx.h - distance - 46. };
-                    assert_eq!(place(false, Some(rect(880., y, 160., 46.))), hidden);
+                    assert_eq!(place(false, Some(rect(if centered { 0. } else { 880. }, y, 160., 46.))), hidden);
                     assert_eq!(offset(place(false, Some(rect(hidden.x, y, 140., 46.)))), distance + 46. + GAP);
                 }
             }

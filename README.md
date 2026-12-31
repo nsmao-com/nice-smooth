@@ -30,6 +30,7 @@ blurred wallpaper. Match, Fade and Dock sample nine rows of pixels next to the b
 No images are saved. Screens with private previews use the theme colour instead. Split bars keep their own layout.
 
 Under *Settings → Apps*, adjust *App icon spacing* (38–62 px, normally 42) without resizing icons or the bar.
+Set *Hover background* to 0% to remove the highlight behind Start and apps, or lower it to soften the effect without changing magnification.
 Turn on *Separate pinned and running apps* to keep pins first, with a divider before the other open apps.
 Drag within either group to reorder it. Opening a pinned app does not add it to the second group.
 If the row fills up, open *More apps* to reach the rest.
@@ -260,12 +261,16 @@ apps are running. Drag them to change their order or to take one off the bar, an
 select the count to see the rest in quick settings. Switch on *An arrow for the other tray icons* there to open all that are not pinned
 in a small panel at the bar instead. Drop an overflow icon on the middle of a visible icon to swap them, or between icons to insert it.
 To replace a pin from the bar, drag it onto the centre of an unpinned background icon. Dropping at the edge still unpins it.
+In the arrow panel, drag an icon to *Hide this icon* to hide it from both places. The pin button opens the list where you
+can bring it back. Select *Memory* next to it to see which programs are using the most memory.
 If an app started with Windows but its icon is missing, try **Refresh** under *Settings → Islands → Tray icons*.
 Check the hidden icons there too.
 
 For a notification at the top centre without moving the bar, choose *Settings → Notifications → Show new ones → Top island*.
 Click *Preview* to try it. Point at the island to keep it open, or use the down arrow to read a saved message in full.
 The island leaves no space behind when it disappears. The pill on the bar still works independently.
+For a larger banner, choose *Card*, pick one of the six positions and click *Preview*. Turn on *Pulse the card outline*
+for a brief highlight when a new message arrives.
 
 With a bar on multiple screens, choose a display by name under *Settings → Notifications → On which screen*.
 Smooth keeps popups and login codes off the other screens, even if the chosen display disconnects.

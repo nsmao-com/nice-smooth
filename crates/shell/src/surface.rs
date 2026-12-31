@@ -654,6 +654,21 @@ impl Page {
         Ok(())
     }
 
+    /// Only on arrival, never when an icon finishes loading or the page repaints.
+    fn pulse_card(&mut self, cx: &Cx, w: &What, at: Rect) -> Result<()> {
+        use smooth_core::config::Corner;
+        if *w != What::Note || !cx.st.cfg.alerts.pulse || matches!(cx.st.notice_corner(), Corner::Off | Corner::TopIsland) || cx.motion.reduced || cx.st.saving() || cx.st.pal.edge.is_some() {
+            return Ok(());
+        }
+        let (p, k) = (self.size, cx.scale);
+        let f = Frame::new(cx.gfx, (p.w, p.h), (2. * k).round(), cx.st.pal.accent)?;
+        f.go_at_opacity(rect(0., 0., p.w, p.h), views::radius(cx.st, w, at.h) * k, None, Duration::ZERO, 0.65)?;
+        let (fade, wait) = (Duration::from_millis(700), Duration::from_millis(200));
+        f.hide_after(fade, wait)?;
+        self.root.Children()?.InsertAtTop(&f.visual)?;
+        self.gone.push((self.root.clone(), f.visual.cast()?, Instant::now() + wait + fade));
+        Ok(())
+    }
     /// Take a part away. `soft`: while another one comes in its place.
     fn part_out(&mut self, cx: &Cx, v: Visual, soft: bool) -> Result<()> {
         if !soft {
@@ -1100,18 +1115,16 @@ impl Page {
         }
         let glow = p.and_then(|p| {
             let s = self.spot(p)?;
-            // App buttons have both a draggable key and a picture. Keep the click
-            // ripple, keyboard focus and the outline in high contrast.
-            if !bar.hover_background && cx.st.pal.edge.is_none() && s.drag.is_some() && s.pic.is_some() {
-                return None;
-            }
-            Some((p, s.r, s.glow?))
+            // Start can be a standalone button without a draggable key.
+            let custom_opacity = cx.st.pal.edge.is_none() && ((s.drag.is_some() && s.pic.is_some()) || s.pic.as_deref() == Some(views::bar::START));
+            let opacity = if custom_opacity { bar.hover_strength() as f32 / 100.0 } else { 1.0 };
+            (opacity > 0.).then_some((p, s.r, s.glow?, opacity))
         });
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
-            Some((Place::Chrome(_), r, q)) => {
+            Some((Place::Chrome(_), r, q, opacity)) => {
                 if self.hover.is_none() {
                     let f = hover(cx, (self.size.w, self.size.h))?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
@@ -1119,12 +1132,12 @@ impl Page {
                 }
                 let f = self.hover.as_ref().unwrap();
                 let r = px(r, k);
-                f.go(r, q * k, near(f, r), time)?;
+                f.go_at_opacity(r, q * k, near(f, r), time, opacity)?;
             }
-            Some((p, r, q)) => {
+            Some((p, r, q, opacity)) => {
                 if let Some(b) = self.part(p) {
                     let r = px(r, k);
-                    b.hover.go(r, q * k, near(&b.hover, r), time)?;
+                    b.hover.go_at_opacity(r, q * k, near(&b.hover, r), time, opacity)?;
                 }
             }
             None => {}
@@ -1319,6 +1332,7 @@ impl Surface {
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, surround: None };
         s.glass.move_to(s.shape(cx), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
+        s.page.pulse_card(cx, what, r)?;
         Ok(s)
     }
     pub fn bounds(&self) -> Rect {
@@ -1396,7 +1410,8 @@ impl Surface {
                     self.glass.pin(&next.above, next.size.w, next.size.h)?;
                     next.ring = Some(f);
                 }
-                next.paint(cx, &self.glass, what, r, false)
+                next.paint(cx, &self.glass, what, r, false)?;
+                next.pulse_card(cx, what, r)
             };
             // Half a page must not stay behind.
             fill().inspect_err(|_| next.remove(&self.glass))?;
@@ -1557,6 +1572,48 @@ mod tests {
     }
 
     #[test]
+    fn card_outline_runs_once_and_releases_the_visual() -> Result<()> {
+        use crate::state::{To, Toast};
+        use crate::ui::tests::{screen, state, Easel};
+        use smooth_core::config::{Corner, Saving};
+        let (mut st, easel) = (state(), Easel::new());
+        let gfx = &easel.gfx;
+        let lens = Lens::new(gfx)?;
+        let ctx = screen(768.);
+        let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, 1., (0., 0.), false)?;
+        let note = smooth_platform::notify::Note {
+            id: 0,
+            app: "Smooth".into(),
+            aumid: String::new(),
+            title: "Preview".into(),
+            body: "Top center".into(),
+            at: 0,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.toast = Some(Toast::new(note, Instant::now() + Duration::from_secs(4), To::Preview));
+        st.cfg.alerts.pulse = true;
+        for (card, reduced, saving, expected) in
+            [(Corner::TopCenter, false, Saving::Never, 1), (Corner::BottomCenter, true, Saving::Never, 0), (Corner::BottomLeft, false, Saving::Always, 0), (Corner::TopIsland, false, Saving::Never, 0)]
+        {
+            st.cfg.alerts.card = card;
+            st.cfg.look.saving = saving;
+            let cx = Cx { gfx, st: &st, motion: Motion { reduced, ..Default::default() }, ctx, scale: 1., lens: &lens };
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &What::Note);
+            let r = rect(0., 0., w, h);
+            let mut s = Surface::new(&cx, &style, (ctx.w, ctx.h), &What::Note, r, (0.5, 0.5))?;
+            assert_eq!(s.page.gone.len(), expected);
+            assert_eq!(s.page.out.spots.iter().filter(|p| matches!(p.act, Act::EndPreview)).count(), 2);
+            s.update(&cx, &What::Note, r, views::topic::ICONS, None)?;
+            assert_eq!(s.page.gone.len(), expected);
+            assert!(s.page.tick(Instant::now() + Duration::from_secs(1)).is_none());
+        }
+        Ok(())
+    }
+    #[test]
     fn app_hover_background_is_independent_of_zoom_and_focus() -> Result<()> {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, easel) = (state(), Easel::new());
@@ -1569,20 +1626,43 @@ mod tests {
         let ctx = Ctx { apps: 1, monitor: 1, ..screen(768.) };
         let what = What::Island(Island::Apps);
         let style = GlassStyle::new(gfx, smooth_compose::Backdrop::Solid, 1., (0., 0.), false)?;
-        for (background, contrast) in [(true, false), (false, false), (false, true)] {
+        st.cfg.bar.start_button = smooth_core::config::StartButton::Squares;
+        for (background, strength, contrast) in [(true, 100, false), (true, 35, false), (true, 0, false), (false, 100, false), (false, 35, true)] {
             st.cfg.bar.hover_background = background;
+            st.cfg.bar.hover_opacity = strength;
             st.pal.edge = contrast.then_some(st.pal.text);
-            let cx = Cx { gfx, st: &st, motion: Motion::default(), ctx, scale: 1., lens: &lens };
+            let cx = Cx { gfx, st: &st, motion: Motion { reduced: true, ..Default::default() }, ctx, scale: 1., lens: &lens };
             let (w, h) = views::size(&st, &gfx.shared, ctx, &what);
             let mut s = Surface::new(&cx, &style, (ctx.w, ctx.h), &what, rect(0., 0., w, h), (0.5, 0.5))?;
             let first = s.page.sprites["first"].sprite.r;
             let p = s.page.hit(first.cx(), first.cy()).unwrap();
             s.page.hover(&cx, Some(p))?;
-            assert_eq!(s.page.hover.as_ref().and_then(Frame::at).is_some(), background || contrast);
+            let opacity = if contrast {
+                1.
+            } else if background {
+                strength as f32 / 100.
+            } else {
+                0.
+            };
+            let check = |s: &Surface| -> Result<()> {
+                let f = s.page.hover.as_ref().filter(|f| f.at().is_some());
+                assert_eq!(f.map(|f| f.visual.Opacity()).transpose()?.unwrap_or(0.), opacity);
+                Ok(())
+            };
+            check(&s)?;
+            let animated = Cx { motion: Motion::default(), ..cx };
+            s.page.hover(&animated, Some(p))?;
             assert_eq!(s.page.zoomed.as_deref(), Some("first"));
             assert!(s.page.spot(p).unwrap().glow.is_some());
             s.page.focus(&cx, &what, Some(p))?;
             assert!(s.page.focus.as_ref().and_then(Frame::at).is_some());
+            let start = What::Island(Island::Start);
+            let (w, h) = views::size(&st, &gfx.shared, ctx, &start);
+            let mut s = Surface::new(&cx, &style, (ctx.w, ctx.h), &start, rect(0., 0., w, h), (0.5, 0.5))?;
+            let r = s.page.sprites[views::bar::START].sprite.r;
+            let p = s.page.hit(r.cx(), r.cy()).unwrap();
+            s.page.hover(&cx, Some(p))?;
+            check(&s)?;
         }
         Ok(())
     }

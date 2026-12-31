@@ -516,6 +516,12 @@ pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)], shar
     out
 }
 
+/// Unlike taskbar pins, imported Start links have no persistent shortcut catalogue.
+/// Keep each launch file when its arguments distinguish it from the host app.
+pub fn start_ids(shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> Vec<String> {
+    shortcuts.iter().map(|s| if s.parameterized() { s.file.clone() } else { mend_pin(&s.id, shortcuts, apps, shared) }).collect()
+}
+
 pub fn mend_pin(p: &str, shortcuts: &[Shortcut], apps: &[(&str, &str)], shared: &[&str]) -> String {
     // Never treat a saved link as a helper exe under an app's install folder.
     if apps.is_empty() || p.is_empty() || apps.iter().any(|a| a.0 == p) || link_path(p) {
@@ -752,6 +758,8 @@ mod tests {
         assert_eq!(taskbar_ids(&[host]), std::slice::from_ref(&link.file));
         let other = Shortcut { file: r"C:\Pinned\Other.lnk".into(), ..link.clone() };
         let both = [link.clone(), other.clone()];
+        assert_eq!(start_ids(&both, &apps, &[]), [link.file.clone(), other.file.clone()]);
+        assert_eq!(start_ids(&[Shortcut { id: "HyperV".into(), ..Default::default() }, link.clone()], &apps, &[]), ["HyperV", link.file.as_str()]);
         assert_eq!(taskbar_ids(&both), [link.file.clone(), other.file]);
         assert_eq!(pin_file("HyperV", &both), None);
         assert_eq!(own_shortcut("HyperV", &both, &[]), None);

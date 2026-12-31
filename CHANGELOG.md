@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.69
+
+### Nice Smooth
+
+- Adjust *Hover background* from 0 to 100% for Start and app buttons. Turning it down leaves icon magnification, clicks and keyboard focus alone (#2451).
+- Start hides the trailing .lnk on shortcut names supplied by Windows. Your own aliases stay as written (#2452).
+- Shortcuts without working artwork now try the local target's icon before falling back to a generic file icon (#2452).
+- Rescanning apps also refreshes stale icons for pinned shortcuts outside the installed app list.
+- Importing Windows Start pins keeps separate shortcuts to the same app when they carry launch arguments.
+- Choose *Card* under Notifications to place a banner at the top or bottom centre as well as in any corner (upstream PR #2444).
+- Preview a card at the selected position and on the selected screen without dismissing a real message.
+- Optionally light up a new card's outline once. The effect stays off in power-saving, reduced-motion and high-contrast modes (upstream PR #2444).
+- Drag a tray icon onto *Hide this icon* in the overflow panel. Use *Pin icons* to bring it back (upstream PR #2445).
+- Open the memory monitor directly from the tray overflow panel, even without a memory island on the bar (upstream PR #2445).
+
 ## 0.6.68
 
 ### Nice Smooth

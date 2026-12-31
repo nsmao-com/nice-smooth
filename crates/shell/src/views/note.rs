@@ -175,6 +175,14 @@ pub(super) fn sender_menu(t: &Toast) -> Option<Menu> {
     (t.to == To::Sender && !t.note.aumid.is_empty()).then(|| Menu::Notice(t.note.aumid.clone()))
 }
 
+fn dismiss(t: &Toast) -> Act {
+    match &t.to {
+        To::Preview => Act::EndPreview,
+        To::LocalSession(k) => Act::CloseSessionNotice(k.clone()),
+        _ => Act::NoteDismiss(t.note.id),
+    }
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
     let Some(t) = &st.toast else { return };
@@ -227,7 +235,7 @@ pub fn draw(ui: &mut Ui) {
     if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
         ui.button(rect(a.w - w - 14.0, a.h - 42.0, w, 28.0), None, &label, Kind::Normal, act).label = name.into();
     }
-    ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    ui.icon_button(rect(a.w - 38.0, 8.0, 28.0, 28.0), g::CLOSE, tr("Dismiss"), dismiss(t));
     if let To::File(p) = &t.to {
         ui.icon_button(rect(a.w - 68.0, 8.0, 28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
     } else if readable {
@@ -247,12 +255,7 @@ fn island(ui: &mut Ui, t: &Toast, mut a: Rect) {
     face(ui, t, icon_bg.center(34.0, 34.0));
 
     let close_slot = a.cut_right(close_slot);
-    let dismiss = match &t.to {
-        To::Preview => Act::EndPreview,
-        To::LocalSession(k) => Act::CloseSessionNotice(k.clone()),
-        _ => Act::NoteDismiss(n.id),
-    };
-    ui.icon_button(close_slot.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), dismiss);
+    ui.icon_button(close_slot.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), dismiss(t));
 
     if let Some((label, name, act, w)) = extra(ui.p.shared(), t) {
         let act_w = w.clamp(56.0, (a.w - 100.0).clamp(56.0, 128.0));
@@ -328,4 +331,7 @@ fn corner_card_keeps_text_clear_of_actions() {
     t.note.body.clear();
     let reminder = card(&sh, &t);
     assert!(reminder.title_y + 20. < reminder.height - 42.);
+    assert!(matches!(dismiss(&t), Act::NoteDismiss(1)));
+    t.to = To::Preview;
+    assert!(matches!((whole(&t).1, dismiss(&t)), (Act::EndPreview, Act::EndPreview)));
 }

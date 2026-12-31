@@ -1505,6 +1505,7 @@ impl App {
             Slide::BorderWidth => self.set(|c| c.look.border_width = 1 + (3.0 * v).round() as u8),
             Slide::Colour => self.set(|c| c.look.colour = (100.0 * v).round() as u8),
             Slide::BarShadow => self.set(|c| c.bar.shadow = (100.0 * v).round() as u8),
+            Slide::HoverStrength => self.set(|c| c.bar.set_hover_strength((100.0 * v).round() as u8)),
             Slide::KeptOpacity => self.set(|c| c.bar.kept_opacity = (100.0 * v).round() as u8),
             Slide::PreviewDelay => self.set(|c| c.bar.preview_delay = (Bar::PREVIEW_DELAY_MAX as f32 * v / 50.0).round() as u16 * 50),
             Slide::PreviewSize => self.set(|c| c.bar.preview_size = 50 + (250.0 * v).round() as u16),
