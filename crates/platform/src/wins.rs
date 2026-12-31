@@ -472,11 +472,17 @@ fn ordinary(ex: WINDOW_EX_STYLE) -> bool {
     (ex & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)).0 == 0 && !click_through(ex)
 }
 
+fn native_switch(name: &str, restore: bool, main: bool, iconic: impl FnOnce() -> bool) -> bool {
+    // The UAC prompt needs its own system command; never bypass that path.
+    open_with(name) || restore && main && name != "Credential Dialog Xaml Host" && iconic()
+}
+
 impl Activation {
     /// Only for an explicit window selection, not a background launch.
-    pub fn select(window: isize) -> Option<Self> {
-        let target = activation_target(hwnd(window));
-        if open_with(&class(target)) {
+    pub fn select(window: isize, native_restore: bool) -> Option<Self> {
+        let main = hwnd(window);
+        let target = activation_target(main);
+        if native_switch(&class(target), native_restore, target == main, || unsafe { IsIconic(main).as_bool() }) {
             // One Windows switch, including restore, with no synthetic mouse
             // input or subsequent attempt to raise the owner over its picker.
             unsafe { SwitchToThisWindow(target, true) };
@@ -1401,6 +1407,16 @@ mod tests {
         for style in [WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
             assert!(!ordinary(style | WS_EX_APPWINDOW));
         }
+    }
+    #[test]
+    fn native_restore_only_switches_an_iconic_main_window() {
+        let remote = "RedWindowDuiFrame_101";
+        assert!(native_switch(remote, true, true, || true));
+        assert!(!native_switch(remote, true, true, || false));
+        assert!(!native_switch(remote, false, true, || panic!()));
+        assert!(!native_switch(remote, true, false, || panic!()));
+        assert!(!native_switch("Credential Dialog Xaml Host", true, true, || panic!()));
+        assert!(native_switch("ImmersiveOpenWithFlyout", false, false, || panic!()));
     }
     #[test]
     fn only_a_usable_dialog_can_take_a_window_choice() {

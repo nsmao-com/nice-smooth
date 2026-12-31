@@ -734,6 +734,8 @@ pub struct Bar {
     /// Preserve the system preference unless explicitly overridden here.
     pub follow_badges: bool,
     pub window_counts: bool,
+    /// Let Windows switch to a minimised window in one operation on explicit selection.
+    pub native_restore: bool,
     pub screen_session: bool,
     pub hide_screen_icons: bool,
     pub combine: bool,
@@ -2001,6 +2003,7 @@ impl Default for Bar {
             badges: true,
             follow_badges: true,
             window_counts: false,
+            native_restore: false,
             screen_session: false,
             hide_screen_icons: false,
             combine: false,
@@ -3010,6 +3013,10 @@ resized = ["hotspot","unknown","hotspot"]"#,
         let c = Config::parse("[bar]\npreview_order = 'oldest'");
         assert_eq!((c.bar.previews, c.bar.preview_delay), (Previews::Always, 250));
         assert_eq!((c.bar.several, c.bar.wheel, c.general.switch_close), (Several::Next, Wheel::Nothing, false));
+        assert!(!c.bar.native_restore);
+        let native = Config::parse("[bar]\nnative_restore = true\n[general]\nalt_tab = false");
+        assert!(native.bar.native_restore && !native.general.alt_tab);
+        assert_eq!(Config::parse(&native.text().unwrap()), native);
         let group = Config::parse("[bar]\nseveral = 'minimize'");
         assert_eq!(group.bar.several, Several::Minimize);
         assert_eq!(Config::parse(&group.text().unwrap()), group);

@@ -4603,7 +4603,7 @@ impl App {
     pub(crate) fn activate_choice(&mut self, h: isize) {
         self.end_peek();
         if !self.run.hands_off {
-            if let Some(choice) = wins::Activation::select(h) {
+            if let Some(choice) = wins::Activation::select(h, self.st.cfg.bar.native_restore) {
                 self.check_choice_later(choice);
             } else {
                 self.choice = None;

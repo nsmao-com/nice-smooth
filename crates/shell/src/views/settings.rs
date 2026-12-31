@@ -593,6 +593,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.badges",
             "bar.follow_badges",
             "bar.window_counts",
+            "bar.native_restore",
             "bar.previews",
             "bar.preview_order",
             "bar.preview_delay",
@@ -1653,6 +1654,7 @@ fn apps(l: &mut List) {
     l.pick(tr("Marks under open apps"), "", picks!(cfg.bar.marks, bar.marks; tr("Dots") => Marks::Dots, tr("Lines") => Marks::Lines, tr("Off") => Marks::None));
     l.group(tr("Switch windows"));
     l.toggle(tr("Window counts"), "", cfg.bar.window_counts, |c| c.bar.window_counts ^= true);
+    l.toggle(tr("Let Windows restore minimized windows"), tr("Try this if a remote desktop stops responding after a switch"), cfg.bar.native_restore, |c| c.bar.native_restore ^= true);
     switcher(l);
     // Those that were chosen stay in the list while they are closed, or they could not be switched off.
     let closed = cfg.bar.always_show.iter().filter(|id| !st.left_out.iter().any(|a| a.0 == **id)).map(|id| (id, None));
@@ -2685,6 +2687,19 @@ mod tests {
         assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::Slide(Slide::BorderWidth))));
         let reset = st.cfg.reset(keys_of(Page::Look));
         assert_eq!((reset.look, reset.bar.island_gap), (Look::default(), 8));
+    }
+    #[test]
+    fn native_restore_does_not_require_taking_over_alt_tab() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.general.alt_tab = false;
+        st.settings_group = 4;
+        let spots = easel.draw(&st, screen(900.), (612., 900.), |ui| body(ui, Page::Apps)).spots;
+        let choice = spots.iter().find(|s| s.label == tr("Let Windows restore minimized windows")).unwrap();
+        let Act::Set(set) = &choice.act else { panic!() };
+        set(&mut st.cfg);
+        assert!(st.cfg.bar.native_restore && !st.cfg.general.alt_tab);
+        assert!(!st.cfg.reset(keys_of(Page::Apps)).bar.native_restore);
     }
     #[test]
     fn group_minimising_is_an_independent_app_choice() {
