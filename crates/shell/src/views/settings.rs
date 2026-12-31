@@ -403,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.keep_visible",
             "bar.line",
             "bar.reserve_space",
+            "bar.native_edge",
             "bar.flush",
             "bar.pixel_shift",
             "bar.distance",
@@ -964,6 +965,9 @@ fn bar(l: &mut List) {
     }
     if cfg.bar.split || cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
+        if cfg.general.replace_taskbar && cfg.bar.reserve_space && !cfg.bar.split {
+            l.toggle(tr("Avoid the white line under maximised windows"), tr("Keep Windows taskbar space when every screen has a fixed bottom bar"), cfg.bar.native_edge, |c| c.bar.native_edge ^= true);
+        }
         if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
             l.toggle(tr("Flush with maximised windows"), tr("Remove the gap between floating islands and windows"), cfg.bar.flush, |c| c.bar.flush ^= true);
         }
@@ -2231,6 +2235,23 @@ mod tests {
         st.cfg.bar.split = false;
         choose(&mut st, tr("Automatic"));
         assert_eq!(st.edge_for(1, Island::Apps), Edge::Bottom);
+    }
+    #[test]
+    fn native_edge_is_opt_in_and_requires_reserved_space() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let toggle = |st: &State| easel.draw(st, screen(900.), (612., 1800.), |ui| body(ui, Page::Bar)).spots.into_iter().find(|s| s.label == tr("Avoid the white line under maximised windows"));
+        st.cfg.general.replace_taskbar = true;
+        st.cfg.bar.hide = Hide::Never;
+        assert!(!st.cfg.bar.native_edge);
+        let Act::Set(set) = toggle(&st).unwrap().act else { panic!() };
+        set(&mut st.cfg);
+        assert!(st.cfg.bar.native_edge);
+        st.cfg.bar.reserve_space = false;
+        assert!(toggle(&st).is_none());
+        st.cfg.bar.reserve_space = true;
+        st.cfg.general.replace_taskbar = false;
+        assert!(toggle(&st).is_none());
     }
     #[test]
     fn usage_period_switches_to_the_provider_trend_without_extra_reads() {

@@ -659,6 +659,8 @@ pub struct Bar {
     pub line: bool,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// Keep Explorer transparent without reporting an auto-hide edge to maximised apps.
+    pub native_edge: bool,
     /// Align floating islands to the inner edge of the reserved work area.
     pub flush: bool,
     /// Move the islands a little every few minutes on idle OLED displays.
@@ -1889,6 +1891,7 @@ impl Default for Bar {
             keep_visible: Vec::new(),
             line: false,
             reserve_space: true,
+            native_edge: false,
             flush: false,
             pixel_shift: false,
             distance: 8.0,

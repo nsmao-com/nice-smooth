@@ -307,11 +307,24 @@ fn solid(h: HWND) {
 /// It is not ours, or is being given back, so nobody may hide it again. A copy that never took it leaves it alone, even
 /// if there is a note of another one.
 static RETURNED: AtomicBool = AtomicBool::new(true);
+static NATIVE_EDGE: AtomicBool = AtomicBool::new(false);
+
+fn edge_state(native: bool) -> u32 {
+    if native {
+        ABS_ALWAYSONTOP
+    } else {
+        ABS_AUTOHIDE
+    }
+}
 
 pub fn hidden() -> bool {
     note().exists()
 }
 pub fn hide() {
+    hide_with_edge(false);
+}
+pub fn hide_with_edge(native: bool) {
+    NATIVE_EDGE.store(native, SeqCst);
     ask(|| {
         let state = (!hidden()).then(state);
         if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
@@ -323,9 +336,16 @@ pub fn hide() {
             cover_one(h);
         }
         clear_all();
-        set_state(ABS_AUTOHIDE);
+        set_state(edge_state(NATIVE_EDGE.load(SeqCst)));
         clear_all();
     });
+}
+/// Reuse the saved pre-takeover state, including when the user has auto-hide
+/// enabled in Windows. Only restore that state when returning the taskbar.
+pub fn update_edge(native: bool) {
+    if NATIVE_EDGE.swap(native, SeqCst) != native {
+        cover_again();
+    }
 }
 /// Hide what Explorer has made anew, such as the taskbar of another screen.
 pub fn cover() {
@@ -405,8 +425,9 @@ pub fn cover_again() {
         if !RETURNED.load(SeqCst) && hidden() {
             clear_all();
             // Being told makes Explorer arrange its taskbars anew, and it may show one of them again over that.
-            if state() & ABS_AUTOHIDE == 0 {
-                set_state(ABS_AUTOHIDE);
+            let wanted = edge_state(NATIVE_EDGE.load(SeqCst));
+            if (state() ^ wanted) & ABS_AUTOHIDE != 0 {
+                set_state(wanted);
                 clear_all();
             }
         }
@@ -536,6 +557,12 @@ impl Drop for Strip {
 mod tests {
     use super::*;
 
+    #[test]
+    fn native_edge_disables_only_the_auto_hide_request() {
+        assert_eq!(edge_state(false), ABS_AUTOHIDE);
+        assert_eq!(edge_state(true) & ABS_AUTOHIDE, 0);
+        assert_eq!(edge_state(true), ABS_ALWAYSONTOP);
+    }
     #[test]
     fn transparent_bar_only_counts_where_it_overlaps_the_reserved_edge() {
         let screen = RECT { left: -1920, top: -200, right: 0, bottom: 880 };

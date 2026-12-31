@@ -160,6 +160,21 @@ struct BarToggle {
 }
 
 impl BarToggle {
+    /// Explorer's auto-hide flag is global. Never leave a Windows strip on
+    /// an unserved display or one where Smooth needs to give the space back.
+    fn native_edge(&self, st: &State, reserve: bool) -> bool {
+        let bar = &st.cfg.bar;
+        reserve
+            && bar.native_edge
+            && !bar.split
+            && bar.hide == Hide::Never
+            && !st.displays.is_empty()
+            && st.displays.iter().all(|d| {
+                let id = d.monitor;
+                st.bars.contains(&id) && !self.hidden.contains(&id) && st.hide_on(id) == Hide::Never && st.edges_on(id).eq([Edge::Bottom])
+            })
+    }
+
     fn request(&mut self, id: isize, show: bool, normally_hidden: bool, now: Instant) {
         if show && normally_hidden {
             self.peeking.push(id);
@@ -3440,7 +3455,7 @@ impl App {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         if on && g.replace_taskbar {
-            taskbar::hide();
+            taskbar::hide_with_edge(self.bar_toggle.native_edge(&self.st, self.st.cfg.bar.reserve_space && !self.xbox));
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
             taskbar::finish(Duration::from_millis(300));
@@ -3472,6 +3487,9 @@ impl App {
         };
         wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
         let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
+        if !self.run.trial && c.general.replace_taskbar {
+            taskbar::update_edge(self.bar_toggle.native_edge(&self.st, on));
+        }
         for s in &mut self.screens {
             s.reserve(&self.st, on && !self.bar_toggle.hidden.contains(&s.m.id) && self.st.hide_on(s.m.id) == Hide::Never);
         }
@@ -5409,7 +5427,7 @@ impl App {
             if was.bar.fullscreen_edge != now.bar.fullscreen_edge || self.st.displays.iter().any(|d| was.bar.kept_on(&d.key) != now.bar.kept_on(&d.key)) {
                 self.look_around();
             }
-            if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush {
+            if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush || was.bar.native_edge != now.bar.native_edge {
                 self.reserve();
             }
             if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible || was.general.profile_key != now.general.profile_key {
@@ -6318,6 +6336,37 @@ mod tests {
         assert_eq!(corner_at(&left, (-1, 880), 4), None);
     }
 
+    #[test]
+    fn native_edge_releases_the_desktop_when_any_screen_needs_it() {
+        let mut st = crate::ui::tests::state();
+        let mut toggle = BarToggle::default();
+        st.displays = [(1, "desk"), (2, "side")].map(|(monitor, key)| Display { monitor, key: key.into(), name: key.into(), mirrors: vec![] }).into();
+        st.bars = vec![1, 2];
+        st.cfg.bar.all_screens = true;
+        st.cfg.bar.hide = Hide::Never;
+        st.cfg.bar.edge = Edge::Bottom;
+        assert!(!toggle.native_edge(&st, true));
+        st.cfg.bar.native_edge = true;
+        assert!(toggle.native_edge(&st, true));
+        assert!(!toggle.native_edge(&st, false));
+        toggle.hidden.push(1);
+        assert!(!toggle.native_edge(&st, true));
+        toggle.hidden.clear();
+        st.cfg.bar.on_screen("side", |s| s.edge = Some(Edge::Top));
+        assert!(!toggle.native_edge(&st, true));
+        st.cfg.bar.on_screen("side", |s| {
+            s.edge = None;
+            s.hide = Some(Hide::Covered);
+        });
+        assert!(!toggle.native_edge(&st, true));
+        st.cfg.bar.screens.clear();
+        st.bars.pop();
+        assert!(!toggle.native_edge(&st, true));
+        st.displays.pop();
+        assert!(toggle.native_edge(&st, true));
+        st.cfg.bar.split = true;
+        assert!(!toggle.native_edge(&st, true));
+    }
     #[test]
     fn fullscreen_edge_needs_a_fresh_visit_without_a_drag() {
         let start = Instant::now();
