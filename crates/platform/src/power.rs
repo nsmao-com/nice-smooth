@@ -439,6 +439,13 @@ fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
     (own == Some(m)).then(|| panel(set)).flatten().or_else(|| hdr(m, set)).or_else(|| external(m, set))
 }
 
+// A power plan can report 100% brightness even on a tower. Only rule out
+// the panel after the active paths and the MUX fallback have been checked.
+static EXTERNAL_ONLY: AtomicBool = AtomicBool::new(false);
+pub(crate) fn external_only() -> bool {
+    EXTERNAL_ONLY.load(Ordering::Relaxed)
+}
+
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     let (tx, rx) = channel::<Cmd>();
     crate::util::thread("brightness", move || {
@@ -480,7 +487,8 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             }
             if look {
                 let all = crate::util::monitors();
-                let mine = own(&all);
+                let names = built_in_names();
+                let mine = own_panel(&all, names.as_deref());
                 screens = all
                     .iter()
                     .filter_map(|m| {
@@ -499,6 +507,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
                         }
                     }
                 }
+                EXTERNAL_ONLY.store(!all.is_empty() && names.is_some_and(|n| n.is_empty()) && mux.is_none(), Ordering::Relaxed);
             }
             if look || corrected {
                 post(screens.clone());

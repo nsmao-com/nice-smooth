@@ -1262,7 +1262,11 @@ impl App {
             self.after(Tick::Second, 1000);
         }
         let light = self.tells_brightness();
-        smooth_platform::indicator::replace(light, || self.link.post(Msg::Brightness));
+        let volume = self.tells_volume();
+        if !volume && self.bubble.0 != 0 {
+            self.bubble = Default::default();
+        }
+        smooth_platform::indicator::replace(light, volume, || self.link.post(Msg::Brightness));
         // When does what the pill shows run out?
         let now = Instant::now();
         let st = &self.st;
@@ -2317,6 +2321,7 @@ impl App {
                 }
             }
             Msg::Sound(mut s) => {
+                smooth_platform::indicator::volume_ends(!s.device.is_empty() && (s.volume <= 0.0 || s.volume >= 1.0));
                 let preset = s.preset.take();
                 if let Some((gesture, level)) = s.player_level.take() {
                     st.confirm_player(gesture, level);
@@ -2343,7 +2348,6 @@ impl App {
                     }
                 } else if st.sound != s || self.output != s.device {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
-                    smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);
                     if st.sound.devices != s.devices || st.sound.device != s.device {
                         self.dirty |= topic::VIEW;
                     }
@@ -2351,7 +2355,7 @@ impl App {
                     self.dirty |= topic::SOUND;
                     st.output_changed(&self.output, Instant::now());
                     self.output.clone_from(&st.sound.device);
-                    if turned && self.bubble.1.volume(Instant::now()) {
+                    if turned && self.tells_volume() && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
                 }
@@ -2496,8 +2500,11 @@ impl App {
                 self.later(Tick::Banner, 2500);
             }
             Msg::Windows(wins::Change::Bubble(h)) => {
+                if !self.tells_volume() {
+                    return;
+                }
                 self.bubble.0 = h;
-                if self.bubble.1.window(Instant::now()) {
+                if self.bubble.1.window(Instant::now()) || smooth_platform::indicator::volume_end(h) {
                     self.instead_of_bubble();
                 }
             }
@@ -3305,13 +3312,13 @@ impl App {
     fn tells_brightness(&self) -> bool {
         self.st.cfg.pill.visible && self.st.cfg.pill.brightness && self.st.bright.is_some() && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
     }
+    fn tells_volume(&self) -> bool {
+        keys::VOLUME.load(Relaxed) && self.st.cfg.pill.visible && self.visible && !self.game && !self.run.trial && !self.screens.is_empty()
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
-        // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
-        if keys::VOLUME.load(Relaxed) && !self.game {
-            wins::hide_bubble(self.bubble.0);
-            self.volume_shown();
-        }
+        wins::hide_bubble(self.bubble.0);
+        self.volume_shown();
     }
     fn take_keys(&self) {
         if self.screens.is_empty() {

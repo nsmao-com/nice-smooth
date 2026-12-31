@@ -1,4 +1,4 @@
-//! The little window in which Windows shows how bright the screen is. Its keys never reach a program, so it
+//! The little window in which Windows shows brightness or volume. Some keys never reach a program, so it
 //! cannot be kept from opening, and once it is open it has been seen. So it is kept transparent, and only
 //! becomes visible when it turns out to show something else, such as flight mode.
 use crate::wins::{class, ISLAND};
@@ -25,6 +25,7 @@ const LOOK: u32 = WM_APP + 1;
 
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static VEIL: AtomicBool = AtomicBool::new(false);
+static BRIGHT: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(50);
 static VOLUME_ENDS: AtomicBool = AtomicBool::new(false);
 static TOLD: Mutex<Option<Instant>> = Mutex::new(None);
@@ -126,10 +127,12 @@ pub fn wake() {
         let _ = unsafe { PostThreadMessageW(t, LOOK, WPARAM(0), LPARAM(0)) };
     }
 }
-/// Whether something of ours shows the brightness instead. `post` hears each time it should, and how bright it is in percent.
+/// Volume changes arrive separately via wins::watch. Only brightness uses `post`.
 /// The first time it starts a thread, which costs nothing while nothing happens.
-pub fn replace(on: bool, post: impl FnOnce() -> Post<u8>) {
-    if VEIL.swap(on, Relaxed) == on {
+pub fn replace(light: bool, volume: bool, post: impl FnOnce() -> Post<u8>) {
+    let on = light || volume;
+    let same_light = BRIGHT.swap(light, Relaxed) == light;
+    if VEIL.swap(on, Relaxed) == on && same_light {
         return;
     }
     if on && THREAD.load(Relaxed) == 0 {
@@ -137,6 +140,8 @@ pub fn replace(on: bool, post: impl FnOnce() -> Post<u8>) {
         let (tx, rx) = std::sync::mpsc::channel();
         crate::util::thread("indicator", move || {
             POST.set(Some(post));
+            // PostThreadMessage can otherwise lose the very first LOOK.
+            let _ = unsafe { PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE) };
             THREAD.store(unsafe { GetCurrentThreadId() }, Relaxed);
             let _ = tx.send(());
             run();
@@ -147,12 +152,13 @@ pub fn replace(on: bool, post: impl FnOnce() -> Post<u8>) {
 }
 /// Windows shows it itself again.
 pub fn stop() {
+    BRIGHT.store(false, Relaxed);
     VEIL.store(false, Relaxed);
     wake();
 }
 /// The shell reports a key even at 0% or 100%, when no new level arrives.
 pub fn pressed() {
-    if VEIL.load(Relaxed) {
+    if BRIGHT.load(Relaxed) {
         *KEY.lock().unwrap() = Some(Instant::now());
         wake();
     }
@@ -160,7 +166,7 @@ pub fn pressed() {
 /// The brightness is now `level` percent; `changed` unless this is just how it was at the start.
 pub fn told(level: u8, changed: bool) {
     LEVEL.store(level.min(100), Relaxed);
-    if changed {
+    if changed && BRIGHT.load(Relaxed) {
         *TOLD.lock().unwrap() = Some(Instant::now());
         wake();
     }
@@ -170,15 +176,33 @@ pub fn volume_ends(yes: bool) {
     VOLUME_ENDS.store(yes, Relaxed);
 }
 
-fn about(h: HWND) -> bool {
+fn size(h: HWND) -> (f32, f32) {
     let mut r = RECT::default();
     let k = unsafe {
         let _ = GetWindowRect(h, &mut r);
         GetDpiForWindow(h).max(96) as f32 / 96.0
     };
+    ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k)
+}
+
+fn endpoint(external_only: bool, at_limit: bool, (w, h): (f32, f32)) -> bool {
+    external_only && at_limit && (160.0..=245.0).contains(&w) && (55.0..=67.0).contains(&h)
+}
+
+/// No new audio event at a limit. On a laptop the same slider could
+/// still be brightness, even when Windows handles brightness itself.
+pub fn volume_end(window: isize) -> bool {
+    let h = crate::util::hwnd(window);
+    ours(h) && endpoint(crate::power::external_only(), VOLUME_ENDS.load(Relaxed), size(h))
+}
+
+fn about(h: HWND) -> bool {
+    if !BRIGHT.load(Relaxed) {
+        return false;
+    }
     let ago = |t: Option<Instant>| t.map(|t| t.elapsed());
-    let ends = matches!(LEVEL.load(Relaxed), 0 | 100) && !VOLUME_ENDS.load(Relaxed);
-    brightness(ago(last_change_or_key()), ago(TAKEN.get()), ends, ((r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k))
+    let ends = !crate::power::external_only() && matches!(LEVEL.load(Relaxed), 0 | 100) && !VOLUME_ENDS.load(Relaxed);
+    brightness(ago(last_change_or_key()), ago(TAKEN.get()), ends, size(h))
 }
 /// The pill says it. Closed, the window opens anew with the next key, and that can be heard.
 fn take(h: Option<HWND>) {
@@ -199,7 +223,7 @@ unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, chi
         return;
     }
     if !ours(h) {
-        if ev == EVENT_OBJECT_SHOW {
+        if ev == EVENT_OBJECT_SHOW && BRIGHT.load(Relaxed) {
             take_legacy(h, Instant::now());
         }
         return;
@@ -211,6 +235,9 @@ unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, chi
             take(Some(h));
         } else {
             TIMER.set(unsafe { SetTimer(None, TIMER.get(), DOUBT, None) });
+            if TIMER.get() == 0 {
+                alpha(h, 255);
+            }
         }
     }
 }
@@ -253,13 +280,21 @@ fn brightness_hook_tracks_the_desktop_not_the_tray_replacement() {
 fn look() {
     let on = VEIL.load(Relaxed);
     listen(on);
-    if !on {
+    let light = BRIGHT.load(Relaxed);
+    if !light {
         *KEY.lock().unwrap() = None;
+        *TOLD.lock().unwrap() = None;
+        TAKEN.set(None);
+    }
+    if !on || HOOK.get().is_none() {
+        if light && key_pending(*KEY.lock().unwrap(), TAKEN.get(), Instant::now()) {
+            take(None);
+        }
         return restore();
     }
     let now = Instant::now();
     // The old window may already have opened before the change arrived.
-    if crate::util::build() < 22621 {
+    if light && crate::util::build() < 22621 {
         if let Ok(h) = unsafe { FindWindowW(w!("NativeHWNDHost"), None) } {
             if HOOK.get().is_some_and(|(_, pid)| pid == crate::wins::pid(h)) && take_legacy(h, now) {
                 return;
@@ -271,12 +306,26 @@ fn look() {
         return take(Some(*h));
     }
     all().into_iter().filter(|h| !open.contains(h)).for_each(|h| alpha(h, 0));
+    if !light {
+        return;
+    }
     // While a key is held down it may get brighter and brighter without another window.
     let since = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < smooth_core::bubble::GOES_ON);
     let key = *KEY.lock().unwrap();
     if key_pending(key, TAKEN.get(), now) || open.is_empty() && *TOLD.lock().unwrap() > TAKEN.get() && since(TAKEN.get()) {
         take(None);
     }
+}
+
+#[test]
+fn a_silent_endpoint_requires_an_unambiguous_volume_slider() {
+    let slider = (292.0 / 1.25, 77.0 / 1.25);
+    assert!(endpoint(true, true, slider));
+    assert!(endpoint(true, true, (192.0, 61.0)));
+    assert!(!endpoint(false, true, slider));
+    assert!(!endpoint(true, false, slider));
+    assert!(!endpoint(true, true, (260.0, 61.0)));
+    assert!(!endpoint(true, true, (192.0, 92.0)));
 }
 
 #[test]
