@@ -988,7 +988,8 @@ impl Overlay {
             mine(&shown.tip)
         });
         let pivot = |p: &Panel| if layout::from_bottom(st, cx.ctx, p.from.cy()) { (0.5, 1.0) } else { (0.5, 0.0) };
-        let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.5) } else { popover.as_ref().map_or(edge, pivot) };
+        // The search field stays at the same height while results grow below it.
+        let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.0) } else { popover.as_ref().map_or(edge, pivot) };
         let tip_edge = tip.as_ref().map_or(edge, |p| if matches!(p.what, What::Level { .. }) { (0.5, 0.5) } else { pivot(p) });
         let note_anchor = if st.notice_corner() == Corner::TopIsland { (0.5, 0.0) } else { (0.5, 0.5) };
         let slots = [
@@ -1004,7 +1005,7 @@ impl Overlay {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
-                    if p.what == What::Note && s.glass.anchor() != anchor {
+                    if (p.what == What::Note || p.what == What::Start || s.what == What::Start) && s.glass.anchor() != anchor {
                         note(s.glass.set_anchor(anchor.0, anchor.1));
                         note(s.glass.style(&self.style, &st.glass_palette(&p.what)));
                     }
@@ -1059,6 +1060,7 @@ impl Overlay {
                     };
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
+                        _ if is_centred(&p.what) => (r.cx(), r.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => (r.cx(), if bottom { r.bottom() } else { r.y }),
                         _ => (p.from.cx(), if anchor.1 == 1.0 { r.bottom() } else { r.y }),
@@ -2828,6 +2830,50 @@ mod tests {
             assert_eq!(grows_from(&st, &What::Widget(Island::Apps), 0), None);
             assert_eq!(grows_from(&st, &What::Windows("app".into()), 0), None);
         }
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn centred_start_keeps_the_search_field_still_during_resize() -> Result<()> {
+        use crate::state::Field;
+        use crate::ui::tests::{state, Easel};
+        use smooth_core::edit::TextBox;
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        (st.main, st.monitor, st.bars) = (1, 1, vec![1]);
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.floating_panels = true;
+        st.cfg.search.start_at = StartAt::Middle;
+        st.taskbar_pins = (0..20).map(|i| i.to_string()).collect();
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let motion = Motion::default();
+        let refresh = |s: &mut Overlay, st: &State, what| {
+            let panel = Some(Panel { what, monitor: 1, from: rect(20., 740., 36., 40.) });
+            s.refresh(st, motion, &Shown { panel, ..Default::default() }, views::topic::ALL)
+        };
+        refresh(&mut s, &st, What::Start)?;
+        let start = s.surface(Slot::Pop).unwrap();
+        assert_eq!(start.glass.anchor(), (0.5, 0.0));
+        let original = start.glass.target().rect;
+        let centre = start.glass.root.CenterPoint()?;
+        assert!((centre.X - original.cx()).abs() <= 1. && (centre.Y - original.y).abs() <= 1.);
+        st.drafts.insert(Field::Search, TextBox::new("notes"));
+        refresh(&mut s, &st, What::Start)?;
+        let glass = &s.surface(Slot::Pop).unwrap().glass;
+        assert_ne!(glass.target().rect.h, original.h);
+        for ms in [0, 16, 48, 100, 250, 500] {
+            let r = glass.shape(Instant::now() + Duration::from_millis(ms)).rect;
+            assert!((r.y - original.y).abs() <= 1. && (r.cx() - original.cx()).abs() <= 1., "{r:?}");
+        }
+        refresh(&mut s, &st, What::Home)?;
+        assert_eq!(s.surface(Slot::Pop).unwrap().glass.anchor(), (0.5, 1.0));
+        refresh(&mut s, &st, What::Start)?;
+        assert_eq!(s.surface(Slot::Pop).unwrap().glass.anchor(), (0.5, 0.0));
+        st.cfg.search.start_at = StartAt::Button;
+        refresh(&mut s, &st, What::Start)?;
+        assert_eq!(s.surface(Slot::Pop).unwrap().glass.anchor(), (0.5, 1.0));
+        Ok(())
     }
     #[test]
     fn start_opens_where_it_is_told_to() {
