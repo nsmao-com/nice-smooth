@@ -63,6 +63,7 @@ pub enum Msg {
     /// A Bluetooth device has connected or left.
     Device,
     Screens(Vec<os::power::Screen>),
+    TaskbarSpace(Vec<os::taskbar::Kept>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     /// Windows is in Xbox mode, or no longer.

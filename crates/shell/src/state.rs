@@ -1296,6 +1296,10 @@ pub struct State {
     pub main: isize,
     /// All screens with a bar.
     pub bars: Vec<isize>,
+    /// Explorer can remain transparent but still own part of a screen edge.
+    pub kept: HashMap<isize, crate::layout::Measured>,
+    /// Screens with a maximised window but no full-screen one.
+    pub filled: HashSet<isize>,
     /// All that are connected, the main one first, with a bar or without.
     pub displays: Vec<Display>,
     /// The one the settings are changed for, if not for all of them.
@@ -1579,6 +1583,8 @@ impl State {
             monitor: 0,
             main: 0,
             bars: vec![],
+            kept: HashMap::new(),
+            filled: HashSet::new(),
             displays: vec![],
             only: None,
             size: None,

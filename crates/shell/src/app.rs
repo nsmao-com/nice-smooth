@@ -1895,6 +1895,10 @@ impl App {
                 }
             }
             Ev::Explorer => {
+                if !self.st.kept.is_empty() {
+                    self.st.kept.clear();
+                    self.dirty |= topic::VIEW;
+                }
                 smooth_platform::indicator::wake();
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
@@ -2471,6 +2475,21 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::TaskbarSpace(bars) => {
+                if st.cfg.general.replace_taskbar && st.cfg.bar.effective_backing() != Backing::Off {
+                    let kept = bars
+                        .into_iter()
+                        .filter_map(|b| {
+                            let s = self.screens.iter().find(|s| s.m.id == b.monitor)?;
+                            Some((b.monitor, crate::layout::Measured { edge: b.edge, pixels: b.pixels, scale: s.scale }))
+                        })
+                        .collect();
+                    if st.kept != kept {
+                        st.kept = kept;
+                        self.dirty |= topic::VIEW;
+                    }
+                }
+            }
             Msg::Numbers(n) => {
                 if st.show_badges() {
                     st.numbers = n;
@@ -3111,6 +3130,8 @@ impl App {
         Ok(())
     }
     fn bind_bars(&mut self) {
+        self.st.kept.clear();
+        self.st.filled.clear();
         for s in &self.screens {
             crate::drop::accept(s.input);
         }
@@ -3357,7 +3378,8 @@ impl App {
     pub fn check_taskbar(&mut self, again: bool) {
         if self.visible && !self.game && !self.run.trial && self.st.cfg.general.replace_taskbar {
             self.last_cover_check = Instant::now();
-            taskbar::check_cover();
+            let post = (self.st.cfg.bar.effective_backing() != Backing::Off).then(|| self.link.post(Msg::TaskbarSpace));
+            taskbar::check_cover_with_space(post);
             if again {
                 self.after(Tick::CheckCover, 250);
             }
@@ -3386,6 +3408,11 @@ impl App {
             self.st.progress.clear();
         }
         self.reserve();
+        if self.st.cfg.bar.effective_backing() == Backing::Off || !self.st.cfg.general.replace_taskbar {
+            self.st.kept.clear();
+        } else {
+            self.check_taskbar(false);
+        }
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
@@ -3680,10 +3707,11 @@ impl App {
                 covered.push(s.m.id);
             }
         }
-        for s in &mut self.screens {
+        for s in &self.screens {
             // What is full screen has no bar next to it.
             let filled = self.st.cfg.bar.effective_backing() == Backing::Filled && !covered.contains(&s.m.id) && above_desktop(&self.st.wins, &behind).any(|w| wins::fills(w.hwnd, s.m.id));
-            if std::mem::replace(&mut s.filled, filled) != filled {
+            let changed = if filled { self.st.filled.insert(s.m.id) } else { self.st.filled.remove(&s.m.id) };
+            if changed {
                 self.dirty |= topic::VIEW;
             }
         }
@@ -3979,11 +4007,14 @@ impl App {
     }
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
+        self.nearest_edge(s).map(|(_, d)| d)
+    }
+    fn nearest_edge(&self, s: &Overlay) -> Option<(Edge, i32)> {
         let (x, y) = self.pointer();
         if util::monitor_at(x, y) != s.m.id {
             return None;
         }
-        self.st.edges_on(s.m.id).map(|edge| if edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y }).min()
+        self.st.edges_on(s.m.id).map(|edge| (edge, if edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })).min_by_key(|&(_, d)| d)
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -3994,7 +4025,10 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0)) && !s.spares(self.pointer().0) && !self.is_hot_corner(s)
     }
     fn near(&self, s: &Overlay) -> bool {
-        self.depth(s).is_some_and(|d| (d as f32) < (72.0 + self.st.cfg.bar.clearance()) * s.scale)
+        self.nearest_edge(s).is_some_and(|(edge, d)| {
+            let extra = crate::layout::band(&self.st, s.m.id, edge) - crate::layout::strip(&self.st);
+            (d as f32) < (72.0 + self.st.cfg.bar.clearance() + extra) * s.scale
+        })
     }
 
     fn present_battery(&mut self) {

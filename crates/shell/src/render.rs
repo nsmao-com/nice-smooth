@@ -32,6 +32,7 @@ use windows::Win32::System::WinRT::*;
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 /// Use `qr=picture.png` with shot or clips-picture to render a real local scan.
 /// Use `hover-status` on a bar to include the Quick settings highlight.
+/// Use `kept=60` to set the physical pixels still occupied by Explorer at the bar edge.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -55,6 +56,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 Some(c) => st.cfg = c,
                 None => eprintln!("no such setting: {change}"),
             }
+        }
+        if let Some(pixels) = val("kept").and_then(|s| s.parse().ok()) {
+            st.kept.insert(1, layout::Measured { edge: st.cfg.bar.edge, pixels, scale });
         }
         if st.cfg.ai.gemini {
             let now = os::util::now();
@@ -1294,8 +1298,8 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                 let all = layout::islands(st, sh, &mut ctx, None);
                 let whole = st.cfg.bar.effective_backing() == Backing::Always;
                 if whole {
-                    let strip = layout::strip(st);
                     for edge in st.edges_on(ctx.monitor) {
+                        let strip = layout::band(st, ctx.monitor, edge);
                         let bottom = edge == smooth_core::config::Edge::Bottom;
                         let r = rect(-4.0, if bottom { h - strip } else { -4.0 }, w + 8.0, strip + 4.0);
                         p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);

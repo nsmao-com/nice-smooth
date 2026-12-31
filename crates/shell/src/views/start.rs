@@ -222,7 +222,7 @@ fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
     let room = if st.cfg.bar.split {
         crate::layout::popover_room(st, ctx)
     } else if st.cfg.search.start_at == StartAt::Middle {
-        ctx.h - (2.0 * crate::layout::strip(st)).max(120.0)
+        ctx.h - (2.0 * crate::layout::deepest(st, ctx.monitor)).max(120.0)
     } else {
         ctx.h - 24.0
     };
@@ -238,18 +238,19 @@ fn vertical_bounds(st: &State, ctx: Ctx, height: f32) -> (f32, f32) {
     use smooth_core::config::Edge;
     let bar = &st.cfg.bar;
     let space = (ctx.h - height - 24.).max(0.);
-    let clearance = (crate::layout::strip(st) + 8. - 12.).min(if bar.split { space / 2. } else { space });
+    let clearance = |edge| crate::layout::band(st, ctx.monitor, edge) + 8. - 12.;
     let edge = st.edge_for(ctx.monitor, smooth_core::config::Island::Apps);
-    let low = if bar.split || edge == Edge::Top { clearance } else { 0. };
-    let high = if bar.split || edge == Edge::Bottom { clearance } else { 0. };
-    (12. + low, 12. + space - high)
+    let low = if bar.split || edge == Edge::Top { clearance(Edge::Top) } else { 0. };
+    let high = if bar.split || edge == Edge::Bottom { clearance(Edge::Bottom) } else { 0. };
+    let fit = (space / (low + high)).min(1.);
+    (12. + low * fit, 12. + space - high * fit)
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.
 pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     let rest = rest(st, ctx);
     let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest).y);
     // Preserve the exact original placement, including small-screen behaviour.
-    if st.cfg.search.start_y == 0 {
+    if st.cfg.search.start_y == 0 && crate::layout::deepest(st, ctx.monitor) == crate::layout::strip(st) {
         return rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1);
     }
     let t = f32::from(st.cfg.search.start_y) / 100.;

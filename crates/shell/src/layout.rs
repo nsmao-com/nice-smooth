@@ -29,6 +29,44 @@ pub fn strip(st: &State) -> f32 {
     st.cfg.bar.clearance() + bar::pill_rest(st) + 4.0
 }
 
+#[derive(PartialEq)]
+pub struct Measured {
+    pub edge: Edge,
+    pub pixels: i32,
+    pub scale: f32,
+}
+
+/// Only the glass follows Explorer. Asking Windows to reserve this depth would
+/// keep the extra space even after Explorer gives it back.
+pub fn band(st: &State, monitor: isize, edge: Edge) -> f32 {
+    let base = strip(st);
+    let Some(m) = st.kept.get(&monitor) else { return base };
+    if m.edge != edge || m.pixels <= (base * m.scale).round() as i32 {
+        return base;
+    }
+    match st.cfg.bar.effective_backing() {
+        Backing::Off => base,
+        Backing::Filled if !st.filled.contains(&monitor) => base,
+        _ => m.pixels as f32 / m.scale,
+    }
+}
+
+pub fn deepest(st: &State, monitor: isize) -> f32 {
+    st.edges_on(monitor).map(|edge| band(st, monitor, edge)).fold(strip(st), f32::max)
+}
+
+pub fn bar_gap(st: &State, monitor: isize, edge: Edge, whole: bool) -> f32 {
+    if !whole {
+        return st.cfg.bar.distance;
+    }
+    let depth = band(st, monitor, edge);
+    if depth > strip(st) {
+        (depth - bar::pill_rest(st)) * 0.5
+    } else {
+        st.cfg.bar.strip_gap()
+    }
+}
+
 fn flush(st: &State, monitor: isize) -> bool {
     let bar = &st.cfg.bar;
     bar.flush && bar.reserve_space && bar.effective_backing() == Backing::Off && st.hide_on(monitor) == smooth_core::config::Hide::Never
@@ -200,7 +238,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         placed = grow(&placed, i, s.0, hold, ctx.w, layout.gap, margin);
     }
     let bottom = edge == Edge::Bottom;
-    let gap = if whole { bar.strip_gap() } else { margin };
+    let gap = bar_gap(st, ctx.monitor, edge, whole);
     let pill = bar::pill_rest(st);
     let height = bar::pill_height(st, ctx.monitor);
     let base = if owner == Some(Island::Pill) { pill } else { height.min(pill) };
@@ -297,8 +335,11 @@ pub fn hidden_clock(st: &State, sh: &Shared, ctx: Ctx, places: &mut Vec<(Island,
 }
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
-fn inset(st: &State, monitor: isize) -> f32 {
-    st.cfg.bar.clearance() + bar::pill_height(st, monitor).max(bar::pill_rest(st)) + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
+fn inset(st: &State, monitor: isize, edge: Edge) -> f32 {
+    let rest = bar::pill_rest(st);
+    let extra = bar::pill_height(st, monitor).max(rest) - rest;
+    let margin = if st.cfg.bar.magnify { 12.0 } else { 6.0 };
+    band(st, monitor, edge) + extra + margin
 }
 /// How tall a panel of an island can be.
 pub fn room(st: &State, ctx: Ctx) -> f32 {
@@ -309,7 +350,11 @@ pub fn room(st: &State, ctx: Ctx) -> f32 {
     }
 }
 pub fn popover_room(st: &State, ctx: Ctx) -> f32 {
-    ctx.h - inset(st, ctx.monitor) - MARGIN - if st.cfg.bar.split { strip(st) } else { 0.0 }
+    if st.cfg.bar.split {
+        ctx.h - inset(st, ctx.monitor, Edge::Top) - MARGIN - band(st, ctx.monitor, Edge::Bottom)
+    } else {
+        ctx.h - inset(st, ctx.monitor, st.edge_for(ctx.monitor, Island::Apps)) - MARGIN
+    }
 }
 /// The same island expands in place or anchors the floating widget.
 pub fn widget_owner(what: &What) -> Option<Island> {
@@ -394,19 +439,22 @@ pub fn floating(st: &State, ctx: Ctx, what: &What, from: Rect, size: (f32, f32))
 }
 
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
-    let inset = inset(st, ctx.monitor);
+    let bottom = from_bottom(st, ctx, from.cy());
+    let inset = inset(st, ctx.monitor, if bottom { Edge::Bottom } else { Edge::Top });
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min(popover_room(st, ctx).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if from_bottom(st, ctx, from.cy()) { ctx.h - inset - h } else { inset };
+    let y = if bottom { ctx.h - inset - h } else { inset };
     rect(x, y, w, h)
 }
 
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let inside = st.cfg.bar.clearance() + (bar::pill_rest(st) + bar::H) / 2.0;
-    let y = if from_bottom(st, ctx, from.cy()) { from.y.min(ctx.h - inside) - gap - s.1 } else { from.bottom().max(inside) + gap };
+    let bottom = from_bottom(st, ctx, from.cy());
+    let depth = band(st, ctx.monitor, if bottom { Edge::Bottom } else { Edge::Top });
+    let inside = if depth > strip(st) { depth } else { st.cfg.bar.clearance() + (bar::pill_rest(st) + bar::H) / 2.0 };
+    let y = if bottom { from.y.min(ctx.h - inside) - gap - s.1 } else { from.bottom().max(inside) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 pub const MORE_GAP: f32 = 6.;
@@ -421,7 +469,8 @@ pub fn above_more(st: &State, ctx: Ctx, bar_button: Rect, grid: Rect, x: f32, si
 
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let (bottom, strip) = (from_bottom(st, ctx, y), strip(st));
+    let bottom = from_bottom(st, ctx, y);
+    let strip = band(st, ctx.monitor, if bottom { Edge::Bottom } else { Edge::Top });
     if if bottom { y > ctx.h - strip } else { y < strip } {
         return above(st, ctx, rect(x, if bottom { ctx.h - strip } else { strip }, 0.0, 0.0), s, 4.0);
     }
@@ -439,7 +488,8 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacl
     let island = c == Corner::TopIsland;
     let top = island || matches!(c, Corner::TopLeft | Corner::TopRight);
     let dist = if island { GAP } else { st.cfg.bar.distance };
-    let far = if bar && st.edges_on(ctx.monitor).any(|edge| top == (edge == Edge::Top)) { strip(st) + dist } else { dist };
+    let edge = if top { Edge::Top } else { Edge::Bottom };
+    let far = if bar && st.edges_on(ctx.monitor).any(|e| e == edge) { band(st, ctx.monitor, edge) + dist } else { dist };
     let x = if island {
         (ctx.w - s.0) * 0.5
     } else if left {
@@ -701,10 +751,10 @@ mod tests {
             let item = |i| row.iter().find(|p| p.0 == i).unwrap().1;
             assert_eq!(item(Island::Pill).y, item(Island::Apps).y);
             assert_eq!(item(Island::Pill).h, bar::H);
-            let clearance = inset(&st, ctx.monitor);
+            let clearance = inset(&st, ctx.monitor, edge);
             st.track = Some(crate::state::tests::track("player", true));
             assert_eq!(bar::size(&st, &sh, ctx, Island::Pill).1, bar::PILL_H);
-            assert_eq!(inset(&st, ctx.monitor), clearance);
+            assert_eq!(inset(&st, ctx.monitor, edge), clearance);
             st.track = None;
         }
         st.cfg.pill.equal = true;
@@ -1400,6 +1450,42 @@ mod tests {
         st.cfg.bar.order = Island::ALL.to_vec();
         let lost = no_room(&st, &sh, screen(800.0, 600.0).0);
         assert!(lost.contains(&Island::Github) && lost.iter().all(|i| !i.fixed() && *i != Island::Tray), "{lost:?}");
+    }
+    #[test]
+    fn explorer_can_deepen_the_glass_but_not_its_reservation() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.distance = 0.;
+        st.cfg.bar.strip_distance = None;
+        for edge in [Edge::Top, Edge::Bottom] {
+            let top = edge == Edge::Top;
+            st.cfg.bar.edge = edge;
+            for (scale, request) in [(1.25 * 0.95, 59), (1.25 * 0.70, 44)] {
+                st.cfg.bar.backing = Backing::Always;
+                st.kept.insert(ctx.monitor, Measured { edge, pixels: 60, scale });
+                assert_eq!(reserved(&st, ctx, scale), request);
+                assert_eq!(band(&st, 1, edge), strip(&st));
+                assert_eq!(band(&st, ctx.monitor, if top { Edge::Bottom } else { Edge::Top }), strip(&st));
+                let depth = 60. / scale;
+                assert_eq!(band(&st, ctx.monitor, edge), depth);
+                let row = islands(&st, &sh, &mut ctx, None);
+                let from = row.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
+                let cy = if top { from.cy() } else { ctx.h - from.cy() };
+                assert!((cy * scale - 30.).abs() < 0.001);
+                let size = (320., 160.);
+                let c = if top { Corner::TopIsland } else { Corner::BottomRight };
+                for r in [popover(&st, ctx, from, size), above(&st, ctx, from, size, 4.), at(&st, ctx, 300., from.cy(), size), corner(&st, ctx, c, size, true, [])] {
+                    assert!(if top { r.y >= depth } else { r.bottom() <= ctx.h - depth }, "{edge:?}: {r:?}");
+                }
+                st.cfg.bar.backing = Backing::Filled;
+                assert_eq!(deepest(&st, ctx.monitor), strip(&st));
+                st.filled.insert(ctx.monitor);
+                assert_eq!(deepest(&st, ctx.monitor), depth);
+                st.filled.clear();
+                st.cfg.bar.backing = Backing::Off;
+                assert_eq!(deepest(&st, ctx.monitor), strip(&st));
+            }
+        }
     }
     #[test]
     fn changing_the_background_does_not_push_islands_or_panels_sideways() {

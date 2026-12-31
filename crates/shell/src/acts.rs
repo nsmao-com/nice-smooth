@@ -1433,8 +1433,9 @@ impl App {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
             // An open overflow panel may share the tray island's surface.
-            let edge = screen.surface(at.slot).filter(|s| s.what == What::Island(Island::Tray)).map(|_| self.st.edge_for(at.monitor, Island::Tray));
-            let point = tray_anchor((at.x, at.y), edge, screen.ctx.h, crate::layout::strip(&self.st));
+            let edge = self.st.edge_for(at.monitor, Island::Tray);
+            let on_bar = screen.surface(at.slot).is_some_and(|s| s.what == What::Island(Island::Tray));
+            let point = tray_anchor((at.x, at.y), on_bar.then_some(edge), screen.ctx.h, crate::layout::band(&self.st, at.monitor, edge));
             let (x, y, place) = screen.on_desktop(point, at.from);
             // Some programs open their menu with the left button too.
             self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t), c == tray::Click::Right);

@@ -298,8 +298,6 @@ pub struct Overlay {
     feeler: SpriteVisual,
     /// A separate piece of glass per active edge; the space between stays transparent.
     bands: [Option<Glass>; 2],
-    /// A window fills this screen, up to the bar.
-    pub filled: bool,
     /// The thin line where a hidden bar is, and its colour.
     line: Option<(Frame, Color)>,
     /// The islands, and what opens above them.
@@ -408,7 +406,6 @@ impl Overlay {
             feeler,
             bands: [None, None],
             line: None,
-            filled: false,
             bars,
             panels,
             touch,
@@ -573,7 +570,9 @@ impl Overlay {
     }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
-        let (m, h) = (&self.m, ((st.cfg.bar.clearance() + views::bar::pill_rest(st)) * self.scale).round() as i32);
+        let depth = layout::band(st, self.m.id, self.edge);
+        let extent = if depth > layout::strip(st) { depth } else { depth - 4.0 };
+        let (m, h) = (&self.m, (extent * self.scale).round() as i32);
         match self.edge {
             Edge::Bottom => (m.x, m.y + m.h - h, m.x + m.w, m.y + m.h),
             Edge::Top => (m.x, m.y, m.x + m.w, m.y + h),
@@ -589,15 +588,19 @@ impl Overlay {
     fn whole(&self, st: &State) -> bool {
         let wanted = match st.cfg.bar.effective_backing() {
             Backing::Off => false,
-            Backing::Filled => self.filled,
+            Backing::Filled => st.filled.contains(&self.m.id),
             Backing::Always => !self.kept_off,
         };
         wanted && self.side == Side::Here
     }
-    /// All that is kept free for the bar, in pixels: exactly as high as `reserve` has it, or a line of the desktop would show.
+    /// Match the physical boundary of the work area even when Explorer keeps more than requested.
     fn band_place(&self, st: &State, edge: Edge) -> Rect {
-        let h = (layout::strip(st) * self.scale).round();
-        rect(0.0, if edge == Edge::Bottom { self.m.h as f32 - h } else { 0.0 }, self.m.w as f32, h)
+        let h = (layout::band(st, self.m.id, edge) * self.scale).round();
+        let y = match edge {
+            Edge::Top => 0.0,
+            Edge::Bottom => self.m.h as f32 - h,
+        };
+        rect(0.0, y, self.m.w as f32, h)
     }
     /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
@@ -759,8 +762,8 @@ impl Overlay {
             self.magnified = lens.is_some();
         }
         let surround = if self.magnified && !whole && grown.is_none() { layout::swell(&st.cfg.bar, st.edge_for(monitor, Island::Apps), self.ctx.w, &mut places) } else { None };
-        self.depth = layout::strip(st);
         let primary = st.edges_on(monitor).next().unwrap_or(st.cfg.bar.edge);
+        self.depth = layout::band(st, monitor, primary);
         if self.edge != primary {
             self.edge = primary;
             // The whole screen is the same from both edges.
@@ -1522,8 +1525,9 @@ impl Overlay {
 
     /// The pill, or its place at the edge while it is not on the bar.
     pub fn anchor(&self, st: &State) -> Rect {
-        let gap = if self.whole(st) { st.cfg.bar.strip_gap() } else { st.cfg.bar.distance };
-        let y = if st.edge_for(self.m.id, Island::Pill) == Edge::Bottom { self.ctx.h - gap } else { gap };
+        let edge = st.edge_for(self.m.id, Island::Pill);
+        let gap = layout::bar_gap(st, self.m.id, edge, self.whole(st));
+        let y = if edge == Edge::Bottom { self.ctx.h - gap } else { gap };
         self.island(Island::Pill).unwrap_or(rect(layout::alone(st, self.ctx, 0.0), y, 0.0, 0.0))
     }
 
@@ -1543,8 +1547,10 @@ impl Overlay {
 
     /// How far an island goes to be over the edge of the screen.
     fn below(&self, st: &State, i: Island) -> f32 {
-        let far = (68.0 + st.cfg.bar.clearance()) * self.scale;
-        if st.edge_for(self.m.id, i) == Edge::Bottom {
+        let edge = st.edge_for(self.m.id, i);
+        let extra = layout::band(st, self.m.id, edge) - layout::strip(st);
+        let far = (68.0 + st.cfg.bar.clearance() + extra) * self.scale;
+        if edge == Edge::Bottom {
             far
         } else {
             -far
@@ -2667,6 +2673,18 @@ mod tests {
         s.refresh(&st, motion, &Shown::default(), views::topic::ALL)?;
         assert!(s.on_band(&st, 1., 1.) && s.on_band(&st, 1., s.ctx.h - 1.));
         assert!(!s.on_band(&st, 1., s.ctx.h / 2.));
+        let requested = layout::reserved(&st, s.ctx, s.scale);
+        let pixels = requested + 24;
+        let room = layout::popover_room(&st, s.ctx);
+        st.cfg.bar.reserve_space = false;
+        st.kept.insert(m.id, layout::Measured { edge: Edge::Top, pixels, scale: s.scale });
+        s.refresh(&st, motion, &Shown::default(), views::topic::VIEW)?;
+        assert_eq!(s.band_place(&st, Edge::Top).h, pixels as f32);
+        assert_eq!(s.band_place(&st, Edge::Bottom).h, requested as f32);
+        assert_eq!(layout::reserved(&st, s.ctx, s.scale), requested);
+        assert!((room - layout::popover_room(&st, s.ctx) - 24. / s.scale).abs() < 1.);
+        let y = (pixels - 1) as f32 / s.scale;
+        assert!(s.on_band(&st, 1., y) && !s.on_band(&st, 1., s.ctx.h - y));
         assert!(s.region.iter().all(|r| r.3 < m.h / 2 || r.1 > m.h / 2));
         for (i, y) in [(Island::Status, 0.), (Island::Apps, s.ctx.h - 1.)] {
             let x = s.island(i).unwrap().cx();

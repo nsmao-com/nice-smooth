@@ -3,6 +3,7 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
+use smooth_core::config::Edge;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -264,7 +265,10 @@ pub(crate) fn is_clear(h: HWND) -> bool {
 }
 /// Every taskbar that can be seen goes: at once, and see-through as soon as Explorer has answered. One that cannot be made so stays hidden.
 fn clear_all() {
-    for h in explorer_bars() {
+    clear_bars(&explorer_bars());
+}
+fn clear_bars(bars: &[HWND]) {
+    for &h in bars {
         cover_one(h);
         // Reopening an auto-hidden bar on every pass makes other appbars renegotiate the work area.
         if clear(h) && !unsafe { IsWindowVisible(h) }.as_bool() {
@@ -335,13 +339,61 @@ pub fn cover() {
 /// Auto-hide can slide an existing taskbar back without a SHOW event. Never
 /// enumerate processes on the pointer thread or queue up behind a slow Explorer.
 pub fn check_cover() {
+    check_cover_with_space(None);
+}
+
+/// Pixels still occupied by Explorer even though its taskbar is transparent.
+pub struct Kept {
+    pub monitor: isize,
+    pub edge: Edge,
+    pub pixels: i32,
+}
+
+fn kept_depth(screen: RECT, work: RECT, bar: RECT) -> Option<(Edge, i32)> {
+    // Exclude vertical bars, and don't paint over another appbar's reservation.
+    let width = bar.right.min(screen.right) - bar.left.max(screen.left);
+    if width <= bar.bottom - bar.top || bar.bottom <= bar.top {
+        return None;
+    }
+    let (edge, pixels) = if bar.top <= screen.top && bar.bottom < screen.bottom {
+        (Edge::Top, bar.bottom.min(work.top) - screen.top)
+    } else if bar.bottom >= screen.bottom && bar.top > screen.top {
+        (Edge::Bottom, screen.bottom - bar.top.max(work.bottom))
+    } else {
+        return None;
+    };
+    (pixels > 0 && pixels * 2 < screen.bottom - screen.top).then_some((edge, pixels))
+}
+
+fn kept(h: HWND) -> Option<Kept> {
+    if !is_clear(h) {
+        return None;
+    }
+    let mut bar = RECT::default();
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let monitor = unsafe {
+        GetWindowRect(h, &mut bar).ok()?;
+        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        monitor.0 as isize
+    };
+    let (edge, pixels) = kept_depth(info.rcMonitor, info.rcWork, bar)?;
+    Some(Kept { monitor, edge, pixels })
+}
+
+/// Share the cover pass: no extra enumeration or synchronous Explorer calls on the UI thread.
+pub fn check_cover_with_space(post: Option<crate::Post<Vec<Kept>>>) {
     static PENDING: AtomicBool = AtomicBool::new(false);
     if RETURNED.load(SeqCst) || PENDING.swap(true, SeqCst) {
         return;
     }
-    ask(|| {
+    ask(move || {
         if !RETURNED.load(SeqCst) && hidden() {
-            clear_all();
+            let bars = explorer_bars();
+            clear_bars(&bars);
+            if let Some(post) = post {
+                post(bars.into_iter().filter_map(kept).collect());
+            }
         }
         PENDING.store(false, SeqCst);
     });
@@ -483,6 +535,20 @@ impl Drop for Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transparent_bar_only_counts_where_it_overlaps_the_reserved_edge() {
+        let screen = RECT { left: -1920, top: -200, right: 0, bottom: 880 };
+        let top = RECT { bottom: -140, ..screen };
+        let bottom = RECT { top: 820, ..screen };
+        let work = RECT { top: -110, bottom: 836, ..screen };
+        assert_eq!(kept_depth(screen, work, top), Some((Edge::Top, 60)));
+        assert_eq!(kept_depth(screen, work, bottom), Some((Edge::Bottom, 44)));
+        assert_eq!(kept_depth(screen, screen, top), None);
+        assert_eq!(kept_depth(screen, RECT { bottom: 820, ..screen }, top), None);
+        assert_eq!(kept_depth(screen, work, RECT { right: -1860, ..screen }), None);
+        assert_eq!(kept_depth(screen, work, RECT { top: 880, bottom: 940, ..screen }), None);
+    }
 
     #[test]
     fn without_explorer_only_restore_our_windows_on_this_desktop() {

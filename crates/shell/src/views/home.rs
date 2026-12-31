@@ -91,7 +91,7 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
     // A longer list leaves the bar free, and a little air above the panel.
-    let limit = most - crate::layout::strip(st) - 16.0;
+    let limit = most - crate::layout::band(st, ctx.monitor, st.edge_for(ctx.monitor, smooth_core::config::Island::Pill)) - 16.0;
     p.list = p.list.map(|_| match h.height {
         HomeHeight::Compact => SHORT,
         HomeHeight::Normal => most.min(LIST).max(needs(st).min(LIST_MOST).min(limit)).max(SHORT),

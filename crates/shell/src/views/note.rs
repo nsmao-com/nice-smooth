@@ -120,7 +120,7 @@ impl<'a> Summary<'a> {
 
 fn stack(st: &State, ctx: Ctx) -> impl Iterator<Item = Toast> + '_ {
     let now = std::time::Instant::now();
-    let room = (ctx.h - crate::layout::strip(st) - 24.).max(0.);
+    let room = (ctx.h - crate::layout::deepest(st, ctx.monitor) - 24.).max(0.);
     let mut left = room - st.toast.as_ref().map_or(ISLAND_H, |t| row_metrics(t).0);
     st.stacked_notes(now).map(move |n| Toast::new(n.clone(), now, To::Sender)).take_while(move |t| {
         left -= row_metrics(t).0;
