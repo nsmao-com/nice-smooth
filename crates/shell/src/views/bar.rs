@@ -1116,7 +1116,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             return;
         }
-        Island::RecycleBin => return f.add(H, |ui, r| bin_icon(ui, r)),
+        Island::RecycleBin => return f.add(H, |ui, r| bin_icon(ui, r, 18.)),
         Island::Status | Island::Clock => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -1861,7 +1861,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     }
     if st.cfg.bar.recycle_bin {
         f.add(slot, |ui, r| {
-            bin_icon(ui, r);
+            bin_icon(ui, r, st.cfg.bar.icon_size * 0.9);
             let s = ui.spot(r.center(38.0, 34.0), tr("Recycle Bin"), 11.0, Act::Url(BIN.into()));
             s.hit_pad = padding(slot, s.r.w);
             s.alt = Act::Open(What::Menu(Menu::RecycleBin));
@@ -1871,9 +1871,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
 }
 
-fn bin_icon(ui: &Ui, r: Rect) {
+fn bin_icon(ui: &Ui, r: Rect, size: f32) {
     let full = ui.st.bin.is_some_and(|(count, _)| count > 0);
-    ui.p.icon(g::DELETE, r, 18., if full { ui.c.accent } else { ui.c.dim });
+    ui.p.icon(g::DELETE, r, size, if full { ui.c.accent } else { ui.c.dim });
 }
 
 fn bin_tip(st: &State) -> String {

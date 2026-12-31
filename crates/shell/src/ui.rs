@@ -667,9 +667,9 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         }
         // Four drops around a point, or four squares.
         Drawn::Mark | Drawn::Squares => {
+            let (s, half_gap) = (r.h * 0.40, r.h * 0.03);
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
+                let q = rect(r.cx() + if dx < 0.0 { -s - half_gap } else { half_gap }, r.cy() + if dy < 0.0 { -s - half_gap } else { half_gap }, s, s);
                 let (round, colour) = match d {
                     Drawn::Squares => (0.0, c.text),
                     _ => (s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) }),
