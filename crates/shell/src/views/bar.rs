@@ -1119,11 +1119,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                     });
                 }
+                let keyboard_name = |f: &mut Flow, name: &str| {
+                    if st.cfg.status.keyboard_name && !name.trim().is_empty() {
+                        let w = (f.wide(name, 12., 500).ceil() + 1.).min(112.);
+                        f.add(w, |ui, r| ui.text(name, r, 12. * k, 500, c.text));
+                        f.gap(6.);
+                    }
+                };
                 if let Some(l) = st.keyboard.layout().filter(|_| !st.cfg.status.compact_language) {
                     let case = st.cfg.status.keyboard_case;
                     let label = l.indicator(st.keyboard.sign, case.then_some(st.caps_lock));
                     let detail = if label == l.short { l.name.clone() } else { format!("{} · {label}", l.name) };
                     chunk(f, tr("Keyboard language"), detail.clone(), Some(detail), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                        keyboard_name(f, &l.name);
                         // As wide as the widest of them, so that the clock stays where it is.
                         let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600))).unwrap_or("");
                         let widest = if case { std::borrow::Cow::Owned(format!("{widest} A")) } else { std::borrow::Cow::Borrowed(widest) };
@@ -1202,6 +1210,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     let label = l.compact(st.keyboard.sign, caps);
                     let detail = format!("{} · {}", l.name, l.indicator(st.keyboard.sign, caps));
                     chunk(f, tr("Keyboard language"), detail.clone(), Some(detail), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
+                        keyboard_name(f, &l.name);
                         // Include inactive layouts and the widest live mode, so
                         // changing the foreground window never moves the clock.
                         let width = |s: &str| f.wide(s, 12.5, 600);
@@ -2841,6 +2850,17 @@ mod tests {
         st.keyboard.current = zh.choice();
         st.keyboard.layouts = vec![zh];
         st.cfg.status.calendar = true;
+        for compact in [false, true] {
+            st.cfg.status.compact_language = compact;
+            st.cfg.status.keyboard_name = false;
+            let normal = size(&st, &sh, ctx, Island::Status).0;
+            st.cfg.status.keyboard_name = true;
+            assert!(size(&st, &sh, ctx, Island::Status).0 > normal);
+            st.keyboard.layouts[0].name = "输入法".repeat(30);
+            assert!(size(&st, &sh, ctx, Island::Status).0 <= normal + 120.);
+            st.keyboard.layouts[0].name = "拼音".into();
+        }
+        st.cfg.status.compact_language = false;
         for case in [false, true] {
             st.cfg.status.keyboard_case = case;
             let initial = size(&st, &sh, ctx, Island::Status);

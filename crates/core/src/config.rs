@@ -1460,6 +1460,7 @@ pub struct Status {
     pub devices: bool,
     pub keyboard: Shows,
     pub compact_language: bool,
+    pub keyboard_name: bool,
     pub keyboard_case: bool,
     /// Briefly name a change of keyboard language or input mode in the pill.
     pub keyboard_pill: bool,
@@ -1996,6 +1997,7 @@ impl Default for Status {
             keyboard: Shows::Auto,
             keyboard_case: false,
             compact_language: false,
+            keyboard_name: false,
             keyboard_pill: true,
         }
     }
