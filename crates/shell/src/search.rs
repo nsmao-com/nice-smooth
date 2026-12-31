@@ -476,6 +476,17 @@ mod tests {
         assert_eq!(hits.iter().filter(|h| habit(h) == Some("notepad")).count(), 1);
     }
     #[test]
+    fn start_matches_kana_and_korean_initials_in_app_names_and_aliases() {
+        let mut st = state();
+        st.apps[1].name = "カレンダー".into();
+        st.cfg.search.rename("notepad", "Notepad", "카카오톡");
+        for (q, id) in [("かれんだー", "notion"), ("カレン", "notion"), ("ㅋㅋㅇㅌ", "notepad")] {
+            assert_eq!(habit(&results(&st, q)[0]), Some(id), "{q}");
+        }
+        assert!(search::Reading::new("ㅋㅋ").unwrap().score("계산기").is_none());
+        assert!(search::Reading::new("C:\\かれんだー").is_none());
+    }
+    #[test]
     fn gestures_find_touchpad_settings_without_the_windows_index() {
         let st = state();
         for q in ["gesture", "gestures", "three-finger tap", "three finger tap", "Windows gestures"] {

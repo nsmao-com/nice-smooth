@@ -117,9 +117,24 @@ pub(crate) fn romanized(name: &str, initials: bool) -> Option<String> {
 }
 
 /// A fallback for display names in Start, never for commands or paths.
-pub struct Reading {
-    latin: Vec<String>,
-    russian: bool,
+pub enum Reading {
+    Latin { forms: Vec<String>, russian: bool },
+    Kana(String),
+    Initials(String),
+}
+
+pub(crate) fn initial(c: char) -> char {
+    match c {
+        '가'..='힣' => "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ".chars().nth((c as usize - '가' as usize) / (21 * 28)).unwrap_or(c),
+        _ => c,
+    }
+}
+
+fn kana(c: char) -> char {
+    match c {
+        'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
+        _ => c,
+    }
 }
 
 fn russian(c: char) -> bool {
@@ -159,21 +174,45 @@ fn spellings(text: &str) -> Vec<String> {
 
 impl Reading {
     pub fn new(q: &str) -> Option<Self> {
-        if q.chars().filter(|c| c.is_alphabetic()).take(2).count() < 2 || q.contains(['/', '\\', '@']) || q.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !russian(c)) || as_url(q).is_some() {
+        if q.chars().filter(|c| c.is_alphabetic()).take(2).count() < 2 || q.contains(['/', '\\', '@']) || as_url(q).is_some() {
+            return None;
+        }
+        if q.contains(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヶ')) {
+            return Some(Self::Kana(q.chars().map(kana).collect()));
+        }
+        if q.chars().filter(|c| matches!(c, 'ㄱ'..='ㅎ')).take(2).count() == 2 {
+            return Some(Self::Initials(q.to_owned()));
+        }
+        if q.chars().any(|c| c.is_alphabetic() && !c.is_ascii() && !russian(c)) {
             return None;
         }
         let latin = spellings(q);
-        (latin[0].chars().filter(char::is_ascii_alphabetic).take(2).count() == 2).then(|| Self { latin, russian: q.contains(russian) })
+        (latin[0].chars().filter(char::is_ascii_alphabetic).take(2).count() == 2).then(|| Self::Latin { forms: latin, russian: q.contains(russian) })
     }
 
     pub fn score(&self, name: &str) -> Option<i32> {
-        let score = |n: &str| self.latin.iter().filter_map(|q| score_exact(q, n)).max();
+        let (forms, from_russian) = match self {
+            Self::Kana(q) => {
+                if !name.contains(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヶ')) {
+                    return None;
+                }
+                return score_exact(q, &name.chars().map(kana).collect::<String>());
+            }
+            Self::Initials(q) => {
+                if !name.contains(|c| matches!(c, '가'..='힣')) {
+                    return None;
+                }
+                return score_exact(q, &name.chars().map(initial).collect::<String>());
+            }
+            Self::Latin { forms, russian } => (forms, *russian),
+        };
+        let score = |n: &str| forms.iter().filter_map(|q| score_exact(q, n)).max();
         if name.contains(russian) {
             if name.chars().any(|c| ('\u{0400}'..='\u{052f}').contains(&c) && !russian(c)) {
                 return None;
             }
             spellings(name).iter().filter_map(|n| score(n)).max()
-        } else if self.russian {
+        } else if from_russian {
             score(name)
         } else {
             score(&romanized(name, false)?).max(score(&romanized(name, true)?))
