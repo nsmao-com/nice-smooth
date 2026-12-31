@@ -579,6 +579,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.message_first",
             "alerts.highlight_sender",
             "alerts.stack",
+            "alerts.sound",
             "alerts.screen",
             "alerts.display",
             "alerts.codes",
@@ -1716,6 +1717,7 @@ fn alerts(l: &mut List) {
     }
     l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
     if cfg.alerts.in_pill {
+        l.pick(tr("Sound"), "", picks!(cfg.alerts.sound, alerts.sound; tr("Off") => false, "Windows" => true));
         l.toggle(tr("Highlight the sending app"), tr("While the notification is visible"), cfg.alerts.highlight_sender, |c| c.alerts.highlight_sender ^= true);
     }
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);
@@ -2383,6 +2385,9 @@ mod tests {
         select(&mut st, tr("Top island"));
         assert!(st.cfg.alerts.in_pill && st.cfg.alerts.card == Corner::TopIsland);
         assert!(paint(&st).iter().any(|s| matches!(s.act, Act::PreviewNotice)));
+        assert!(!st.cfg.alerts.sound);
+        select(&mut st, "Windows");
+        assert!(st.cfg.alerts.sound && !st.cfg.quick.chime);
         assert!(!st.cfg.alerts.stack);
         select(&mut st, tr("Stack incoming notifications"));
         assert!(st.cfg.alerts.stack);
@@ -2400,6 +2405,7 @@ mod tests {
         assert!(st.cfg.alerts.in_pill && st.cfg.alerts.card == Corner::Off);
         select(&mut st, tr("Off"));
         assert!(!st.cfg.alerts.in_pill);
+        assert!(!paint(&st).iter().any(|s| s.label == "Windows"));
     }
     #[test]
     fn hiding_windows_banners_keeps_the_notification_feed_and_the_pill() {

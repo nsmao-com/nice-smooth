@@ -120,6 +120,7 @@ pub enum Cmd {
     Step(i32),
     /// Let hear how loud it is now.
     Chime,
+    Notice,
     ToggleMute,
     Device(String),
     Preset(SoundPreset),
@@ -585,6 +586,12 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                             chime();
                         }
                     }
+                    Cmd::Notice => {
+                        // Respect the user's sound scheme and never interrupt an alarm.
+                        if v.GetMute().is_ok_and(|m| !m.as_bool()) {
+                            let _ = PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM | SND_NOSTOP);
+                        }
+                    }
                     Cmd::ToggleMute => {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
@@ -691,6 +698,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             while let Ok(c) = rx.try_recv() {
                 match (&next, &c) {
                     (_, Cmd::Refresh) => {}
+                    (Cmd::Notice, Cmd::Notice) => {}
                     (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if same_program(a, b) => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),

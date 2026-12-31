@@ -728,6 +728,7 @@ impl App {
                     self.say(tr("Top island"), tr("Only appears for notifications"));
                     if let Some(t) = self.st.toast.as_mut() {
                         t.to = To::Preview;
+                        self.notice_sound(true);
                     }
                 }
             }

@@ -4762,6 +4762,7 @@ impl App {
                 self.st.end_preview();
                 self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
                 self.st.told_on = self.teller();
+                self.notice_sound(false);
                 self.dirty |= topic::PILL | topic::NOTES;
                 return;
             }
@@ -4780,7 +4781,19 @@ impl App {
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         self.st.toast = Some(Toast::new(n, Instant::now() + secs, To::Sender));
         self.st.told_on = self.teller();
+        self.notice_sound(false);
         self.dirty |= topic::NOTES;
+    }
+    /// Real messages passed the quiet checks on arrival or when dequeued.
+    /// Only an explicit settings preview may bypass those checks.
+    pub(crate) fn notice_sound(&self, preview: bool) {
+        let alerts = &self.st.cfg.alerts;
+        if !alerts.sound || !alerts.in_pill || self.run.hands_off {
+            return;
+        }
+        if preview || self.visible && self.st.bars.iter().any(|&m| self.st.tells(m)) {
+            let _ = self.to.audio.send(audio::Cmd::Notice);
+        }
     }
     /// Whoever only flashes says nothing, but can be named.
     fn flashes(&mut self, id: String) {
@@ -5462,6 +5475,9 @@ impl App {
             self.after(Tick::Calendars, 10 * 60_000);
         }
         if was.alerts != now.alerts {
+            if !was.alerts.sound && now.alerts.sound && self.panel() == Some(&What::Settings(Page::Alerts)) {
+                self.notice_sound(true);
+            }
             if was.alerts.screen != now.alerts.screen || was.alerts.display != now.alerts.display {
                 self.st.told_on = self.teller();
                 self.st.copy_notice = None;

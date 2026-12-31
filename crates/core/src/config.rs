@@ -1710,6 +1710,8 @@ pub struct Alerts {
     pub highlight_sender: bool,
     /// Preview the next two queued messages under the top island.
     pub stack: bool,
+    /// Use the Windows notification sound when a message is presented.
+    pub sound: bool,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
     /// When nonempty, show notices only on this saved display, never a substitute.
@@ -2108,6 +2110,7 @@ impl Default for Alerts {
             message_first: false,
             highlight_sender: false,
             stack: false,
+            sound: false,
             screen: TellOn::All,
             display: String::new(),
             codes: true,
