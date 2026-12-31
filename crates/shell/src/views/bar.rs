@@ -1268,7 +1268,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let long = smooth_core::i18n::long_date(day);
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}, {}", st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
+            let mut tip = smooth_core::i18n::capital(&long);
+            if f.ui.is_some() && st.cfg.status.world.iter().any(|s| !s.is_empty()) {
+                tip = clock_tip(st, tip, utc(st));
+            }
+            chunk(f, tr(name), format!("{long}, {}", st.clock(minutes(st.now))), Some(tip), Act::Toggle(opens), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
                 if !clock {
                     return f.text(&date, 13.0, 400, c.dim);
@@ -1556,6 +1560,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         _ => {}
     }
     f.gap(after);
+}
+
+pub(crate) fn clock_tip(st: &State, mut tip: String, now: i64) -> String {
+    use smooth_platform::world;
+    let now = now.div_euclid(60) * 60;
+    for key in st.cfg.status.world.iter().filter(|s| !s.is_empty()) {
+        let Some(wall) = world::clock(key, now) else { continue };
+        let offset = (wall - now) / 60;
+        let sign = if offset < 0 { '-' } else { '+' };
+        tip.push_str(&format!("\n{}\t{}  UTC{sign}{:02}:{:02}", world::label(key), st.clock(minutes(wall)), offset.abs() / 60, offset.abs() % 60));
+    }
+    tip
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.

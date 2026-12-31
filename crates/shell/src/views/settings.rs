@@ -482,6 +482,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.tray_arrow",
             "bar.tray_all",
             "status.seconds",
+            "status.world",
             "status.date",
             "status.two_lines",
             "status.reverse_date",
@@ -1088,6 +1089,25 @@ fn mark_source(l: &mut List, top: f32) {
     l.ui.out.centre = Some(r);
 }
 
+/// Tab zero is All. Keep the destinations next to the pages and check their
+/// labels against the rendered tabs, including groups generated from islands.
+pub(super) fn island_settings(island: Island) -> Option<(Page, usize, &'static str)> {
+    Some(match island {
+        Island::Status | Island::Clock | Island::Batteries => (Page::Islands, 6, tr("Clock and status")),
+        Island::Pill => (Page::Islands, 7, tr("Dynamic Island")),
+        Island::Music => (Page::Islands, 8, tr("Music")),
+        Island::Tray => (Page::Islands, 5, tr("Tray icons")),
+        Island::Apps => (Page::Apps, 2, tr("Window previews")),
+        Island::Switcher => (Page::Apps, 4, tr("Switch windows")),
+        Island::Start => (Page::Search, 2, tr("Start")),
+        Island::SearchButton => (Page::Search, 1, tr("Search")),
+        Island::Notifications => (Page::Alerts, 2, tr("Notifications")),
+        Island::Ai => (Page::Ai, 1, tr("Accounts")),
+        i if i.meter() => (Page::Islands, 3, tr("Meters")),
+        _ => return None,
+    })
+}
+
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1306,6 +1326,14 @@ fn islands(l: &mut List) {
     }
     let hint = if cfg.bar.panels_float() { "" } else { tr("Calendar expands where you click the clock") };
     l.pick(tr("A click on the clock opens"), hint, picks!(cfg.status.calendar, status.calendar; tr("Home") => false, tr("Calendar") => true));
+    l.section(tr("World clocks"));
+    for (n, key) in cfg.status.world.iter().enumerate() {
+        let label = if key.is_empty() { tr("Off").to_owned() } else { smooth_platform::world::label(key) };
+        let title = format!("{} {}", tr("World clock"), n + 1);
+        let w = l.ui.p.measure(&label, 13., 600).max(164.);
+        l.select(&title, "", &label, w, Menu::WorldClock(n));
+    }
+    l.section(island_name(Island::Status));
     if cfg.weather.town.is_some() {
         symbol(l, tr("Weather"), Symbol::Weather);
     }
@@ -2304,6 +2332,16 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn island_shortcuts_go_to_the_named_tab() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        for (page, group, label) in Island::ALL.iter().copied().filter_map(island_settings) {
+            st.settings_group = group;
+            let out = easel.draw(&st, screen(900.), (W, H), |ui| draw(ui, page));
+            assert!(out.spots.iter().any(|s| s.label == label && matches!(s.act, Act::SettingsGroup(n) if n == group) && matches!(s.role, Role::Radio(true))), "{label}");
+        }
+    }
     #[test]
     fn settings_tabs_isolate_rows_but_search_reaches_other_groups() {
         use crate::ui::tests::{screen, state, Easel};

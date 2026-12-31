@@ -1,4 +1,4 @@
-//! Offline world clocks for Start. Cities use the Windows rules in effect on the requested day.
+//! Offline world clocks for Start and the taskbar. Cities use the Windows rules in effect on the requested day.
 use smooth_core::date::{minutes, Date, DAY};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -25,6 +25,26 @@ fn rules() -> &'static HashMap<String, Rules> {
 /// Load alongside Windows search settings, off the input thread.
 pub fn prepare() {
     rules();
+}
+
+/// Persist Windows keys, not offsets or translated names. Rules change with the date.
+pub fn zones() -> Vec<&'static str> {
+    let mut keys: Vec<_> = rules().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys
+}
+
+pub fn clock(key: &str, utc: i64) -> Option<i64> {
+    Zone::City(rules().get(key)?).wall(utc)
+}
+
+pub fn label(key: &str) -> String {
+    let name = rules().get(key).map(|z| crate::util::text(&z.StandardName)).unwrap_or_default();
+    if name.is_empty() {
+        key.to_string()
+    } else {
+        name
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -169,6 +189,18 @@ pub fn lookup(query: &str, utc: i64) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_zone_keys_track_summer_time_and_cross_midnight() {
+        let keys = zones();
+        let ny = "Eastern Standard Time";
+        assert!(keys.contains(&ny) && !label(ny).is_empty());
+        let jan = Date::new(2026, 1, 1);
+        let jul = Date::new(2026, 7, 1);
+        assert_eq!(clock(ny, jan.at(0)), Some(jan.add(-1).at(19 * 60)));
+        assert_eq!(clock(ny, jul.at(0)), Some(jul.add(-1).at(20 * 60)));
+        assert_eq!(clock("India Standard Time", jul.at(0)), Some(jul.at(330)));
+        assert_eq!(clock("Unknown time zone", jul.at(0)), None);
+    }
     #[test]
     fn clocks_use_the_day_in_the_source_city_and_real_summer_rules() {
         let jan = Date::new(2026, 1, 1);

@@ -364,6 +364,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 if *island != Island::AppMenu {
                     v.push(configure(*island));
                 }
+                if let Some((page, group, label)) = super::settings::island_settings(*island) {
+                    let action = Act::OpenSettingsGroup(page, group);
+                    v.push(i(g::SETTINGS, label, action));
+                }
                 if !st.cfg.bar.split {
                     let island = *island;
                     let screen = st.key(ctx.monitor);
@@ -514,6 +518,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                     i(if current == mode { g::CHECK } else { NONE }, label, act)
                 })
                 .into()
+        }
+        Menu::WorldClock(index) => {
+            let index = *index;
+            let slots = &st.cfg.status.world;
+            let mut zones: Vec<_> = smooth_platform::world::zones()
+                .into_iter()
+                .filter(|key| !slots.iter().enumerate().any(|(n, other)| n != index && other == key))
+                .map(|key| (smooth_platform::world::label(key), key))
+                .collect();
+            zones.sort_unstable();
+            zones.insert(0, (tr("Off").to_owned(), ""));
+            zones
+                .into_iter()
+                .map(|(label, key)| {
+                    let set = Act::Set(std::rc::Rc::new(move |c| c.status.world[index] = key.into()));
+                    i(if slots[index] == key { g::CHECK } else { NONE }, &label, set)
+                })
+                .collect()
         }
         Menu::Date => {
             let line = |d: DateShows| {
@@ -697,7 +719,7 @@ fn scrolls(m: &Menu) -> bool {
 }
 fn scroll_rows(m: &Menu, ctx: Ctx, items: &[Option<Item>]) -> bool {
     match m {
-        Menu::StartApp(_) => true,
+        Menu::StartApp(_) | Menu::WorldClock(_) => true,
         Menu::App(_) | Menu::One(..) => height(items, row_height(ctx, items)) > ctx.h - 104.,
         _ => false,
     }
@@ -978,10 +1000,26 @@ mod tests {
         }
     }
     #[test]
+    fn world_clock_menu_selects_unique_zones_and_allows_removal() {
+        let mut st = crate::ui::tests::state();
+        let options = |st: &State, index| items(st, crate::ui::tests::screen(768.), &Menu::WorldClock(index)).into_iter().flatten().collect::<Vec<_>>();
+        let first = options(&st, 0);
+        let Act::Set(set) = &first[1].act else { panic!() };
+        set(&mut st.cfg);
+        assert!(!st.cfg.status.world[0].is_empty());
+        assert_eq!(options(&st, 0)[1].glyph, g::CHECK);
+        assert_eq!(options(&st, 1).len() + 1, first.len());
+        let Act::Set(off) = &first[0].act else { panic!() };
+        off(&mut st.cfg);
+        assert_eq!(options(&st, 1).len(), first.len());
+        assert!(st.cfg.status.world[0].is_empty());
+    }
+    #[test]
     fn island_shortcut_keeps_the_general_menu_and_native_actions() {
         let st = crate::ui::tests::state();
         let menu = |m| items(&st, crate::ui::tests::screen(768.), &m).into_iter().flatten().map(|row| row.act).collect::<Vec<_>>();
         assert!(!menu(Menu::Bar).iter().any(|a| matches!(a, Act::Configure(_))));
+        assert!(menu(Menu::BarIsland(Island::Clock)).iter().any(|a| matches!(a, Act::OpenSettingsGroup(Page::Islands, _))));
         for island in Island::ALL {
             let actions = menu(Menu::BarIsland(*island));
             assert!(actions.iter().any(|a| matches!(a, Act::Configure(i) if i == island)));

@@ -281,6 +281,17 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             }
         }
         What::Tip(t) => {
+            if clock_rows(t) {
+                let measure = |s: &str| sh.measure(s, 12.5, 600, None).0.ceil();
+                let w = t
+                    .lines()
+                    .map(|line| match line.split_once('\t') {
+                        Some((place, time)) => measure(place) + measure(time) + 28.,
+                        None => measure(line),
+                    })
+                    .fold(0., f32::max);
+                return ((w + 22.).min(ctx.w - 16.), 14. + t.lines().count() as f32 * 21.);
+            }
             let width = sh.measure(t, 12.5, 400, None).0.ceil();
             let available = (ctx.w - 48.).clamp(64., 640.).floor();
             if smooth_core::jumps::drive_path(t) && width > available {
@@ -379,7 +390,23 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            if a.h > 30. && smooth_core::jumps::drive_path(t) {
+            if clock_rows(t) {
+                let mut area = a.inset(11., 7.);
+                let mut lines = t.lines();
+                if let Some(date) = lines.next() {
+                    ui.text(date, area.cut_top(21.), 12.5, 600, ui.c.text);
+                }
+                for line in lines {
+                    if let Some((city, time)) = line.split_once('\t') {
+                        let mut row = area.cut_top(21.);
+                        let w = ui.p.measure(time, 12.5, 600).ceil() + 2.;
+                        let value = row.cut_right(w.min(row.w));
+                        row.cut_right(10.);
+                        ui.text(city, row, 12.5, 400, ui.c.dim);
+                        ui.right(time, value, 12.5, 600, ui.c.text);
+                    }
+                }
+            } else if a.h > 30. && smooth_core::jumps::drive_path(t) {
                 ui.para(t, a.inset(11., 7.), 12.5, ui.c.text);
             } else {
                 ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text);
@@ -388,6 +415,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
+}
+
+fn clock_rows(t: &str) -> bool {
+    t.contains('\t') && (2..=4).contains(&t.lines().count()) && t.lines().skip(1).all(|s| s.contains('\t') && s.contains("  UTC"))
 }
 
 pub use bar::singing;

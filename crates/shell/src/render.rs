@@ -802,6 +802,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Settings(Page::Islands)
         }
         "menu-date" => What::Menu(Menu::Date),
+        "menu-world" => What::Menu(Menu::WorldClock(0)),
+        "tip-world" => What::Tip(views::bar::clock_tip(st, smooth_core::i18n::long_date(st.day), views::bar::utc(st))),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),
         "menu-adapter" => What::Menu(Menu::Adapter),

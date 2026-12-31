@@ -1467,6 +1467,7 @@ impl Bar {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
+    pub world: [String; 3],
     pub seconds: bool,
     pub date: DateShows,
     /// The date goes below the time.
@@ -2008,6 +2009,7 @@ impl Default for QuickCfg {
 impl Default for Status {
     fn default() -> Self {
         Self {
+            world: Default::default(),
             seconds: false,
             date: DateShows::Day,
             two_lines: false,

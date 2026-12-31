@@ -117,6 +117,7 @@ pub enum Menu {
     AlertScreen,
     /// The ways to show the date.
     Date,
+    WorldClock(usize),
     /// The layouts of the keyboard to choose from.
     Keyboard,
     /// What the pill can show at rest.
@@ -310,6 +311,7 @@ pub enum Act {
     None,
     Open(What),
     Configure(Island),
+    OpenSettingsGroup(Page, usize),
     SettingsGroup(usize),
     Toggle(What),
     Close,
