@@ -1798,6 +1798,7 @@ pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, 
         (tr("At the pill"), StartAt::Pill),
         (tr("Expand the apps bar"), StartAt::Apps),
         (tr("Centered on the bar"), StartAt::Dock),
+        (tr("Bottom center"), StartAt::Bottom),
         (tr("In the middle"), StartAt::Middle),
         (tr("At its button"), StartAt::Button),
     ];

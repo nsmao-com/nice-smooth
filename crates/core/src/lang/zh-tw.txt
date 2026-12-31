@@ -639,6 +639,7 @@ Double-click to launch apps = 按兩下啟動應用程式
 Open windows still respond to one click = 已有視窗的應用程式仍可按一下切換
 Hover background = 懸停時顯示背景
 Centered on the bar = 沿工作列置中
+Bottom center = 螢幕底部置中
 Mute notifications = 將此應用程式的通知靜音
 Focus rounds = 專注輪數
 Windows clipboard history = Windows 剪貼簿歷程記錄

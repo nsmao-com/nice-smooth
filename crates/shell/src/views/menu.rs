@@ -1085,7 +1085,10 @@ mod tests {
         let mut st = crate::ui::tests::state();
         let choices = |st: &State| items(st, crate::ui::tests::screen(768.), &Menu::StartAt).into_iter().flatten().collect::<Vec<_>>();
         let entries = choices(&st);
-        assert_eq!(entries.len(), 5);
+        assert_eq!(entries.len(), 6);
+        let Act::Set(bottom) = &entries.iter().find(|i| i.label == tr("Bottom center")).unwrap().act else { panic!() };
+        bottom(&mut st.cfg);
+        assert_eq!(Config::parse(&st.cfg.text().unwrap()).search.start_at, StartAt::Bottom);
         let Act::Set(select) = &entries.iter().find(|i| i.label == tr("Expand the apps bar")).unwrap().act else { panic!() };
         select(&mut st.cfg);
         st.cfg.repair();
@@ -1093,7 +1096,8 @@ mod tests {
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             let menu = choices(&st);
-            assert_eq!(menu.len(), if floating { 3 } else { 5 });
+            assert_eq!(menu.len(), if floating { 4 } else { 6 });
+            assert!(menu.iter().any(|i| i.label == tr("Bottom center")));
             let selected: Vec<_> = menu.iter().filter(|x| x.glyph == g::CHECK).map(|x| x.label.as_str()).collect();
             assert_eq!(selected, [if floating { tr("Centered on the bar") } else { tr("Expand the apps bar") }]);
         }

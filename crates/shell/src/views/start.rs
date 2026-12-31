@@ -198,13 +198,38 @@ fn shown_height(st: &State, ctx: Ctx) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    if !st.cfg.search.fixed_start && searching(st) {
+    let (w, h) = if !st.cfg.search.fixed_start && searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD)
+    } else {
+        rest(st, ctx)
+    };
+    if st.cfg.search.start_at == StartAt::Bottom {
+        let (top, bot) = bottom_bounds(st, ctx);
+        (w, h.min((bot - top).max(0.)))
+    } else {
+        (w, h)
     }
-    rest(st, ctx)
+}
+
+fn bottom_bounds(st: &State, ctx: Ctx) -> (f32, f32) {
+    use smooth_core::config::{Edge, Island};
+    let pad = |edge| {
+        if st.cfg.bar.split || st.edge_for(ctx.monitor, Island::Apps) == edge {
+            (crate::layout::band(st, ctx.monitor, edge) + 8.0).max(12.0)
+        } else {
+            12.0
+        }
+    };
+    (pad(Edge::Top), ctx.h - pad(Edge::Bottom))
+}
+
+pub fn bottom(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
+    let (top, bot) = bottom_bounds(st, ctx);
+    let x = crate::layout::middle(ctx, s).x;
+    rect(x, (bot - s.1).max(top), s.0, s.1)
 }
 
 fn fixed_size(size: StartSize, ctx: Ctx, room: f32) -> (f32, f32) {
@@ -878,7 +903,7 @@ fn result_card(ui: &mut Ui, mut side: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
-    let compact = st.cfg.search.fixed_start && side.h < CARD + LINE * h.more.len() as f32;
+    let compact = (st.cfg.search.fixed_start || st.cfg.search.start_at == StartAt::Bottom) && side.h < CARD + LINE * h.more.len() as f32;
     if compact {
         side = side.inset(14.0, 10.0);
         ui.center(&h.title, side.cut_top(22.0), 15.0, 600, c.text);
@@ -1074,6 +1099,32 @@ mod tests {
     }
 
     #[test]
+    fn bottom_center_tracks_the_lower_edge_not_the_button_or_search_height() {
+        use smooth_core::config::Edge;
+        let mut st = state(Config::parse("[search]\nstart_at='bottom'\nstart_y=-100"));
+        assert_eq!(st.cfg.search.start_at, StartAt::Bottom);
+        st.taskbar_pins = (0..20).map(|i| i.to_string()).collect();
+        for (edge, split) in [(Edge::Top, false), (Edge::Bottom, false), (Edge::Top, true)] {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.split = split;
+            for (w, h) in [(1920., 1080.), (960., 540.)] {
+                let ctx = Ctx { apps: 0, monitor: 0, w, h };
+                for fixed in [false, true] {
+                    st.cfg.search.fixed_start = fixed;
+                    for query in ["", "notes"] {
+                        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(query));
+                        let panel = bottom(&st, ctx, size(&st, ctx));
+                        let lower = if split || edge == Edge::Bottom { crate::layout::band(&st, 0, Edge::Bottom) + 8. } else { 12. };
+                        assert!((panel.bottom() - (h - lower)).abs() <= 0.5);
+                        assert!((panel.cx() - w / 2.).abs() <= 0.5);
+                        assert!(panel.y >= if split || edge == Edge::Top { crate::layout::band(&st, 0, Edge::Top) } else { 12. });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn start_vertical_position_respects_both_edges_and_keeps_search_aligned() {
         use smooth_core::config::Edge;
         let mut st = state(Config::parse("[search]\nstart_at='middle'\nstart_y=112"));
@@ -1130,7 +1181,7 @@ mod tests {
         let mut st = state(Config::default());
         st.cfg.search.fixed_start = true;
         st.taskbar_pins = (0..90).map(|i| i.to_string()).collect();
-        for at in [StartAt::Pill, StartAt::Apps, StartAt::Middle, StartAt::Button, StartAt::Dock] {
+        for at in [StartAt::Pill, StartAt::Apps, StartAt::Middle, StartAt::Button, StartAt::Dock, StartAt::Bottom] {
             st.cfg.search.start_at = at;
             for setting in [StartSize::Small, StartSize::Normal, StartSize::Large] {
                 st.cfg.search.start_size = setting;

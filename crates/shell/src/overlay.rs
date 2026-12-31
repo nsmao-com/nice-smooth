@@ -75,7 +75,7 @@ pub fn floats(st: &State, w: &What) -> bool {
     let start_floats = match st.cfg.search.start_at {
         StartAt::Pill => st.cfg.bar.split,
         StartAt::Apps => false,
-        StartAt::Middle | StartAt::Button | StartAt::Dock => true,
+        StartAt::Middle | StartAt::Button | StartAt::Dock | StartAt::Bottom => true,
     };
     *w == What::Meters || panel_owner(w).is_some() && (st.cfg.bar.panels_float() || *w == What::Start && start_floats)
 }
@@ -925,6 +925,7 @@ impl Overlay {
         let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let at_bar = st.cfg.switcher.place == SwitcherAt::Bar && panel.as_ref().is_some_and(|p| p.what == What::Switcher);
         let is_centred = |w: &What| *w == What::Start && st.cfg.search.start_at == StartAt::Middle;
+        let is_bottom = |w: &What| *w == What::Start && st.cfg.search.start_at == StartAt::Bottom;
         let more = panel.as_ref().filter(|p| p.what == What::Widget(Island::Apps)).zip(st.more_preview.as_ref());
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
@@ -933,6 +934,7 @@ impl Overlay {
                 What::Switcher if at_bar => layout::above(st, cx.ctx, rect(cx.ctx.w / 2.0, if bottom { cx.ctx.h } else { 0.0 }, 0.0, 0.0), s, 10.0),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 w if is_centred(w) => views::start::middle(st, cx.ctx, s),
+                w if is_bottom(w) => views::start::bottom(st, cx.ctx, s),
                 What::StartFolder(_) => p.from.center(s.0, s.1),
                 What::Note => p.from,
                 What::Level { .. } => {
@@ -1020,7 +1022,13 @@ impl Overlay {
         });
         let pivot = |p: &Panel| if layout::from_bottom(st, cx.ctx, p.from.cy()) { (0.5, 1.0) } else { (0.5, 0.0) };
         // The search field stays at the same height while results grow below it.
-        let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) { (0.5, 0.0) } else { popover.as_ref().map_or(edge, pivot) };
+        let grows = if popover.as_ref().is_some_and(|p| is_centred(&p.what)) {
+            (0.5, 0.0)
+        } else if popover.as_ref().is_some_and(|p| is_bottom(&p.what)) {
+            (0.5, 1.0)
+        } else {
+            popover.as_ref().map_or(edge, pivot)
+        };
         let tip_edge = tip.as_ref().map_or(edge, |p| if matches!(p.what, What::Level { .. }) { (0.5, 0.5) } else { pivot(p) });
         let note_anchor = if st.notice_corner() == Corner::TopIsland { (0.5, 0.0) } else { (0.5, 0.5) };
         let slots = [
@@ -1092,6 +1100,7 @@ impl Overlay {
                     let at = match &p.what {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if is_centred(&p.what) => (r.cx(), r.y),
+                        w if is_bottom(w) => (r.cx(), r.bottom()),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => (r.cx(), if bottom { r.bottom() } else { r.y }),
                         _ => (p.from.cx(), if anchor.1 == 1.0 { r.bottom() } else { r.y }),
@@ -2933,6 +2942,21 @@ mod tests {
         st.cfg.search.start_at = StartAt::Button;
         refresh(&mut s, &st, What::Start)?;
         assert_eq!(s.surface(Slot::Pop).unwrap().glass.anchor(), (0.5, 1.0));
+        st.cfg.search.start_at = StartAt::Bottom;
+        st.cfg.bar.edge = Edge::Top;
+        st.drafts.clear();
+        refresh(&mut s, &st, What::Start)?;
+        let before = s.surface(Slot::Pop).unwrap().glass.target().rect;
+        // Glass targets are physical pixels, including the scaled bottom inset.
+        assert!((before.cx() - m.w as f32 / 2.).abs() <= 1., "{before:?}");
+        assert!((before.bottom() - (m.h as f32 - 12. * m.scale)).abs() <= 1., "{before:?}");
+        st.drafts.insert(Field::Search, TextBox::new("notes"));
+        refresh(&mut s, &st, What::Start)?;
+        let glass = &s.surface(Slot::Pop).unwrap().glass;
+        assert_eq!(glass.anchor(), (0.5, 1.));
+        let after = glass.target().rect;
+        assert_ne!(before.h, after.h);
+        assert!((before.bottom() - after.bottom()).abs() <= 1. && (before.cx() - after.cx()).abs() <= 1.);
         Ok(())
     }
     #[test]
@@ -2941,7 +2965,7 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         for floating in [false, true] {
             st.cfg.bar.floating_panels = floating;
-            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button, StartAt::Apps, StartAt::Dock] {
+            for at in [StartAt::Pill, StartAt::Middle, StartAt::Button, StartAt::Apps, StartAt::Dock, StartAt::Bottom] {
                 st.cfg.search.start_at = at;
                 let owner = match (floating, at) {
                     (false, StartAt::Apps) => Some(Island::Apps),

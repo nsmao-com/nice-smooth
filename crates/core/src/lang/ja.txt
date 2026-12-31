@@ -639,6 +639,7 @@ Double-click to launch apps = ダブルクリックでアプリを起動
 Open windows still respond to one click = 開いているウィンドウはシングルクリックで操作できます
 Hover background = ホバー時の背景
 Centered on the bar = バーの中央
+Bottom center = 画面下部中央
 Mute notifications = 通知をミュート
 Focus rounds = 集中の回数
 Windows clipboard history = Windows のクリップボード履歴

@@ -639,6 +639,7 @@ Double-click to launch apps = Uruchamiaj aplikacje dwukrotnym kliknięciem
 Open windows still respond to one click = Dla otwartych okien wystarczy jedno kliknięcie
 Hover background = Tło po najechaniu
 Centered on the bar = Na środku paska
+Bottom center = Na dole pośrodku
 Mute notifications = Wycisz powiadomienia
 Focus rounds = Rundy skupienia
 Windows clipboard history = Historia schowka Windows

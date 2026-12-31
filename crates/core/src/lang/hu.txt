@@ -638,6 +638,7 @@ Double-click to launch apps = Alkalmazások indítása dupla kattintással
 Open windows still respond to one click = A nyitott ablakokhoz továbbra is elég egy kattintás
 Hover background = Háttér rámutatáskor
 Centered on the bar = A sáv közepén
+Bottom center = Alul középen
 Mute notifications = Értesítések némítása
 Focus rounds = Fókuszkörök
 Windows clipboard history = Windows vágólapelőzmények

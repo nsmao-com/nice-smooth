@@ -641,6 +641,7 @@ Double-click to launch apps = Nhấp đúp để mở ứng dụng
 Open windows still respond to one click = Cửa sổ đang mở vẫn chỉ cần nhấp một lần
 Hover background = Nền khi di chuột
 Centered on the bar = Giữa thanh tác vụ
+Bottom center = Giữa cạnh dưới
 Mute notifications = Tắt tiếng thông báo
 Focus rounds = Số vòng tập trung
 Windows clipboard history = Lịch sử bảng tạm Windows

@@ -183,8 +183,8 @@ choice!(
     AppsAs { Grid, List, Categories }
 );
 choice!(
-    /// Pill and Apps expand in place. Middle and Button leave the bar available.
-    StartAt { Pill, Middle, Button, Apps, Dock }
+    /// Pill and Apps expand in place. Bottom stays at the screen bottom even with a top bar.
+    StartAt { Pill, Middle, Button, Apps, Dock, Bottom }
 );
 choice!(
     /// What the Start button looks like. `Picture`: the one chosen for it under `icons`.

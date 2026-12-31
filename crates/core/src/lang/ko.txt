@@ -638,6 +638,7 @@ Double-click to launch apps = 두 번 클릭하여 앱 실행
 Open windows still respond to one click = 열린 창은 한 번 클릭으로 조작할 수 있습니다
 Hover background = 마우스를 올릴 때 배경 표시
 Centered on the bar = 작업 표시줄 중앙
+Bottom center = 화면 하단 중앙
 Mute notifications = 알림 끄기
 Focus rounds = 집중 횟수
 Windows clipboard history = Windows 클립보드 기록

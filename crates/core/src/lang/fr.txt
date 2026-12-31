@@ -637,6 +637,7 @@ Double-click to launch apps = Lancer les applications par double-clic
 Open windows still respond to one click = Un clic suffit toujours pour les fenêtres ouvertes
 Hover background = Fond au survol
 Centered on the bar = Centré sur la barre
+Bottom center = En bas au centre
 Mute notifications = Désactiver les notifications
 Focus rounds = Cycles de concentration
 Windows clipboard history = Historique du presse-papiers Windows

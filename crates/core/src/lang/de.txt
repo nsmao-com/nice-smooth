@@ -640,6 +640,7 @@ Double-click to launch apps = Apps mit Doppelklick starten
 Open windows still respond to one click = Für offene Fenster genügt weiterhin ein Klick
 Hover background = Hintergrund beim Zeigen
 Centered on the bar = Mittig an der Leiste
+Bottom center = Unten mittig
 Mute notifications = Benachrichtigungen stummschalten
 Focus rounds = Fokusrunden
 Windows clipboard history = Windows-Zwischenablageverlauf

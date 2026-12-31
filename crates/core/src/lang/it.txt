@@ -640,6 +640,7 @@ Double-click to launch apps = Avvia le app con doppio clic
 Open windows still respond to one click = Per le finestre aperte basta un clic
 Hover background = Sfondo al passaggio del puntatore
 Centered on the bar = Al centro della barra
+Bottom center = In basso al centro
 Mute notifications = Silenzia notifiche
 Focus rounds = Cicli di concentrazione
 Windows clipboard history = Cronologia appunti di Windows

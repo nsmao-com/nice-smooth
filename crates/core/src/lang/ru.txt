@@ -641,6 +641,7 @@ Double-click to launch apps = Запускать приложения двойн
 Open windows still respond to one click = Для открытых окон достаточно одного щелчка
 Hover background = Фон при наведении
 Centered on the bar = По центру панели
+Bottom center = Внизу по центру
 Mute notifications = Заглушить уведомления
 Focus rounds = Раунды концентрации
 Windows clipboard history = Журнал буфера обмена Windows
