@@ -284,7 +284,7 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Tray => {
             let mut a = a;
             let mut header = a;
-            if ui.st.cfg.general.replace_taskbar {
+            if ui.st.cfg.replaces_taskbar() {
                 let mut top = header;
                 let mut top = top.cut_top(36.0);
                 if ui.st.tray_refreshing {

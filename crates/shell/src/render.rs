@@ -1312,7 +1312,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
     let mut ctx = Ctx { apps, monitor: 1, w: screen.0, h: screen.1 };
     let margin = (34.0 * st.cfg.look.shadow_size + (st.cfg.look.shadow_offset as f32).abs()).ceil().max(40.0);
     let (w, h) = match list.first() {
-        None => (screen.0, (90.0 + margin) * if st.cfg.bar.split { 2.0 } else { 1.0 }),
+        None => (screen.0, (90.0 + margin) * if st.cfg.bar.split || st.cfg.pill.detached() { 2.0 } else { 1.0 }),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 2.0 * margin, s.1 + 2.0 * margin)
@@ -1327,7 +1327,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
-                let whole = st.cfg.bar.effective_backing() == Backing::Always;
+                let whole = !st.cfg.pill.alone() && st.cfg.bar.effective_backing() == Backing::Always;
                 if whole {
                     for edge in st.edges_on(ctx.monitor) {
                         let strip = layout::band(st, ctx.monitor, edge);
@@ -1350,7 +1350,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], screen: (f32, f32), scale: f3
                     let bottom = st.edge_for(ctx.monitor, i) == smooth_core::config::Edge::Bottom;
                     let r = r.offset(0.0, if bottom { h - ctx.h } else { 0.0 });
                     let what = What::Island(i);
-                    if !whole {
+                    if !whole || i == Island::Pill && st.cfg.pill.detached() {
                         glass(p, st, ctx, r, views::radius(st, &what, r.h), &what);
                     }
                     let out = view(p, st, ctx, &what, r, 0.0);

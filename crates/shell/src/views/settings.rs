@@ -540,6 +540,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard_pill",
             "pill.at_rest",
             "pill.visible",
+            "pill.position",
             "pill.playful",
             "pill.equal",
             "pill.reserve_width",
@@ -1072,7 +1073,7 @@ fn bar(l: &mut List) {
     }
     if cfg.bar.split || cfg.bar.hide == Hide::Never {
         l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
-        if cfg.general.replace_taskbar && cfg.bar.reserve_space {
+        if cfg.replaces_taskbar() && cfg.bar.reserve_space {
             l.toggle(tr("Avoid the white line under maximised windows"), tr("Keep Windows taskbar space when every screen has a fixed bottom bar"), cfg.bar.native_edge, |c| c.bar.native_edge ^= true);
         }
         if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
@@ -1432,7 +1433,11 @@ fn pill(l: &mut List) {
     l.toggle(tr("Playful pill"), "", cfg.pill.playful, |c| c.pill.playful ^= true);
     l.toggle(tr("Match island height"), tr("Use the same height for the pill and other islands"), cfg.pill.equal, |c| c.pill.equal ^= true);
     if cfg.pill.visible {
-        l.toggle(tr("Reserve room for the pill"), tr("Keep nearby islands steady when space allows"), cfg.pill.reserve_width, |c| c.pill.reserve_width ^= true);
+        let hint = if cfg.pill.alone() { tr("Keep the Windows taskbar and show only the top pill") } else { "" };
+        l.pick(tr("Pill position"), hint, picks!(cfg.pill.position, pill.position; tr("On the bar") => PillPlace::Bar, tr("Top center") => PillPlace::Top, tr("Pill only") => PillPlace::Only));
+        if !cfg.pill.detached() {
+            l.toggle(tr("Reserve room for the pill"), tr("Keep nearby islands steady when space allows"), cfg.pill.reserve_width, |c| c.pill.reserve_width ^= true);
+        }
         l.pick(
             tr("Full-screen volume and brightness"),
             "",
@@ -2787,6 +2792,24 @@ mod tests {
             let Act::Set(set) = &spot.act else { panic!() };
             set(&mut st.cfg);
             assert_eq!(st.cfg.pill.levels, choice);
+        }
+    }
+    #[test]
+    fn pill_placement_is_independent_of_notification_delivery_and_bar_preferences() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.cfg.general.replace_taskbar = true;
+        st.cfg.alerts.card = Corner::TopIsland;
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 12000.), |ui| body(ui, Page::Islands)).spots;
+        for (label, position) in [("Pill only", PillPlace::Only), ("Top center", PillPlace::Top), ("On the bar", PillPlace::Bar)] {
+            let spots = paint(&st);
+            let row = spots.iter().find(|s| s.detail == tr("Pill position") && s.label == tr(label)).unwrap();
+            let Act::Set(set) = &row.act else { panic!() };
+            set(&mut st.cfg);
+            assert_eq!(st.cfg.pill.position, position);
+            assert_eq!(st.cfg.alerts.card, Corner::TopIsland);
+            assert_eq!(st.cfg.replaces_taskbar(), position != PillPlace::Only);
+            assert_eq!(st.cfg.reset(keys_of(Page::Islands)).pill.position, PillPlace::Bar);
         }
     }
     #[test]

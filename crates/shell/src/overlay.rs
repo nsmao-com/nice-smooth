@@ -594,7 +594,7 @@ impl Overlay {
             Backing::Filled => st.filled.contains(&self.m.id),
             Backing::Always => !self.kept_off,
         };
-        wanted && self.side == Side::Here
+        wanted && self.side == Side::Here && !st.cfg.pill.alone()
     }
     /// Match the physical boundary of the work area even when Explorer keeps more than requested.
     fn band_place(&self, st: &State, edge: Edge) -> Rect {
@@ -677,7 +677,7 @@ impl Overlay {
                 // A panel, a message that is higher than the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::pill_rest(st) && held != Some(*i);
                 let shadow = if matches!(s.what, What::Island(_)) { st.cfg.bar.shadow as f32 / 100.0 } else { 1.0 };
-                let opacity = if whole && flat {
+                let opacity = if whole && flat && !(*i == Island::Pill && st.cfg.pill.detached()) {
                     0.
                 } else if flat {
                     self.side.kept_background(st, self.m.id, *i)
@@ -771,7 +771,7 @@ impl Overlay {
         }
         let card = self.card(st).map(|c| {
             let bar = self.side == Side::Here;
-            let obstacle = places.iter().filter(|p| !bar && self.side.shows(p.0)).map(|p| p.1);
+            let obstacle = places.iter().filter(|p| (!bar || p.0 == Island::Pill && st.cfg.pill.detached()) && self.side.shows(p.0)).map(|p| p.1);
             let from = layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note), bar, obstacle);
             Panel { what: What::Note, monitor, from }
         });
@@ -789,7 +789,13 @@ impl Overlay {
             self.lens.strength(lens.is_some() as u8 as f32, motion.popover())?;
             self.magnified = lens.is_some();
         }
-        let surround = if self.magnified && !whole && grown.is_none() { layout::swell(&st.cfg.bar, st.edge_for(monitor, Island::Apps), self.ctx.w, &mut places) } else { None };
+        let surround = if self.magnified && !whole && grown.is_none() {
+            // The independent pill is appended after the bar, never a neighbour of an app.
+            let n = places.len() - usize::from(st.cfg.pill.detached() && places.last().is_some_and(|p| p.0 == Island::Pill));
+            layout::swell(&st.cfg.bar, st.edge_for(monitor, Island::Apps), self.ctx.w, &mut places[..n])
+        } else {
+            None
+        };
         let primary = st.edges_on(monitor).next().unwrap_or(st.cfg.bar.edge);
         self.depth = layout::band(st, monitor, primary);
         if self.edge != primary {
@@ -1359,7 +1365,12 @@ impl Overlay {
                 v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, shape.radius.round() as i32));
             }
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.1.bounds())).collect();
+        let resting: Vec<Rect> = self
+            .bar
+            .iter()
+            .filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_)) && !(b.0 == Island::Pill && st.cfg.pill.detached()))
+            .map(|b| self.to_the_edge(st, b.1.bounds()))
+            .collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
@@ -1520,7 +1531,7 @@ impl Overlay {
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
             let below = || {
-                if !matches!(f.what, What::Island(_)) || !self.to_the_edge(st, f.bounds()).contains(x, y) {
+                if !matches!(f.what, What::Island(_)) || s == Slot::Bar(Island::Pill) && st.cfg.pill.detached() || !self.to_the_edge(st, f.bounds()).contains(x, y) {
                     return None;
                 }
                 // Out in the corner it is the button next to it that is meant.
@@ -1586,7 +1597,8 @@ impl Overlay {
     fn below(&self, st: &State, i: Island) -> f32 {
         let edge = st.edge_for(self.m.id, i);
         let extra = layout::band(st, self.m.id, edge) - layout::strip_on(st, edge);
-        let far = (68.0 + st.cfg.bar.clearance() + extra) * self.scale;
+        let offset = if i == Island::Pill && st.cfg.pill.detached() { layout::band(st, self.m.id, Edge::Top) } else { 0. };
+        let far = (68.0 + st.cfg.bar.clearance() + extra + offset) * self.scale;
         if edge == Edge::Bottom {
             far
         } else {
@@ -2363,6 +2375,37 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn detached_pill_has_its_own_hit_area_and_anchor() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        use smooth_core::config::{AtRest, Backing, PillPlace};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.bar.edge = Edge::Bottom;
+        st.cfg.bar.backing = Backing::Always;
+        st.cfg.pill.at_rest = AtRest::Greeting;
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
+        for position in [PillPlace::Top, PillPlace::Only] {
+            st.cfg.pill.position = position;
+            let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+            s.side = Side::Here;
+            s.keep_off(&st, false);
+            s.refresh(&st, Motion::default(), &Shown::default(), views::topic::ALL)?;
+            let pill = s.surface(Slot::Bar(Island::Pill)).unwrap();
+            let r = pill.rect;
+            assert_eq!(pill.glass.anchor(), (0.5, 0.));
+            assert_eq!(s.hit(&st, r.cx(), r.cy()).unwrap().0, Slot::Bar(Island::Pill));
+            assert!(s.hit(&st, r.cx(), r.y - 2.).is_none());
+            assert!(s.hit(&st, r.cx(), s.ctx.h * 0.5).is_none());
+            assert_eq!(s.surface(Slot::Bar(Island::Apps)).is_some(), position == PillPlace::Top);
+            assert_eq!(s.whole(&st), position == PillPlace::Top);
+        }
+        Ok(())
+    }
+
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
     fn top_island_releases_its_hit_region_when_the_message_expires() -> Result<()> {

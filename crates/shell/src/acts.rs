@@ -1174,7 +1174,7 @@ impl App {
             }
 
             Act::RefreshTray => {
-                if !self.st.tray_refreshing && self.st.cfg.general.replace_taskbar {
+                if !self.st.tray_refreshing && self.st.cfg.replaces_taskbar() {
                     if tray::refresh(self.st.tray.clone()) {
                         self.st.tray_refreshing = true;
                         self.later(Tick::TrayRefresh, 2500);

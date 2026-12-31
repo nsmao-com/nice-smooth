@@ -2211,6 +2211,9 @@ impl State {
         self.cfg.bar.hide_on(self.key(monitor))
     }
     pub fn edge_for(&self, monitor: isize, island: Island) -> smooth_core::config::Edge {
+        if island == Island::Pill && self.cfg.pill.detached() {
+            return smooth_core::config::Edge::Top;
+        }
         self.cfg.bar.edge_on(self.key(monitor), island)
     }
     /// Horizontal displacement and distance towards the screen edge. One
@@ -2258,12 +2261,13 @@ impl State {
     }
     pub fn islands_on(&self, monitor: isize) -> impl Iterator<Item = Island> + '_ {
         let mut seen = false;
-        self.visible_islands(monitor).filter(move |i| !self.cfg.bar.combined() || !i.meter() || !std::mem::replace(&mut seen, true))
+        self.visible_islands(monitor).filter(|i| !self.cfg.pill.alone() || *i == Island::Pill).filter(move |i| !self.cfg.bar.combined() || !i.meter() || !std::mem::replace(&mut seen, true))
     }
     /// Do not reserve an empty apps strip on a secondary screen. Use configuration,
     /// not dynamic visibility, so closing the last app cannot resize the workspace.
     pub fn edges_on(&self, monitor: isize) -> impl Iterator<Item = smooth_core::config::Edge> + '_ {
-        self.cfg.bar.edges_on(self.key(monitor))
+        let only = self.cfg.pill.alone();
+        self.cfg.bar.edges_on(self.key(monitor)).filter(move |_| !only).chain(only.then_some(smooth_core::config::Edge::Top))
     }
     pub fn solid_glass(&self) -> bool {
         !self.look.transparency || self.contrast.is_some() || self.cfg.look.glass == smooth_core::config::Glass::Solid
@@ -2892,7 +2896,7 @@ impl State {
     /// Reports belong to windows, not apps. Follow taskbar order rather than
     /// sorting by percent: a row must not move underneath an incoming click.
     pub fn progress_rows(&self, monitor: isize) -> Vec<(&os::wins::Win, &str, os::tray::Progress)> {
-        if self.progress.is_empty() || !self.cfg.general.replace_taskbar {
+        if self.progress.is_empty() || !self.cfg.replaces_taskbar() {
             return Vec::new();
         }
         let own = self.own_only(monitor);

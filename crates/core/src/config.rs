@@ -20,6 +20,7 @@ macro_rules! choice {
 choice!(Edge { Bottom, Top });
 choice!(OpenOnScreen { Off, New, All });
 choice!(LevelAt { Pill, Top, Bottom, Left, Right });
+choice!(PillPlace { Bar, Top, Only });
 choice!(ProfileKey { Off, F9, F10, F11 });
 choice!(HotAction { Off, Desktop, Peek, Start, Notes, Quick, TaskView, Previous, Next });
 choice!(DeskScope { System, Current, All });
@@ -1559,6 +1560,7 @@ impl Status {
 #[serde(default)]
 pub struct PillCfg {
     pub visible: bool,
+    pub position: PillPlace,
     pub equal: bool,
     pub reserve_width: bool,
     pub compact: bool,
@@ -2083,6 +2085,13 @@ impl Default for Status {
     }
 }
 impl PillCfg {
+    pub fn detached(&self) -> bool {
+        self.visible && self.position != PillPlace::Bar
+    }
+    pub fn alone(&self) -> bool {
+        self.visible && self.position == PillPlace::Only
+    }
+
     pub fn persistent_keys(&self) -> bool {
         self.keys && self.always_keys && !self.cover_only && !self.compact
     }
@@ -2091,6 +2100,7 @@ impl Default for PillCfg {
     fn default() -> Self {
         Self {
             visible: true,
+            position: PillPlace::Bar,
             playful: false,
             equal: false,
             reserve_width: false,
@@ -2335,6 +2345,11 @@ impl Ai {
     }
 }
 impl Config {
+    /// Pill-only mode temporarily hands the bar back without changing the saved preference.
+    pub fn replaces_taskbar(&self) -> bool {
+        self.general.replace_taskbar && !self.pill.alone()
+    }
+
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -2830,6 +2845,23 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
     }
 
+    #[test]
+    fn independent_pill_keeps_bar_and_replacement_preferences() {
+        let mut c = Config::parse("[general]\nreplace_taskbar=true\n[bar]\nsplit=true\n[pill]\nposition='only'");
+        let bar = c.bar.clone();
+        assert!(c.pill.detached() && c.pill.alone() && !c.replaces_taskbar());
+        c = Config::parse(&c.text().unwrap());
+        assert!(c.general.replace_taskbar && c.pill.alone());
+        c.pill.visible = false;
+        assert!(!c.pill.detached() && c.replaces_taskbar());
+        c.pill.visible = true;
+        c.pill.position = PillPlace::Top;
+        assert!(c.pill.detached() && c.replaces_taskbar());
+        c.general.replace_taskbar = false;
+        assert!(!c.replaces_taskbar());
+        assert_eq!(c.bar, bar);
+        assert_eq!(Config::parse("[pill]\nvisible=true").pill.position, PillPlace::Bar);
+    }
     #[test]
     fn the_pill_greets_unless_told_otherwise() {
         assert!(Config::parse("[pill]\nmusic = false").pill.visible);

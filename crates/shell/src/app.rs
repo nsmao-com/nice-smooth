@@ -2298,7 +2298,7 @@ impl App {
     }
     /// Tell Windows where the icons of the windows are, so that they go there when they are minimised.
     fn aim(&self) {
-        let ours = self.st.cfg.general.replace_taskbar && !self.run.trial && self.visible && !self.game;
+        let ours = self.st.cfg.replaces_taskbar() && !self.run.trial && self.visible && !self.game;
         let at = |w: &wins::Win| {
             let monitor = if self.st.cfg.bar.all_screens { w.monitor } else { self.st.main };
             let icon = self.screens.iter().find(|s| s.m.id == monitor)?.icon(&self.st.stands_in(self.st.owner.get(&w.hwnd)?))?;
@@ -2603,7 +2603,7 @@ impl App {
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::TaskbarSpace(bars) => {
-                if st.cfg.general.replace_taskbar && st.cfg.bar.effective_backing() != Backing::Off {
+                if st.cfg.replaces_taskbar() && st.cfg.bar.effective_backing() != Backing::Off {
                     let kept = bars
                         .into_iter()
                         .filter_map(|b| {
@@ -3514,7 +3514,7 @@ impl App {
     /// Explorer can bring its bar forward during an OLE drag without sending
     /// a SHOW event. Keep checking while the pointer rests over a drop target.
     pub fn check_taskbar(&mut self, again: bool) {
-        if self.visible && !self.game && !self.run.trial && self.st.cfg.general.replace_taskbar {
+        if self.visible && !self.game && !self.run.trial && self.st.cfg.replaces_taskbar() {
             self.last_cover_check = Instant::now();
             let post = (self.st.cfg.bar.effective_backing() != Backing::Off).then(|| self.link.post(Msg::TaskbarSpace));
             taskbar::check_cover_with_space(post);
@@ -3529,9 +3529,8 @@ impl App {
             return;
         }
         self.take_keys();
-        let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        if on && g.replace_taskbar {
+        if on && self.st.cfg.replaces_taskbar() {
             taskbar::hide_with_edge(self.bar_toggle.native_edge(&self.st, self.st.cfg.bar.reserve_space && !self.xbox));
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -3546,7 +3545,7 @@ impl App {
             self.st.progress.clear();
         }
         self.reserve();
-        if self.st.cfg.bar.effective_backing() == Backing::Off || !self.st.cfg.general.replace_taskbar {
+        if self.st.cfg.bar.effective_backing() == Backing::Off || !self.st.cfg.replaces_taskbar() {
             self.st.kept.clear();
         } else {
             self.check_taskbar(false);
@@ -3563,8 +3562,8 @@ impl App {
             Hide::Never => self.bar_toggle.hidden.contains(&id) && self.st.edge_for(id, Island::Apps) == Edge::Top,
         };
         wins::FOLLOW.store(c.bar.follows_active() || c.bar.effective_backing() == Backing::Filled || self.screens.iter().any(|s| follow(s.m.id)), Relaxed);
-        let on = c.bar.reserve_space && c.general.replace_taskbar && !self.run.trial && !self.xbox;
-        if !self.run.trial && c.general.replace_taskbar {
+        let on = c.bar.reserve_space && c.replaces_taskbar() && !self.run.trial && !self.xbox;
+        if !self.run.trial && c.replaces_taskbar() {
             taskbar::update_edge(self.bar_toggle.native_edge(&self.st, on));
         }
         for s in &mut self.screens {
@@ -5493,6 +5492,8 @@ impl App {
         }
         let scales = |cfg: &Config| self.st.displays.iter().map(|d| cfg.bar.screens.get(&d.key).map_or(0, |s| s.size)).collect::<Vec<_>>();
         let edges_changed = was.bar.split != now.bar.split
+            || was.pill.detached() != now.pill.detached()
+            || was.pill.alone() != now.pill.alone()
             || was.bar.dock() != now.bar.dock()
             || was.bar.edge != now.bar.edge
             || self.st.displays.iter().any(|d| was.bar.edges_on(&d.key).ne(now.bar.edges_on(&d.key)));
@@ -5515,7 +5516,7 @@ impl App {
             let g = &c.general;
             let hides: Vec<Hide> = self.st.displays.iter().map(|d| c.bar.hide_on(&d.key)).collect();
             let keys = (g.win_key, g.desk_keys, c.search.windows_start, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.search_key, g.bar_key);
-            (hides, g.replace_taskbar, keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
+            (hides, c.replaces_taskbar(), keys, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.bar.backing)
         };
         if g(&was) != g(&now) {
             self.bar_toggle = BarToggle::default();

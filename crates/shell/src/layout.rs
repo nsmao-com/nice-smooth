@@ -20,6 +20,9 @@ pub fn row_layout(st: &State, ctx: Ctx) -> RowLayout {
 
 // A panel opens away from the end its group is attached to, without changing group membership.
 pub(crate) fn anchor_zone(st: &State, ctx: Ctx, i: Island) -> Option<Zone> {
+    if i == Island::Pill && st.cfg.pill.detached() {
+        return Some(Zone::Middle);
+    }
     match st.zone_on(ctx.monitor, i) {
         Some(Zone::Middle) => Some(row_layout(st, ctx).align),
         zone => zone,
@@ -150,11 +153,45 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
 pub fn islands_on(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>, whole: bool) -> Vec<(Island, Rect)> {
     ctx.apps = 0;
     let mut places = Vec::new();
-    for edge in st.edges_on(ctx.monitor) {
-        let grown = grown.filter(|(i, _)| st.edge_for(ctx.monitor, *i) == edge);
-        places.extend(place_row(st, sh, ctx, grown, whole, edge));
+    let detached = st.cfg.pill.detached();
+    if !st.cfg.pill.alone() {
+        for edge in st.edges_on(ctx.monitor) {
+            let grown = grown.filter(|(i, _)| !(detached && *i == Island::Pill) && st.edge_for(ctx.monitor, *i) == edge);
+            places.extend(place_row(st, sh, ctx, grown, whole, edge));
+        }
+    }
+    if detached && st.islands_on(ctx.monitor).any(|i| i == Island::Pill) {
+        if let Some(r) = detached_pill(st, sh, *ctx, grown) {
+            places.push((Island::Pill, r));
+        }
     }
     places
+}
+
+/// A top menu keeps its own row. A detached pill never reserves a second strip.
+fn detached_y(st: &State, ctx: Ctx) -> f32 {
+    if !st.cfg.pill.alone() && st.edges_on(ctx.monitor).any(|e| e == Edge::Top) {
+        band(st, ctx.monitor, Edge::Top) + GAP
+    } else {
+        GAP
+    }
+}
+
+fn detached_pill(st: &State, sh: &Shared, ctx: Ctx, grown: Option<(Island, (f32, f32))>) -> Option<Rect> {
+    let (mut w, mut h) = match grown {
+        Some((Island::Pill, sz)) => sz,
+        _ => {
+            if st.pill_away(ctx.monitor) && bar::shield_on(st, ctx.monitor) != Some(Island::Pill) {
+                return None;
+            }
+            bar::size(st, sh, ctx, Island::Pill)
+        }
+    };
+    let y = detached_y(st, ctx);
+    w = w.min((ctx.w - 2. * MARGIN).max(1.));
+    let bottom = if st.edges_on(ctx.monitor).any(|e| e == Edge::Bottom) { band(st, ctx.monitor, Edge::Bottom) } else { 0. };
+    h = h.min((ctx.h - y - bottom - MARGIN).max(1.));
+    Some(rect(((ctx.w - w) * 0.5).round(), y, w, h))
 }
 
 /// Spend only space left after fitting the apps. The hit target stays the size of the visible pill.
@@ -182,7 +219,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let layout = row_layout(st, *ctx);
     let margin = layout.margin;
     let menu = (bar.dock() && edge == Edge::Top).then_some(Island::AppMenu);
-    let order: Vec<_> = menu.into_iter().chain(st.islands_on(ctx.monitor).filter(|i| st.edge_for(ctx.monitor, *i) == edge)).collect();
+    let order: Vec<_> = menu.into_iter().chain(st.islands_on(ctx.monitor).filter(|i| !(*i == Island::Pill && st.cfg.pill.detached()) && st.edge_for(ctx.monitor, *i) == edge)).collect();
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
@@ -468,7 +505,7 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
     let zone = |k: Island| st.zone_on(ctx.monitor, k);
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| x - p.1.x).filter(|dx| *dx != 0.0) else { return };
     let edge = st.edge_for(ctx.monitor, i);
-    let same_row = |k| st.edge_for(ctx.monitor, k) == edge;
+    let same_row = |k| !(k == Island::Pill && st.cfg.pill.detached()) && st.edge_for(ctx.monitor, k) == edge;
     let row: Vec<_> = places.iter().filter(|(k, _)| same_row(*k)).map(|(k, r)| Placed { kind: *k, x: r.x + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, st.cfg.bar.island_gap as f32, st.cfg.bar.distance);
@@ -476,7 +513,9 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
 }
 
 pub fn from_bottom(st: &State, ctx: Ctx, y: f32) -> bool {
-    if st.cfg.bar.split {
+    if st.cfg.pill.alone() {
+        false
+    } else if st.cfg.bar.split || st.cfg.pill.detached() && st.edge_for(ctx.monitor, Island::Apps) == Edge::Bottom {
         y >= ctx.h * 0.5
     } else {
         st.edge_for(ctx.monitor, Island::Apps) == Edge::Bottom
@@ -502,7 +541,13 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min(popover_room(st, ctx).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if bottom { ctx.h - inset - h } else { inset };
+    let y = if bottom {
+        ctx.h - inset - h
+    } else if st.cfg.pill.detached() && from.y >= detached_y(st, ctx) - 1. {
+        (from.bottom() + GAP).min(ctx.h - h - MARGIN).max(MARGIN)
+    } else {
+        inset
+    };
     rect(x, y, w, h)
 }
 
@@ -547,7 +592,7 @@ pub fn corner(st: &State, ctx: Ctx, c: Corner, s: (f32, f32), bar: bool, obstacl
     let top = island || matches!(c, Corner::TopLeft | Corner::TopRight);
     let dist = if island { GAP } else { st.cfg.bar.distance };
     let edge = if top { Edge::Top } else { Edge::Bottom };
-    let far = if bar && st.edges_on(ctx.monitor).any(|e| e == edge) { band(st, ctx.monitor, edge) + dist } else { dist };
+    let far = if bar && !st.cfg.pill.alone() && st.edges_on(ctx.monitor).any(|e| e == edge) { band(st, ctx.monitor, edge) + dist } else { dist };
     let x = if island {
         (ctx.w - s.0) * 0.5
     } else if left {
@@ -593,6 +638,46 @@ mod tests {
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
     }
+    #[test]
+    fn independent_pill_grows_without_reflowing_apps_or_adding_a_strip() {
+        use smooth_core::config::{AtRest, PillPlace};
+        let (mut ctx, mut st) = screen(1280., 800.);
+        let sh = shared();
+        st.cfg.bar.put(Island::Pill, Some(Zone::Left));
+        st.cfg.pill.position = PillPlace::Top;
+        st.cfg.pill.at_rest = AtRest::Greeting;
+        for (edge, split) in [(Edge::Bottom, false), (Edge::Top, false), (Edge::Bottom, true)] {
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.split = split;
+            let mut resting = islands(&st, &sh, &mut ctx, None);
+            let (i, pill) = resting.pop().unwrap();
+            assert_eq!(i, Island::Pill);
+            assert!((pill.cx() - ctx.w * 0.5).abs() < 1.);
+            assert_eq!(alone(&st, ctx, pill.w), pill.x);
+            assert_eq!(st.edges_on(ctx.monitor).count(), if split { 2 } else { 1 });
+            if split || edge == Edge::Top {
+                assert!(pill.y >= band(&st, ctx.monitor, Edge::Top));
+            } else {
+                assert_eq!(pill.y, GAP);
+            }
+            let mut open = islands(&st, &sh, &mut ctx, Some((Island::Pill, (640., 700.))));
+            let panel = open.pop().unwrap().1;
+            assert_eq!((panel.y, panel.cx()), (pill.y, ctx.w * 0.5));
+            assert_eq!(open, resting);
+            let card = corner(&st, ctx, Corner::TopIsland, (360., 70.), true, [pill]);
+            assert!(card.y >= pill.bottom());
+            assert!(popover(&st, ctx, pill, (360., 260.)).y >= pill.bottom());
+        }
+        st.cfg.pill.position = PillPlace::Only;
+        let only = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(only.len(), 1);
+        assert_eq!((only[0].0, only[0].1.y, ctx.apps), (Island::Pill, GAP, 0));
+        assert!(dock_frame(&st, ctx, &only).is_none());
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        assert!(islands(&st, &sh, &mut ctx, None).is_empty());
+        assert_eq!(islands(&st, &sh, &mut ctx, Some((Island::Pill, (420., 600.)))).len(), 1);
+    }
+
     #[test]
     fn island_spacing_survives_expansion_reservation_and_magnification() {
         let (mut ctx, mut st) = screen(1280., 800.);

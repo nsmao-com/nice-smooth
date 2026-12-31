@@ -1689,7 +1689,12 @@ impl App {
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
     fn can_drag(&self, n: usize, i: Island) -> bool {
-        i != Island::AppMenu && !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
+        i != Island::AppMenu
+            && !(i == Island::Pill && self.st.cfg.pill.detached())
+            && !self.st.cfg.bar.locked
+            && self.screens[n].side == Side::Here
+            && self.is_island(n, Slot::Bar(i))
+            && (self.soft || self.panel().is_none_or(in_the_middle))
     }
     /// Take an island that was pressed at `px`; it stays under the pointer the way it was taken.
     fn take_island(&mut self, n: usize, i: Island, px: f32, x: f32) {
@@ -1709,10 +1714,11 @@ impl App {
         let (s, bar) = (&self.screens[n], &self.st.cfg.bar);
         // What has found no room on this screen keeps its place next to the others.
         let edge = self.st.edge_for(s.m.id, i);
+        let same_row = |k| !(k == Island::Pill && self.st.cfg.pill.detached()) && self.st.edge_for(s.m.id, k) == edge;
         if bar.dock() {
             // The dock merges saved rows. Use actual neighbouring centres, not the
             // single-bar positions, and insert in the neighbour's saved row.
-            let row: Vec<_> = s.bar.iter().filter(|b| b.0 != Island::AppMenu && self.st.edge_for(s.m.id, b.0) == edge).collect();
+            let row: Vec<_> = s.bar.iter().filter(|b| b.0 != Island::AppMenu && same_row(b.0)).collect();
             let Some(from) = row.iter().position(|b| b.0 == i) else { return };
             let to = drop_index(&row.iter().map(|b| b.1.rect.cx()).collect::<Vec<_>>(), from, x);
             if to != from {
@@ -1724,7 +1730,7 @@ impl App {
             }
             return;
         }
-        let mut rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| self.st.edge_for(s.m.id, b.0) == edge && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
+        let mut rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| same_row(b.0) && bar.zone(b.0) == Some(z)).map(|b| Item { kind: b.0, w: b.1.rect.w }).collect::<Vec<_>>());
         crate::layout::reserve_pill(&self.st, s.ctx, rows.iter_mut().flatten());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
         let held = rows[now.0][now.1];
