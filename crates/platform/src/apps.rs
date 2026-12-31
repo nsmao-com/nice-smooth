@@ -104,10 +104,14 @@ fn desktops() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known_dir)
 }
 /// Many games put a shortcut there and none into the Start menu.
-fn on_desktop() -> Vec<(App, bool)> {
+fn on_desktop(known: &[(App, bool)]) -> Vec<(App, bool)> {
+    let names: std::collections::HashSet<_> = known.iter().map(|(a, _)| a.name.to_lowercase()).collect();
     let found = desktops().flat_map(|d| shortcuts(&d)).filter_map(|path| {
+        // Resolve neither a shell item nor a URL file for a name that
+        // new_ones would discard regardless of its target and arguments.
+        let name = desktop_name(&path, &names)?;
         let id = path.to_string_lossy().into_owned();
-        let app = App { name: path.file_stem()?.to_string_lossy().into_owned(), ..Default::default() };
+        let app = App { name, ..Default::default() };
         if path.extension()?.eq_ignore_ascii_case("url") {
             return starts_a_game(&crate::util::read(&path)?).then_some((App { id, ..app }, false));
         }
@@ -122,6 +126,11 @@ fn on_desktop() -> Vec<(App, bool)> {
         })
     });
     found.collect()
+}
+
+fn desktop_name(path: &Path, known: &std::collections::HashSet<String>) -> Option<String> {
+    let name = path.file_stem()?.to_string_lossy();
+    (name.is_empty() || !known.contains(&name.to_lowercase())).then(|| name.into_owned())
 }
 /// Launchers have addresses of their own, such as `com.epicgames.launcher://`. The games of Steam come from Steam.
 fn starts_a_game(url: &str) -> bool {
@@ -297,7 +306,7 @@ pub fn installed() -> Vec<App> {
         }
     };
     let mut v = read().unwrap_or_default();
-    v.extend(new_ones(&v, on_desktop()));
+    v.extend(new_ones(&v, on_desktop(&v)));
     let mut v = own_targets(v);
     // Manuals and web links next to programs only get in the way.
     v.retain(|a| {
@@ -1126,6 +1135,15 @@ mod tests {
             assert!(!uninstall_only(exe, "/x"));
         }
         assert!(!uninstall_only("msiexec.exe", "/i app.msi"));
+    }
+    #[test]
+    fn duplicate_desktop_names_are_skipped_before_resolving_the_link() {
+        let known = ["poczta".to_string(), "łódź".to_string()].into_iter().collect();
+        let name = |file: &str| desktop_name(Path::new(file), &known);
+        assert_eq!(name("Poczta.LNK"), None);
+        assert_eq!(name("ŁÓDŹ.url"), None);
+        assert_eq!(name("Poczta Pro.lnk").as_deref(), Some("Poczta Pro"));
+        assert_eq!(name("Play.2.URL").as_deref(), Some("Play.2"));
     }
     #[test]
     fn the_desktop_adds_only_what_is_new() {
