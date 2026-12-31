@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.52
+
+### Nice Smooth
+
+- In Win+V, search for emoji, revisit recent choices and insert one with Enter without replacing the clipboard (#805, #2082).
+- Under Islands, enable **Scroll to adjust player volume** to change only the playing app from the music pill. If Smooth cannot identify the player, it leaves system volume alone (#1773).
+- Drag the volume and brightness sliders in the pill. Click the speaker to mute or hold Shift while scrolling to adjust brightness. Short percentages now line up with three-digit values (#1746).
+- On Windows 11, headset volume buttons are less likely to flash the Windows slider before the pill appears. On external-only setups the pill also responds at 0% and 100% (#2284).
+- When several windows share an app, only the matching minimized window gets the current media artwork in its preview (#2256, #2283).
+- A centred Start menu keeps its search field in place as results resize the panel (#2280).
+- Start skips opening desktop shortcuts already listed by name, saving work on desktops with many shortcuts (#2285).
+- Find a window in Alt+Tab even when the distinguishing part of its title comes after the first 511 characters (#1710).
+- Light taskbars keep the original colours of white document icons with coloured tray badges (#1729).
+- Removing a calendar subscription clears its cached copy. Local calendar files and offline copies of active subscriptions stay in place (#1706).
+
 ## 0.6.51
 
 ### Nice Smooth
