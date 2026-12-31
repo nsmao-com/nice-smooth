@@ -532,8 +532,8 @@ pub fn parse(text: &str, today: Date, page: Date) -> Option<Entry> {
 pub fn parse_at(text: &str, now: i64, page: Date) -> Option<Entry> {
     if let Some((delay, title)) = text.trim().split_once(['后', '後']) {
         let delay = narrow(delay.trim());
-        if ["小时", "小時", "分钟", "分鐘", "刻钟", "刻鐘", "小时半", "小時半"].iter().any(|s| delay.ends_with(s)) {
-            if let Some(seconds) = chinese_duration(&delay) {
+        if ["小时", "小時", "分钟", "分鐘", "分", "刻钟", "刻鐘", "小时半", "小時半"].iter().any(|s| delay.ends_with(s)) {
+            if let Some(seconds) = chinese_duration(&delay).filter(|s| s % 60 == 0) {
                 let title = title.trim_start_matches([' ', '，', ',']).trim();
                 let start = now.checked_add(seconds)?;
                 return (!title.is_empty()).then(|| Entry { title: title.into(), day: Date::of(start), minutes: Some(crate::date::minutes(start)) });
@@ -744,6 +744,8 @@ fn local_digit(c: char) -> char {
         '๐'..='๙' => char::from(b'0' + (c as u32 - '๐' as u32) as u8),
         '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
         '०'..='९' => char::from(b'0' + (c as u32 - '०' as u32) as u8),
+        // Each of these Indic digit blocks runs from U+…66 to U+…6F.
+        '੦'..='੯' | '૦'..='૯' | '୦'..='୯' | '௦'..='௯' | '౦'..='౯' | '೦'..='೯' | '൦'..='൯' => char::from(b'0' + ((c as u8 & 15) - 6)),
         _ => c,
     }
 }
@@ -768,13 +770,13 @@ fn chinese_duration(mut rest: &str) -> Option<i64> {
             .find_map(|(name, unit)| Some((unit, tail.strip_prefix(name)?)))?;
         let n = if number.is_empty() { 0 } else { clock_number(number).or_else(|| number.parse::<i64>().ok())? };
         let after = tail.starts_with('半');
-        if unit >= previous || n > DAY_MAX / unit || (half || after) && (unit != 3600 || half && after) {
+        if unit >= previous || n > DAY_MAX / unit || (half || after) && (!matches!(unit, 60 | 3600) || half && after) {
             return None;
         }
         if after {
             tail = &tail['半'.len_utf8()..];
         }
-        total += n * unit + if half || after { 1800 } else { 0 };
+        total += n * unit + if half || after { unit / 2 } else { 0 };
         rest = tail.trim_start();
         previous = unit;
     }
@@ -831,7 +833,7 @@ fn length(say: Say, text: &str) -> Option<i64> {
     if t.contains(':') {
         let parts = t.split(':').map(|p| p.trim().parse::<i64>().ok()).collect::<Option<Vec<_>>>()?;
         let v = match parts[..] {
-            [m, s] => m.checked_mul(60)?.checked_add(s)?,
+            [m, s @ 0..60] => m.checked_mul(60)?.checked_add(s)?,
             [h, m @ 0..60, s @ 0..60] => h.checked_mul(3600)?.checked_add(m * 60 + s)?,
             _ => return None,
         };
@@ -882,7 +884,7 @@ fn length(say: Say, text: &str) -> Option<i64> {
         } else if c.is_alphabetic() || matches!(c, '\u{0e48}' | '\u{09cd}' | '\u{094d}') {
             // Keep the Thai tone mark and Bengali and Devanagari viramas in the unit.
             unit.push(c);
-        } else if !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
+        } else if c.is_numeric() || !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
             // "5-10 min" is not 510 of them.
             return None;
         }
@@ -1400,6 +1402,8 @@ mod tests {
             assert_eq!(event, Entry { title: title.into(), day: today.add(1), minutes: Some(minutes) });
         }
         assert_eq!(parse_at("半小时后", now, page), None);
+        assert_eq!(parse_at("一小时二十分后出门", now, page).unwrap(), Entry { title: "出门".into(), day: today.add(1), minutes: Some(65) });
+        assert_eq!(parse_at("半分钟后出门", now, page).unwrap().minutes, None);
         for text in ["三天后再说", "5秒后", "开会后反馈", "25小时后开会", "准备五分钟后出门"] {
             assert_eq!(parse_at(text, now, page).unwrap(), Entry { title: text.into(), day: page, minutes: None });
         }
@@ -1508,6 +1512,10 @@ mod tests {
 
     #[test]
     fn timers_understand_spoken_chinese_durations() {
+        for (text, seconds) in [("半分钟", 30), ("一分钟半", 90), ("兩分半", 150), ("1小时2分半", 3750)] {
+            assert_eq!(timer(&format!("倒计时{text}")), Some(seconds));
+            assert_eq!(duration(text), Some(seconds));
+        }
         for (s, secs) in [("二十五分钟", 1500), ("半个小时", 1800), ("一個半小時", 5400), ("两小时半", 9000), ("１小时十五分30秒", 4530), ("三刻鐘", 2700), ("二十四小时", DAY_MAX)]
         {
             assert_eq!(duration(s), Some(secs), "{s}");
@@ -1520,6 +1528,11 @@ mod tests {
     }
     #[test]
     fn timer_units_keep_combining_marks_and_accept_local_digits() {
+        for input in ["੧5m", "૧5m", "୧5m", "௧5m", "౧5m", "೧5m", "൧5m"] {
+            assert_eq!(duration(input), Some(900), "{input}");
+            assert_eq!(timer(&format!("timer {input}")), Some(900));
+        }
+        assert_eq!(duration("၁5m"), None, "unknown digits must not disappear");
         for (command, seconds) in [
             ("จับเวลา 2 ชั่วโมง", 7200),
             ("ตั้งเวลา 1ชม. 30นาที", 5400),
@@ -1543,7 +1556,13 @@ mod tests {
     }
     #[test]
     fn durations() {
+        for invalid in ["1:60", "1:90", "１：６０", "1:00:60", "1:60:00"] {
+            assert_eq!(duration(invalid), None, "{invalid}");
+            assert_eq!(timer(&format!("timer {invalid}")), None, "{invalid}");
+        }
         for (s, v) in [
+            ("90:00", 5400),
+            ("0:59", 59),
             ("25", 1500),
             ("10m", 600),
             ("1h 30m", 5400),

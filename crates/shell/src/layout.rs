@@ -35,7 +35,9 @@ pub fn strip(st: &State) -> f32 {
     if st.cfg.bar.dock() {
         return DOCK_H + st.cfg.bar.strip_gap() + 2.;
     }
-    st.cfg.bar.clearance() + bar::pill_rest(st) + 4.0
+    let clearance = st.cfg.bar.clearance();
+    let tail = if st.cfg.bar.effective_backing() != Backing::Off || st.cfg.bar.window_gap == 0 { clearance.min(4.0) } else { 4.0 };
+    clearance + bar::pill_rest(st) + tail
 }
 
 const DOCK_H: f32 = bar::H + 16.;
@@ -113,7 +115,8 @@ fn inner_gap(st: &State, monitor: isize) -> Option<u8> {
     if bar.flush {
         Some(0)
     } else {
-        (bar.window_gap < 4).then_some(bar.window_gap)
+        let gap = if bar.window_gap == 0 { (bar.distance as u8).min(4) } else { bar.window_gap };
+        Some(gap)
     }
 }
 
@@ -194,6 +197,8 @@ fn detached_pill(st: &State, sh: &Shared, ctx: Ctx, grown: Option<(Island, (f32,
     Some(rect(((ctx.w - w) * 0.5).round(), y, w, h))
 }
 
+const PILL_SLOT: f32 = 340.;
+
 /// Spend only space left after fitting the apps. The hit target stays the size of the visible pill.
 pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mut Item<Island>>) -> Option<f32> {
     let minimum = bar::pill_width(st, ctx.monitor);
@@ -217,7 +222,7 @@ pub fn reserve_pill<'a>(st: &State, ctx: Ctx, items: impl Iterator<Item = &'a mu
         return None;
     }
     let visible = pill.w;
-    pill.w = visible.max(340_f32.min(available));
+    pill.w = visible.max(PILL_SLOT.min(available));
     Some(visible)
 }
 
@@ -283,8 +288,30 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && *i != Island::Start && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break room };
         items.retain(|i| i.kind != out);
     };
-    if let (Some(tasks), Some(i)) = (tasks, items.iter_mut().find(|i| i.kind == Island::Apps)) {
-        i.w = bar::app_widths(st, sh, *ctx, &tasks, room).0;
+    // Titles may shrink for the pill slot or a panel. Never sacrifice icon slots.
+    if let (Some(tasks), Some(idx)) = (tasks, items.iter().position(|i| i.kind == Island::Apps)) {
+        let title_room = if bar.titles && bar.several == smooth_core::config::Several::Apart {
+            let extra: f32 = items
+                .iter()
+                .map(|i| {
+                    let mut need = i.w;
+                    if i.kind == Island::Pill {
+                        let slot = if st.cfg.pill.reserve_width { PILL_SLOT } else { bar::pill_width(st, ctx.monitor) };
+                        need = need.max(slot);
+                    }
+                    if let Some((kind, (width, _))) = grown {
+                        if i.kind == kind && kind != Island::Apps {
+                            need = need.max(width);
+                        }
+                    }
+                    need - i.w
+                })
+                .sum();
+            (room - extra).max(0.0)
+        } else {
+            room
+        };
+        items[idx].w = bar::app_widths(st, sh, *ctx, &tasks, title_room).0;
     }
     let natural = reserve_pill(st, *ctx, items.iter_mut());
     // Let a growing panel use the spare width before it pushes neighbours off screen.
@@ -338,7 +365,9 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let pill = bar::pill_rest(st);
     let height = bar::pill_height(st, ctx.monitor);
     let base = if owner == Some(Island::Pill) { pill } else { height.min(pill) };
-    let inner = inner_gap(st, ctx.monitor);
+    // Full spacing keeps the smaller islands centred. Still round its work
+    // area at the painted boundary, just like the compact gaps.
+    let inner = inner_gap(st, ctx.monitor).filter(|gap| *gap < 4);
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { base } else { bar::H };
         let inset = if inner.is_some() { gap + pill - rest } else { gap + (pill - rest) / 2.0 };
@@ -1005,6 +1034,32 @@ mod tests {
         assert!(shown.iter().any(|(i, _)| *i == Island::TouchKeyboard));
     }
     #[test]
+    fn near_the_edge_automatic_gaps_shrink_but_manual_gaps_stay() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.backing = Backing::Off;
+        st.cfg.bar.hide = smooth_core::config::Hide::Never;
+        st.cfg.bar.reserve_space = true;
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for distance in [0., 1., 2., 3., 4., 8.] {
+                st.cfg.bar.distance = distance;
+                for setting in [0, 1, 4] {
+                    st.cfg.bar.window_gap = setting;
+                    let expected = if setting == 0 { distance.min(4.) } else { setting as f32 };
+                    let row = islands(&st, &sh, &mut ctx, None);
+                    let pill = row.iter().find(|p| p.0 == Island::Pill).unwrap().1;
+                    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                        let r = crate::surface::px(pill, scale);
+                        let end = if edge == Edge::Top { r.bottom() } else { ctx.h * scale - r.y };
+                        let gap = reserved_on(&st, ctx, scale, edge) as f32 - end;
+                        assert_eq!(gap, (expected * scale).round(), "{edge:?} distance={distance} choice={setting} scale={scale}");
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn compact_window_gap_tracks_the_drawn_edge_at_fractional_scale() {
         let sh = shared();
         let (mut ctx, mut st) = screen(1920., 1080.);
@@ -1570,6 +1625,37 @@ mod tests {
         assert_eq!(titles(&st, ctx), [0., 130.]);
     }
     #[test]
+    fn window_titles_respect_the_pill_slot_and_expanding_panels() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.order = vec![Island::Apps, Island::Pill, Island::Status];
+        st.cfg.bar.left.clear();
+        st.cfg.bar.right.clear();
+        st.cfg.bar.wide = false;
+        st.cfg.bar.several = smooth_core::config::Several::Apart;
+        st.cfg.bar.titles = true;
+        st.cfg.pill.at_rest = smooth_core::config::AtRest::Dot;
+        st.cfg.pill.reserve_width = true;
+        st.tasks = vec![smooth_core::tasks::Task { id: "notes".into(), windows: (1..=12).collect(), pinned: true }];
+        let dot = islands(&st, &sh, &mut ctx, None);
+        assert_eq!(ctx.apps, 12);
+        let width = dot[0].1.w;
+        assert!(width > 12. * (st.cfg.bar.icon_spacing + 44.));
+        st.track = Some(crate::state::tests::track("player", true));
+        let playing = islands(&st, &sh, &mut ctx, None);
+        assert!(playing[1].1.w > dot[1].1.w);
+        assert_eq!((playing[0], playing[2]), (dot[0], dot[2]));
+        for kind in [Island::Pill, Island::Status] {
+            let open = islands(&st, &sh, &mut ctx, Some((kind, (640., 400.))));
+            assert_eq!(ctx.apps, 12);
+            assert_eq!(open.len(), 3);
+            assert!(open.iter().all(|(_, r)| r.x >= 0. && r.right() <= ctx.w));
+            assert!(open.windows(2).all(|p| p[0].1.right() <= p[1].1.x));
+            assert!(open[0].1.w < width);
+            assert_eq!(open.iter().find(|p| p.0 == kind).unwrap().1.w, 640.);
+        }
+    }
+    #[test]
     fn titles_spend_only_the_space_left_by_the_actual_row() {
         use smooth_core::tasks::Task;
         let sh = shared();
@@ -1758,7 +1844,7 @@ mod tests {
         for edge in [Edge::Top, Edge::Bottom] {
             let top = edge == Edge::Top;
             st.cfg.bar.edge = edge;
-            for (scale, request) in [(1.25 * 0.95, 59), (1.25 * 0.70, 44)] {
+            for (scale, request) in [(1.25 * 0.95, 55), (1.25 * 0.70, 40)] {
                 st.cfg.bar.backing = Backing::Always;
                 st.kept.insert(ctx.monitor, Measured { edge, pixels: 60, scale });
                 assert_eq!(reserved(&st, ctx, scale), request);
@@ -1828,7 +1914,7 @@ mod tests {
                 let pill = v.iter().find(|i| i.0 == Island::Pill).unwrap().1;
                 let gap = if edge == Edge::Bottom { ctx.h - pill.bottom() } else { pill.y };
                 assert_eq!((gap, v[0].1.x, ctx.w - v[v.len() - 1].1.right()), (distance, distance, distance));
-                assert_eq!(strip(&st) - gap - pill.h, 4.0, "the windows end just above it");
+                assert_eq!(strip(&st) - gap - pill.h, distance.min(4.), "the windows end just above it");
             }
         }
     }

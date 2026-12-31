@@ -574,6 +574,7 @@ Applies next launch without --keep-taskbar = Przy następnym starcie bez --keep-
 Keep space for the bar = Zostaw miejsce na pasek
 Flush with maximised windows = Dosuń do zmaksymalizowanych okien
 Gap to maximised windows = Odstęp od zmaksymalizowanych okien
+Automatic: match the edge distance up to 4 px = Automatycznie: dopasuj do odległości od krawędzi do 4 px
 This PC = Ten komputer
 Remove the gap between floating islands and windows = Usuń odstęp między pływającymi wyspami a oknami
 Avoid the white line under maximised windows = Unikaj białej linii pod zmaksymalizowanymi oknami

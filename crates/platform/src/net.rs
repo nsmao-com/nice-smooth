@@ -5,6 +5,7 @@ pub use smooth_core::bluetooth::Bluetooth;
 use smooth_core::bluetooth::{devices, kind, Level, Paired};
 use smooth_core::hush::{out, Hush};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,7 +16,12 @@ use windows::Devices::Radios::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::NetworkManagement::IpHelper::{
+    CancelMibChangeNotify2, GetBestInterface, GetIfEntry2, NotifyRouteChange2, IF_TYPE_IEEE80211, MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_NOTIFICATION_TYPE,
+};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::NetworkManagement::WiFi::*;
+use windows::Win32::Networking::WinSock::AF_INET;
 use windows::Win32::System::Registry::{RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET};
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -170,6 +176,7 @@ pub struct Watch {
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    RouteChanged,
     /// Look around for Wi-Fi networks.
     Scan,
     Scanned(Instant),
@@ -237,13 +244,85 @@ fn watch_airplane(tx: Sender<Cmd>) {
     });
 }
 
+struct RouteSignal {
+    tx: Sender<Cmd>,
+    queued: AtomicBool,
+}
+
+// A VPN can replace the default route with two /1 routes without an
+// Internet connectivity change. Don't query the radios for each edit.
+unsafe extern "system" fn route_changed(context: *const std::ffi::c_void, row: *const MIB_IPFORWARD_ROW2, _: MIB_NOTIFICATION_TYPE) {
+    if row.is_null() || unsafe { (*row).DestinationPrefix.PrefixLength } > 1 {
+        return;
+    }
+    let signal = unsafe { &*context.cast::<RouteSignal>() };
+    if !signal.queued.swap(true, Ordering::Relaxed) {
+        let _ = signal.tx.send(Cmd::RouteChanged);
+    }
+}
+
+struct Routes {
+    handle: HANDLE,
+    signal: Arc<RouteSignal>,
+}
+impl Routes {
+    fn watch(tx: Sender<Cmd>) -> Option<Self> {
+        let signal = Arc::new(RouteSignal { tx, queued: AtomicBool::new(false) });
+        let mut handle = HANDLE::default();
+        if unsafe { NotifyRouteChange2(AF_INET, Some(route_changed), Arc::as_ptr(&signal).cast(), false, &mut handle) }.is_err() {
+            return None;
+        }
+        Some(Self { handle, signal })
+    }
+}
+impl Drop for Routes {
+    fn drop(&mut self) {
+        // Cancellation waits for callbacks. If it fails, Windows may still
+        // reference the signal, so retain it until process exit.
+        if unsafe { CancelMibChangeNotify2(self.handle) }.is_err() {
+            std::mem::forget(self.signal.clone());
+        }
+    }
+}
+
+fn route() -> Option<MIB_IF_ROW2> {
+    let mut row = MIB_IF_ROW2::default();
+    unsafe {
+        // Same local routing-table lookup as the traffic meter; no packet is sent.
+        if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut row.InterfaceIndex) != 0 || GetIfEntry2(&mut row).is_err() {
+            return None;
+        }
+    }
+    (row.OperStatus == IfOperStatusUp).then_some(row)
+}
+
 fn status(n: &mut Net) {
     let profile = NetworkInformation::GetInternetConnectionProfile().ok();
     n.connectivity(profile.as_ref().and_then(|p| p.GetNetworkConnectivityLevel().ok()));
-    let Some(p) = profile else {
+    let Some(mut p) = profile else {
         (n.name, n.wireless, n.bars) = (String::new(), false, 0);
         return;
     };
+    // Keep Windows' assessment of Internet access and captive portals.
+    // Only replace a stale online profile when the route identifies a different adapter.
+    if let Some(row) = n.online.then(route).flatten() {
+        let adapter = |p: &ConnectionProfile| p.NetworkAdapter().ok()?.NetworkAdapterId().ok();
+        if adapter(&p).is_some_and(|id| id != row.InterfaceGuid) {
+            let active = NetworkInformation::GetConnectionProfiles().ok().and_then(|all| {
+                all.into_iter().find(|candidate| adapter(candidate) == Some(row.InterfaceGuid) && candidate.GetNetworkConnectivityLevel().is_ok_and(|l| l != NetworkConnectivityLevel::None))
+            });
+            if let Some(active) = active {
+                p = active;
+            } else {
+                // Some virtual adapters never supply a WinRT profile.
+                let alias = crate::util::text(&row.Alias);
+                if !alias.is_empty() {
+                    (n.name, n.wireless, n.bars) = (alias, row.Type == IF_TYPE_IEEE80211, 0);
+                    return;
+                }
+            }
+        }
+    }
     n.wireless = p.IsWlanConnectionProfile().unwrap_or(false);
     n.name = p.ProfileName().map(|s| s.to_string()).unwrap_or_default();
     n.bars = p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(4).min(4);
@@ -766,6 +845,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             std::mem::forget(r);
         }
         watch_airplane(own.clone());
+        let routes = Routes::watch(own.clone());
         let mut hush = Hush::default();
         let mut flight = false;
         let mut watch = Watch::default();
@@ -774,9 +854,23 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
         let mut seen = Seen::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
+        let mut publish = |net: &Net| {
+            if last.as_ref() != Some(net) {
+                last = Some(net.clone());
+                post(net.clone());
+            }
+        };
         let mut attempts = Attempts::default();
-        let mut cmd = Cmd::Refresh;
-        loop {
+        let mut first = Some(Cmd::Refresh);
+        while let Some(cmd) = first.take().or_else(|| Scan::next(&rx, pending.as_ref().map(|s| s.notice.until))) {
+            if matches!(cmd, Cmd::RouteChanged) {
+                if let Some(watcher) = &routes {
+                    watcher.signal.queued.store(false, Ordering::Relaxed);
+                }
+                status(&mut net);
+                publish(&net);
+                continue;
+            }
             let mut scan = matches!(cmd, Cmd::Scan) || net.blocked && matches!(cmd, Cmd::Refresh);
             let mut devices = matches!(cmd, Cmd::Devices);
             net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
@@ -950,12 +1044,7 @@ pub fn start(post: Post<Net>, changed: Post<()>) -> Sender<Cmd> {
             } else if devices {
                 net.listed(paired());
             }
-            if last.as_ref() != Some(&net) {
-                last = Some(net.clone());
-                post(net.clone());
-            }
-            let Some(c) = Scan::next(&rx, pending.as_ref().map(|s| s.notice.until)) else { break };
-            cmd = c;
+            publish(&net);
         }
     });
     tx
@@ -971,6 +1060,35 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_subscription_releases_the_callback_after_cancel() {
+        let (tx, _rx) = channel();
+        let routes = Routes::watch(tx).unwrap();
+        let signal = Arc::downgrade(&routes.signal);
+        drop(routes);
+        assert!(signal.upgrade().is_none());
+    }
+
+    #[test]
+    fn only_default_and_split_routes_queue_one_refresh_until_consumed() {
+        let (tx, rx) = channel();
+        let signal = RouteSignal { tx, queued: AtomicBool::new(false) };
+        let notify = |prefix| {
+            let mut row = MIB_IPFORWARD_ROW2::default();
+            row.DestinationPrefix.PrefixLength = prefix;
+            unsafe { route_changed(std::ptr::from_ref(&signal).cast(), &row, MIB_NOTIFICATION_TYPE::default()) };
+        };
+        notify(24);
+        assert!(rx.try_recv().is_err());
+        notify(1);
+        notify(0);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::RouteChanged)));
+        assert!(rx.try_recv().is_err());
+        signal.queued.store(false, Ordering::Relaxed);
+        notify(0);
+        assert!(matches!(rx.try_recv(), Ok(Cmd::RouteChanged)));
+    }
 
     #[test]
     fn hid_is_only_consulted_for_missing_input_batteries() {

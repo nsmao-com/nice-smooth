@@ -573,6 +573,7 @@ Applies next launch without --keep-taskbar = A következő indításkor, --keep-
 Keep space for the bar = Hely fenntartása a sávnak
 Flush with maximised windows = Illesztés a maximalizált ablakokhoz
 Gap to maximised windows = Távolság a teljes méretű ablakoktól
+Automatic: match the edge distance up to 4 px = Automatikus: igazodás a széltávolsághoz legfeljebb 4 px-ig
 This PC = Ez a gép
 Remove the gap between floating islands and windows = A lebegő szigetek és az ablakok közötti rés eltávolítása
 Avoid the white line under maximised windows = Fehér vonal elkerülése a teljes méretű ablakok alatt

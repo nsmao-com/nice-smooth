@@ -394,6 +394,7 @@ mod tests {
     }
     #[test]
     fn formats() {
+        let _language = crate::i18n::test_language();
         assert_eq!(stamp(Date::new(2026, 12, 25).at(14 * 60 + 3) + 7), "2026-12-25 140307");
         assert_eq!(clock(13 * 60 + 5, true), "13:05");
         assert_eq!(clock(-10, true), "23:50");

@@ -576,6 +576,7 @@ Applies next launch without --keep-taskbar = --keep-taskbar olmadan sonraki baş
 Keep space for the bar = Çubuk için yer ayır
 Flush with maximised windows = Ekranı kaplayan pencerelere yasla
 Gap to maximised windows = Büyütülmüş pencerelerle aralık
+Automatic: match the edge distance up to 4 px = Otomatik: kenar mesafesini en fazla 4 px'e kadar eşleştir
 This PC = Bu bilgisayar
 Remove the gap between floating islands and windows = Yüzen adalar ile pencereler arasındaki boşluğu kaldır
 Avoid the white line under maximised windows = Büyütülmüş pencerelerin altındaki beyaz çizgiyi önle

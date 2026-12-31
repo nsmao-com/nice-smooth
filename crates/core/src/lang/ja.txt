@@ -574,6 +574,7 @@ Applies next launch without --keep-taskbar = --keep-taskbar なしの次回起�
 Keep space for the bar = バーの場所を空けておく
 Flush with maximised windows = 最大化ウィンドウに密着させる
 Gap to maximised windows = 最大化したウィンドウとの間隔
+Automatic: match the edge distance up to 4 px = 自動: 端からの距離に合わせる（最大 4 px）
 This PC = PC
 Remove the gap between floating islands and windows = フローティングアイランドとウィンドウの隙間をなくす
 Avoid the white line under maximised windows = 最大化したウィンドウの下の白線を防ぐ

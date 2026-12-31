@@ -487,6 +487,7 @@ mod tests {
     }
     #[test]
     fn finds() {
+        let _language = crate::i18n::test_language();
         let mut s = Stash::default();
         s.push(text("Zażółć gęślą jaźń"), 1, None);
         s.push(image(1), 2, Some(SHOT));

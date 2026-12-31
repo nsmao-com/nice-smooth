@@ -574,6 +574,7 @@ Applies next launch without --keep-taskbar = 下次不帶 --keep-taskbar 啟動�
 Keep space for the bar = 為工具列保留空間
 Flush with maximised windows = 貼緊最大化視窗
 Gap to maximised windows = 與最大化視窗的間距
+Automatic: match the edge distance up to 4 px = 自動匹配邊緣距離，最多 4 px
 This PC = 本機
 Remove the gap between floating islands and windows = 去掉懸浮組件和最大化視窗之間的空隙
 Avoid the white line under maximised windows = 避免最大化視窗底部白邊

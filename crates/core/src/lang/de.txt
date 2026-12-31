@@ -575,6 +575,7 @@ Applies next launch without --keep-taskbar = Gilt beim nächsten Start ohne --ke
 Keep space for the bar = Platz für die Leiste reservieren
 Flush with maximised windows = Bündig mit maximierten Fenstern
 Gap to maximised windows = Abstand zu maximierten Fenstern
+Automatic: match the edge distance up to 4 px = Automatisch: Randabstand bis zu 4 px anpassen
 This PC = Dieser PC
 Remove the gap between floating islands and windows = Lücke zwischen schwebenden Inseln und Fenstern entfernen
 Avoid the white line under maximised windows = Weiße Linie unter maximierten Fenstern vermeiden

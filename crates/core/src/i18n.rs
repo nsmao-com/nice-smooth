@@ -467,22 +467,24 @@ fn duration_units(s: String) -> String {
     s.chars().map(|c| ["d", "h", "m", "s"].iter().position(|u| u.starts_with(c)).and_then(|i| units.get(i)).map_or(c.to_string(), |u| u.to_string())).collect()
 }
 
+// Readers expecting English must also take turns with tests changing the process language.
+#[cfg(test)]
+pub(crate) fn test_language() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_language("en");
+    guard
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    // The language is one for the whole program, so the tests that change it take turns.
-    fn alone() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     #[test]
     fn plurals_and_dates() {
-        let _g = alone();
+        let _g = test_language();
         let f = |n| plural(n, "window", "windows");
-        set_language("en");
         assert_eq!((f(1), f(2)), ("1 window".into(), "2 windows".into()));
         assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "Thursday, December 24");
         assert_eq!(tr("Settings"), "Settings");
@@ -548,7 +550,7 @@ mod tests {
     }
     #[test]
     fn numbers_and_dates_of_other_languages() {
-        let _g = alone();
+        let _g = test_language();
         let d = crate::date::Date::new(2026, 12, 24);
         let all = [
             ("cs", "čtvrtek 24. prosince", "Prosinec 2026", "5 oken"),

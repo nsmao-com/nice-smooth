@@ -86,6 +86,7 @@ pub(crate) fn syllable(prev: Option<char>, c: char, next: Option<char>) -> Optio
     use pinyin::ToPinyin;
     match (prev, c, next) {
         (Some('音'), '乐' | '樂', _) => Some("yue"),
+        (Some('新' | '辨' | '頻' | '频' | '速' | '用' | '效'), '率', _) => Some("lv"),
         (Some('银' | '銀'), '行', _) => Some("hang"),
         (_, '重', Some('庆' | '慶')) => Some("chong"),
         (_, '长' | '長', Some('安' | '沙' | '城' | '江')) => Some("chang"),
@@ -643,6 +644,9 @@ mod tests {
     }
     #[test]
     fn pinyin_matches_syllables_and_initials() {
+        for (query, name) in [("shuaxinlv", "刷新率"), ("fbl", "分辨率"), ("pinlv", "頻率")] {
+            assert!(Reading::new(query).unwrap().score(name).is_some(), "{query}");
+        }
         for (q, name) in [("wx", "微信"), ("wei xin", "微信"), ("WEIXIN", "微信"), ("wyy", "网易云音乐"), ("yinyue", "音乐"), ("yin hang", "銀行"), ("cqs", "重庆市"), ("qqyy", "QQ音乐")]
         {
             assert!(Reading::new(q).unwrap().score(name).is_some(), "{q}: {name}");

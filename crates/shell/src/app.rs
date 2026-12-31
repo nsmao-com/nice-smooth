@@ -4044,30 +4044,38 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
         let pins = st.all_pins();
+        st.browser_buttons = st.single_browser_profiles(&pins, all.iter().filter(|(_, aside)| aside.is_none()).map(|(w, _)| (w.aumid.as_str(), w.exe.as_str())));
         let mut owner = HashMap::new();
         for (w, _) in &all {
-            let own = smooth_core::tasks::window_pin(&w.aumid, &w.exe, &pins, st.shortcuts.iter().chain(&st.pin_links))
+            let own = smooth_core::tasks::exact_pin(&w.aumid, &pins, st.shortcuts.iter().chain(&st.pin_links))
                 .or_else(|| smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps))
                 .or_else(|| if w.aumid.is_empty() { smooth_core::tasks::updated_pin(&w.exe, &pins, st.shortcuts.iter().chain(&st.pin_links)) } else { None })
                 .map(str::to_string);
-            let matched = if own.is_none() { smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, st.previous_owner(w), &apps, &shared) } else { None };
-            // The profiles of a browser stay apart, as soon as they say what they are.
-            let mut profile = |app: &str| {
-                if smooth_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid) {
+            let id = if let Some(id) = own {
+                id
+            } else {
+                let borrowed = st.browser_buttons.get(&w.aumid);
+                let matched = if borrowed.is_none() { smooth_core::tasks::match_window(&w.aumid, &w.exe, &w.title, st.previous_owner(w), &apps, &shared) } else { None };
+                let browser = smooth_core::tasks::browser_id(&w.aumid, &w.exe).or_else(|| matched.map(|i| apps[i].0));
+                if let Some(app) = browser.filter(|app| smooth_core::tasks::is_profile(&w.aumid, app) && !st.profiles.contains_key(&w.aumid)) {
                     st.profiles.extend(wins::profile(w.hwnd, app).map(|p| (w.aumid.clone(), p)));
                 }
-                st.profiles.contains_key(&w.aumid)
+                // Keep relaunch data on the profile, but display the original pin.
+                // Without metadata, fall through to a launchable app or executable.
+                if let Some(pin) = borrowed {
+                    pin.clone()
+                } else if st.profile(&w.aumid).is_some() {
+                    w.aumid.clone()
+                } else {
+                    let app = match matched {
+                        Some(i) => apps[i].0,
+                        // A pinned program that is not in the app list goes by its path.
+                        None if !w.exe.is_empty() => &w.exe,
+                        None => &w.aumid,
+                    };
+                    smooth_core::tasks::pinned_as(app, &pins, st.shortcuts.iter().chain(&st.pin_links)).to_string()
+                }
             };
-            let id = own.unwrap_or_else(|| {
-                let app = match matched {
-                    Some(i) if profile(apps[i].0) => &w.aumid,
-                    Some(i) => apps[i].0,
-                    // A pinned program that is not in the app list goes by its path.
-                    None if !w.exe.is_empty() => &w.exe,
-                    None => &w.aumid,
-                };
-                smooth_core::tasks::pinned_as(app, &pins, st.shortcuts.iter().chain(&st.pin_links)).to_string()
-            });
             owner.insert(w.hwnd, id);
         }
         let left_out = smooth_core::tasks::left_out(all.iter().map(|(w, aside)| (owner[&w.hwnd].as_str(), *aside)));
@@ -5191,7 +5199,7 @@ impl App {
             let one = if let What::Menu(Menu::One(_, h)) = &what { Some(*h) } else { None };
             self.st.app_menu_target = self.st.end_window(id, monitor, one).and_then(|w| stats::TaskTarget::identify(w.hwnd, w.pid, &w.exe)).map(|target| (target, one.is_some()));
             self.st.app_menu_tray = self.st.app_tray_menu(id);
-            self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(id) } else { vec![] };
+            self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(self.st.bar_action_id(id)) } else { vec![] };
         } else if let What::Menu(Menu::Program(p)) = &what {
             self.st.app_menu_tray = self.program_tray(p, None).map(|i| self.st.tray[i].id());
         }

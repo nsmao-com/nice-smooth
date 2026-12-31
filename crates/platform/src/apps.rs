@@ -660,8 +660,9 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
     if let Some(p) = shortcut_icon(id, px) {
         return Some(p);
     }
+    let program_icon = || known_program(id).and_then(|path| jump_icon(&path, 0, px));
     unsafe {
-        let it = item(id).ok()?;
+        let Ok(it) = item(id) else { return program_icon() };
         if !Path::new(id).is_absolute() {
             if let Some(p) = it.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take).and_then(|file| shortcut_icon(&file, px)) {
                 return Some(p);
@@ -669,6 +670,9 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
         }
         if let Some(p) = drawn(&it, px) {
             return Some(image::trim(p));
+        }
+        if let Some(icon) = program_icon() {
+            return Some(icon);
         }
         let f: IShellItemImageFactory = it.cast().ok()?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_ICONONLY).ok()?;
@@ -680,6 +684,10 @@ pub fn icon(id: &str, px: i32, light: bool) -> Option<Pixels> {
 /// Is there an icon in this program, or in what a shortcut names? Some only give one to their windows.
 pub fn has_icon(path: &str) -> bool {
     let any = |p: PCWSTR| unsafe { ExtractIconExW(p, -1, None, None, 0) > 0 };
+    if path.starts_with('{') && path.contains("}\\") && path.to_ascii_lowercase().ends_with(".exe") {
+        return known_program(path)
+            .is_some_and(|file| smooth_core::jumps::drive_path(&file) && file.chars().next().is_some_and(crate::stats::fixed_drive) && any(PCWSTR(HSTRING::from(file).as_ptr())));
+    }
     if !path.to_lowercase().ends_with(".lnk") {
         return any(PCWSTR(HSTRING::from(path).as_ptr()));
     }
@@ -1218,15 +1226,25 @@ pub fn notification_path(id: &str) -> Option<std::borrow::Cow<'_, str>> {
     if Path::new(id).is_absolute() {
         return Some(id.into());
     }
+    known_program(id).map(Into::into)
+}
+
+/// Resolve only desktop executable IDs under known roots. Never treat an
+/// arbitrary AppsFolder identity as a file name or follow a relative escape.
+fn known_program(id: &str) -> Option<String> {
     let (root, rest) = id.strip_prefix('{')?.split_once("}\\")?;
-    if rest.split('\\').any(|part| matches!(part, "" | "." | "..") || part.contains([':', '/'])) {
+    if !rest.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("exe")) || rest.split('\\').any(|part| part.trim_end_matches([' ', '.']).is_empty() || part.contains([':', '/', '\0'])) {
         return None;
     }
     static ROOTS: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
-    let roots = ROOTS
-        .get_or_init(|| [FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_LocalAppData].iter().filter_map(|id| Some((format!("{id:?}"), known_dir(id)?))).collect());
+    let roots = ROOTS.get_or_init(|| {
+        [FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86, FOLDERID_LocalAppData, FOLDERID_System, FOLDERID_Windows]
+            .iter()
+            .filter_map(|id| Some((format!("{id:?}"), known_dir(id)?)))
+            .collect()
+    });
     let (_, path) = roots.iter().find(|(guid, _)| guid.eq_ignore_ascii_case(root))?;
-    Some(path.join(rest).to_str()?.to_owned().into())
+    Some(path.join(rest).to_str()?.to_owned())
 }
 
 #[test]
@@ -1454,6 +1472,14 @@ mod tests {
     }
     #[test]
     fn programs_with_and_without_an_icon() {
+        let system = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe";
+        assert_eq!(known_program(system).as_deref(), known_dir(&FOLDERID_System).unwrap().join("cmd.exe").to_str());
+        assert!(has_icon(system));
+        assert!(has_icon(&system.to_ascii_lowercase()));
+        assert!(icon(system, 32, false).is_some());
+        for path in [r"..\cmd.exe", r".. \cmd.exe", r"C:\cmd.exe", r"\server\cmd.exe", "cmd.lnk", "cmd.exe:cmd.exe"] {
+            assert!(known_program(&system.replace("cmd.exe", path)).is_none());
+        }
         assert!(has_icon(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap())));
         assert!(!has_icon(&std::env::current_exe().unwrap().to_string_lossy()), "tests are built without one");
     }

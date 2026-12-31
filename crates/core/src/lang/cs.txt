@@ -575,6 +575,7 @@ Applies next launch without --keep-taskbar = Platí při příštím spuštění
 Keep space for the bar = Vyhradit místo pro lištu
 Flush with maximised windows = Zarovnat s maximalizovanými okny
 Gap to maximised windows = Mezera k maximalizovaným oknům
+Automatic: match the edge distance up to 4 px = Automaticky: přizpůsobit vzdálenosti od okraje až do 4 px
 This PC = Tento počítač
 Remove the gap between floating islands and windows = Odstranit mezeru mezi plovoucími ostrůvky a okny
 Avoid the white line under maximised windows = Skrýt bílou linku pod maximalizovanými okny

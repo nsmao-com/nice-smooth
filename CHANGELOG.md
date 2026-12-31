@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.77
+
+### Nice Smooth
+
+- Set Gap to maximised windows to Automatic to match the distance to the screen edge, up to 4 px. With the bar at the edge there is no gap. Saved 1–4 px choices still work (#2486).
+- At fractional display scales a 4 px gap no longer picks up an extra pixel below a maximised window (#2486).
+- Window titles leave room for the pill when Reserve width is on. Starting music no longer shifts the app buttons, and opening a wide panel shortens titles before moving icons off screen (#2485).
+- With only one ordinary Edge or Chrome profile open, its windows share the pinned browser button. Separate profile pins and installed sites stay separate. When available, the profile handles new windows, dropped files and its jump list (#2471, #2487).
+- Programs listed by Windows with a folder ID can use the icon in their executable instead of a blank icon (#2466, #2484).
+- The network icon follows changes to the IPv4 default route, including VPNs that split it in two, without triggering a Wi-Fi scan (#2376).
+- Quick settings recognises more active app-managed VPN adapters, including Cloudflare WARP, Cisco AnyConnect and GlobalProtect. Use the VPN app to disconnect them (#2292).
+- Search for Windows settings in Start by pinyin or initials, including keywords such as `shuaxinlv` for 刷新率. “Virtual desktops” also finds Multitasking (#1828).
+- The timer in Start and Home rejects seconds above 59 in `1:60` or `1:90`. Use `90s` for 90 seconds or `90:00` for 90 minutes (#2489).
+- Chinese timers understand “半分钟” and “两分半”. Quick Add accepts short minute units in reminders such as “一小时二十分后出门”.
+- Timers read mixed digits in seven more Indic scripts, including Tamil and Gujarati. An unsupported digit no longer silently shortens a countdown (#2426).
+
 ## 0.6.76
 
 ### Nice Smooth

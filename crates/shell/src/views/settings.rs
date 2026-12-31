@@ -1130,7 +1130,18 @@ fn bar(l: &mut List) {
         if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
             l.toggle(tr("Flush with maximised windows"), tr("Remove the gap between floating islands and windows"), cfg.bar.flush, |c| c.bar.flush ^= true);
             if !cfg.bar.flush {
-                l.pick(tr("Gap to maximised windows"), "", picks!(cfg.bar.window_gap, bar.window_gap; "1 px" => 1u8, "2 px" => 2u8, "3 px" => 3u8, "4 px" => 4u8));
+                l.pick(
+                    tr("Gap to maximised windows"),
+                    tr("Automatic: match the edge distance up to 4 px"),
+                    picks!(
+                        cfg.bar.window_gap, bar.window_gap;
+                        tr("Automatic") => 0u8,
+                        "1 px" => 1u8,
+                        "2 px" => 2u8,
+                        "3 px" => 3u8,
+                        "4 px" => 4u8
+                    ),
+                );
             }
         }
     }

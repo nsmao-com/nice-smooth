@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use windows::core::{Interface, Result, GUID, HSTRING};
 use windows::Networking::Vpn::*;
-use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetUnicastIpAddressTable, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_PROP_VIRTUAL, MIB_IF_ROW2, MIB_UNICASTIPADDRESS_ROW};
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetUnicastIpAddressTable, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL, MIB_IF_ROW2, MIB_UNICASTIPADDRESS_ROW};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::NetworkManagement::Rras::*;
 use windows::Win32::Networking::WinSock::{IpDadStatePreferred, AF_INET, AF_INET6, AF_UNSPEC};
@@ -70,11 +70,27 @@ pub(crate) fn try_list() -> Option<Vec<Vpn>> {
 
 /// An alias alone is not evidence: a regular network card can be renamed "VPN".
 fn tunnel(row: &MIB_IF_ROW2) -> Option<(u64, String)> {
-    if row.OperStatus != IfOperStatusUp || !matches!(row.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_ETHERNET_CSMACD) {
+    if row.OperStatus != IfOperStatusUp || !matches!(row.Type, IF_TYPE_PROP_VIRTUAL | IF_TYPE_ETHERNET_CSMACD | IF_TYPE_TUNNEL) {
         return None;
     }
     let driver = text(&row.Description).to_ascii_lowercase();
-    if !["wireguard", "wintun", "tailscale", "openvpn", "tap-windows", "protonvpn"].iter().any(|s| driver.contains(s)) {
+    let known = [
+        "wireguard",
+        "wintun",
+        "tailscale",
+        "openvpn",
+        "tap-windows",
+        "protonvpn",
+        "cloudflare warp",
+        "cisco anyconnect",
+        "cisco secure client virtual miniport",
+        "fortinet ssl vpn",
+        "fortinet virtual ethernet",
+        "globalprotect",
+        "pangp virtual ethernet",
+        "nordlynx",
+    ];
+    if !known.iter().any(|s| driver.contains(s)) {
         return None;
     }
     let name = text(&row.Alias);
@@ -336,6 +352,28 @@ mod tests {
         assert_eq!(result, Some(vec![4, 4]));
         assert!(records(4u32, |_, _, _| 5).is_none());
         assert_eq!(records(4u32, |_, _, _| 0), Some(vec![]));
+    }
+
+    #[test]
+    fn app_vpn_drivers_can_report_tunnel_or_ethernet_without_a_windows_profile() {
+        let adapter = |kind, description: &str| {
+            let mut row = MIB_IF_ROW2 { Type: kind, OperStatus: IfOperStatusUp, ..Default::default() };
+            for (dst, c) in row.Alias.iter_mut().zip("VPN".encode_utf16()) {
+                *dst = c;
+            }
+            for (dst, c) in row.Description.iter_mut().zip(description.encode_utf16()) {
+                *dst = c;
+            }
+            tunnel(&row)
+        };
+        for driver in ["Cloudflare WARP Interface Tunnel", "WireGuard Tunnel", "Cisco AnyConnect Secure Mobility Client Virtual Miniport Adapter", "PANGP Virtual Ethernet Adapter"] {
+            assert!(adapter(IF_TYPE_TUNNEL, driver).is_some());
+            assert!(adapter(IF_TYPE_ETHERNET_CSMACD, driver).is_some());
+        }
+        for driver in ["WAN Miniport (SSTP)", "Microsoft Teredo Tunneling Adapter", "Hyper-V Virtual Ethernet Adapter", "Intel Ethernet"] {
+            assert!(adapter(IF_TYPE_TUNNEL, driver).is_none());
+            assert!(adapter(IF_TYPE_ETHERNET_CSMACD, driver).is_none());
+        }
     }
 
     #[test]

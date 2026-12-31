@@ -580,6 +580,7 @@ Applies next launch without --keep-taskbar = Na próxima inicialização sem --k
 Keep space for the bar = Reservar espaço para a barra
 Flush with maximised windows = Encostar às janelas maximizadas
 Gap to maximised windows = Espaço até as janelas maximizadas
+Automatic: match the edge distance up to 4 px = Automático: igualar a distância da borda até 4 px
 This PC = Este Computador
 Remove the gap between floating islands and windows = Remover o espaço entre as ilhas flutuantes e as janelas
 Avoid the white line under maximised windows = Evitar a linha branca sob janelas maximizadas

@@ -576,6 +576,7 @@ Applies next launch without --keep-taskbar = При следующем запу�
 Keep space for the bar = Оставлять место для панели
 Flush with maximised windows = Вплотную к развёрнутым окнам
 Gap to maximised windows = Отступ от развёрнутых окон
+Automatic: match the edge distance up to 4 px = Автоматически: по отступу от края, до 4 px
 This PC = Этот компьютер
 Remove the gap between floating islands and windows = Убрать зазор между плавающими островками и окнами
 Avoid the white line under maximised windows = Убрать белую линию под развёрнутыми окнами

@@ -1701,7 +1701,7 @@ impl App {
         self.close(false);
         self.starts(&id);
         let admin = how == Launch::Admin;
-        let profile = self.st.profile(&id).cloned();
+        let profile = if matches!(how, Launch::Bar(_)) { self.st.bar_profile(&id) } else { self.st.profile(&id) }.cloned();
         let (link, name) = (self.link.clone(), self.st.app_name(&id));
         let placement = match how {
             Launch::Bar(monitor) => self.expect_on(&id, monitor, true),
@@ -1733,7 +1733,7 @@ impl App {
         self.close(false);
         self.starts(&id);
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
-        let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
+        let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.bar_profile(&id).cloned());
         let target = self.st.pin_file(&id).unwrap_or(&id).to_string();
         util::thread("open", move || {
             let opened =

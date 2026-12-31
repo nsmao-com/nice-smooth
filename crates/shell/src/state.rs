@@ -1241,6 +1241,9 @@ pub struct State {
     pub names: HashMap<String, String>,
     /// The profiles of browsers that have had a window, by the id of their button.
     pub profiles: HashMap<String, Profile>,
+    /// Live profile ID → browser pin. Never persist the association or
+    /// substitute it for a direct Start/search launch.
+    pub browser_buttons: HashMap<String, String>,
     pub active: isize,
     pub attention: HashMap<isize, Instant>,
     /// Apps that were closed, the last one first.
@@ -1635,6 +1638,7 @@ impl State {
             left_out: vec![],
             names: Default::default(),
             profiles: Default::default(),
+            browser_buttons: Default::default(),
             active: 0,
             attention: Default::default(),
             closed: vec![],
@@ -2314,6 +2318,51 @@ impl State {
     /// The profile of a browser that a button stands for, if it is one without a shortcut on the taskbar.
     pub fn profile(&self, id: &str) -> Option<&Profile> {
         self.profiles.get(id).or_else(|| self.cfg.bar.profiles.get(id))
+    }
+    pub fn single_browser_profiles<'a>(&self, pins: &[String], windows: impl Iterator<Item = (&'a str, &'a str)>) -> HashMap<String, String> {
+        use smooth_core::tasks::{browser_id, exact_pin, window_pin};
+        let mut open = HashMap::new();
+        for (id, exe) in windows {
+            let Some(browser) = browser_id(id, exe) else { continue };
+            let only = open.entry(browser).or_insert(Some((id, exe)));
+            if only.is_some_and(|(other, path)| id != other || !exe.eq_ignore_ascii_case(path)) {
+                *only = None;
+            }
+        }
+        let links = self.shortcuts.iter().chain(&self.pin_links);
+        let bar = &self.cfg.bar;
+        open.into_iter()
+            .filter_map(|(browser, only)| {
+                let (id, exe) = only?;
+                if id.eq_ignore_ascii_case(browser)
+                    || exact_pin(id, pins, links.clone()).is_some()
+                    || self.shortcuts.iter().any(|s| s.id.eq_ignore_ascii_case(id))
+                    || bar.always_show.iter().any(|a| a.eq_ignore_ascii_case(id))
+                {
+                    return None;
+                }
+                let pin = window_pin(id, exe, pins, links.clone())?;
+                if bar.hidden_apps.iter().any(|h| [id, pin, browser, exe].iter().any(|s| s.eq_ignore_ascii_case(h))) {
+                    return None;
+                }
+                Some((id.to_owned(), pin.to_owned()))
+            })
+            .collect()
+    }
+    pub fn bar_profile(&self, id: &str) -> Option<&Profile> {
+        let action = self.bar_action_id(id);
+        if action == id {
+            return self.profile(id);
+        }
+        // A borrowed pin must not run another program's relaunch command.
+        let profile = self.profiles.get(action)?;
+        let window = self.wins.iter().find(|w| w.aumid == action && self.owner.get(&w.hwnd).is_some_and(|owner| owner == id))?;
+        let same = |program: &str| window.exe.eq_ignore_ascii_case(program);
+        let (program, _) = smooth_core::removal::split(&profile.command, same);
+        same(&program).then_some(profile)
+    }
+    pub fn bar_action_id<'a>(&'a self, id: &'a str) -> &'a str {
+        self.browser_buttons.iter().find_map(|(profile, pin)| (pin == id).then_some(profile.as_str())).unwrap_or(id)
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
@@ -5133,6 +5182,50 @@ pub mod tests {
             assert_eq!(st.progress(&Task { id: "a".into(), windows: vec![1, 2], pinned: false }).unwrap().pace, pace);
         }
     }
+    #[test]
+    fn browser_buttons_track_the_only_open_profile_not_the_front_window() {
+        let mut st = with(vec![]);
+        let pins = vec!["Chrome".to_string(), "MSEdge".to_string()];
+        let chrome = ("Chrome.UserData.Profile36", r"C:\Chrome\chrome.exe");
+        let edge = ("MSEdge.UserData.Profile1", r"C:\Edge\msedge.exe");
+        let site = ("Chrome.UserData.Profile36.site", chrome.1);
+        let second = ("Chrome.UserData.Profile2", chrome.1);
+        let plain = ("Chrome", chrome.1);
+        let both = st.single_browser_profiles(&pins, [chrome, chrome, site, edge].into_iter());
+        assert_eq!(both.get(chrome.0), Some(&pins[0]));
+        assert_eq!(both.get(edge.0), Some(&pins[1]));
+        st.browser_buttons = both;
+        assert_eq!(st.bar_action_id("Chrome"), chrome.0);
+        assert_eq!(st.bar_action_id("MSEdge"), edge.0);
+        st.owner.insert(42, "Chrome".into());
+        st.wins.push(os::wins::Win { hwnd: 42, pid: 3, title: "Article".into(), aumid: chrome.0.into(), exe: chrome.1.into(), monitor: 1, topmost: false, minimized: false });
+        let profile = Profile { app: "Chrome".into(), name: "Work".into(), icon: "Work.ico".into(), command: format!(r#""{}" --profile-directory="Profile 36""#, chrome.1) };
+        st.profiles.insert(chrome.0.into(), profile);
+        let (program, args) = st.bar_profile("Chrome").unwrap().start();
+        assert_eq!(program, chrome.1);
+        assert_eq!(args, r#"--profile-directory="Profile 36""#);
+        assert!(st.profile("Chrome").is_none());
+        assert_ne!(st.app_name("Chrome"), "Work");
+        st.profiles.get_mut(chrome.0).unwrap().command = r"C:\Other\other.exe".into();
+        assert!(st.bar_profile("Chrome").is_none());
+        for other in [plain, second, (chrome.0, r"D:\Chrome\chrome.exe")] {
+            st.browser_buttons = st.single_browser_profiles(&pins, [other, chrome].into_iter());
+            assert_eq!(st.bar_action_id("Chrome"), "Chrome");
+        }
+        let single = |st: &State| st.single_browser_profiles(&pins, [chrome].into_iter());
+        for hidden in [chrome.0, "Chrome"] {
+            st.cfg.bar.hidden_apps = vec![hidden.into()];
+            assert!(single(&st).is_empty());
+        }
+        st.cfg.bar.hidden_apps.clear();
+        st.cfg.bar.always_show.push(chrome.0.into());
+        assert!(single(&st).is_empty());
+        st.cfg.bar.always_show.clear();
+        assert!(st.single_browser_profiles(&["Chrome".into(), chrome.0.into()], [chrome].into_iter()).is_empty());
+        st.shortcuts.push(smooth_core::tasks::Shortcut { id: chrome.0.into(), file: "Work.lnk".into(), ..Default::default() });
+        assert!(single(&st).is_empty());
+    }
+
     #[test]
     fn a_pinned_profile_is_known_without_a_window() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

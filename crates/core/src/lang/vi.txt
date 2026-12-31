@@ -576,6 +576,7 @@ Applies next launch without --keep-taskbar = Áp dụng khi chạy lại không 
 Keep space for the bar = Chừa chỗ cho thanh ứng dụng
 Flush with maximised windows = Sát với cửa sổ phóng to
 Gap to maximised windows = Khoảng cách với cửa sổ phóng to
+Automatic: match the edge distance up to 4 px = Tự động: khớp khoảng cách mép tối đa 4 px
 This PC = PC này
 Remove the gap between floating islands and windows = Xóa khoảng trống giữa các đảo nổi và cửa sổ
 Avoid the white line under maximised windows = Tránh vạch trắng dưới cửa sổ phóng to

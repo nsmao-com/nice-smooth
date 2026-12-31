@@ -572,6 +572,7 @@ Applies next launch without --keep-taskbar = Au prochain lancement sans --keep-t
 Keep space for the bar = Réserver la place de la barre
 Flush with maximised windows = Coller aux fenêtres agrandies
 Gap to maximised windows = Écart avec les fenêtres agrandies
+Automatic: match the edge distance up to 4 px = Automatique : aligner sur la distance au bord jusqu'à 4 px
 This PC = Ce PC
 Remove the gap between floating islands and windows = Supprimer l'espace entre les îlots flottants et les fenêtres
 Avoid the white line under maximised windows = Éviter le trait blanc sous les fenêtres agrandies

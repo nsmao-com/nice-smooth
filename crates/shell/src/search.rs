@@ -369,22 +369,30 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     // Treat Windows as a scope only for system pages and utilities, never for session commands.
     let scoped = q.split_once(char::is_whitespace).filter(|(prefix, _)| prefix.eq_ignore_ascii_case("windows")).map(|(_, rest)| rest.trim()).filter(|rest| !rest.is_empty());
+    let scoped_reading = scoped.and_then(search::Reading::new);
     for (name, also, url, glyph) in PAGES {
         // Exactly, and more than letters here and there: there are many of them.
-        let aliases = |query: &str, count: usize| {
-            [*also, tr(also)].into_iter().flat_map(|w| w.split(", ")).filter_map(|w| search::score_exact(query, w)).max().filter(|s| *s > 230 * count as i32).map(|s| s - 25)
-        };
+        let extra = if *url == "ms-settings:multitasking" { "Virtual desktops" } else { "" };
+        let terms = || [*also, tr(also), extra, tr(extra)].into_iter().filter(|w| !w.is_empty()).flat_map(|w| w.split(", "));
+        let aliases = |query: &str, count: usize| terms().filter_map(|w| search::score_exact(query, w)).max().filter(|s| *s > 230 * count as i32).map(|s| s - 25);
         let tool = !url.contains(':');
         let file = tool.then(|| search::program_score(q, url)).flatten();
         let short = scoped.and_then(|rest| search::score_exact(rest, tr(name)).max(search::score_exact(rest, name)).max(aliases(rest, words.len() - 1))).map(|s| s - 10);
-        let Some(s) = score(tr(name)).max(score(name)).max(aliases(q, words.len())).max(file).max(short) else { continue };
+        let direct = score(tr(name)).max(score(name)).max(aliases(q, words.len())).max(file).max(short);
+        let spoken = || {
+            let r = if scoped.is_some() { scoped_reading.as_ref()? } else { reading.as_ref()? };
+            page_reading(r, tr(name), terms())
+        };
+        let Some(s) = direct.or_else(spoken) else { continue };
         // Windows has some of its tools among its apps.
         let same_tool = |a: &&App| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url)) || a.english.eq_ignore_ascii_case(name) || a.name.eq_ignore_ascii_case(name);
         if tool && matched.iter().any(same_tool) {
             continue;
         }
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
-        v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
+        let mut result = hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url));
+        result.fallback = direct.is_none();
+        v.push(result);
     }
     indexed(st, scoped.unwrap_or(q), &mut v);
     if !st.private_previews(st.monitor) && q.chars().count() >= 2 {
@@ -415,6 +423,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     sort(&mut v, st.cfg.search.everything);
     v
 }
+/// Pronunciations match display text, never a URI, executable or session command.
+fn page_reading<'a>(reading: &search::Reading, name: &str, terms: impl Iterator<Item = &'a str>) -> Option<i32> {
+    let alias = terms.filter(|word| !word.is_ascii()).filter_map(|word| reading.score(word)).max().map(|s| s - 25);
+    reading.score(name).max(alias).filter(|s| *s > 100)
+}
+
 /// The name a result is remembered by when it is chosen: apps, tools and pages of the settings. What is typed to find
 /// anything else, the web above all, is nobody's business and is not written down.
 pub fn habit(h: &Hit) -> Option<&str> {
@@ -710,6 +724,14 @@ mod tests {
         assert_eq!(first(&st), "Calculator");
     }
     #[test]
+    fn settings_readings_match_the_page_or_a_translated_keyword() {
+        for q in ["xianshi", "xs", "fbl", "shua xin lv"] {
+            let reading = search::Reading::new(q).unwrap();
+            assert!(page_reading(&reading, "显示", ["分辨率", "缩放", "刷新率"].into_iter()).is_some(), "{q}");
+        }
+        assert!(page_reading(&search::Reading::new("guanji").unwrap(), "显示", ["分辨率"].into_iter()).is_none());
+    }
+    #[test]
     fn settings_answer_to_what_people_call_them() {
         let st = state();
         for (q, name) in [
@@ -719,6 +741,8 @@ mod tests {
             ("Windows clipboard", "Clipboard settings"),
             ("clipboard history", "Clipboard settings"),
             ("snap windows", "Multitasking"),
+            ("virtual desktops", "Multitasking"),
+            ("Windows virtual desktops", "Multitasking"),
             ("game mode", "Game Mode"),
             ("resolution", "Display"),
             ("add or remove", "Installed apps"),

@@ -573,6 +573,7 @@ Applies next launch without --keep-taskbar = --keep-taskbar 없이 다음 실행
 Keep space for the bar = 바 공간 확보
 Flush with maximised windows = 최대화된 창에 밀착
 Gap to maximised windows = 최대화된 창과의 간격
+Automatic: match the edge distance up to 4 px = 자동: 가장자리 거리에 맞춤 (최대 4 px)
 This PC = 내 PC
 Remove the gap between floating islands and windows = 플로팅 아일랜드와 창 사이의 간격 제거
 Avoid the white line under maximised windows = 최대화된 창 아래의 흰색 선 방지

@@ -600,17 +600,25 @@ pub fn pinned_as<'a, 's>(app: &'a str, pins: &'a [String], shortcuts: impl IntoI
     exact_pin(app, pins, shortcuts).unwrap_or(app)
 }
 
-/// Prefer an explicit profile pin. Only ordinary stable Edge profiles can
-/// borrow the browser pin: installed sites append their own ID to the suffix.
-pub fn window_pin<'a, 's>(id: &str, exe: &str, pins: &'a [String], shortcuts: impl Iterator<Item = &'s Shortcut> + Clone) -> Option<&'a str> {
-    if let Some(pin) = exact_pin(id, pins, shortcuts.clone()) {
-        return Some(pin);
+/// Only the stable browser and its ordinary profiles participate. Site apps
+/// append a separate ID, and WebView hosts do not share the executable.
+pub fn browser_id(id: &str, exe: &str) -> Option<&'static str> {
+    let file = exe.rsplit(['\\', '/']).next()?;
+    let browser = if file.eq_ignore_ascii_case("msedge.exe") {
+        "MSEdge"
+    } else if file.eq_ignore_ascii_case("chrome.exe") {
+        "Chrome"
+    } else {
+        return None;
+    };
+    if id.eq_ignore_ascii_case(browser) {
+        return Some(browser);
     }
-    const PREFIX: &str = "MSEdge.UserData.";
-    if !id.get(..PREFIX.len())?.eq_ignore_ascii_case(PREFIX) || !exe.rsplit(['\\', '/']).next()?.eq_ignore_ascii_case("msedge.exe") {
+    let (base, suffix) = id.split_at_checked(browser.len())?;
+    let (kind, suffix) = suffix.split_at_checked(".UserData.".len())?;
+    if !base.eq_ignore_ascii_case(browser) || !kind.eq_ignore_ascii_case(".UserData.") {
         return None;
     }
-    let suffix = &id[PREFIX.len()..];
     if !suffix.eq_ignore_ascii_case("Default") {
         let (profile, number) = suffix.split_at_checked("Profile".len())?;
         let digits = number.strip_prefix(' ').unwrap_or(number);
@@ -618,7 +626,16 @@ pub fn window_pin<'a, 's>(id: &str, exe: &str, pins: &'a [String], shortcuts: im
             return None;
         }
     }
-    exact_pin("MSEdge", pins, shortcuts).or_else(|| pins.iter().find(|p| p.eq_ignore_ascii_case(exe)).map(String::as_str))
+    Some(browser)
+}
+
+/// Resolve a pin for a single profile. Explicit profile pins always win.
+pub fn window_pin<'a, 's>(id: &str, exe: &str, pins: &'a [String], shortcuts: impl Iterator<Item = &'s Shortcut> + Clone) -> Option<&'a str> {
+    if let Some(pin) = exact_pin(id, pins, shortcuts.clone()) {
+        return Some(pin);
+    }
+    let browser = browser_id(id, exe)?;
+    exact_pin(browser, pins, shortcuts).or_else(|| pins.iter().find(|p| p.eq_ignore_ascii_case(exe)).map(String::as_str))
 }
 
 /// An explicit window ID can name a dropped profile link that isn't in
