@@ -285,13 +285,17 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 o.tip = r.tip.clone();
             }
             if r.flags & NIF_ICON.0 != 0 {
-                // No picture is one half of blinking. The icon keeps its place until the other half comes.
+                // A chat client may alternate real and empty pictures indefinitely.
+                // Dim the last picture instead of leaving a hole in the tray.
                 let pixels = (r.hicon != 0).then(|| image(r.hicon)).flatten();
                 if r.hicon == 0 || pixels.as_ref().is_some_and(|p| p.bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 0)) {
                     if let Some(p) = o.image.as_mut().filter(|_| !o.blank) {
                         o.blink = Some((Instant::now() + Duration::from_secs(2), p.clone()));
                         o.blank = true;
-                        Arc::make_mut(p).bgra.fill(0);
+                        // BGRA is premultiplied: fade colour and alpha together.
+                        for ch in &mut Arc::make_mut(p).bgra {
+                            *ch = ((*ch as u16 * 3 + 2) / 5) as u8;
+                        }
                     }
                 } else if let Some(p) = pixels {
                     o.blank = false;
@@ -1690,6 +1694,7 @@ mod tests {
         r.hicon = 256; // A transparent bitmap rather than a null HICON.
         apply(&mut icons, &r, image, drop);
         assert!(icons[0].blank);
+        assert_eq!(icons[0].image.as_ref().unwrap().bgra, [153; 4]);
         let mut pictures = RecentPictures::default();
         r.what = DELETE;
         apply(&mut icons, &r, image, |i| pictures.remember(i, 3, now));
@@ -1717,7 +1722,8 @@ mod tests {
         };
         assert_eq!(go(ADD, 0), (false, None));
         assert_eq!(go(MODIFY, 1), (true, Some(255)));
-        assert_eq!(go(MODIFY, 0), (true, Some(0)));
+        assert_eq!(go(MODIFY, 0), (true, Some(153)));
+        assert_eq!(go(MODIFY, 0), (true, Some(153)), "a second blank must not dim the picture again");
         assert_eq!(go(MODIFY, 1), (true, Some(255)));
     }
     #[test]
