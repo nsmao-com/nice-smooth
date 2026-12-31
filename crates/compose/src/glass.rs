@@ -78,7 +78,7 @@ impl GlassStyle {
         let make = || -> Result<CompositionNineGridBrush> {
             let inset = reach + corner;
             let n = (inset * 2.0) as u32 + 2;
-            let px = shadow_pixels(n, reach, corner, strength, colour);
+            let px = shadow_pixels(n, n, reach, corner, strength, colour);
             let layer = gfx.layer()?;
             layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
             layer.stretch()?;
@@ -93,19 +93,31 @@ impl GlassStyle {
     }
 }
 
-fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32, colour: Color) -> Vec<u8> {
-    let half = n as f32 / 2.0;
-    let edge = half - reach;
-    let mut out = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5 - half).abs(), (y as f32 + 0.5 - half).abs());
-            let (qx, qy) = (px - edge + corner, py - edge + corner);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner;
-            // A wide soft fall-off plus a tight contact shadow.
-            let soft = (1.0 - (d / reach + 0.12).clamp(0.0, 1.0)).powi(3) * 0.62;
-            let tight = (1.0 - (d / (reach * 0.22)).clamp(0.0, 1.0)).powi(2) * 0.30;
-            let a = ((soft + tight) * strength).clamp(0.0, 1.0);
+// An offset exposes the inside of the mask. Never darken it further than
+// the contact edge, even under translucent glass or a neighbouring tooltip.
+fn shadow_alpha(distance: f32, reach: f32, strength: f32) -> f32 {
+    if reach <= 0.0 || distance >= reach || strength <= 0.0 {
+        return 0.0;
+    }
+    let falloff = |span: f32| {
+        let t = (1.0 - distance.max(0.0) / span).max(0.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    (0.16 * falloff(reach) + 0.06 * falloff((reach * 0.25).max(1.0))) * strength.min(1.0)
+}
+
+/// A square nine-grid source for the compositor, or the whole rectangle for offline renders.
+pub fn shadow_pixels(w: u32, h: u32, reach: f32, corner: f32, strength: f32, colour: Color) -> Vec<u8> {
+    let (cx, cy) = (w as f32 * 0.5, h as f32 * 0.5);
+    let corner = corner.clamp(0.0, (cx.min(cy) - reach).max(0.0));
+    let (bx, by) = (cx - reach - corner, cy - reach - corner);
+    let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+    for y in 0..h {
+        let qy = (y as f32 + 0.5 - cy).abs() - by;
+        for x in 0..w {
+            let qx = (x as f32 + 0.5 - cx).abs() - bx;
+            let d = if qx > 0.0 && qy > 0.0 { qx.hypot(qy) } else { qx.max(qy) } - corner;
+            let a = shadow_alpha(d, reach, strength);
             // The raw layer expects premultiplied BGRA.
             let channel = |v: f32| (v * a * 255.0).round() as u8;
             out.extend_from_slice(&[channel(colour.b), channel(colour.g), channel(colour.r), channel(1.0)]);
@@ -695,6 +707,48 @@ mod tests {
     use super::*;
     use windows::Win32::System::WinRT::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
+
+    #[test]
+    fn an_offset_shadow_cannot_reveal_a_second_dark_silhouette() {
+        for reach in [17., 34., 68., 102.] {
+            let peak = shadow_alpha(0., reach, 1.);
+            assert!((0.18..=0.23).contains(&peak));
+            assert_eq!(shadow_alpha(-18., reach, 1.), peak);
+            assert_eq!(shadow_alpha(0., reach, 0.), 0.);
+            assert_eq!(shadow_alpha(reach, reach, 1.), 0.);
+            let mut last = peak;
+            for step in 1..=100 {
+                let d = reach * step as f32 / 100.;
+                let a = shadow_alpha(d, reach, 1.);
+                assert!(a >= 0. && a <= last);
+                assert!((shadow_alpha(d, reach, 0.5) - a * 0.5).abs() < 1e-6);
+                last = a;
+            }
+        }
+    }
+
+    #[test]
+    fn the_nine_grid_and_the_full_preview_share_edges_and_premultiplied_colour() {
+        let red = smooth_shapes::color::rgb(0xff0000);
+        for (reach, corner) in [(17, 0), (34, 22), (68, 33)] {
+            let n = 2 * (reach + corner) + 2;
+            let source = shadow_pixels(n, n, reach as f32, corner as f32, 1., red);
+            let preview = shadow_pixels(n + 80, n + 12, reach as f32, corner as f32, 1., red);
+            for y in 0..n {
+                for x in 0..n {
+                    let a = ((y * n + x) * 4) as usize;
+                    let row = if y < n / 2 { y } else { y + 12 };
+                    let col = if x < n / 2 { x } else { x + 80 };
+                    let b = ((row * (n + 80) + col) * 4) as usize;
+                    assert_eq!(&source[a..a + 4], &preview[b..b + 4]);
+                    assert_eq!(&source[a..a + 3], &[0, 0, source[a + 3]]);
+                }
+            }
+            let max = source.as_chunks::<4>().0.iter().map(|p| p[3]).max().unwrap();
+            assert_eq!(max, 56);
+            assert!(source[..4 * n as usize].iter().all(|&v| v == 0));
+        }
+    }
 
     // Pump the compositor on this test thread without opening a window.
     fn messages(ms: u32) -> usize {

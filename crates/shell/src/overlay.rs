@@ -477,16 +477,7 @@ impl Overlay {
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
     fn glass_style(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, st: &State, edge: Edge) -> Result<GlassStyle> {
-        let look = &st.cfg.look;
-        let strength = if st.pal.edge.is_some() { 0.0 } else { look.shadows / 100.0 } * if st.pal.dark { 1.0 } else { 0.55 };
-        let shadow = smooth_compose::glass::Shadow {
-            strength,
-            round: look.corners / 100.0,
-            size: look.shadow_size,
-            offset: look.shadow_offset as f32,
-            colour: Color::parse(&look.shadow_colour).unwrap_or(Color::BLACK),
-        };
-        GlassStyle::with_shadow(gfx, backdrop, scale, shadow, edge == Edge::Top)
+        GlassStyle::with_shadow(gfx, backdrop, scale, st.glass_shadow(), edge == Edge::Top)
     }
     fn glow(st: &State) -> Color {
         st.pal.accent.alpha(0.55)

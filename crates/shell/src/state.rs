@@ -2271,6 +2271,17 @@ impl State {
     pub fn use_cleartype(&self) -> bool {
         self.cleartype && self.solid_glass()
     }
+    pub fn glass_shadow(&self) -> smooth_compose::glass::Shadow {
+        let look = &self.cfg.look;
+        let strength = if self.pal.edge.is_some() { 0.0 } else { look.shadows / 100.0 } * if self.pal.dark { 1.0 } else { 0.55 };
+        smooth_compose::glass::Shadow {
+            strength,
+            round: look.corners / 100.0,
+            size: look.shadow_size,
+            offset: look.shadow_offset as f32,
+            colour: Color::parse(&look.shadow_colour).unwrap_or(Color::BLACK),
+        }
+    }
     pub fn glass_palette(&self, w: &What) -> Palette {
         let mut p = self.pal;
         if matches!(w, What::Note) && self.notice_corner() == Corner::TopIsland && p.edge.is_none() {

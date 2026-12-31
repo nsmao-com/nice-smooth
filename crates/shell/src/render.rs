@@ -1204,12 +1204,17 @@ fn glass(p: &mut Painter, st: &State, ctx: Ctx, r: Rect, radius: f32, what: &Wha
         What::Island(i) => (st.edge_for(ctx.monitor, *i), st.cfg.bar.shadow as f32 / 100.0),
         _ => (st.edge_for(ctx.monitor, Island::Apps), 1.0),
     };
-    let shadow = if st.pal.edge.is_some() { 0.0 } else { amount * st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
-    let offset = st.cfg.look.shadow_offset as f32 * if edge == smooth_core::config::Edge::Top { -1.0 } else { 1.0 };
-    let colour = Color::parse(&st.cfg.look.shadow_colour).unwrap_or(Color::BLACK);
-    for i in (1..=14).rev().filter(|_| shadow > 0.0) {
-        let g = i as f32 * 1.6 * st.cfg.look.shadow_size;
-        p.fill(rect(r.x - g, r.y - g + offset, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, colour.alpha(shadow));
+    let shadow = st.glass_shadow();
+    if shadow.strength > 0.0 && amount > 0.0 {
+        let scale = p.scale;
+        let reach = (34.0 * scale * shadow.size).round();
+        let corner = (22.0 * scale * shadow.round).round();
+        let w = ((r.w * scale).round() + 2.0 * reach) as u32;
+        let h = ((r.h * scale).round() + 2.0 * reach) as u32;
+        let offset = (shadow.offset * scale).round() * if edge == smooth_core::config::Edge::Top { -1.0 } else { 1.0 };
+        let px = smooth_compose::glass::shadow_pixels(w, h, reach, corner, shadow.strength, shadow.colour);
+        let area = rect(r.x - reach / scale, r.y + (offset - reach) / scale, w as f32 / scale, h as f32 / scale);
+        p.image(&Bitmap::new(w, h, px), area, 0.0, amount);
     }
     let pal = st.glass_palette(what);
     if st.solid_glass() {
