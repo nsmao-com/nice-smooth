@@ -1853,6 +1853,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.detail = match (far, &badge) {
                 (Some(p), _) => p,
                 (_, Some(Badge::Number(n))) => n.clone(),
+                _ if alert => tr("Wants your attention").into(),
                 _ if folders::of_key(&t.id).is_some() => tr("Folder").into(),
                 _ => String::new(),
             };

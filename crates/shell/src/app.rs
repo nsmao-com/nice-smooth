@@ -3936,6 +3936,7 @@ impl App {
         let front = if self.game && self.panel().is_some() && self.before != 0 && self.screens.iter().any(|s| s.input == foreground) { self.before } else { foreground };
         let mut covered: Vec<isize> = vec![];
         let behind = wins::behind_desktop();
+        let scaled = wins::scaled();
         let now = Instant::now();
         let mut exclusive = || self.exclusive.check(foreground, now, &self.to.exclusive);
         let front_full = wins::fullscreen_with(front, &mut exclusive);
@@ -3959,7 +3960,11 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
-            if self.xbox || (!behind.contains(&front) && front_full == Some(s.m.id)) || top.filter(|h| *h != front).and_then(|h| wins::fullscreen_with(h, &mut exclusive)) == Some(s.m.id) {
+            if self.xbox
+                || scaled.contains(&s.m.id)
+                || (!behind.contains(&front) && front_full == Some(s.m.id))
+                || top.filter(|h| *h != front).and_then(|h| wins::fullscreen_with(h, &mut exclusive)) == Some(s.m.id)
+            {
                 covered.push(s.m.id);
             }
         }
@@ -3972,7 +3977,7 @@ impl App {
             }
         }
         let system_game = !covered.is_empty() && (self.xbox || exclusive());
-        let front_is_game = system_game || !covered.is_empty() && front_full.is_some() && self.known_game(front);
+        let front_is_game = system_game || !covered.is_empty() && (front_full.is_some() || scaled.contains(&wins::monitor_of(front))) && self.known_game(front);
         self.fullscreen_game = front_is_game;
         let front_is_shell_overlay = self.game && !front_is_game && wins::shell_overlay(front);
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);

@@ -481,7 +481,7 @@ impl Restart {
 /// since is asked like any other.
 #[derive(Default)]
 struct Asked(HashMap<isize, (u32, u8)>);
-const TRIES: u8 = 5;
+const TRIES: u8 = 8;
 impl Asked {
     /// A new process can inherit an old handle between two passes, but not its retry count.
     fn again(&mut self, w: isize, pid: u32) -> bool {
@@ -999,7 +999,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_TIMER if w.0 == LOOK => {
                 let windows = owners();
-                let ask = HOST.with_borrow_mut(|host| host.as_mut().map(|host| host.asked.missing(windows, &host.icons, window_pid)).unwrap_or_default());
+                let ask = HOST.with_borrow_mut(|host| host.as_mut().map(|host| host.asked.unanswered(windows, &host.icons, window_pid)).unwrap_or_default());
                 call(ask);
                 LRESULT(0)
             }
@@ -1162,7 +1162,9 @@ pub fn stop() {
 pub fn ask_again() {
     let h = WINDOW.load(Relaxed);
     if h != 0 {
-        unsafe { let _ = PostMessageW(Some(hwnd(h)), WM_TIMER, WPARAM(LOOK), LPARAM(0)); }
+        unsafe {
+            let _ = PostMessageW(Some(hwnd(h)), WM_TIMER, WPARAM(LOOK), LPARAM(0));
+        }
     }
 }
 

@@ -3539,7 +3539,7 @@ pub mod tests {
     }
     #[test]
     fn app_rescan_invalidates_stale_catalogue_icons_but_keeps_tray_pictures() {
-        let mut st = with(vec![os::apps::App { id: "editor".into(), ..Default::default() }]);
+        let st = with(vec![os::apps::App { id: "editor".into(), ..Default::default() }]);
         st.icons.borrow_mut().insert("editor".into(), Some(Bitmap::new(1, 1, vec![1; 4])));
         st.icons.borrow_mut().insert("window:7:11:editor".into(), Some(Bitmap::new(1, 1, vec![2; 4])));
         st.icons.borrow_mut().insert("tray:0".into(), Some(Bitmap::new(1, 1, vec![3; 4])));
