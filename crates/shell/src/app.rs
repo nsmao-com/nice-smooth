@@ -664,6 +664,7 @@ pub struct App {
     pub keyboard: Option<isize>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    pub app_turn: crate::input::AppTurn,
     pub window_turn: i32,
     /// The wheel where a whole swipe is one step.
     pub steps: smooth_core::wheel::Steps,
@@ -912,6 +913,7 @@ impl App {
             keyboard: None,
             key_used: false,
             turned: 0,
+            app_turn: Default::default(),
             window_turn: 0,
             steps: Default::default(),
             flipped: None,

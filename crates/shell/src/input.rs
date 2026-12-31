@@ -24,6 +24,33 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// Fractional wheel motion belongs to one task button, even when the
+/// buttons reorder under a stationary pointer.
+#[derive(Default)]
+pub struct AppTurn {
+    target: Option<(isize, isize)>,
+    partial: i32,
+}
+
+impl AppTurn {
+    fn steps(&mut self, monitor: isize, hwnd: isize, delta: i32) -> i32 {
+        let target = (monitor, hwnd);
+        if self.target.replace(target) != Some(target) {
+            self.partial = 0;
+        }
+        self.partial += delta;
+        let steps = self.partial / 60;
+        self.partial %= 60;
+        steps
+    }
+}
+
+/// A window-specific button can belong to a different executable from
+/// the front window in its group. An empty path represents system sounds.
+fn volume_window<'a>(windows: &[&'a wins::Win], one: Option<isize>) -> Option<&'a wins::Win> {
+    windows.iter().copied().find(|w| one.is_none_or(|h| w.hwnd == h)).filter(|w| !w.exe.is_empty())
+}
+
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
     None,
@@ -649,6 +676,7 @@ impl App {
         if self.shown.level.take().is_some() {
             self.dirty |= topic::VIEW;
         }
+        self.app_turn = AppTurn::default();
         self.window_turn = 0;
         self.media_keys();
         // Another surface than before: that one loses its highlight.
@@ -1909,9 +1937,10 @@ impl App {
         match act {
             // The program may turn something itself while the pointer is on its icon.
             Some((Act::Tray(_), _)) => return,
-            Some((act, from)) if act.app().is_some() && self.st.cfg.bar.wheel != Wheel::Nothing => {
-                let (id, monitor) = (act.app().cloned().unwrap_or_default(), self.screens[n].m.id);
-                return self.wheel_over(id, monitor, from, turn.delta);
+            Some((act, from)) if self.st.cfg.bar.wheel != Wheel::Nothing => {
+                if let Some((id, one)) = preview_owner(act) {
+                    return self.wheel_over(id, one, self.screens[n].m.id, from, turn.delta);
+                }
             }
             _ => {}
         }
@@ -1975,25 +2004,22 @@ impl App {
         steps
     }
     /// The wheel over an app of the bar.
-    fn wheel_over(&mut self, id: String, monitor: isize, from: Rect, delta: i32) {
-        let steps = if self.st.cfg.bar.wheel == Wheel::Windows {
-            self.window_steps(delta)
-        } else {
-            self.turned += delta;
-            let steps = self.turned / 60;
-            self.turned %= 60;
-            steps
-        };
-        let all = self.windows_of(&id, monitor);
-        if steps == 0 || all.is_empty() {
-            return;
-        }
+    fn wheel_over(&mut self, id: String, one: Option<isize>, monitor: isize, from: Rect, delta: i32) {
         if self.st.cfg.bar.wheel == Wheel::Volume {
-            if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == all[0]) {
+            if let Some(w) = volume_window(&self.st.windows_on(&id, monitor), one) {
+                let steps = self.app_turn.steps(monitor, w.hwnd, delta);
+                if steps == 0 {
+                    return;
+                }
                 let level = self.shown.level.as_ref().filter(|v| audio::same_program(&v.exe, &w.exe) && v.monitor == monitor && v.from == from && v.until > Instant::now()).and_then(|v| v.level);
                 self.shown.level = Some(crate::overlay::AppLevel { exe: w.exe.clone(), monitor, from, level, until: Instant::now() + LEVEL });
                 let _ = self.to.audio.send(audio::Cmd::SessionStep(w.exe.clone(), steps));
             }
+            return;
+        }
+        let steps = self.window_steps(delta);
+        let all = self.windows_of(&id, monitor);
+        if steps == 0 || all.is_empty() {
             return;
         }
         // A window takes a moment to come forward, and a touchpad does not wait for it.
@@ -3810,6 +3836,23 @@ mod tests {
         assert!(!can_preview(Some(&settings), Some(Field::Find)));
         assert!(!can_preview(Some(&settings), Some(Field::Font)));
         assert!(!can_preview(Some(&What::Start), None));
+    }
+
+    #[test]
+    fn app_volume_never_follows_a_different_button_or_adjusts_system_sounds() {
+        let win = |hwnd, exe: &str| wins::Win { hwnd, pid: 42, title: String::new(), aumid: String::new(), exe: exe.into(), topmost: false, minimized: false, monitor: 1 };
+        let (first, second, unknown) = (win(1, "player.exe"), win(2, "helper.exe"), win(3, ""));
+        let group = [&first, &second, &unknown];
+        assert_eq!(volume_window(&group, None).unwrap().hwnd, 1);
+        assert_eq!(volume_window(&group, Some(2)).unwrap().exe, "helper.exe");
+        assert!(volume_window(&group, Some(3)).is_none());
+        assert!(volume_window(&group, Some(4)).is_none());
+        let mut turn = AppTurn::default();
+        assert_eq!(turn.steps(1, 1, 40), 0);
+        assert_eq!(turn.steps(1, 2, 40), 0);
+        assert_eq!(turn.steps(2, 2, 40), 0);
+        assert_eq!(turn.steps(2, 2, 20), 1);
+        assert_eq!(turn.steps(2, 2, -120), -2);
     }
 
     #[test]
