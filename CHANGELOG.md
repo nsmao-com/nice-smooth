@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.54
+
+### Nice Smooth
+
+- If maximised apps leave a thin line above the bar, try “Avoid the white line under maximised windows” in Bar settings. It keeps the Windows taskbar space when Smooth replaces it and reserves space for a fixed bottom bar on every screen (#1851, #2203).
+- Add a movable Search button to the bar. It opens Windows Search or a launcher you choose under General → Programs, independently of Win+S (#2302).
+- Show the current input method name beside the language indicator, including in compact mode (#2303).
+- Adjust the background opacity of islands you keep visible when the bar hides. At zero, the controls remain visible and clickable (#2293).
+- When Wi-Fi has limited access, Smooth distinguishes a possible sign-in page from a local-only connection and offers a sign-in shortcut for the active network (#2295, #2299).
+- Start treats arithmetic such as 100-10-20+5 as a calculation rather than a date (#2296).
+- Open bracketed IPv6 addresses such as [::1]:3000/app directly from Start (#2297).
+- Music progress and lyrics now follow the playback speed reported by the player.
+- Smooth groups rapid playback position updates to reduce calls to Windows media services. Play, pause and seek commands still go through immediately (#2300).
+- Network, CPU and GPU charts no longer allocate temporary lists of samples on each redraw (#2298).
+
 ## 0.6.53
 
 ### Nice Smooth
