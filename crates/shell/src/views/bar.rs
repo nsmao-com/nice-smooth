@@ -1874,6 +1874,12 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 const KEY: f32 = 30.0;
 const COVER: f32 = 48.0;
 
+fn player_rail(a: Rect, equal: bool) -> Option<Rect> {
+    // Leave the art and rounded ends clear, even with only a pause button.
+    let w = a.w - COVER - 18.;
+    (w >= 16.).then(|| rect(a.x + COVER, a.bottom() - if equal { 5. } else { 7. }, w, 3.))
+}
+
 fn playback_width(t: &smooth_platform::media::Track) -> f32 {
     if t.can_next {
         3. * KEY
@@ -2021,7 +2027,20 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         Pill::Media => {
             let Some(t) = &st.track else { return };
             let folded = st.folded_cover(ctx.monitor);
-            if !folded && st.cfg.pill.progress && t.duration.is_finite() && t.duration > 0.0 {
+            if let Some(Some(volume)) = st.player_level(ctx.monitor) {
+                let equal = st.cfg.pill.equal;
+                let v = volume.clamp(0., 1.);
+                let fg = if c.edge.is_some() { c.text } else { music_color(st) };
+                f.add(0., |ui, _| {
+                    if let Some(r) = player_rail(ui.p.area(), equal) {
+                        ui.p.fill(r, 1.5, c.track);
+                        if v > 0. {
+                            ui.p.fill(Rect { w: r.w * v, ..r }, 1.5, fg);
+                        }
+                        ui.p.circle(r.x + r.w * v, r.cy(), 2.5, c.text);
+                    }
+                });
+            } else if !folded && st.cfg.pill.progress && t.duration.is_finite() && t.duration > 0.0 {
                 f.add(0.0, |ui, _| {
                     let a = ui.p.area();
                     let played = (t.now() / t.duration).clamp(0.0, 1.0) as f32;
@@ -2316,6 +2335,13 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
 }
 pub fn volume_tip(level: f32) -> What {
     What::Tip(format!("{} · {}", tr("Volume"), percent(level)))
+}
+pub fn player_tip(st: &State, monitor: isize) -> Option<What> {
+    let level = st.player_level(monitor)?;
+    if st.pill(monitor) != Pill::Media {
+        return None;
+    }
+    Some(level.map_or_else(|| What::Tip(tr("Not available").into()), volume_tip))
 }
 pub fn level_hud(ui: &mut Ui, light: bool) {
     let a = ui.p.area();

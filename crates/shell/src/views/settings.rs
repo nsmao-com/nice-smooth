@@ -477,6 +477,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.changes",
             "pill.return_from",
             "pill.music",
+            "pill.player_wheel",
             "pill.keys",
             "pill.always_keys",
             "pill.waveform",
@@ -1279,6 +1280,7 @@ fn pill(l: &mut List) {
     }
     l.toggle(tr("Music"), tr("What plays is listed below, so that you can leave it out"), cfg.pill.music, |c| c.pill.music ^= true);
     if cfg.pill.music {
+        l.toggle(tr("Scroll to adjust player volume"), tr("On the music pill, change only the playing app, not system volume"), cfg.pill.player_wheel, |c| c.pill.player_wheel ^= true);
         l.toggle(tr("Only selected players"), "", cfg.pill.only_selected, |c| c.pill.only_selected ^= true);
         if !cfg.pill.pinned_player.is_empty() {
             let pinned_name = super::home::player_name(st, &cfg.pill.pinned_player);
@@ -2291,6 +2293,18 @@ mod tests {
             assert_eq!(reset.general.profile_key, ProfileKey::Off);
             assert!(reset.bar.focus_layout);
         }
+    }
+    #[test]
+    fn player_wheel_is_optional_and_resets_with_islands() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        assert!(!st.cfg.pill.player_wheel);
+        let spots = easel.draw(&st, screen(900.), (612., 6400.), |ui| body(ui, Page::Islands)).spots;
+        let Act::Set(toggle) = &spots.iter().find(|s| s.label == tr("Scroll to adjust player volume")).unwrap().act else { panic!() };
+        toggle(&mut st.cfg);
+        let saved = Config::parse(&st.cfg.text().unwrap());
+        assert!(saved.pill.player_wheel);
+        assert!(!saved.reset(keys_of(Page::Islands)).pill.player_wheel);
     }
     #[test]
     fn music_progress_choices_round_trip_and_reset_with_islands() {

@@ -1268,6 +1268,7 @@ impl App {
         let st = &self.st;
         let ends = [
             st.volume_until,
+            st.player_wheel.map(|w| w.until),
             self.shown.level.as_ref().map(|v| v.until),
             st.keyboard_until,
             st.song_until,
@@ -1451,6 +1452,7 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                self.st.player_wheel.take_if(|w| w.until <= now);
                 if self.shown.level.as_ref().is_some_and(|v| v.until <= now) {
                     self.shown.level = None;
                 }
@@ -2303,6 +2305,10 @@ impl App {
             }
             Msg::Sound(mut s) => {
                 let preset = s.preset.take();
+                if let Some((gesture, level)) = s.player_level.take() {
+                    st.confirm_player(gesture, level);
+                    self.dirty |= topic::PILL;
+                }
                 if let Some((exe, value)) = s.stepped.take() {
                     if let Some(target) = self.shown.level.as_mut().filter(|v| audio::same_program(&v.exe, &exe)) {
                         target.level = Some(value);
@@ -5298,6 +5304,9 @@ impl App {
         }
         if was.pill.return_from != now.pill.return_from {
             self.st.cancel_restore();
+        }
+        if !now.pill.player_wheel || !now.pill.music || was.bar.scrolling != now.bar.scrolling {
+            self.st.player_wheel = None;
         }
         if was.pill.quiet != now.pill.quiet || was.pill.only_selected != now.pill.only_selected || was.pill.selected != now.pill.selected || was.pill.pinned_player != now.pill.pinned_player {
             media::filter(&now.pill);

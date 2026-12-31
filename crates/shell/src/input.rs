@@ -1835,6 +1835,14 @@ impl App {
             return self.next_desk(-steps as isize);
         }
         if matches!(island, Some(Island::Pill | Island::Status)) {
+            let monitor = self.screens[n].m.id;
+            if island == Some(Island::Pill) && self.st.cfg.pill.player_wheel && self.st.pill(monitor) == Pill::Media {
+                if let Some(cmd) = self.st.turn_player(monitor, turn.delta, Instant::now()) {
+                    self.shown.level = None;
+                    let _ = self.to.audio.send(cmd);
+                }
+                return;
+            }
             // Fine wheels send many small steps.
             self.turned += turn.delta;
             if keyboard {

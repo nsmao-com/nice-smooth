@@ -973,6 +973,13 @@ impl Overlay {
                     }
                 }
             }
+            if self.side.shows(Island::Pill) && menu.is_none() && panel.is_none() {
+                if let Some(what) = views::bar::player_tip(st, monitor) {
+                    if let Some(&(_, from)) = places.iter().find(|p| p.0 == Island::Pill) {
+                        return Some(Panel { monitor, from, what });
+                    }
+                }
+            }
             if self.side.shows(Island::Apps) && menu.is_none() && panel.as_ref().is_none_or(|p| matches!(p.what, What::Windows(_))) {
                 if let Some(tip) = shown.level.as_ref().and_then(|v| v.tip(self.m.id, Instant::now(), popover.as_ref().map(rect_of))) {
                     return Some(tip);
@@ -2089,6 +2096,46 @@ mod tests {
             for (x, i) in [(0., Island::Status), (s.ctx.w - 0.5, Island::ShowDesktop)] {
                 assert_eq!(s.hit(&st, x, s.ctx.h - 0.5).map(|p| p.0), Some(Slot::Bar(i)));
             }
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn player_wheel_keeps_controls_in_place_on_either_edge() -> Result<()> {
+        use crate::ui::tests::{state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        st.bars = vec![1];
+        st.monitor = 1;
+        st.cfg.pill.player_wheel = true;
+        st.cfg.pill.always_keys = true;
+        st.cfg.pill.progress = true;
+        st.track = Some(crate::state::tests::track("Player.exe", true));
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1920, h: 1200, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let refresh = |s: &mut Overlay, st: &State, dirty| s.refresh(st, Motion { reduced: true, ..Default::default() }, &Shown::default(), dirty);
+        let buttons = |s: &Overlay| {
+            let pill = s.surface(Slot::Bar(Island::Pill)).unwrap();
+            pill.page.out.spots.iter().filter(|p| matches!(p.act, Act::Media(_))).map(|p| p.r.offset(pill.rect.x, pill.rect.y)).collect::<Vec<_>>()
+        };
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            refresh(&mut s, &st, views::topic::ALL)?;
+            let before = buttons(&s);
+            assert_eq!(before.len(), 3);
+            let now = Instant::now();
+            st.turn_player(1, 120, now);
+            st.confirm_player(now, Some(0.54));
+            refresh(&mut s, &st, views::topic::PILL)?;
+            assert_eq!(s.tip.as_ref().unwrap().what, views::bar::volume_tip(0.54));
+            assert_eq!(buttons(&s), before);
+            for r in before {
+                assert!(matches!(s.hit(&st, r.cx(), r.cy()), Some((Slot::Bar(Island::Pill), Some(_)))));
+            }
+            st.player_wheel.as_mut().unwrap().until = Instant::now();
+            refresh(&mut s, &st, views::topic::PILL)?;
+            assert!(s.tip.is_none());
         }
         Ok(())
     }

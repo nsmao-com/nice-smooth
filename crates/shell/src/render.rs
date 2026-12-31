@@ -116,6 +116,14 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if name.starts_with("pill-music") {
+            if let Some(v) = val("volume").and_then(|n| n.parse::<u8>().ok()) {
+                st.cfg.pill.player_wheel = true;
+                let now = Instant::now();
+                st.turn_player(1, 60, now);
+                st.confirm_player(now, Some(f32::from(v.min(100)) / 100.));
+            }
+        }
         if matches!(name, "search" | "start") {
             let until = Instant::now() + Duration::from_secs(60);
             if let Some(v) = val("volume").and_then(|n| n.parse::<u8>().ok()) {
@@ -1445,6 +1453,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
         stepped: None,
+        player_level: None,
         preset: None,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };

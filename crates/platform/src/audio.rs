@@ -41,6 +41,23 @@ pub struct Session {
     pub muted: bool,
     pub playing: bool,
 }
+
+/// Identity captured when the wheel turned. Resolve against the live mixer on
+/// the audio thread, without keeping a session poll running during playback.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Player {
+    pub gesture: Instant,
+    pub source: String,
+    pub paths: Vec<String>,
+    pub place: String,
+}
+impl Player {
+    fn step<'a>(&'a self, sessions: impl Iterator<Item = &'a str>, by: i32) -> Option<Cmd> {
+        let apps = self.paths.iter().map(|path| (self.source.as_str(), path.as_str()));
+        let exe = smooth_core::tasks::media_audio(&self.source, sessions, apps, &self.place)?;
+        Some(Cmd::SessionStep(exe.into(), by))
+    }
+}
 /// System sounds have no path. Only siblings in a Store package share controls.
 pub fn same_program(a: &str, b: &str) -> bool {
     use smooth_core::tasks::audio_package;
@@ -58,6 +75,8 @@ pub struct Sound {
     pub sessions: Vec<Session>,
     /// The program that `SessionStep` was just for, and how loud it is now.
     pub stepped: Option<(String, f32)>,
+    /// One reply per player gesture update. None inside means the target was unavailable.
+    pub player_level: Option<(Instant, Option<f32>)>,
     /// Delivered once, alongside the actual endpoint and levels.
     pub preset: Option<(String, PresetResult)>,
 }
@@ -108,6 +127,7 @@ pub enum Cmd {
     Session(String, f32),
     /// Change the volume of one app by hundredths.
     SessionStep(String, i32),
+    PlayerStep(Player, i32),
     SessionMute(String, bool),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
@@ -630,9 +650,16 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             let quiet = states.as_deref().and_then(out);
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), quiet, ..Default::default() };
-            if watch || matches!(next, Cmd::Session(..) | Cmd::SessionMute(..) | Cmd::SessionStep(..)) {
+            if watch || matches!(next, Cmd::Session(..) | Cmd::SessionMute(..) | Cmd::SessionStep(..) | Cmd::PlayerStep(..)) {
                 let all = render_controls(&e, open.as_ref().map(|o| &o.0), &now.device);
-                now.stepped = adjust_sessions(&all, &next);
+                if let Cmd::PlayerStep(player, by) = &next {
+                    // Never fall back to master volume, even if the player just closed.
+                    let cmd = player.step(all.iter().map(|c| c.2.as_str()), *by);
+                    let result = cmd.and_then(|cmd| adjust_sessions(&all, &cmd));
+                    now.player_level = Some((player.gesture, result.map(|(_, level)| level)));
+                } else {
+                    now.stepped = adjust_sessions(&all, &next);
+                }
                 if watch {
                     now.sessions = mixer(all.iter().map(read_session));
                 }
@@ -649,6 +676,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 last.preset = None;
                 // Each wheel step needs a reply, even at 0% or 100% on another screen.
                 last.stepped = None;
+                last.player_level = None;
                 post(now);
             }
             next = match kept.take() {
@@ -667,6 +695,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     (Cmd::Session(a, _), Cmd::Session(b, _)) if same_program(a, b) => next = c,
                     (Cmd::Step(a), Cmd::Step(b)) => next = Cmd::Step(a + b),
                     (Cmd::SessionStep(a, m), Cmd::SessionStep(b, n)) if same_program(a, b) => next = Cmd::SessionStep(b.clone(), m + n),
+                    (Cmd::PlayerStep(a, m), Cmd::PlayerStep(b, n)) if a == b && m.signum() == n.signum() => next = Cmd::PlayerStep(b.clone(), m + n),
                     _ => {
                         kept = Some(c);
                         break;
@@ -989,6 +1018,21 @@ mod tests {
         let mut d = Dance::default();
         let v = (0..90).filter_map(|_| d.step([-55.0; BANDS])).last().unwrap();
         assert!(v[0] < 0.3, "{v:?}");
+    }
+    #[test]
+    fn player_wheel_resolves_only_one_app_and_never_system_sounds() {
+        let mut player = Player { source: "Player.exe".into(), paths: vec![], place: String::new(), gesture: Instant::now() };
+        let exe = r"D:\Music\Player.exe";
+        assert!(player.step(["", r"C:\Other.exe"].into_iter(), 2).is_none());
+        assert!(player.step([exe, r"C:\Apps\Player.exe"].into_iter(), 2).is_none());
+        assert!(matches!(player.step(["", exe, exe].into_iter(), -2), Some(Cmd::SessionStep(p, -2)) if p == exe));
+        player.source = "App!Player".into();
+        player.paths.push(exe.into());
+        assert!(matches!(player.step([exe].into_iter(), 2), Some(Cmd::SessionStep(p, 2)) if p == exe));
+        player.paths.clear();
+        player.place = r"C:\Program Files\WindowsApps\Music_1_x64__pub".into();
+        let child = format!(r"{}\Media\Agent.exe", player.place);
+        assert!(matches!(player.step([exe, &child].into_iter(), 2), Some(Cmd::SessionStep(p, 2)) if p == child));
     }
     #[test]
     fn mixer_matches_the_whole_program_path_without_case() {

@@ -1509,6 +1509,8 @@ pub struct PillCfg {
     /// Playback endpoint on which to offer a return to the previous one. Empty disables the rule.
     pub return_from: String,
     pub music: bool,
+    /// Route the volume wheel on a music pill to its player rather than the system.
+    pub player_wheel: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
     /// Keys for the music while it is pointed at.
@@ -2013,6 +2015,7 @@ impl Default for PillCfg {
             changes: false,
             return_from: String::new(),
             music: true,
+            player_wheel: false,
             quiet: vec![],
             keys: true,
             always_keys: false,

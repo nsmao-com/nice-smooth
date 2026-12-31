@@ -806,6 +806,18 @@ pub struct Keys {
     pub hold: bool,
 }
 
+/// A short burst of wheel input belongs to one player on one display.
+#[derive(Clone, Copy)]
+pub struct PlayerWheel {
+    gesture: Instant,
+    revision: u64,
+    monitor: isize,
+    remainder: i32,
+    pub until: Instant,
+    /// Pending, unavailable, or the confirmed session volume.
+    level: Option<Option<f32>>,
+}
+
 /// Something small that has just changed: a sign, what it is, and how it is now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hint {
@@ -1155,6 +1167,7 @@ pub struct State {
     /// Expiry and destination, independent of any pending notification.
     pub copy_notice: Option<(Instant, Option<isize>)>,
     pub volume_until: Option<Instant>,
+    pub player_wheel: Option<PlayerWheel>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
@@ -1464,6 +1477,7 @@ impl State {
             shot: None,
             copy_notice: None,
             volume_until: None,
+            player_wheel: None,
             song_until: None,
             lyrics: None,
             light: None,
@@ -2375,6 +2389,7 @@ impl State {
     }
     /// Of the small things that change the pill says only the last one.
     pub fn hush(&mut self) {
+        self.player_wheel = None;
         self.copy_notice = None;
         (self.volume_until, self.light, self.hint, self.keyboard_until) = (None, None, None, None);
     }
@@ -2446,6 +2461,49 @@ impl State {
     }
     pub fn music_width(&self, monitor: isize) -> Option<f32> {
         self.held_music.filter(|&(id, _)| id == monitor).map(|(_, width)| width)
+    }
+    pub fn player_programs(&self, source: &str) -> (impl Iterator<Item = (&str, &str)> + Clone, &str) {
+        let app = self.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
+        let windows = self.wins.iter().flat_map(|w| [w.aumid.as_str(), self.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
+        let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
+        (programs, app.map_or("", |a| a.place.trim_end_matches('\\')))
+    }
+    pub fn turn_player(&mut self, monitor: isize, delta: i32, now: Instant) -> Option<os::audio::Cmd> {
+        let t = self.track.as_ref()?;
+        let until = now + Duration::from_millis(1100);
+        let mut wheel = self.player_wheel.filter(|w| w.until > now && w.monitor == monitor && w.revision == t.revision).unwrap_or(PlayerWheel {
+            gesture: now,
+            revision: t.revision,
+            monitor,
+            remainder: 0,
+            until,
+            level: None,
+        });
+        wheel.until = until;
+        let delta = wheel.remainder.saturating_add(delta);
+        wheel.remainder = delta % 60;
+        self.player_wheel = Some(wheel);
+        let by = delta / 60;
+        if by == 0 {
+            return None;
+        }
+        let (programs, place) = self.player_programs(&t.app);
+        let paths = programs.filter(|(id, path)| !path.is_empty() && id.eq_ignore_ascii_case(&t.app)).map(|(_, path)| path.into()).collect();
+        let player = os::audio::Player { gesture: wheel.gesture, source: t.app.clone(), paths, place: place.into() };
+        Some(os::audio::Cmd::PlayerStep(player, by))
+    }
+    pub fn confirm_player(&mut self, gesture: Instant, level: Option<f32>) {
+        if let Some(w) = self.player_wheel.as_mut().filter(|w| w.gesture == gesture) {
+            w.level = Some(level);
+        }
+    }
+    pub fn player_level(&self, monitor: isize) -> Option<Option<f32>> {
+        let w = self.player_wheel?;
+        if self.cfg.pill.player_wheel && w.monitor == monitor && w.until > Instant::now() && w.revision == self.track.as_ref()?.revision {
+            w.level
+        } else {
+            None
+        }
     }
     pub fn music_panel(&self) -> What {
         if self.cfg.pill.player || self.cfg.pill.compact {
@@ -4050,6 +4108,32 @@ pub mod tests {
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);
+    }
+    #[test]
+    fn player_wheel_keeps_fine_steps_and_feedback_on_the_original_player() {
+        let mut st = with(vec![]);
+        st.cfg.pill.player_wheel = true;
+        st.track = Some(track("Music!Main", true));
+        st.apps = vec![os::apps::App { id: "music!main".into(), target: r"D:\music.exe".into(), ..Default::default() }];
+        let first = Instant::now();
+        assert!(st.turn_player(1, 30, first).is_none());
+        let Some(os::audio::Cmd::PlayerStep(p, 1)) = st.turn_player(1, 30, first + Duration::from_millis(10)) else { panic!() };
+        assert_eq!(p.paths, [r"D:\music.exe"]);
+        st.confirm_player(p.gesture, Some(0.42));
+        assert_eq!(st.player_level(1), Some(Some(0.42)));
+        assert_eq!(st.player_level(2), None);
+        assert_eq!(st.pill(1), Pill::Media);
+        assert!(st.volume_until.is_none());
+        let second = first + Duration::from_millis(100);
+        let Some(os::audio::Cmd::PlayerStep(_, -2)) = st.turn_player(2, -120, second) else { panic!() };
+        st.confirm_player(first, Some(0.1));
+        assert_eq!(st.player_level(2), None);
+        st.confirm_player(second, None);
+        assert_eq!(st.player_level(2), Some(None));
+        st.track.as_mut().unwrap().revision += 1;
+        assert_eq!(st.player_level(2), None);
+        assert!(st.turn_player(2, 30, second).is_none());
+        assert!(st.turn_player(2, 30, second + Duration::from_secs(2)).is_none());
     }
     #[test]
     fn brief_music_yields_while_audio_continues_and_reappears_on_resume() {
