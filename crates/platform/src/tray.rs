@@ -521,7 +521,10 @@ impl Asked {
         // failed, ask just the registered window, not every window in its process.
         let known: HashSet<_> = icons.iter().map(|i| pid(i.hwnd)).collect();
         let registered: HashSet<_> = icons.iter().map(|i| i.hwnd).collect();
-        let retry: HashSet<_> = icons.iter().filter(|i| i.missing_picture && !i.hidden && !i.of_windows()).map(|i| i.hwnd).collect();
+        // ADD may register just the callback. If the first picture went to
+        // Explorer, neither the startup pass nor Refresh would ask again.
+        // A blink keeps its image, and explicitly hidden icons stay hidden.
+        let retry: HashSet<_> = icons.iter().filter(|i| i.image.is_none() && (i.missing_picture || i.callback != 0) && !i.hidden && !i.of_windows()).map(|i| i.hwnd).collect();
         windows
             .into_iter()
             .filter(|w| {
@@ -1560,6 +1563,29 @@ mod tests {
         }
         assert!(asked.unanswered(candidates(), &icons, owner).is_empty());
     }
+    #[test]
+    fn retry_a_callback_registered_before_its_first_picture() {
+        let mut icons = vec![];
+        let owner = |_| 1_000_001;
+        let candidates = || Owners { windows: vec![1, 2, 3], messages: HashSet::new(), shell: None };
+        let mut req = parse(&wire(ADD, 7, NIF_MESSAGE.0 | NIF_TIP.0, "Chat")).unwrap();
+        req.hwnd = 2;
+        apply(&mut icons, &req, |_| None, drop);
+        let mut asked = Asked::default();
+        for _ in 0..TRIES {
+            assert_eq!(asked.unanswered(candidates(), &icons, owner), [2]);
+        }
+        assert!(asked.unanswered(candidates(), &icons, owner).is_empty());
+        assert_eq!(Asked::default().refresh(candidates(), &icons, owner), [2]);
+        req.what = MODIFY;
+        req.flags = NIF_ICON.0;
+        req.hicon = 123;
+        apply(&mut icons, &req, |_| Some(Pixels { w: 1, h: 1, bgra: vec![255; 4] }), drop);
+        assert!(icons[0].available());
+        assert!(Asked::default().unanswered(candidates(), &icons, owner).is_empty());
+        assert_eq!(icons[0].callback, 1234);
+    }
+
     #[test]
     fn retry_failed_picture_only_until_it_arrives() {
         let mut asked = Asked::default();
