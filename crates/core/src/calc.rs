@@ -22,7 +22,7 @@ pub fn eval(src: &str, comma: bool, points: bool) -> Option<f64> {
     }
     let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation, and neither is `2027-02-01`.
-    if whole == "e" || whole.parse::<f64>().is_ok() || whole.len() == 10 && Date::parse(&whole).is_some() || !spaced(&s) {
+    if whole == "e" || whole.parse::<f64>().is_ok() || Date::exact(&whole).is_some() || !spaced(&s) {
         return None;
     }
     let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };

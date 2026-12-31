@@ -291,10 +291,8 @@ fn valid(y: i32, m: u8, d: u8) -> Option<Date> {
 }
 /// `2027-01-05`, `1月5日`, `2027年1月5日`: a year if there is one, the month and the day.
 fn date_in_one(say: Say, word: &str) -> Option<(Option<i32>, u8, u8)> {
-    if word.len() == 10 {
-        if let Some(d) = Date::parse(word) {
-            return Some((Some(d.y), d.m, d.d));
-        }
+    if let Some(d) = Date::exact(word) {
+        return Some((Some(d.y), d.m, d.d));
     }
     let (year, rest) = match word.split_once(['年', '년']) {
         Some((y, rest)) => (Some(y.parse().ok().filter(|_| y.len() == 4)?), rest),
@@ -618,7 +616,7 @@ fn total(say: Say, text: &str, today: Date) -> Option<Sum> {
     let low: Vec<String> = narrow(text).replace('+', " + ").split_whitespace().map(|t| bare(t).to_lowercase().replace('\u{307}', "")).collect();
     // Written like this it may also be over.
     let day = |at: usize| {
-        let one = Date::parse(low.get(at)?).or_else(|| pointed(&low[at], today));
+        let one = Date::exact(low.get(at)?).or_else(|| pointed(&low[at], today));
         one.map(|d| (d, at + 1)).or_else(|| day_at(say, &low, at, today).and_then(|(d, n, _)| Some((d?, at + n))))
     };
     let (from, at) = day(0)?;
@@ -1333,6 +1331,9 @@ mod tests {
         assert_eq!(sum("heute - 10d"), day(2026, 12, 14));
         assert_eq!(sum("5 march - 1"), day(2027, 3, 4));
         assert_eq!(sum("2024-02-28 + 2"), day(2024, 3, 1));
+        for no in ["100-10-20+5", "2024-2-01 + 2", "2024-02-011 + 1", "2024-2-010 + 1", "today - 100-10-20"] {
+            assert_eq!(sum(no), None, "{no}");
+        }
         assert_eq!(sum("friday - today"), Some(Sum::Days(1)));
         assert_eq!(sum("today - 5 march"), Some(Sum::Days(71)));
         assert_eq!(sum("1.2.2027 - dziś"), Some(Sum::Days(39)));

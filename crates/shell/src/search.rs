@@ -537,6 +537,9 @@ mod tests {
         let first = |q: &str| results(&st, q)[0].title.clone();
         assert_eq!(first("notep"), "Notepad");
         assert_eq!(first("2+2*3"), "8");
+        assert_eq!(first("100-10-20+5"), "75");
+        assert!(matches!(&results(&st, "2024-2-010")[0].act, Act::Copy(n) if n == "2012"));
+        assert!(matches!(&results(&st, "2024-02-28 + 2")[0].act, Act::Copy(day) if day == "2024-03-01"));
         assert_eq!(first("timer 10"), "Timer 10m");
         assert_eq!(first("таймер 10"), "Timer 10m");
         assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");

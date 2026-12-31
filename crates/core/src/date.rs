@@ -66,6 +66,13 @@ impl Date {
     pub fn key(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
+    /// Search needs a complete YYYY-MM-DD; feeds also use parse on timestamps.
+    pub(crate) fn exact(s: &str) -> Option<Self> {
+        if s.len() != 10 || !s.bytes().enumerate().all(|(i, b)| if matches!(i, 4 | 7) { b == b'-' } else { b.is_ascii_digit() }) {
+            return None;
+        }
+        Self::parse(s)
+    }
     pub fn parse(s: &str) -> Option<Self> {
         let mut p = s.splitn(3, '-');
         let d = Self { y: p.next()?.parse().ok()?, m: p.next()?.parse().ok()?, d: p.next()?.get(..2)?.parse().ok()? };
