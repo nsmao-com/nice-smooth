@@ -1665,6 +1665,8 @@ pub struct SearchCfg {
     /// Signed percentage of the space above or below the centred Start panel.
     pub start_y: i8,
     pub start_size: StartSize,
+    /// Keep the panel bounds independent of the query and the number of results.
+    pub fixed_start: bool,
     /// Scale shortcut art without changing the grid or the button on the taskbar.
     pub icon_size: StartSize,
     pub pinned: bool,
@@ -2074,6 +2076,7 @@ impl Default for SearchCfg {
             start_at: StartAt::Pill,
             start_y: 0,
             start_size: StartSize::Normal,
+            fixed_start: false,
             icon_size: StartSize::Normal,
             pinned: true,
             recent: true,

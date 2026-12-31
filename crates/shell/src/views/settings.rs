@@ -555,6 +555,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.start_at",
             "search.start_y",
             "search.start_size",
+            "search.fixed_start",
             "search.icon_size",
             "search.pinned",
             "search.recent_apps",
@@ -1548,6 +1549,12 @@ pub(super) fn preview_orders(cfg: &Config) -> [(&'static str, PreviewOrder, bool
         .map(|(label, order)| (label, order, order == cfg.bar.preview_order))
 }
 
+pub(super) fn start_sizes(cfg: &Config) -> [(&'static str, StartSize, bool, bool); 6] {
+    use StartSize::*;
+    [(tr("Small"), Small, false), (tr("Normal"), Normal, false), (tr("Large"), Large, false), (tr("Fixed small"), Small, true), (tr("Fixed medium"), Normal, true), (tr("Fixed large"), Large, true)]
+        .map(|(label, size, fixed)| (label, size, fixed, (size, fixed) == (cfg.search.start_size, cfg.search.fixed_start)))
+}
+
 pub(super) fn start_places(cfg: &Config) -> impl Iterator<Item = (&'static str, StartAt, bool)> {
     let places = [
         (tr("At the pill"), StartAt::Pill),
@@ -1627,7 +1634,10 @@ fn search(l: &mut List) {
     if cfg.search.start_position(&cfg.bar) == StartAt::Middle {
         l.amount(tr("Vertical position"), &format!("{:+}%", cfg.search.start_y), (cfg.search.start_y as f32 + 100.) / 200., Slide::StartY);
     }
-    l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
+    let choices = start_sizes(cfg);
+    let widest = choices.iter().map(|&(name, ..)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);
+    let label = choices.iter().find(|x| x.3).unwrap().0;
+    l.select(tr("Size of Start"), "", label, widest, Menu::StartSize);
     l.pick(
         tr("Start icon size"),
         "",

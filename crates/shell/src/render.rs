@@ -737,6 +737,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-engine" => What::Menu(Menu::Engine),
         "menu-file-order" => What::Menu(Menu::FileOrder),
         "menu-start-at" => What::Menu(Menu::StartAt),
+        "menu-start-size" => What::Menu(Menu::StartSize),
         "menu-output-rule" => What::Menu(Menu::OutputRule),
         "menu-style" => What::Menu(Menu::StyleIsland),
         "search-settings" => {

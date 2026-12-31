@@ -196,7 +196,7 @@ fn shown_height(st: &State, monitor: isize) -> f32 {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    if searching(st) {
+    if !st.cfg.search.fixed_start && searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
@@ -204,9 +204,20 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     }
     rest(st, ctx)
 }
+
+fn fixed_size(size: StartSize, ctx: Ctx, room: f32) -> (f32, f32) {
+    let (w, h): (f32, f32) = match size {
+        StartSize::Small => (640.0, 540.0),
+        StartSize::Normal => (720.0, 636.0),
+        StartSize::Large => (840.0, 740.0),
+    };
+    // The longest app card has three launch actions, two pins and uninstall.
+    let min_h = CARD + 6.0 * LINE + 2.0 * PAD + 48.0 + 12.0 + 12.0 + 20.0;
+    (w.min(ctx.w - 24.0), h.max(min_h).min(room))
+}
+
 /// While nothing is looked for.
 fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
-    let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
     // In the middle of the screen it leaves the bar alone.
     let room = if st.cfg.bar.split {
         crate::layout::popover_room(st, ctx)
@@ -215,6 +226,12 @@ fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
     } else {
         ctx.h - 24.0
     };
+    if st.cfg.search.fixed_start {
+        let floating = matches!(st.cfg.search.start_position(&st.cfg.bar), StartAt::Button | StartAt::Dock);
+        let room = if floating { room.min(crate::layout::popover_room(st, ctx)) } else { room };
+        return fixed_size(st.cfg.search.start_size, ctx, room);
+    }
+    let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
     (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st, ctx.monitor) + 10.0 + 40.0 + PAD).min(room))
 }
 fn vertical_bounds(st: &State, ctx: Ctx, height: f32) -> (f32, f32) {
@@ -852,18 +869,29 @@ fn result_card(ui: &mut Ui, mut side: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
-    side = side.inset(14.0, 16.0);
-    let file = matches!(h.icon, IconRef::File(_));
-    let pic = side.cut_top(if file { 76.0 } else { 62.0 });
-    match &h.icon {
-        IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
-        i => ui.picture(i, pic.center(58.0, 58.0)),
+    let compact = st.cfg.search.fixed_start && side.h < CARD + LINE * h.more.len() as f32;
+    if compact {
+        side = side.inset(14.0, 10.0);
+        ui.center(&h.title, side.cut_top(22.0), 15.0, 600, c.text);
+        side.cut_top(8.0);
+    } else {
+        side = side.inset(14.0, 16.0);
+        let file = matches!(h.icon, IconRef::File(_));
+        let pic = side.cut_top(if file { 76.0 } else { 62.0 });
+        match &h.icon {
+            IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
+            i => ui.picture(i, pic.center(58.0, 58.0)),
+        }
+        side.cut_top(10.0);
+        ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
+        ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
+        side.cut_top(12.0);
     }
-    side.cut_top(10.0);
-    ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
-    ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
-    side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, if matches!(h.act, Act::Copy(_)) { tr("Copy") } else { tr("Open") }, Kind::Primary, Act::Result(st.selected));
+    let label = if matches!(h.act, Act::Copy(_)) { tr("Copy") } else { tr("Open") };
+    ui.button(side.cut_top(if compact { 32.0 } else { 36.0 }), None, label, Kind::Primary, Act::Result(st.selected));
+    if compact {
+        side.cut_top(6.0);
+    }
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;
@@ -1035,6 +1063,60 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn fixed_search_leaves_actions_and_scrolling_available_on_a_short_screen() {
+        use crate::ui::tests::Easel;
+        use smooth_core::removal::Remove;
+        let mut st = state(Config::default());
+        st.cfg.search.fixed_start = true;
+        st.cfg.search.start_at = StartAt::Middle;
+        st.apps = (0..20)
+            .map(|n| smooth_platform::apps::App { id: format!("Notes!{n}"), name: format!("Notes {n}"), target: format!(r"C:\Notes\{n}.exe"), remove: Remove::List, ..Default::default() })
+            .collect();
+        let ctx = Ctx { w: 960., h: 540., apps: 0, monitor: 1 };
+        let e = Easel::new();
+        let panel = size(&st, ctx);
+        let idle = e.draw(&st, ctx, panel, draw);
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("Notes"));
+        st.results = crate::search::results(&st, "Notes");
+        assert_eq!(st.results[0].more.len(), 6);
+        let out = e.draw(&st, ctx, size(&st, ctx), draw);
+        assert_eq!(idle.spots[0].r, out.spots[0].r);
+        let (viewport, height) = out.body.unwrap();
+        assert!(height > viewport.h);
+        for (_, label, _) in &st.results[0].more {
+            assert!(out.spots.iter().any(|s| s.label == *label && s.r.bottom() <= viewport.bottom()), "{label}");
+        }
+    }
+
+    #[test]
+    fn fixed_start_keeps_its_bounds_when_search_changes() {
+        let mut st = state(Config::default());
+        st.cfg.search.fixed_start = true;
+        st.taskbar_pins = (0..90).map(|i| i.to_string()).collect();
+        for at in [StartAt::Pill, StartAt::Apps, StartAt::Middle, StartAt::Button, StartAt::Dock] {
+            st.cfg.search.start_at = at;
+            for setting in [StartSize::Small, StartSize::Normal, StartSize::Large] {
+                st.cfg.search.start_size = setting;
+                for (w, h) in [(1920., 1080.), (960., 540.), (680., 600.)] {
+                    let ctx = Ctx { apps: 0, monitor: 1, w, h };
+                    st.drafts.clear();
+                    let idle = size(&st, ctx);
+                    assert!(idle.0 <= w - 24. && idle.1 <= h - 24.);
+                    assert!(list_height(&st, 1) > idle.1);
+                    st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new("notes"));
+                    st.results.clear();
+                    assert_eq!(size(&st, ctx), idle);
+                    st.results = crate::search::results(&st, "notes");
+                    assert!(!st.results.is_empty());
+                    assert_eq!(size(&st, ctx), idle);
+                    st.drafts.clear();
+                    assert_eq!(size(&st, ctx), idle);
+                }
+            }
+        }
+    }
+
     #[test]
     fn start_in_the_middle_keeps_its_field_in_place_and_off_the_bar() {
         let mut cfg = Config::default();

@@ -414,6 +414,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(if selected { g::CHECK } else { NONE }, label, act)
             })
             .collect(),
+        Menu::StartSize => super::settings::start_sizes(&st.cfg)
+            .into_iter()
+            .map(|(label, size, fixed, selected)| {
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| (c.search.start_size, c.search.fixed_start) = (size, fixed)));
+                i(if selected { g::CHECK } else { NONE }, label, act)
+            })
+            .collect(),
         Menu::StartAt => super::settings::start_places(&st.cfg)
             .map(|(label, to, selected)| {
                 let act = Act::Set(std::rc::Rc::new(move |c: &mut Config| c.search.start_at = to));
@@ -1008,6 +1015,26 @@ mod tests {
             select(&mut st.cfg);
             st.cfg = Config::parse(&st.cfg.text().unwrap());
             assert_eq!(st.cfg.bar.preview_order, order);
+        }
+    }
+    #[test]
+    fn start_size_choices_round_trip_independently_of_icon_size() {
+        use smooth_core::config::StartSize;
+        let mut st = crate::ui::tests::state();
+        st.cfg.search.icon_size = StartSize::Large;
+        let choices = |st: &State| items(st, crate::ui::tests::screen(768.), &Menu::StartSize).into_iter().flatten().collect::<Vec<_>>();
+        let entries = choices(&st);
+        assert_eq!(entries.len(), 6);
+        assert_eq!(entries[1].glyph, g::CHECK);
+        for (index, entry) in entries.iter().enumerate().rev() {
+            let Act::Set(select) = &entry.act else { panic!() };
+            select(&mut st.cfg);
+            st.cfg = Config::parse(&st.cfg.text().unwrap());
+            assert_eq!(st.cfg.search.start_size, [StartSize::Small, StartSize::Normal, StartSize::Large][index % 3]);
+            assert_eq!(st.cfg.search.fixed_start, index >= 3);
+            assert_eq!(st.cfg.search.icon_size, StartSize::Large);
+            let marked: Vec<_> = choices(&st).into_iter().filter(|e| e.glyph == g::CHECK).map(|e| e.label).collect();
+            assert_eq!(marked, std::slice::from_ref(&entry.label));
         }
     }
     #[test]

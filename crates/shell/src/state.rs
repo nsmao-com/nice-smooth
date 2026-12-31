@@ -125,6 +125,7 @@ pub enum Menu {
     Engine,
     FileOrder,
     StartAt,
+    StartSize,
     PreviewOrder,
     OutputRule,
     /// The drives the disk island can be about.
