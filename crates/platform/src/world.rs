@@ -84,7 +84,33 @@ fn offset(s: &str) -> Option<i64> {
 
 fn zone(s: &str) -> Option<Zone> {
     use Zone::*;
-    let key = match s.trim() {
+    // Accept common calendar TZIDs without guessing the city from an arbitrary path.
+    let name = match s.trim() {
+        "asia/shanghai" => "shanghai",
+        "asia/hong_kong" => "hong kong",
+        "asia/taipei" => "taipei",
+        "asia/tokyo" => "tokyo",
+        "asia/seoul" => "seoul",
+        "asia/singapore" => "singapore",
+        "asia/bangkok" => "bangkok",
+        "asia/kolkata" => "kolkata",
+        "asia/dubai" => "dubai",
+        "australia/sydney" => "sydney",
+        "pacific/auckland" => "auckland",
+        "europe/moscow" => "moscow",
+        "europe/london" => "london",
+        "europe/paris" => "paris",
+        "europe/berlin" => "berlin",
+        "america/new_york" => "new york",
+        "america/chicago" => "chicago",
+        "america/denver" => "denver",
+        "america/los_angeles" => "los angeles",
+        "america/sao_paulo" => "sao paulo",
+        "africa/johannesburg" => "johannesburg",
+        "etc/utc" => "utc",
+        name => name,
+    };
+    let key = match name {
         "local" | "本地" | "当地" | "當地" | "местное" => return Some(Local),
         "jst" | "kst" => return Some(Fixed(540)),
         "ist" => return Some(Fixed(330)),
@@ -115,7 +141,8 @@ fn zone(s: &str) -> Option<Zone> {
         "los angeles" | "san francisco" | "seattle" | "vancouver" | "la" | "洛杉矶" | "洛杉磯" | "旧金山" | "舊金山" | "西雅图" | "西雅圖" | "温哥华" | "溫哥華" => "Pacific",
         "sao paulo" | "são paulo" | "圣保罗" | "聖保羅" => "E. South America",
         "johannesburg" | "cape town" | "开普敦" | "開普敦" => "South Africa",
-        s => return offset(s).map(Fixed),
+        // Honour explicit UTC offsets before Windows keys like UTC-02.
+        s => return offset(s).map(Fixed).or_else(|| rules().iter().find(|(key, _)| key.eq_ignore_ascii_case(s)).map(|(_, z)| City(z))),
     };
     rules().get(&format!("{key} Standard Time")).map(City)
 }
@@ -158,7 +185,8 @@ fn time(s: &str) -> Option<(i64, &str)> {
     };
     let rest = rest.trim_start();
     let (h, rest) = match (rest.get(..2), rest.get(2..)) {
-        (Some(am @ ("am" | "pm")), Some(tail)) if (1..=12).contains(&h) => (h % 12 + if am == "pm" { 12 } else { 0 }, tail),
+        // "America/New_York" is a zone, not the AM suffix.
+        (Some(am @ ("am" | "pm")), Some(tail)) if (1..=12).contains(&h) && !rest.starts_with("america/") => (h % 12 + if am == "pm" { 12 } else { 0 }, tail),
         _ if h < 24 && clock.contains(':') => (h, rest),
         _ => return None,
     };
@@ -215,6 +243,18 @@ mod tests {
         assert_eq!(lookup("09:00纽约转北京", jan.at(0)), Some((jan.add(-1).at(1320), 480)));
         assert_eq!(lookup("09:00纽约转北京", jul.at(720)), Some((jul.at(1260), 480)));
         assert_eq!(lookup("12am JST -> GMT", jan.at(0)), Some((jan.add(-1).at(900), 0)));
+    }
+    #[test]
+    fn calendar_ids_and_windows_zone_keys_work_on_both_sides_of_a_conversion() {
+        let jul = Date::new(2026, 7, 1);
+        let jan = Date::new(2026, 1, 1);
+        assert_eq!(lookup("time in Asia/Tokyo", jul.at(0)), Some((jul.at(540), 540)));
+        assert_eq!(lookup("09:00 America/New_York 转 China Standard Time", jul.at(720)), Some((jul.at(1260), 480)));
+        assert_eq!(lookup("12:00 America/New_York to UTC", jul.at(720)), Some((jul.at(960), 0)));
+        assert_eq!(lookup("09:00 Eastern Standard Time -> Asia/Shanghai", jan.at(720)), Some((jan.at(1320), 480)));
+        assert_eq!(lookup("23:30 UTC to Nepal Standard Time", jan.at(0)), Some((jan.add(1).at(315), 345)));
+        assert_eq!(lookup("time in Europe/Tokyo", jul.at(0)), None);
+        assert_eq!(lookup("02:30 America/New_York to Etc/UTC", Date::new(2026, 3, 8).at(720)), None);
     }
     #[test]
     fn no_guess_for_invalid_queries_or_clocks_in_a_dst_gap_or_fold() {
