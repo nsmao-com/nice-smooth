@@ -1653,6 +1653,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    pub hijri: bool,
+    pub bangla: bool,
     pub focus_minutes: i64,
     pub focus_rounds: u8,
     /// Active minutes between water reminders. Zero disables them.
@@ -2092,6 +2094,8 @@ impl Default for Home {
             todo: true,
             notifications: true,
             calendar: true,
+            hijri: false,
+            bangla: false,
             focus_minutes: 25,
             focus_rounds: 1,
             water_minutes: 0,

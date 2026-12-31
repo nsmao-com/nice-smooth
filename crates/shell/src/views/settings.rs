@@ -610,6 +610,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.todo",
             "home.notifications",
             "home.calendar",
+            "home.hijri",
+            "home.bangla",
             "home.focus_minutes",
             "home.focus_rounds",
             "home.water_minutes",
@@ -1684,6 +1686,8 @@ fn home(l: &mut List) {
     l.pick(tr("Break after focus"), tr("Starts by itself"), picks!(cfg.home.break_minutes, home.break_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15));
     l.group(tr("Calendar"));
     l.section(tr("Calendar"));
+    l.toggle(tr("Civil Hijri"), tr("Tabular dates, not moon sightings"), cfg.home.hijri, |c| c.home.hijri ^= true);
+    l.toggle(tr("Bengali calendar"), tr("Bangladesh, 2019 revision"), cfg.home.bangla, |c| c.home.bangla ^= true);
     l.pick(tr("Remind before events"), tr("Minutes"), picks!(cfg.home.remind_minutes, home.remind_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15, "30" => 30, "60" => 60));
 }
 

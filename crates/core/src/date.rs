@@ -66,6 +66,52 @@ impl Date {
     pub fn key(&self) -> String {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
+    /// Civil (Friday epoch) Hijri calendar. This is a day label, not a prediction of moon visibility.
+    pub fn civil_hijri(self) -> Option<String> {
+        let elapsed = self.days() - Self::new(622, 7, 19).days();
+        if elapsed < 0 {
+            return None;
+        }
+        // Each 30-year cycle has eleven intercalary days, all at the ends of years.
+        let mut y = 1 + elapsed / 10631 * 30;
+        let mut day = elapsed % 10631;
+        loop {
+            let length = 354 + i64::from((11 * y + 14) % 30 < 11);
+            if day < length {
+                break;
+            }
+            day -= length;
+            y += 1;
+        }
+        let names = ["Muharram", "Safar", "Rabi I", "Rabi II", "Jumada I", "Jumada II", "Rajab", "Sha'ban", "Ramadan", "Shawwal", "Dhu al-Qadah", "Dhu al-Hijjah"];
+        // The final month absorbs the leap day.
+        let pair = (day / 59).min(5);
+        let rest = day - pair * 59;
+        let month = (pair * 2) as usize + usize::from(rest >= 30);
+        let d = if rest >= 30 { rest - 29 } else { rest + 1 };
+        Some(format!("{d} {} {y}", names[month]))
+    }
+    /// Apply Bangladesh's 2019 revision uniformly, including when browsing earlier years.
+    pub fn bangla(self) -> Option<String> {
+        let start = self.y.checked_sub(i32::from((self.m, self.d) < (4, 14)))?;
+        if start <= 593 {
+            return None;
+        }
+        let y = start - 593;
+        let names = ["Boishakh", "Joishtho", "Asharh", "Srabon", "Bhadro", "Ashwin", "Kartik", "Agrahayan", "Poush", "Magh", "Falgun", "Chaitra"];
+        let day = self.days() - Self::new(start, 4, 14).days();
+        let (month, d) = if day < 186 {
+            (day / 31, day % 31 + 1)
+        } else if day < 306 {
+            (6 + (day - 186) / 30, (day - 186) % 30 + 1)
+        } else if (self.m, self.d) < (3, 15) {
+            // Falgun begins on 14 February and includes 29 February in a leap year.
+            (10, day - 306 + 1)
+        } else {
+            (11, self.days() - Self::new(self.y, 3, 15).days() + 1)
+        };
+        Some(format!("{d} {} {y}", names[month as usize]))
+    }
     /// Search needs a complete YYYY-MM-DD; feeds also use parse on timestamps.
     pub(crate) fn exact(s: &str) -> Option<Self> {
         if s.len() != 10 || !s.bytes().enumerate().all(|(i, b)| if matches!(i, 4 | 7) { b == b'-' } else { b.is_ascii_digit() }) {
@@ -176,6 +222,33 @@ pub fn exact(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn civil_hijri_includes_the_last_day_of_leap_years() {
+        let epoch = Date::new(622, 7, 19);
+        assert_eq!(epoch.add(-1).civil_hijri(), None);
+        for (n, date) in [(0, "1 Muharram 1"), (353, "29 Dhu al-Hijjah 1"), (708, "30 Dhu al-Hijjah 2"), (709, "1 Muharram 3"), (10631, "1 Muharram 31")] {
+            assert_eq!(epoch.add(n).civil_hijri().as_deref(), Some(date));
+        }
+        assert_eq!(Date::new(2024, 3, 11).civil_hijri().as_deref(), Some("1 Ramadan 1445"));
+        assert_eq!(Date::new(2024, 4, 10).civil_hijri().as_deref(), Some("1 Shawwal 1445"));
+    }
+    #[test]
+    fn bangla_2019_revision_keeps_the_spring_dates_aligned() {
+        for (date, label) in [
+            ((2019, 10, 16), "31 Ashwin 1426"),
+            ((2019, 10, 17), "1 Kartik 1426"),
+            ((2024, 2, 21), "8 Falgun 1430"),
+            ((2024, 3, 14), "30 Falgun 1430"),
+            ((2024, 3, 15), "1 Chaitra 1430"),
+            ((2024, 4, 13), "30 Chaitra 1430"),
+            ((2024, 4, 14), "1 Boishakh 1431"),
+            ((2024, 12, 16), "1 Poush 1431"),
+            ((2025, 3, 14), "29 Falgun 1431"),
+            ((2025, 3, 15), "1 Chaitra 1431"),
+        ] {
+            assert_eq!(Date::new(date.0, date.1, date.2).bangla().as_deref(), Some(label));
+        }
+    }
     #[test]
     fn a_reminder_comes_once_and_not_too_late() {
         let (start, ten) = (36_000, 600);
