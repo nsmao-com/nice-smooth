@@ -1959,6 +1959,9 @@ const LYRIC: f32 = 300.0;
 pub fn singing(st: &State) -> bool {
     st.cfg.pill.pill_lyrics && st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
+fn waiting_for_lyrics(st: &State) -> bool {
+    st.lyrics_pending && st.cfg.pill.lyrics && st.cfg.pill.pill_lyrics && st.music().is_some_and(|t| t.playing)
+}
 fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     let line = st.line().and_then(|i| st.lyrics.as_ref()?.get(i)).map(|l| l.text.as_str()).filter(|l| !l.trim().is_empty());
     let ink = if line.is_some() { st.lyric_ink(ui.c) } else { ui.c.text };
@@ -2132,10 +2135,12 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     let tail = if stay { 14. + playback_width(t) } else { 16. };
                     (width - COVER - wave - tail).max(16.)
                 });
-                if singing(st) {
-                    f.add(locked.unwrap_or(LYRIC.min(ctx.w * 0.16)), |ui, r| sung(ui, st, t, r));
+                let words = singing(st);
+                let slot = locked.unwrap_or(if words || waiting_for_lyrics(st) { LYRIC.min(ctx.w * 0.16) } else { shown });
+                if words {
+                    f.add(slot, |ui, r| sung(ui, st, t, r));
                 } else {
-                    f.add(locked.unwrap_or(shown), |ui, r| song(ui, st, t, r));
+                    f.add(slot, |ui, r| song(ui, st, t, r));
                 }
                 if st.cfg.pill.waveform {
                     f.gap(14.0);

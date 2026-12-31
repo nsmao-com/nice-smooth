@@ -661,6 +661,19 @@ mod tests {
                 st.track = Some(song.clone());
                 let before = islands(&st, &sh, &mut ctx, None);
                 let width = before.iter().find(|a| a.0 == Island::Pill).unwrap().1.w;
+                st.lyrics_pending = true;
+                let pending = islands(&st, &sh, &mut ctx, None);
+                assert_ne!(pending, before);
+                st.cfg.pill.pill_lyrics = false;
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                st.cfg.pill.pill_lyrics = true;
+                st.track.as_mut().unwrap().playing = false;
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                st.track.as_mut().unwrap().playing = true;
+                st.lyrics_pending = false;
+                st.lyrics = Some([].into());
+                assert_eq!(islands(&st, &sh, &mut ctx, None), before);
+                st.lyrics = None;
                 st.held_music = Some((ctx.monitor, width));
                 st.track.as_mut().unwrap().title = "Long title ".repeat(10);
                 assert_eq!(islands(&st, &sh, &mut ctx, None), before);
@@ -670,6 +683,7 @@ mod tests {
                 st.held_music = None;
                 let sung = islands(&st, &sh, &mut ctx, None);
                 assert_ne!(sung, before);
+                assert_eq!(sung, pending);
                 st.held_music = Some((ctx.monitor, bar::size(&st, &sh, ctx, Island::Pill).0));
                 st.lyrics = None;
                 assert_eq!(islands(&st, &sh, &mut ctx, None), sung);

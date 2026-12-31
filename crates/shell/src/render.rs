@@ -954,6 +954,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         t.title = format!("{} – {}", t.title, t.artist);
                     }
                     "music-lyrics" => sing(st),
+                    "music-pending" => {
+                        st.cfg.pill.lyrics = true;
+                        st.lyrics_pending = true;
+                    }
                     "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
                     "music-video" => {
                         let t = st.track.as_mut()?;

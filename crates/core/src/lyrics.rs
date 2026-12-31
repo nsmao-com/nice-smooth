@@ -112,12 +112,18 @@ fn plain(title: &str) -> String {
         t
     }
 }
+fn credit(artist: &str) -> &str {
+    artist.trim().trim_end_matches(" - Topic").trim_end_matches("VEVO").trim()
+}
+pub fn searchable(title: &str, artist: &str, duration: f64) -> bool {
+    !title.trim().is_empty() && !credit(artist).is_empty() && (duration <= 0.0 || (40.0..1200.0).contains(&duration))
+}
 /// Where to ask for a song; `None` for what is hardly one.
 pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
-    let artist = artist.trim().trim_end_matches(" - Topic").trim_end_matches("VEVO").trim();
-    if title.trim().is_empty() || artist.is_empty() || duration > 0.0 && !(40.0..1200.0).contains(&duration) {
+    if !searchable(title, artist, duration) {
         return None;
     }
+    let artist = credit(artist);
     // Remove a matching channel prefix before interpreting video labels:
     // a word such as "Video" may itself be part of the title.
     let name = |s: &str| s.split_whitespace().collect::<String>().to_lowercase();

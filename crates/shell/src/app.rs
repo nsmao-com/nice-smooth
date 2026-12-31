@@ -2367,6 +2367,8 @@ impl App {
                     self.songs.remove(&key);
                     if self.st.music().is_some_and(|t| song_key(t) == key) {
                         // Not at once, or a server in trouble would hear from us all the time.
+                        self.st.lyrics_pending = false;
+                        self.dirty |= topic::MEDIA;
                         self.wish = key;
                         self.later(Tick::Lyrics, 60_000);
                     }
@@ -3304,6 +3306,13 @@ impl App {
             Some(chosen.map_or_else(|| [].into(), |s| self.lyric_display.lines(smooth_core::i18n::language_code(), &t.title, t.matching_artist(), &s.lines)))
         });
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
+        // The same queued title can be a delayed retry. Keep that wait compact
+        // until its request actually starts. A missing cache value means in flight.
+        let pending = match found {
+            Some((cached, _)) => cached.is_none(),
+            None if !wish.is_empty() && wish != self.wish => song.is_some_and(|t| lyrics::searchable(&t.title, t.matching_artist(), t.duration)),
+            None => !wish.is_empty() && self.st.lyrics_pending,
+        };
         if wish != self.wish {
             self.cancel(Tick::Lyrics);
             if !wish.is_empty() {
@@ -3311,7 +3320,8 @@ impl App {
             }
             self.wish = wish;
         }
-        if lines != self.st.lyrics {
+        if lines != self.st.lyrics || pending != self.st.lyrics_pending {
+            self.st.lyrics_pending = pending;
             self.st.lyrics = lines;
             self.dirty |= topic::MEDIA;
         }

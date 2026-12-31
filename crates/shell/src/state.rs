@@ -1179,6 +1179,8 @@ pub struct State {
     pub song_until: Option<Instant>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
     pub lyrics: Option<Arc<[Line]>>,
+    /// The initial delay or the lookup itself, not the backoff after a failure.
+    pub lyrics_pending: bool,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
     pub light: Option<(f32, Instant)>,
     /// A wheel gesture targets its own screen. Hardware keys always refer to the panel.
@@ -1495,6 +1497,7 @@ impl State {
             player_wheel: None,
             song_until: None,
             lyrics: None,
+            lyrics_pending: false,
             light: None,
             light_monitor: None,
             hint: None,
