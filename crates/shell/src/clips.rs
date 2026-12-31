@@ -117,7 +117,7 @@ pub struct Flight {
 const LINGER: Duration = Duration::from_millis(2500);
 const AGAIN: Duration = Duration::from_secs(5);
 /// The Snipping Tool tells about its screenshot too.
-const SNIPPING: &str = "Microsoft.ScreenSketch_";
+pub(crate) const SNIPPING: &str = "Microsoft.ScreenSketch_";
 /// How many large pictures stay in memory while the list is open.
 const LARGE: usize = 12;
 
@@ -519,9 +519,7 @@ impl App {
         self.stop_flight();
         let b = Bitmap::new(p.w, p.h, p.bgra);
         self.st.icons.borrow_mut().insert(format!("{BIG}{path}"), Some(b.clone()));
-        if self.st.toast.as_ref().is_some_and(|t| t.note.aumid.starts_with(SNIPPING)) {
-            self.st.toast = None;
-        }
+        self.st.replace_snip_banner();
         // The old one makes room.
         if self.panel() == Some(&What::Shot) {
             self.close(false);

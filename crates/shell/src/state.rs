@@ -2957,6 +2957,12 @@ impl State {
     pub fn waiting(&self) -> bool {
         !self.pending_notes.is_empty()
     }
+    /// The screenshot card replaces the Snipping Tool banner, not its history.
+    pub fn replace_snip_banner(&mut self) {
+        let snip = |n: &os::notify::Note| n.aumid.starts_with(crate::clips::SNIPPING);
+        self.toast.take_if(|t| snip(&t.note));
+        self.pending_notes.retain(|(id, _)| !self.notes.iter().any(|n| n.id == *id && snip(n)));
+    }
     pub fn wait_for_notice(&mut self, id: u64, now: Instant) {
         self.pending_notes.retain(|(other, end)| *other != id && *end > now);
         if self.pending_notes.len() == 6 {
@@ -3764,6 +3770,37 @@ pub mod tests {
         st.wait_for_notice(7, now);
         st.set_windows_notes(vec![]);
         assert!(!st.waiting());
+    }
+    #[test]
+    fn screenshot_replaces_a_queued_banner_but_keeps_history_and_other_senders() {
+        let mut st = with(vec![]);
+        st.cfg.alerts.in_pill = true;
+        let now = Instant::now();
+        let note = |id, app: &str| os::notify::Note {
+            id,
+            app: app.into(),
+            aumid: app.into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            link: None,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        st.notes = vec![note(1, "Microsoft.ScreenSketch_8wekyb3d8bbwe!App"), note(2, "Mail")];
+        st.toast = Some(Toast::new(note(3, "Chat"), now, To::Sender));
+        st.wait_for_notice(1, now);
+        st.wait_for_notice(2, now);
+        st.replace_snip_banner();
+        assert_eq!(st.toast.take().unwrap().note.id, 3);
+        assert_eq!(st.next_notice(now, false).unwrap().id, 2);
+        assert!(!st.waiting());
+        st.toast = Some(Toast::new(st.notes[0].clone(), now, To::Sender));
+        st.replace_snip_banner();
+        assert!(st.toast.is_none());
+        assert_eq!(st.notes.len(), 2);
     }
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {
