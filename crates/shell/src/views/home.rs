@@ -1013,7 +1013,26 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>, compa
                 }
             }
             let label = if on { &selected } else { &long_date(d) };
-            ui.spot(q, label, radius, Act::Day(d)).role = Role::Radio(on);
+            let holiday = st.holiday(d);
+            if let Some((kind, _)) = holiday {
+                let work = kind == smooth_core::ics::Holiday::Work;
+                let b = rect(r.right() - 12., r.y, 12., 12.);
+                let fg = if c.edge.is_some() {
+                    c.text
+                } else if work {
+                    c.warn
+                } else {
+                    c.good
+                };
+                ui.p.fill(b, 3., c.solid);
+                ui.center(if work { "班" } else { "休" }, b, 10., 600, fg);
+            }
+            let spot = ui.spot(if holiday.is_some() { r } else { q }, label, radius, Act::Day(d));
+            spot.role = Role::Radio(on);
+            if let Some((_, title)) = holiday {
+                spot.detail = title.into();
+                spot.tip = Some(title.into());
+            }
         }
     }
     a.cut_top(8.0);

@@ -615,6 +615,8 @@ pub struct Look {
     pub colour: u8,
     pub font: String,
     pub animations: Animations,
+    /// Move the hover highlight between neighbours instead of placing it directly.
+    pub slide_hover: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -1622,6 +1624,7 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
+    pub monochrome_battery: bool,
     pub battery_news: bool,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
@@ -1932,6 +1935,7 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub calendar_colours: BTreeMap<String, String>,
+    pub china_holidays: bool,
     /// Opt in to opening input sessions instead of reading Windows activity records.
     pub mic_sessions: bool,
     pub clipboard: bool,
@@ -2037,6 +2041,7 @@ impl Default for Look {
             colour: 0,
             font: String::new(),
             animations: Animations::Windows,
+            slide_hover: true,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             saving: Saving::Windows,
@@ -2206,6 +2211,7 @@ impl Default for Status {
             keyboard_case: false,
             compact_language: false,
             compact_icons: false,
+            monochrome_battery: false,
             keyboard_name: false,
             keyboard_pill: true,
         }
@@ -2381,6 +2387,7 @@ impl Default for Feeds {
             github: String::new(),
             calendars: vec![],
             calendar_colours: BTreeMap::new(),
+            china_holidays: false,
             mic_sessions: false,
             clipboard: true,
             clipboard_exclusions: vec![],

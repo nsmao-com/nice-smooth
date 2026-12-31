@@ -235,24 +235,20 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         items.retain(|i| i.kind != Island::Pill);
     }
     // The apps take what the others leave.
-    let separate = st.separate_start(ctx.monitor);
-    let slots = usize::from(!separate) + usize::from(bar.recycle_bin);
-    let always = slots as f32 * bar.icon_spacing + if shield == Some(Island::Apps) { bar::SHIELD_WIDTH } else { 0.0 };
     let owner = grown.map(|(i, _)| i);
-    let apps = order.contains(&Island::Apps).then(|| {
-        let tasks = st.tasks_on(ctx.monitor);
-        (tasks.len(), bar::titles(st, *ctx).1, bar::pin_split(st, &tasks))
-    });
+    let tasks = order.contains(&Island::Apps).then(|| st.tasks_on(ctx.monitor));
     // With Start detached there may be nothing left to show in the apps glass.
-    let apps = apps.filter(|(n, _, _)| *n > 0 || always > 0. || owner == Some(Island::Apps));
+    let apps = tasks.as_ref().and_then(|tasks| {
+        let least = bar::app_pad(st, ctx.monitor, tasks.is_empty());
+        (!tasks.is_empty() || least > 10. || owner == Some(Island::Apps)).then(|| (tasks.len(), least, bar::pin_split(st, tasks)))
+    });
     if apps.is_none() {
         items.retain(|i| i.kind != Island::Apps);
     }
-    loop {
+    let room = loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + layout.gap).sum();
-        let free = ctx.w - margin * 2.0 - others;
-        if let Some((n, titles, split)) = apps {
-            let (least, room) = (10.0 + always, free - titles);
+        let room = (ctx.w - margin * 2.0 - others).floor();
+        if let Some((n, least, split)) = apps {
             ctx.apps = fit_apps(n, bar.icon_spacing, least, room);
             if let Some(at) = split.filter(|&at| at < ctx.apps) {
                 // If only pins fit, there is no divider before More.
@@ -262,10 +258,10 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
             // its full width before we can stop removing lower-priority widgets.
             let minimum = if n == 0 { least } else { least + bar.icon_spacing };
             if ctx.apps >= n.min(4) && room >= minimum {
-                break;
+                break room;
             }
-        } else if free + layout.gap >= 0.0 {
-            break;
+        } else if room + layout.gap >= 0.0 {
+            break room;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
@@ -277,11 +273,11 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
             )
         };
         // Keep the island showing an open panel even if its button would no longer fit.
-        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && *i != Island::Start && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
+        let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && *i != Island::Start && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break room };
         items.retain(|i| i.kind != out);
-    }
-    for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
-        i.w = bar::size(st, sh, *ctx, Island::Apps).0;
+    };
+    if let (Some(tasks), Some(i)) = (tasks, items.iter_mut().find(|i| i.kind == Island::Apps)) {
+        i.w = bar::app_widths(st, sh, *ctx, &tasks, room).0;
     }
     let natural = reserve_pill(st, *ctx, items.iter_mut());
     // Let a growing panel use the spare width before it pushes neighbours off screen.
@@ -1514,13 +1510,52 @@ mod tests {
         };
         assert_eq!((wide(3, true).0 - wide(3, false).0, wide(3, true).1), (390.0, 3));
         assert!(wide(9, true).0 > wide(9, false).0 + 300.0, "narrower ones");
-        assert_eq!(wide(16, true), wide(16, false), "too many to read any");
+        assert_eq!(wide(24, true), wide(24, false), "too many to read any");
         st.cfg.bar.titles = true;
-        st.tasks.push(smooth_core::tasks::Task { id: "b".into(), windows: vec![17], pinned: true });
+        st.tasks.push(smooth_core::tasks::Task { id: "b".into(), windows: vec![25], pinned: true });
         st.cfg.bar.folders = vec![smooth_core::start::Folder { id: 1, name: "Work".into(), apps: vec!["a".into(), "b".into()] }];
-        assert_eq!(bar::titles(&st, ctx).1, 0.);
-        st.tasks.push(smooth_core::tasks::Task { id: "c".into(), windows: vec![18], pinned: false });
-        assert_eq!(bar::titles(&st, ctx).1, 130.);
+        let titles = |st: &State, mut ctx: Ctx| {
+            islands(st, &sh, &mut ctx, None);
+            bar::app_widths(st, &sh, ctx, &st.tasks_on(ctx.monitor), ctx.w).1
+        };
+        assert!(titles(&st, ctx).is_empty());
+        st.tasks.push(smooth_core::tasks::Task { id: "c".into(), windows: vec![26], pinned: false });
+        assert_eq!(titles(&st, ctx), [0., 130.]);
+    }
+    #[test]
+    fn titles_spend_only_the_space_left_by_the_actual_row() {
+        use smooth_core::tasks::Task;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(3840. / 1.25, 2160. / 1.25);
+        st.cfg.bar.put(Island::Apps, Some(Zone::Left));
+        st.cfg.bar.several = smooth_core::config::Several::Apart;
+        st.cfg.bar.separate_pins = true;
+        st.cfg.bar.icon_spacing = 42.;
+        st.cfg.bar.wide = false;
+        st.tasks = ["a", "b"].map(|id| Task { id: id.into(), pinned: true, ..Default::default() }).into();
+        st.tasks.push(Task { id: "notes".into(), windows: (1..=16).collect(), pinned: false });
+        for screen_width in [3072., 1366., 900.] {
+            ctx.w = screen_width;
+            st.cfg.bar.titles = false;
+            let original = islands(&st, &sh, &mut ctx, None);
+            let count = ctx.apps;
+            st.cfg.bar.titles = true;
+            let row = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(ctx.apps, count);
+            assert!(row.iter().map(|p| p.0).eq(original.iter().map(|p| p.0)));
+            assert!(row.windows(2).all(|p| p[0].1.right() <= p[1].1.x));
+            assert!(row.iter().all(|(_, r)| r.x >= 0. && r.right() <= ctx.w));
+            let width = row.iter().find(|p| p.0 == Island::Apps).unwrap().1.w;
+            let (painted, titles) = bar::app_widths(&st, &sh, ctx, &st.tasks_on(ctx.monitor), width);
+            assert_eq!(painted, width);
+            if screen_width == 3072. {
+                assert_eq!(count, 18);
+                assert_eq!(titles.iter().filter(|w| **w >= 44.).count(), 16);
+                assert_eq!(&titles[..2], &[0., 0.]);
+            } else {
+                assert!(titles.is_empty());
+            }
+        }
     }
     #[test]
     fn split_rows_have_independent_capacity_and_restore_the_single_bar() {

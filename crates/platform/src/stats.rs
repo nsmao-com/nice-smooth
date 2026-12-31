@@ -339,6 +339,20 @@ pub fn may_end(p: &Process) -> bool {
     let (windows, own) = (crate::util::explorer(), std::env::current_exe().unwrap_or_default());
     smooth_core::stats::may_end(p, windows.trim_end_matches("explorer.exe"), &own.to_string_lossy())
 }
+/// A row can outlive the sampled program. Do not match by PID alone or
+/// redirect an action to a helper with a different executable.
+pub fn current_owner(program: &Process, pid: u32) -> bool {
+    let Some(instance) = program.all.iter().find(|i| i.pid == pid && i.started != 0) else { return false };
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let (mut start, mut b, mut c, mut d) = Default::default();
+        let same =
+            GetProcessTimes(handle, &mut start, &mut b, &mut c, &mut d).is_ok() && ft(start) == instance.started && process_path(pid).is_some_and(|path| path.eq_ignore_ascii_case(&program.exe));
+        let _ = CloseHandle(handle);
+        same
+    }
+}
+
 /// A menu can outlive its window, and Windows can reuse both window and process numbers.
 /// Keep the start time from when the menu opened, not from the later click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -703,6 +717,11 @@ mod tests {
         let me = std::process::id();
         let all = s.top(usize::MAX, By::Memory, &[me].into());
         let own = all.iter().find(|p| p.all.iter().any(|i| i.pid == me)).unwrap();
+        assert!(current_owner(own, me));
+        let mut stale = own.clone();
+        stale.all.iter_mut().find(|i| i.pid == me).unwrap().started += 1;
+        assert!(!current_owner(&stale, me));
+        assert!(!current_owner(&Process { exe: "different.exe".into(), ..own.clone() }, me));
         assert!(own.window && own.memory > 100_000 && own.exe.starts_with(&std::env::current_exe().unwrap().to_string_lossy()[..3]), "{own:?}");
         assert!(all.iter().map(|p| p.cpu).sum::<f32>() < 1.5);
         s.clear_top();

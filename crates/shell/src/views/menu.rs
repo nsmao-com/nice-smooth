@@ -44,8 +44,13 @@ pub fn ending(st: &State, p: &Process) -> String {
     tr("End {}?").replace("{}", &st.app_name(&p.exe))
 }
 /// What can be done with a program from a list of the hungriest: nothing with most of what belongs to Windows.
-pub fn program(p: &Process) -> Option<Act> {
-    p.exe.contains('\\').then(|| Act::Open(What::Menu(Menu::Program(p.clone()))))
+pub fn program(p: &Process) -> Option<(Act, Act)> {
+    if !p.exe.contains('\\') {
+        return None;
+    }
+    let secondary = Act::Open(What::Menu(Menu::Program(p.clone())));
+    let primary = if p.window { Act::SwitchProgram(p.clone()) } else { secondary.clone() };
+    Some((primary, secondary))
 }
 fn font_items(st: &State) -> Vec<Option<Item>> {
     let now = st.cfg.look.font.as_str();
@@ -302,7 +307,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::Program(p) => {
-            let mut v = vec![i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone()))];
+            let mut v = Vec::new();
+            if p.window {
+                v.push(i(g::WINDOW, tr("Switch windows"), Act::SwitchProgram(p.clone())));
+            }
+            if let Some(icon) = st.app_menu_tray {
+                v.push(i(g::MORE, tr("Tray menu"), Act::ProgramTray(p.clone(), icon)));
+            }
+            v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.exe.clone())));
             if may_end(p) {
                 v.extend([None, bad(g::STOP, tr("End task"), Act::Open(What::Menu(Menu::End(p.clone()))))]);
             }
@@ -1207,6 +1219,21 @@ mod tests {
         assert!(matches!(&groups[..], [(_,_,Act::BarOut(id))] if id=="a"));
         let actions: Vec<_> = items(&st, ctx, &Menu::BarFolder(1)).into_iter().flatten().map(|i| i.act).collect();
         assert!(matches!(&actions[..], [Act::Open(What::BarFolder(1)), Act::NameBarFolder(1), Act::BarUngroup(1)]));
+    }
+    #[test]
+    fn process_menu_keeps_the_selected_instance_and_does_not_launch_background_services() {
+        let mut st = crate::ui::tests::state();
+        let ctx = crate::ui::tests::screen(768.);
+        let icon = smooth_platform::tray::IconId::Window(7, 4);
+        st.app_menu_tray = Some(icon);
+        let p = Process { exe: r"C:\Apps\Editor.exe".into(), window: true, ..Default::default() };
+        let menu = Menu::Program(p.clone());
+        let actions: Vec<_> = items(&st, ctx, &menu).into_iter().flatten().map(|i| i.act).collect();
+        assert!(matches!(&actions[..], [Act::SwitchProgram(to), Act::ProgramTray(source, id), Act::Reveal(_), Act::Open(What::Menu(Menu::End(_)))] if *to == p && *source == p && *id == icon));
+        st.app_menu_tray = None;
+        let background = Process { window: false, ..p };
+        assert!(matches!(program(&background), Some((Act::Open(What::Menu(Menu::Program(_))), _))));
+        assert!(!items(&st, ctx, &Menu::Program(background)).iter().flatten().any(|i| matches!(i.act, Act::SwitchProgram(_) | Act::ProgramTray(..) | Act::Launch(_))));
     }
     #[test]
     fn app_and_window_menus_keep_the_original_tray_destination() {

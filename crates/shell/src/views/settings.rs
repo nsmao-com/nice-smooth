@@ -450,6 +450,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "look.colour",
             "look.font",
             "look.animations",
+            "look.slide_hover",
             "look.style",
             "look.speed",
             "look.marquee",
@@ -542,6 +543,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.keyboard",
             "status.compact_language",
             "status.compact_icons",
+            "status.monochrome_battery",
             "status.keyboard_name",
             "status.keyboard_case",
             "status.keyboard_pill",
@@ -723,7 +725,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "ai.warn",
             "ai.history",
         ],
-        Page::Feeds => &["weather.units", "weather.air", "weather.model"],
+        Page::Feeds => &["weather.units", "weather.air", "weather.model", "feeds.china_holidays"],
         Page::Privacy => &["feeds.mic_sessions", "feeds.clipboard", "feeds.copy_hint", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
     }
@@ -894,6 +896,7 @@ fn look(l: &mut List) {
     }
     l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
     l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+    l.toggle(tr("Slide hover highlight"), "", cfg.look.slide_hover, |c| c.look.slide_hover ^= true);
     l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
 }
 
@@ -1448,6 +1451,7 @@ fn islands(l: &mut List) {
                 &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
                 picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
             );
+            l.toggle(tr("Monochrome battery icon"), "", cfg.status.monochrome_battery, |c| c.status.monochrome_battery ^= true);
             l.toggle(tr("Show battery changes"), tr("Power connection, charge level and battery saver"), cfg.status.battery_news, |c| c.status.battery_news ^= true);
         }
     }
@@ -2365,6 +2369,8 @@ fn ai(l: &mut List) {
 
 const CALENDAR_COLOURS: [(&str, &str); 7] = [("", "Automatic"), ("#7aa2f7", "Blue"), ("#a78bfa", "Violet"), ("#fb7185", "Rose"), ("#fb923c", "Orange"), ("#4ade80", "Green"), ("#2dd4bf", "Teal")];
 
+const CHINA_CALENDAR: &str = "https://cdn.jsdelivr.net/gh/lanceliao/china-holiday-calender@master/holidayCal.ics";
+
 fn calendar_row(l: &mut List, title: &str, sub: &str, current: &str, choose: impl Fn(&'static str) -> Act, remove: Option<Act>) {
     let step = 30.;
     let right_w = CALENDAR_COLOURS.len() as f32 * step + 34.;
@@ -2424,15 +2430,30 @@ fn feeds(l: &mut List) {
     }
     l.group(tr("Calendars"));
     l.section(tr("Calendars"));
+    l.toggle(tr("Chinese holidays and make-up workdays"), tr("Mark days off (休) and workdays (班) from .ics calendars"), cfg.feeds.china_holidays, |c| c.feeds.china_holidays ^= true);
+    if cfg.feeds.china_holidays && !cfg.feeds.calendars.iter().any(|s| s == CHINA_CALENDAR) {
+        l.button(tr("Chinese holiday calendar"), "ShuYZ · cdn.jsdelivr.net", tr("Subscribe"), Act::Set(Rc::new(|c| c.feeds.subscribe(CHINA_CALENDAR.into(), ""))));
+    }
+    if !cfg.feeds.calendars.is_empty() {
+        let sub = if st.refreshing_calendars {
+            tr("Refreshing…")
+        } else if cfg.home.remind_minutes > 0 {
+            tr("Refreshes every ten minutes")
+        } else {
+            tr("Refreshes every half hour")
+        };
+        l.button(tr("Calendars"), sub, tr("Refresh"), Act::RefreshCalendars);
+    }
     for (i, u) in cfg.feeds.calendars.iter().enumerate() {
-        calendar_row(
-            l,
-            &format!("{}. {}", i + 1, short_url(u)),
-            tr("Refreshes every half hour"),
-            cfg.feeds.calendar_colour(i),
-            |hex| Act::Set(Rc::new(move |c| c.feeds.colour_calendar(i, hex))),
-            Some(Act::Set(Rc::new(move |c| c.feeds.unsubscribe(i)))),
-        );
+        use crate::jobs::CalendarStatus;
+        let title = if u == CHINA_CALENDAR { format!("{}. ShuYZ · {}", i + 1, tr("Chinese holiday calendar")) } else { format!("{}. {}", i + 1, short_url(u)) };
+        let status = match st.calendar_status.get(i) {
+            Some(CalendarStatus::Current) => tr("Up to date"),
+            Some(CalendarStatus::Cached) => tr("Using saved copy"),
+            Some(CalendarStatus::Unavailable) => tr("Not available"),
+            None => tr("Refreshing…"),
+        };
+        calendar_row(l, &title, status, cfg.feeds.calendar_colour(i), |hex| Act::Set(Rc::new(move |c| c.feeds.colour_calendar(i, hex))), Some(Act::Set(Rc::new(move |c| c.feeds.unsubscribe(i)))));
     }
     calendar_row(l, tr("New calendar colour"), "", st.calendar_colour, Act::CalendarColour, None);
     l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
@@ -2630,7 +2651,15 @@ mod tests {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, e) = (state(), Easel::new());
         let rows = |st: &State, page| e.draw(st, screen(900.), (612., 1800.), |ui| body(ui, page)).spots;
-        for (page, title, label) in [(Page::Home, "Water reminder", "Timer and focus"), (Page::Islands, "Smaller music text", "Music"), (Page::Islands, "Compact status icons", "Clock and status")] {
+        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: true, plugged: true, saver: false, minutes: None });
+        assert!(st.cfg.look.slide_hover && !st.cfg.status.monochrome_battery);
+        for (page, title, label) in [
+            (Page::Home, "Water reminder", "Timer and focus"),
+            (Page::Islands, "Smaller music text", "Music"),
+            (Page::Islands, "Compact status icons", "Clock and status"),
+            (Page::Islands, "Monochrome battery icon", "Clock and status"),
+            (Page::Look, "Slide hover highlight", "Motion"),
+        ] {
             st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new(title));
             let hits = rows(&st, Page::General);
             let links = hits
@@ -2652,9 +2681,11 @@ mod tests {
         let saved = Config::parse(&st.cfg.text().unwrap());
         assert_eq!(saved.home.water_minutes, 45);
         assert!(saved.status.compact_icons && saved.pill.small_text);
+        assert!(!saved.look.slide_hover && saved.status.monochrome_battery);
+        assert!(saved.reset(keys_of(Page::Look)).look.slide_hover);
         assert_eq!(saved.reset(keys_of(Page::Home)).home.water_minutes, 0);
         let reset = saved.reset(keys_of(Page::Islands));
-        assert!(!reset.status.compact_icons && !reset.pill.small_text);
+        assert!(!reset.status.compact_icons && !reset.pill.small_text && !reset.status.monochrome_battery);
     }
     #[test]
     fn settings_tabs_isolate_rows_but_search_reaches_other_groups() {
@@ -3127,6 +3158,20 @@ mod tests {
         let paint = |st: &State| easel.draw(st, screen(900.), (612., 1100.), |ui| body(ui, Page::Feeds)).spots;
         let spots = paint(&st);
         assert!(!spots.iter().any(|s| s.detail.contains("private") || s.label.contains("private")));
+        let Act::Set(toggle) = &spots.iter().find(|s| s.label == tr("Chinese holidays and make-up workdays")).unwrap().act else { panic!() };
+        toggle(&mut st.cfg);
+        assert!(st.cfg.feeds.china_holidays);
+        assert!(!st.cfg.reset(&reset(Page::Feeds).1).feeds.china_holidays);
+        assert!(spots.iter().any(|s| matches!(s.act, Act::RefreshCalendars)));
+        assert!(!spots.iter().any(|s| s.label == tr("Subscribe")));
+        let enabled = paint(&st);
+        let Act::Set(subscribe) = &enabled.iter().find(|s| s.label == tr("Subscribe")).unwrap().act else { panic!() };
+        subscribe(&mut st.cfg);
+        subscribe(&mut st.cfg);
+        assert_eq!(st.cfg.feeds.calendars.len(), 3);
+        assert_eq!(st.cfg.feeds.calendars[2], CHINA_CALENDAR);
+        assert!(!paint(&st).iter().any(|s| s.label == tr("Subscribe")));
+        st.cfg.feeds.unsubscribe(2);
         assert_eq!(spots.iter().filter(|s| matches!(s.act, Act::CalendarColour(_))).count(), CALENDAR_COLOURS.len());
         let first = spots.iter().find(|s| s.detail == "1. example.org/…" && s.label == tr("Rose")).unwrap();
         let Act::Set(change) = &first.act else { panic!() };

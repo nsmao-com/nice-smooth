@@ -2824,7 +2824,7 @@ impl App {
             self.close_menu();
             return self.go_to_letter(self.screens[n].m.id, l, true);
         }
-        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_) | Act::AppTrayMenu(..)) { r.center_point() } else { (r.x, r.bottom()) };
+        let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_) | Act::AppTrayMenu(..) | Act::ProgramTray(..)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
     }
     /// Arrow keys on a slider change it.
@@ -3906,7 +3906,7 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
         Act::RemoveSection(id) => return PressTarget::Section(*id, 0),
         Act::ShiftSection(id, by) => return PressTarget::Section(*id, *by),
         // A live ranking can reorder two programs with identical display names mid-click.
-        Act::Open(What::Menu(Menu::Program(p))) => return PressTarget::Program(p.exe.clone(), p.all.clone()),
+        Act::SwitchProgram(p) | Act::Open(What::Menu(Menu::Program(p))) => return PressTarget::Program(p.exe.clone(), p.all.clone()),
         _ => {}
     }
     if let Some(control) = preview_control(act) {

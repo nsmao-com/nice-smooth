@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.71
+
+### Nice Smooth
+
+- Window titles now use the space left by the other widgets on their own row, instead of disappearing at 42% of the screen width. Icons still come first (#2458).
+- Short window titles give unused space to longer ones, without changing width when you switch focus (upstream PR #2338).
+- Point at Wi-Fi, volume, battery, Do Not Disturb, microphone or camera for its own status, even with compact icons (upstream PR #2320).
+- Turn off the sliding hover highlight under Appearance → Animations without losing icon zoom or keyboard focus (upstream PR #2321).
+- Choose a monochrome battery icon on the bar without changing low-battery alerts (upstream PR #2316).
+- Click a running program in the process list or resource rankings to switch to its window on this desktop. Right-click for actions (upstream PR #2330).
+- Open a program’s own tray menu from its process menu when Smooth can identify a single matching icon.
+- Turn on Chinese holidays and make-up workdays under Weather and accounts → Calendars. The month and week show 休 for days off and 班 for make-up workdays from compatible calendars (#2459).
+- Subscribe to the community-maintained ShuYZ calendar in one click, or use a local .ics file. Turning on the markers alone does not subscribe you.
+- Refresh calendars on demand and see which subscriptions are up to date, using a saved copy or unavailable. A download missing its calendar header no longer replaces a good copy.
+
 ## 0.6.70
 
 ### Nice Smooth

@@ -29,6 +29,40 @@ pub struct Event {
     pub link: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holiday {
+    Off,
+    Work,
+}
+
+impl Event {
+    /// ShuYZ calendars use e.g. "中秋节、国庆节 假期 第1天/共8天".
+    /// Require both a festival and an explicit schedule, never a bare festival or a meeting.
+    pub fn china_holiday(&self) -> Option<Holiday> {
+        let mut words = self.title.split_whitespace();
+        if !words.next()?.split('、').all(|s| matches!(s, "元旦" | "元旦节" | "春节" | "清明节" | "劳动节" | "端午节" | "中秋节" | "国庆节")) {
+            return None;
+        }
+        let kind = match words.next()? {
+            "假期" | "放假" => Holiday::Off,
+            "补班" | "上班" => Holiday::Work,
+            _ => return None,
+        };
+        let suffix = words.next();
+        // ShuYZ publishes make-up shifts as 09:00–18:00. Keep their hours for reminders.
+        if !self.all_day && (kind != Holiday::Work || suffix.is_none() || self.end <= self.start || Date::of(self.end - 1) != Date::of(self.start)) {
+            return None;
+        }
+        if let Some(suffix) = suffix {
+            let (index, count) = suffix.strip_prefix('第')?.strip_suffix('天')?.split_once("天/共")?;
+            if !(1..=count.parse::<u8>().ok()?).contains(&index.parse().ok()?) || words.next().is_some() {
+                return None;
+            }
+        }
+        Some(kind)
+    }
+}
+
 /// The address of a video call in a text. Any other address is somebody's guess at what one might want to read.
 pub fn meeting(text: &str) -> Option<&str> {
     const HOSTS: [&str; 12] = [
@@ -243,7 +277,7 @@ fn length(v: &str) -> Option<Length> {
 /// put a note of their own behind it.
 pub fn whole(text: &str) -> bool {
     let last = text.lines().rev().map(str::trim).find(|l| ["BEGIN:VCALENDAR", "END:VCALENDAR"].iter().any(|p| l.eq_ignore_ascii_case(p)));
-    last.is_some_and(|l| l.len() == "END:VCALENDAR".len())
+    last.is_some_and(|l| l.len() == "END:VCALENDAR".len()) && text.trim_start_matches('\u{feff}').lines().any(|l| l.trim().eq_ignore_ascii_case("BEGIN:VCALENDAR"))
 }
 
 /// The lines of a calendar: the long ones put together again, and what begins or ends a part in capitals.
@@ -728,6 +762,8 @@ mod tests {
     fn a_calendar_that_was_cut_off() {
         let t = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         assert!(whole(t) && whole(&t.to_lowercase()) && whole(&format!("{t}<!-- cached -->")));
+        assert!(whole(&format!("\u{feff}{t}")));
+        assert!(!whole("END:VEVENT\r\nEND:VCALENDAR\r\n"));
         assert!(!whole(&t[..t.len() - 5]) && !whole("<html>") && !whole("") && !whole(&format!("{t}BEGIN:VCALENDAR\r\n")));
     }
     #[test]

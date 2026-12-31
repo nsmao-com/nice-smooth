@@ -31,6 +31,7 @@ use windows::Win32::System::WinRT::*;
 /// `what out.png [light] [contrast] [12h] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 /// Use `qr=picture.png` with shot or clips-picture to render a real local scan.
+/// Use `ics=calendar.ics day=YYYY-MM-DD` to preview a local calendar without subscribing.
 /// Use `batteryhub=<JSON array>` to render a BatteryHub snapshot without starting the reader.
 /// Use `hover-status` on a bar to include the Quick settings highlight.
 /// Use `kept=60` to set the physical pixels still occupied by Explorer at the bar edge.
@@ -91,6 +92,23 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         gfx.shared.set_family(&st.cfg.look.font);
         let name = args.first().map_or("bar", |s| s.as_str());
+        if let Some(path) = val("ics") {
+            let invalid = windows::Win32::Foundation::E_INVALIDARG;
+            let text = std::fs::read_to_string(path).map_err(|_| invalid)?;
+            if !smooth_core::ics::whole(&text) {
+                return Err(invalid.into());
+            }
+            if let Some(date) = val("day") {
+                st.day = Date::parse(date).filter(|d| (1..=9999).contains(&d.y) && d.key() == date).ok_or(invalid)?;
+            }
+            st.own.clear();
+            st.cfg.feeds.calendars = vec![path.into()];
+            st.calendar_status = vec![crate::jobs::CalendarStatus::Current];
+            st.events = smooth_core::ics::events(&text, Date::new(st.day.y, 1, 1).add(-7), Date::new(st.day.y + 1, 1, 1).add(7), &os::util::to_local);
+            for event in &mut st.events {
+                event.calendar = Some(0);
+            }
+        }
         if has("ring") {
             st.cfg.home.ring = true;
         }

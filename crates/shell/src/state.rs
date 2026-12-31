@@ -11,7 +11,7 @@ use smooth_core::feeds::{Town, Weather};
 use smooth_core::folders;
 use smooth_core::habits::Habits;
 use smooth_core::i18n::tr;
-use smooth_core::ics::Event;
+use smooth_core::ics::{Event, Holiday};
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
@@ -375,6 +375,8 @@ pub enum Act {
     EndTask(String, os::stats::TaskTarget, bool),
     EndProcess(os::tray::IconId, os::stats::TaskTarget),
     EndProgram(os::stats::Process),
+    SwitchProgram(os::stats::Process),
+    ProgramTray(os::stats::Process, os::tray::IconId),
     PauseProcesses,
     ProcessFilter(bool),
     SortProcesses(ProcessSort),
@@ -528,6 +530,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     CalendarColour(&'static str),
+    RefreshCalendars,
     Set(Change),
     Autostart(bool),
     /// Copy this program to the user's programs and go on from there.
@@ -1331,6 +1334,8 @@ pub struct State {
     pub forecast: usize,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
+    pub calendar_status: Vec<crate::jobs::CalendarStatus>,
+    pub refreshing_calendars: bool,
     pub calendar_colour: &'static str,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -1681,6 +1686,8 @@ impl State {
             forecast: 0,
             towns: vec![],
             events: vec![],
+            calendar_status: vec![],
+            refreshing_calendars: false,
             calendar_colour: "",
             own: vec![],
             todos: vec![],
@@ -2194,6 +2201,14 @@ impl State {
         self.removing_device = self.forget_device.take();
         true
     }
+    /// Prefer the active window, then the frontmost remaining window.
+    /// Validate the live handle only on click, not while painting the ranking.
+    pub fn program_window(&self, p: &os::stats::Process, current: impl Fn(&os::wins::Win) -> bool) -> Option<isize> {
+        let matches = |w: &&os::wins::Win| !self.away.contains(&w.hwnd) && w.exe.eq_ignore_ascii_case(&p.exe) && p.all.iter().any(|i| i.pid == w.pid && i.started != 0);
+        let mut windows = self.wins.iter().filter(matches);
+        windows.clone().find(|w| w.hwnd == self.active && current(w)).or_else(|| windows.find(|w| w.hwnd != self.active && current(w))).map(|w| w.hwnd)
+    }
+
     pub fn process_rows(&self) -> Vec<&os::stats::Process> {
         let mut rows: Vec<_> = self.top.iter().filter(|p| !self.process_list.apps_only || p.window).collect();
         // The worker already orders the full snapshot by memory and path. Retain those tie breaks.
@@ -3208,7 +3223,29 @@ impl State {
         if self.pal.edge.is_some() {
             return None;
         }
+        if self.cfg.feeds.china_holidays {
+            match event.china_holiday() {
+                Some(Holiday::Work) => return Some(self.pal.warn),
+                Some(Holiday::Off) => return Some(self.pal.good),
+                None => {}
+            }
+        }
         calendar_ink(self.pal, self.cfg.feeds.calendar_colour(event.calendar?))
+    }
+    /// A make-up day takes precedence over a longer holiday from another calendar.
+    pub fn holiday(&self, day: Date) -> Option<(Holiday, &str)> {
+        if !self.cfg.feeds.china_holidays {
+            return None;
+        }
+        let mut off = None;
+        for e in self.planned(day).0 {
+            match e.china_holiday() {
+                Some(Holiday::Work) => return Some((Holiday::Work, &e.title)),
+                Some(Holiday::Off) => off = Some((Holiday::Off, e.title.as_str())),
+                None => {}
+            }
+        }
+        off
     }
     pub fn month_in(&self, year: i32, month: u8) -> Date {
         self.day.add_months((year - self.day.y) * 12 + i32::from(month) - i32::from(self.day.m))
@@ -3592,6 +3629,23 @@ pub mod tests {
         assert_eq!(st.icons.borrow().len(), 2);
         st.icons.borrow_mut().insert("notes".into(), Some(Bitmap::new(1, 1, vec![255; 4])));
         assert!(st.task_icon(&st.tasks[0]).is_some());
+    }
+    #[test]
+    fn program_window_ignores_names_helpers_away_and_reused_handles() {
+        let mut st = with(vec![]);
+        let exe = r"C:\Tools\Editor.exe";
+        let p = os::stats::Process { exe: exe.into(), all: [1, 2, 3].map(|pid| os::stats::Instance { pid, started: 77 }).into(), window: true, ..Default::default() };
+        st.wins = [(7, 1, r"D:\Tools\Editor.exe"), (8, 3, r"C:\Tools\Helper.exe"), (9, 4, exe), (10, 1, exe), (11, 2, exe)]
+            .map(|(hwnd, pid, path)| os::wins::Win { hwnd, pid, exe: path.to_lowercase(), monitor: 1, minimized: hwnd == 11, topmost: false, title: "Editor".into(), aumid: String::new() })
+            .into();
+        st.active = 11;
+        assert_eq!(st.program_window(&p, |_| true), Some(11));
+        assert_eq!(st.program_window(&p, |w| w.hwnd != 11), Some(10));
+        st.active = 9;
+        assert_eq!(st.program_window(&p, |_| true), Some(10));
+        st.away.push(10);
+        assert_eq!(st.program_window(&p, |_| true), Some(11));
+        assert_eq!(st.program_window(&p, |_| false), None);
     }
     #[test]
     fn app_tray_match_tracks_reordering_and_rejects_ambiguous_owners() {
@@ -4933,6 +4987,27 @@ pub mod tests {
         st.profiles.insert("B.2".into(), p("Renamed", ""));
         assert_eq!(st.app_name("B.2"), "Renamed");
         assert!(st.icon("B.2").is_none() && st.wanted.borrow().contains("B"));
+    }
+    #[test]
+    fn holiday_badges_require_explicit_schedules() {
+        let mut st = with(vec![]);
+        let day = Date::new(2026, 9, 30);
+        let event = |title: &str, all_day| Event { calendar: Some(0), title: title.into(), start: day.at(0), end: day.add(2).at(0), place: String::new(), link: None, all_day };
+        st.events = vec![event("国庆节 假期 第1天/共7天", false), event("国庆节 放假 申请", true), event("上班", true), event("国庆节", true)];
+        for e in &st.events {
+            assert_eq!(e.china_holiday(), None);
+        }
+        let holiday = "中秋节、国庆节 假期 第1天/共8天";
+        st.events.push(event(holiday, true));
+        assert_eq!(st.holiday(day), None);
+        st.cfg.feeds.china_holidays = true;
+        assert_eq!(st.holiday(day.add(1)), Some((Holiday::Off, holiday)));
+        assert_eq!(st.holiday(day.add(2)), None);
+        assert_eq!(st.marks(day).last(), Some(Some(st.pal.good)));
+        let work = "国庆节 补班 第1天/共2天";
+        st.events.push(Event { start: day.at(540), end: day.at(1080), ..event(work, false) });
+        assert_eq!(st.holiday(day), Some((Holiday::Work, work)));
+        assert!(st.agenda(day).iter().any(|e| e.6 == Some(st.pal.warn)));
     }
     #[test]
     fn a_holiday_lasts_all_day() {

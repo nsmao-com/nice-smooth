@@ -136,18 +136,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    let x = if i == Island::Apps && st.cfg.bar.wide {
-        use smooth_core::config::Zone;
-        let rem = (ui.p.area().w - size(st, sh, ctx, i).0).max(0.0);
-        match crate::layout::anchor_zone(st, ctx, i).unwrap_or_default() {
-            Zone::Left => 0.0,
-            Zone::Middle => rem * 0.5,
-            Zone::Right => rem,
-        }
-    } else {
-        0.0
-    };
-    island(&mut Flow { ui: Some(ui), sh, c, x, h, spacing: 1.0, text_scale: 1.0 }, st, ctx, i);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0., h, spacing: 1.0, text_scale: 1.0 }, st, ctx, i);
     if i != Island::Pill {
         // Inset highlights share the glass's corner centre, including when an
         // island overrides the global shape. Leave the hit rectangles alone.
@@ -673,6 +662,10 @@ pub fn opens_quick(st: &State) -> bool {
 }
 /// What they say, in words.
 pub fn status(st: &State) -> Vec<String> {
+    status_words(st, &symbols(st))
+}
+
+fn status_words(st: &State, shown: &[Symbol]) -> Vec<String> {
     let words = |s: &Symbol| match s {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(format!("{}: {}", tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
@@ -689,7 +682,7 @@ pub fn status(st: &State) -> Vec<String> {
         _ => None,
     };
     let quiet = st.cfg.alerts.do_not_disturb.then(|| tr("Quiet").to_string());
-    quiet.into_iter().chain(symbols(st).iter().filter_map(words)).collect()
+    quiet.into_iter().chain(shown.iter().filter_map(words)).collect()
 }
 
 fn tray_metrics(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -1165,7 +1158,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::RecycleBin => return f.add(H, |ui, r| bin_icon(ui, r, 18.)),
         Island::Status | Island::Clock => {
             let compact = st.cfg.status.compact_icons && i != Island::Clock;
-            let (edge_gap, group_gap, cam_gap) = if compact { (6., 5., 4.) } else { (9., 8., 7.) };
+            let (edge_gap, half_gap): (f32, f32) = if compact { (6., 2.5) } else { (9., 4.) };
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
@@ -1230,19 +1223,35 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     });
                 }
                 let shown = symbols(st);
-                if st.cfg.alerts.do_not_disturb || !shown.is_empty() {
-                    let words = status(st);
-                    chunk(f, tr("Quick settings"), words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                        if st.cfg.alerts.do_not_disturb {
-                            f.icon(g::BELL, 13.0, c.dim);
-                            if !shown.is_empty() {
-                                f.gap(group_gap);
-                            }
+                let count = usize::from(st.cfg.alerts.do_not_disturb) + shown.len();
+                if count > 0 {
+                    let mut tips = f.ui.is_some().then(|| status_words(st, &shown).into_iter());
+                    let mut idx = 0;
+                    let mut slot = |f: &mut Flow, glyph_width: f32, draw: &mut dyn FnMut(&mut Flow)| {
+                        // Split the gutter between neighbours, keeping each hit target at least 24 units wide.
+                        let pad = half_gap.max((24. - glyph_width) * 0.5);
+                        let from = f.x;
+                        f.gap(if idx == 0 { edge_gap } else { pad });
+                        draw(f);
+                        idx += 1;
+                        f.gap(if idx == count { edge_gap } else { pad });
+                        if let Some(ui) = &mut f.ui {
+                            let spot = ui.spot(rect(from, 4., f.x - from, f.h - 8.), tr("Quick settings"), 16., Act::Toggle(What::Quick(Quick::Main)));
+                            spot.alt = Act::Open(What::Menu(Menu::BarIsland(i)));
+                            spot.tip = tips.as_mut().and_then(Iterator::next);
+                            spot.detail = spot.tip.clone().unwrap_or_default();
                         }
-                        for (n, s) in shown.iter().enumerate() {
-                            if n > 0 {
-                                f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { cam_gap } else { group_gap });
-                            }
+                    };
+                    if st.cfg.alerts.do_not_disturb {
+                        slot(f, 15., &mut |f| f.icon(g::BELL, 13., c.dim));
+                    }
+                    for s in &shown {
+                        let width = match s {
+                            Symbol::Microphone | Symbol::Camera => 15.,
+                            Symbol::Battery => 19.,
+                            _ => 17.,
+                        };
+                        slot(f, width, &mut |f| {
                             match (s, &st.battery) {
                                 (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
                                 (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
@@ -1252,7 +1261,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                 (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
                                 (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
                                 (Symbol::Battery, Some(b)) => {
-                                    f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                    let col = if st.cfg.status.monochrome_battery { c.text } else { battery_color(b, &c, c.text) };
+                                    f.icon(battery_glyph(b), 17.0, col);
                                     let low = b.percent <= Status::LOW && !b.plugged;
                                     let number = match st.cfg.status.battery_percent {
                                         Percentage::Always => true,
@@ -1275,8 +1285,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                                 }
                                 _ => {}
                             }
-                        }
-                    });
+                        });
+                    }
                 }
                 if let Some(l) = st.keyboard.layout().filter(|_| st.cfg.status.compact_language) {
                     let case = st.cfg.status.keyboard_case;
@@ -1706,22 +1716,69 @@ fn titled(t: &smooth_core::tasks::Task) -> bool {
     !t.windows.is_empty() && folders::of_key(&t.id).is_none()
 }
 
-/// How wide the title next to an icon is, and all of them together. They share what the icons leave of a good part of the
-/// screen, and go when that is too little to read.
-pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
-    if !st.cfg.bar.titles || st.cfg.bar.several != Several::Apart {
-        return (0.0, 0.0);
+fn inline_start(st: &State, monitor: isize, empty: bool) -> bool {
+    !st.separate_start(monitor) && (st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || empty)
+}
+
+/// Space for everything except tasks, their pin divider and the overflow button.
+pub fn app_pad(st: &State, monitor: isize, empty: bool) -> f32 {
+    let slots = usize::from(inline_start(st, monitor, empty)) + usize::from(st.cfg.bar.recycle_bin);
+    10. + slots as f32 * st.cfg.bar.icon_spacing + if shield_on(st, monitor) == Some(Island::Apps) { SHIELD_WIDTH } else { 0. }
+}
+
+fn measured_title(st: &State, sh: &Shared, monitor: isize, t: &smooth_core::tasks::Task) -> f32 {
+    if !titled(t) {
+        return 0.;
     }
-    let all = st.tasks_on(ctx.monitor);
-    let n = all.iter().filter(|t| titled(t)).count() as f32;
-    let gap = if pin_split(st, &all).is_some() { PIN_GAP } else { 0. };
     let k = st.cfg.bar.text_scale();
-    let each = ((ctx.w * 0.42 - gap - all.len() as f32 * st.cfg.bar.icon_spacing) / n.max(1.0)).min(130.0 * k).floor();
-    if each < 44.0 * k {
-        (0.0, 0.0)
+    let max_w = (130. * k).floor();
+    if let Some(w) = st.one(t) {
+        // Reserve the active weight even for background windows so focus never moves a button.
+        let name = st.window_label(monitor, w);
+        (sh.measure(&name, 12.5 * k, 600, None).0 + 8.).ceil().clamp((44. * k).ceil(), max_w)
     } else {
-        (each, each * n)
+        max_w
     }
+}
+
+/// Find the largest common cap that fits. Short labels leave their unused pixels
+/// for longer ones. Whole units keep sizing and painting on the same threshold.
+fn fit_titles(widths: &mut [f32], budget: f32) {
+    if widths.iter().sum::<f32>() <= budget {
+        return;
+    }
+    let mut low = 0.;
+    let mut high = widths.iter().copied().fold(0., f32::max);
+    while low < high {
+        let cap = ((low + high) * 0.5).ceil();
+        if widths.iter().map(|w| w.min(cap)).sum::<f32>() <= budget {
+            low = cap;
+        } else {
+            high = cap - 1.;
+        }
+    }
+    for w in widths {
+        *w = w.min(low);
+    }
+}
+
+pub fn app_widths(st: &State, sh: &Shared, ctx: Ctx, tasks: &[smooth_core::tasks::Task], room: f32) -> (f32, Vec<f32>) {
+    let bar = &st.cfg.bar;
+    let n = ctx.apps.min(tasks.len());
+    let gap = if pin_split(st, &tasks[..n]).is_some() { PIN_GAP } else { 0. };
+    let slots = n + usize::from(n < tasks.len());
+    let base = (app_pad(st, ctx.monitor, tasks.is_empty()) + slots as f32 * bar.icon_spacing + gap).ceil();
+    if !bar.titles || bar.several != Several::Apart || n < tasks.len() {
+        return (base, vec![]);
+    }
+    let count = tasks.iter().filter(|t| titled(t)).count();
+    let budget = room.floor() - base;
+    if count == 0 || budget < count as f32 * (44. * bar.text_scale()).ceil() {
+        return (base, vec![]);
+    }
+    let mut widths: Vec<_> = tasks.iter().map(|t| measured_title(st, sh, ctx.monitor, t)).collect();
+    fit_titles(&mut widths, budget);
+    (base + widths.iter().sum::<f32>(), widths)
 }
 
 /// Show one mark per window up to three. The tooltip gives the exact count
@@ -1806,13 +1863,26 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     // Single-icon zoom deliberately leaves a neutral point between neighbours.
     let single = st.cfg.bar.magnify && st.cfg.bar.single_magnify;
     let padding = |room: f32, button: f32| if single { 0.0 } else { (room - button) * 0.5 };
-    let title = titles(st, ctx).0;
-    f.gap(5.0);
+    let room = f.ui.as_ref().map_or(ctx.w, |ui| ui.p.area().w).min(ctx.w);
     let tasks = st.tasks_on(ctx.monitor);
+    let (used, titles) = app_widths(st, f.sh, ctx, &tasks, room);
+    if f.ui.is_none() {
+        f.x += used;
+        return;
+    }
+    if st.cfg.bar.wide {
+        let rem = (room - used).max(0.0);
+        match crate::layout::anchor_zone(st, ctx, Island::Apps).unwrap_or_default() {
+            smooth_core::config::Zone::Left => {}
+            smooth_core::config::Zone::Middle => f.x += (rem * 0.5).round(),
+            smooth_core::config::Zone::Right => f.x += rem,
+        }
+    }
+    f.gap(5.);
     let sender = f.ui.as_ref().and_then(|_| st.highlighted_sender(ctx.monitor)).map(|id| st.stands_in(&id));
     let teams = f.ui.as_ref().and_then(|_| st.teams_button());
     // Without the button there has to be another way to Start, and something else on the island.
-    if !st.separate_start(ctx.monitor) && (st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty()) {
+    if inline_start(st, ctx.monitor, tasks.is_empty()) {
         start_button(f, st, false);
     }
     let n = tasks.len().min(ctx.apps);
@@ -1824,7 +1894,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 ui.p.fill(r.center(1., 20.), 0.5, sep);
             });
         }
-        let title = if titled(t) { title } else { 0.0 };
+        let title = titles.get(i).copied().unwrap_or(0.);
         f.add(slot + title, |ui, all| {
             let r = rect(all.x, all.y, slot, all.h);
             let AppButton { name, act, menu, key } = button(st, t, ctx.monitor);
@@ -2968,7 +3038,7 @@ mod tests {
         };
         st.cfg.look.corners = 100.;
         let (bounds, round) = quick(&st);
-        assert_eq!(round, 16.);
+        assert_eq!(round, 16.0_f32.min(bounds.w / 2.));
         st.cfg.look.corners = 0.;
         assert_eq!(quick(&st), (bounds, 0.));
         st.cfg.bar.styles.entry(Island::Status).or_default().corners = Some(60);
@@ -3048,7 +3118,7 @@ mod tests {
             let out = e.draw(&st, ctx, size(&st, &sh, ctx, Island::Status), |ui| draw(ui, Island::Status));
             let key = out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))).unwrap();
             let clock = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Calendar))).unwrap();
-            let quick = out.spots.iter().find(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main)))).unwrap();
+            let quick = out.spots.iter().rfind(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main)))).unwrap();
             assert_eq!(quick.r.right(), key.r.x);
             assert_eq!(key.r.right(), clock.r.x);
             if at == 1 {
@@ -3074,6 +3144,37 @@ mod tests {
             let panel = e.draw(&st, ctx, initial, |ui| draw(ui, Island::Status));
             let key = panel.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard)))).unwrap();
             assert_eq!(key.detail, if on { "English · EN A" } else { "English · EN a" });
+        }
+    }
+    #[test]
+    fn status_tooltips_follow_each_symbol_and_its_click_target() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut st = State::new(Default::default(), plain());
+        let e = Easel::new();
+        let ctx = screen(900.);
+        st.cfg.alerts.do_not_disturb = true;
+        st.in_use.microphone = vec!["Recorder.exe".into()];
+        st.in_use.camera = vec!["Video.exe".into()];
+        st.net.name = "Lighthouse".into();
+        st.sound.volume = 0.4;
+        st.battery = Some(smooth_platform::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(125) });
+        for compact in [false, true] {
+            st.cfg.status.compact_icons = compact;
+            for network in [true, false] {
+                st.cfg.status.show(Symbol::Network, network);
+                let dims = size(&st, &e.gfx.shared, ctx, Island::Status);
+                let page = e.draw(&st, ctx, dims, |ui| draw(ui, Island::Status));
+                let spots: Vec<_> = page.spots.iter().filter(|s| matches!(s.act, Act::Toggle(What::Quick(Quick::Main)))).collect();
+                assert_eq!(spots.len(), 5 + usize::from(network));
+                assert_eq!(spots[0].tip.as_deref(), Some("Quiet"));
+                assert_eq!(spots[1].tip.as_deref(), Some("Recorder is listening"));
+                assert_eq!(spots[spots.len() - 2].tip.as_deref(), Some("Volume 40%"));
+                assert_eq!(spots.last().unwrap().tip.as_deref(), Some("78%, 2h 5m left"));
+                assert_eq!(spots.iter().any(|s| s.detail == "Lighthouse"), network);
+                assert!(spots.windows(2).all(|s| s[0].r.right() == s[1].r.x));
+                assert!(spots.iter().all(|s| s.r.w >= 24. && s.r.right() <= dims.0 && s.tip.as_ref() == Some(&s.detail) && matches!(s.alt, Act::Open(What::Menu(Menu::BarIsland(Island::Status))))));
+            }
         }
     }
     #[test]
@@ -3651,6 +3752,34 @@ mod tests {
         }
     }
     #[test]
+    fn short_titles_share_spare_width_without_moving_on_focus() {
+        use super::*;
+        use crate::ui::tests::{screen, Easel};
+        let mut widths = [0., 44., 126., 130.];
+        fit_titles(&mut widths, 204.);
+        assert_eq!(widths, [0., 44., 80., 80.]);
+        let easel = Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.bar.several = Several::Apart;
+        st.cfg.bar.titles = true;
+        st.tasks.push(smooth_core::tasks::Task { id: "notes".into(), windows: vec![1, 2], pinned: true });
+        for (hwnd, title) in [(1, "A"), (2, "A much longer title for a document")] {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: title.into(), aumid: "notes".into(), exe: String::new(), pid: 1, topmost: false, minimized: false, monitor: 1 });
+        }
+        let paint = |st: &State| {
+            let ctx = Ctx { apps: 2, monitor: 1, ..screen(1080.) };
+            let out = easel.draw(st, ctx, (260., H), |ui| draw(ui, Island::Apps));
+            assert!(out.spots.iter().all(|s| s.r.right() <= 260.));
+            out.sprites.iter().filter(|s| matches!(s.draw, Drawn::Title(..))).map(|s| s.r).collect::<Vec<_>>()
+        };
+        st.active = 1;
+        let a = paint(&st);
+        assert_eq!(a.len(), 2);
+        assert!(a[0].w < a[1].w);
+        st.active = 2;
+        assert_eq!(a, paint(&st));
+    }
+    #[test]
     fn closing_a_window_moves_the_remaining_titles_with_their_icons() {
         use super::*;
         use crate::ui::tests::{screen, Easel};
@@ -3682,7 +3811,7 @@ mod tests {
             assert!(x > nx && x - nx == t - nt);
         }
         assert!(!after.sprites.iter().any(|s| s.key == "title:notes#1"));
-        assert!(!paint(&st, 360.).sprites.iter().any(|s| matches!(s.draw, Drawn::Title(..))));
+        assert!(!paint(&st, 210.).sprites.iter().any(|s| matches!(s.draw, Drawn::Title(..))));
     }
 
     #[test]

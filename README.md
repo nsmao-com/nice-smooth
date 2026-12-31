@@ -232,6 +232,11 @@ If the bar is at the top, panels open below it. Turn the switch off to let the i
 In the clock calendar, select the month heading to see the year. Use the wheel or <kbd>Page Up</kbd> and <kbd>Page Down</kbd> to change years.
 Choose a month to return to the agenda on the same day of the month (or its last day). <kbd>Esc</kbd> returns without changing the date.
 
+In **Weather and accounts → Calendars**, turn on **Chinese holidays and make-up workdays** to show 休 (day off)
+and 班 (make-up workday). Choose **Subscribe** for the community [ShuYZ calendar](https://github.com/lanceliao/china-holiday-calender)
+via cdn.jsdelivr.net, or add a local copy of its .ics file. The switch alone makes no network request.
+Select **Refresh** to reload your calendars. A saved copy means the latest download failed and Smooth is showing older data.
+
 To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
 whether each shows all open apps or only those with a window on that screen. With several monitors, *Settings for* at the top of the pages *Bar*
 and *Islands* chooses one of them: whether it has a bar, when that hides, and which islands are left out there.

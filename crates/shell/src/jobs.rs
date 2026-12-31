@@ -142,7 +142,7 @@ pub enum Msg {
     WindowsSettings(Vec<os::settings::Setting>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
-    Events(u64, Vec<Event>),
+    Events(u64, Vec<Event>, Vec<CalendarStatus>),
     Github(u64, Vec<(Date, u8, u32)>),
     Limits(u64, Option<(Vec<Plan>, Found)>),
     Magpie(u64, Option<usage::magpie::Reading>),
@@ -640,6 +640,23 @@ pub fn towns(link: &Link, name: &str) {
 // with the final write, not with the network request or the UI thread.
 static CALENDAR_COPIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CalendarStatus {
+    Current,
+    Cached,
+    Unavailable,
+}
+
+fn calendar_source(live: Option<String>, cached: impl FnOnce() -> Option<String>) -> (String, CalendarStatus) {
+    if let Some(text) = live.filter(|t| ics::whole(t)) {
+        (text, CalendarStatus::Current)
+    } else if let Some(text) = cached().filter(|t| ics::whole(t)) {
+        (text, CalendarStatus::Cached)
+    } else {
+        (String::new(), CalendarStatus::Unavailable)
+    }
+}
+
 fn calendar_copy(url: &str) -> String {
     format!("{}.ics", feeds::calendar_key(url))
 }
@@ -675,32 +692,36 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
             });
         }
         let mut all = vec![];
+        let mut status = vec![CalendarStatus::Unavailable; urls.len()];
         for (index, u) in urls.iter().enumerate() {
             if !CALENDARS.counts(turn) {
                 return;
             }
             let text = if Path::new(u).is_file() {
-                std::fs::read_to_string(u).unwrap_or_default()
+                let Ok(text) = std::fs::read_to_string(u) else { continue };
+                if ics::whole(&text) || text.lines().any(|l| l.trim().eq_ignore_ascii_case("BEGIN:VEVENT")) {
+                    status[index] = CalendarStatus::Current;
+                }
+                text
             } else if feeds::calendar(u).is_some() {
                 let copy = dir.join(calendar_copy(u));
-                match os::web::get_up_to(u, LARGEST) {
-                    Ok(t) if ics::whole(&t) => {
-                        let _guard = CALENDAR_COPIES.lock().unwrap();
-                        if !CALENDARS.counts(turn) {
-                            return;
-                        }
-                        let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                        t
+                let (text, state) = calendar_source(os::web::get_up_to(u, LARGEST).ok(), || std::fs::read_to_string(&copy).ok());
+                status[index] = state;
+                if state == CalendarStatus::Current {
+                    let _guard = CALENDAR_COPIES.lock().unwrap();
+                    if !CALENDARS.counts(turn) {
+                        return;
                     }
-                    _ => std::fs::read_to_string(&copy).unwrap_or_default(),
+                    let _ = smooth_core::store::write_atomic(&copy, text.as_bytes());
                 }
+                text
             } else {
                 continue;
             };
             all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local).into_iter().map(|e| Event { calendar: Some(index), ..e }));
         }
         all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(turn, all));
+        link.send(Msg::Events(turn, all, status));
     });
 }
 pub fn github(link: &Link, user: &str) {
@@ -1130,6 +1151,13 @@ mod tests {
         assert_eq!(clip_delay(ms(2010), true), Duration::ZERO);
     }
 
+    #[test]
+    fn calendar_refresh_distinguishes_live_cached_and_unavailable() {
+        let valid = "BEGIN:VCALENDAR\r\nEND:VCALENDAR";
+        assert_eq!(calendar_source(Some(valid.into()), || unreachable!()), (valid.into(), CalendarStatus::Current));
+        assert_eq!(calendar_source(Some("BEGIN:VCALENDAR".into()), || Some(valid.into())), (valid.into(), CalendarStatus::Cached));
+        assert_eq!(calendar_source(None, || Some("Not a calendar".into())), (String::new(), CalendarStatus::Unavailable));
+    }
     #[test]
     fn only_retired_remote_calendar_copies_are_removed() {
         let (a, b) = ("https://example.org/a.ics".to_string(), "https://example.org/b.ics".to_string());

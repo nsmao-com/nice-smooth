@@ -538,9 +538,9 @@ fn process_body(ui: &mut Ui) {
         let row = a.cut_top(PROCESS_ROW);
         let name = st.app_name(&p.exe);
         let (cpu_s, mem_s) = (share(p.cpu), bytes(p.memory));
-        if let Some(act) = super::menu::program(p) {
-            let s = ui.spot(row, &name, 8., act.clone());
-            s.alt = act;
+        if let Some((primary, secondary)) = super::menu::program(p) {
+            let s = ui.spot(row, &name, 8., primary);
+            s.alt = secondary;
             s.detail = format!("{cpu_s} · {mem_s}");
             s.tip = Some(p.exe.clone());
         }
@@ -589,9 +589,9 @@ fn process_rows(ui: &mut Ui, mut a: Rect, by: By, limit: usize) {
             By::Cpu => share(p.cpu),
             By::Gpu => share(p.gpu),
         };
-        if let Some(act) = act {
-            let s = ui.spot(all, &name, 11.0, act.clone());
-            (s.alt, s.detail) = (act, says.clone());
+        if let Some((primary, secondary)) = act {
+            let s = ui.spot(all, &name, 11.0, primary);
+            (s.alt, s.detail) = (secondary, says.clone());
         }
         ui.right(&says, r.cut_right(74.0), 12.5, 600, c.text);
         ui.text(&name, r, 13.0, 400, c.text);
@@ -1616,7 +1616,7 @@ mod tests {
         let list = easel.draw(&st, ctx, (area.w, height), |ui| body(ui, &panel));
         assert_eq!(list.spots.len(), 2);
         let first = &list.spots[0];
-        assert!(matches!(&first.act,Act::Open(What::Menu(Menu::Program(p))) if p.memory==10));
+        assert!(matches!(&first.act, Act::SwitchProgram(p) if p.memory==10));
         st.process_list.sort = ProcessSort::Name;
         st.process_list.apps_only = false;
         assert_eq!(st.process_rows().iter().map(|p| p.memory).collect::<Vec<_>>(), [10, 20, 30]);
@@ -1640,9 +1640,12 @@ mod tests {
             assert!(matches!(act,Act::Open(What::Menu(Menu::Program(p))) if p == &st.top[9]));
         }
         for by in [By::Cpu, By::Gpu] {
+            st.top[0].window = true;
             let out = easel.draw(&st, ctx, (340., 500.), |ui| top(ui, ui.p.area(), by));
             assert!(out.body.is_none());
             assert_eq!(out.spots.len(), 6);
+            assert!(matches!(&out.spots[0].act, Act::SwitchProgram(p) if p == &st.top[0]));
+            assert!(matches!(&out.spots[0].alt, Act::Open(What::Menu(Menu::Program(p))) if p == &st.top[0]));
         }
     }
     #[test]

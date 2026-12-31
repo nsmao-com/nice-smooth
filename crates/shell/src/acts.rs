@@ -606,6 +606,24 @@ impl App {
                 self.st.process_list.sort = sort;
                 self.dirty |= topic::VIEW;
             }
+            Act::SwitchProgram(p) => {
+                if let Some(h) = self.st.program_window(&p, |w| wins::foreground_app_pid(w.hwnd) == w.pid && stats::current_owner(&p, w.pid)) {
+                    self.activate_choice(h);
+                    self.close(false);
+                } else if !chosen {
+                    self.open_menu(What::Menu(Menu::Program(p)), at.monitor, at.x, at.y);
+                } else {
+                    self.leave_menu();
+                    self.say(tr("That did not work"), &self.st.app_name(&p.exe));
+                }
+            }
+            Act::ProgramTray(p, expected) => {
+                if let Some(index) = self.program_tray(&p, Some(expected)) {
+                    self.tray_icon(index, at, tray::Click::Right);
+                    return;
+                }
+                self.leave_menu();
+            }
             Act::EndProgram(p) => {
                 if !stats::end(&p) {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&p.exe));
@@ -1337,6 +1355,11 @@ impl App {
                     self.say(tr("Copied"), &t);
                 }
             }
+            Act::RefreshCalendars => {
+                if !self.st.refreshing_calendars && !self.st.cfg.feeds.calendars.is_empty() {
+                    self.later(Tick::Calendars, 0);
+                }
+            }
             Act::CalendarColour(hex) => {
                 self.st.calendar_colour = hex;
                 self.dirty |= topic::VIEW;
@@ -1676,6 +1699,10 @@ impl App {
             audio::silence_ring();
         }
         self.dirty |= topic::NOTES;
+    }
+    pub(crate) fn program_tray(&self, p: &stats::Process, expected: Option<tray::IconId>) -> Option<usize> {
+        let index = self.live_tray(&p.exe, expected)?;
+        stats::current_owner(p, tray::owner_pid(&self.st.tray[index])).then_some(index)
     }
     pub(crate) fn live_tray(&self, id: &str, expected: Option<tray::IconId>) -> Option<usize> {
         let index = self.st.app_tray_index(id).filter(|_| !self.run.hands_off)?;

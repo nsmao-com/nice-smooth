@@ -1874,6 +1874,8 @@ impl App {
             Tick::Calendars => {
                 let urls = self.st.cfg.feeds.calendars.clone();
                 if !urls.is_empty() {
+                    self.st.refreshing_calendars = true;
+                    self.dirty |= topic::VIEW;
                     jobs::calendars(&self.link, urls);
                     let minutes = if self.st.cfg.home.remind_minutes > 0 { 10 } else { 30 };
                     self.after(Tick::Calendars, minutes * 60_000);
@@ -3123,7 +3125,7 @@ impl App {
             }
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
             Msg::Towns(turn, _) if !jobs::TOWNS.counts(turn) => {}
-            Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
+            Msg::Events(turn, ..) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
             Msg::Weather(_, w) => match w {
                 Some(w) => {
@@ -3137,11 +3139,13 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(_, v) => {
+            Msg::Events(_, v, status) => {
                 st.events = v;
+                st.calendar_status = status;
+                st.refreshing_calendars = false;
                 st.refresh_year();
                 self.check_reminders();
-                self.dirty |= topic::AGENDA;
+                self.dirty |= topic::AGENDA | topic::VIEW;
             }
             Msg::Github(_, v) => {
                 if st.github != v {
@@ -5117,6 +5121,8 @@ impl App {
             self.st.app_menu_target = self.st.end_window(id, monitor, one).and_then(|w| stats::TaskTarget::identify(w.hwnd, w.pid, &w.exe)).map(|target| (target, one.is_some()));
             self.st.app_menu_tray = self.st.app_tray_menu(id);
             self.st.jumps = if self.st.cfg.bar.jumps && !self.st.private_previews(monitor) { smooth_platform::jumps::read(id) } else { vec![] };
+        } else if let What::Menu(Menu::Program(p)) = &what {
+            self.st.app_menu_tray = self.program_tray(p, None).map(|i| self.st.tray[i].id());
         }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
@@ -5988,6 +5994,8 @@ impl App {
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
+            self.st.calendar_status.clear();
+            self.st.refreshing_calendars = false;
             self.st.refresh_year();
             if now.feeds.calendars.is_empty() {
                 jobs::calendars(&self.link, vec![]);

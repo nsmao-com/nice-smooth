@@ -805,9 +805,12 @@ impl Page {
         let list = std::mem::take(&mut self.out.sprites);
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
-        // All titles share a width. When they grow or appear there isn't room at the old positions.
-        let width = |s: &Sprite| matches!(s.draw, Drawn::Title(..)).then_some(s.r.w);
-        let reflow = old.values().find_map(|l| width(&l.sprite)) != list.iter().find_map(width);
+        // A single longer label can cover a neighbour at its old position.
+        let is_title = |s: &Sprite| matches!(s.draw, Drawn::Title(..));
+        let old_any = old.values().any(|l| is_title(&l.sprite));
+        let new_any = list.iter().any(is_title);
+        let resized = list.iter().filter(|s| is_title(s)).any(|s| old.get(&s.key).is_none_or(|l| l.sprite.r.w != s.r.w));
+        let reflow = old_any != new_any || resized;
         let follow = cx.motion.follow().filter(|_| !reflow);
         for s in &list {
             let r = px(s.r, k);
@@ -1122,7 +1125,7 @@ impl Page {
         });
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
-        let near = |f: &Frame, r: Rect| spring.filter(|_| f.seen().is_some_and(|a| hover_neighbors(a, r)));
+        let near = |f: &Frame, r: Rect| spring.filter(|_| cx.st.cfg.look.slide_hover && f.seen().is_some_and(|a| hover_neighbors(a, r)));
         match glow {
             Some((Place::Chrome(_), r, q, opacity)) => {
                 if self.hover.is_none() {
