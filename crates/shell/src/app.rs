@@ -268,6 +268,8 @@ pub enum Tick {
     Line,
     /// Ask for the words of what has been playing for a moment.
     Lyrics,
+    /// A player may fill in its duration without a TimelinePropertiesChanged event.
+    LyricTimeline,
     /// A shortcut has rested over another shortcut.
     StartGroup,
     /// The pointer left a preview.
@@ -751,7 +753,10 @@ fn keep_seek(key: u64, held: &media::Track, update: &mut media::Track) {
 
 /// What a song is remembered by.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, t.matching_artist())
+    // A short preview and the full recording can have identical credits. A
+    // negative lookup for one must not block the other, even while in flight.
+    let seconds = if lyrics::searchable(&t.title, t.matching_artist(), t.duration) { t.duration.round() as u32 } else { 0 };
+    format!("{}\n{}\n{seconds}", t.title, t.matching_artist())
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -1334,7 +1339,14 @@ impl App {
         }
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
-        let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+        let playing = self.st.track.as_ref().is_some_and(|t| t.playing && t.duration > 0.);
+        if self.waiting_for_timeline() {
+            if !self.waiting(Tick::LyricTimeline) {
+                self.after(Tick::LyricTimeline, 15_000);
+            }
+        } else {
+            self.cancel(Tick::LyricTimeline);
+        }
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64;
@@ -1653,6 +1665,12 @@ impl App {
             }
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Lyrics => self.ask_lyrics(),
+            Tick::LyricTimeline => {
+                if self.waiting_for_timeline() {
+                    let _ = self.to.media.send(media::Cmd::Timeline);
+                    self.after(Tick::LyricTimeline, 15_000);
+                }
+            }
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
             Tick::Keys => {
@@ -2435,6 +2453,7 @@ impl App {
                     if self.st.music().is_some_and(|t| song_key(t) == key) {
                         // Not at once, or a server in trouble would hear from us all the time.
                         self.st.lyrics_pending = false;
+                        self.st.lyrics_failed = true;
                         self.dirty |= topic::MEDIA;
                         self.wish = key;
                         self.later(Tick::Lyrics, 60_000);
@@ -3382,6 +3401,7 @@ impl App {
             None => !wish.is_empty() && self.st.lyrics_pending,
         };
         if wish != self.wish {
+            self.st.lyrics_failed = false;
             self.cancel(Tick::Lyrics);
             if !wish.is_empty() {
                 self.after(Tick::Lyrics, 1200);
@@ -3394,10 +3414,20 @@ impl App {
             self.dirty |= topic::MEDIA;
         }
     }
+    fn waiting_for_timeline(&self) -> bool {
+        !self.run.hands_off && self.visible && self.music_card() && self.st.needs_lyric_time()
+    }
+    pub fn retry_lyrics(&mut self) {
+        if self.st.lyrics_failed && !self.wish.is_empty() {
+            self.cancel(Tick::Lyrics);
+            self.ask_lyrics();
+        }
+    }
     /// Once for each song.
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
-        let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
+        self.st.lyrics_failed = false;
+        let Some(t) = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0. && song_key(t) == key) else { return };
         let url = lyrics::address(&t.title, t.matching_artist(), t.duration);
         let fallback = lyrics::first_credit(&t.title, t.matching_artist(), t.duration);
         let duration = t.duration;
@@ -6122,6 +6152,21 @@ mod tests {
         assert_eq!(take_placement(&mut pending, "editor", "", (2, 9)), None);
         assert_eq!(take_placement(&mut pending, "editor", "", (1, 10)), Some(1));
         assert!(pending.is_empty());
+    }
+    #[test]
+    fn a_short_preview_does_not_cache_a_miss_for_a_full_song() {
+        let mut t = crate::state::tests::track("Player", true);
+        t.artist = "Artist".into();
+        t.title = "Song".into();
+        t.duration = 30.;
+        let short = song_key(&t);
+        t.duration = 180.;
+        let full = song_key(&t);
+        assert_ne!(full, short);
+        t.duration += 0.01;
+        assert_eq!(full, song_key(&t));
+        t.duration = 219.;
+        assert_ne!(full, song_key(&t));
     }
     #[test]
     fn scrubbing_survives_a_player_tick_but_never_carries_over_to_another_song() {

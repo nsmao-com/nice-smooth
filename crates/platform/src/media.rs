@@ -292,6 +292,7 @@ struct News {
     sessions: bool,
     players: bool,
     song: bool,
+    playback: bool,
 }
 /// Players announce every change several times over, and Windows does it on threads of its own that are still busy with the session
 /// when the first word arrives. So let it finish before asking the same session about it.
@@ -317,7 +318,8 @@ fn gather(first: Cmd, rx: &Receiver<Cmd>, sampled: Instant) -> (News, Option<Cmd
             Cmd::Sessions => news.sessions = true,
             Cmd::Players => news.players = true,
             Cmd::Song => news.song = true,
-            Cmd::Changed | Cmd::Timeline => {}
+            Cmd::Changed => news.playback = true,
+            Cmd::Timeline => {}
             wish => return (news, Some(wish)),
         }
         let now = Instant::now();
@@ -462,18 +464,30 @@ fn place<T: PartialEq>(all: &[T], one: &T, app: &str, name: impl Fn(&T) -> Strin
     })
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session], revision: u64) -> Result<Track> {
-    let i = s.GetPlaybackInfo()?;
-    let c = i.Controls()?;
+fn timeline(s: &Session, playing: bool, rate: f64) -> Result<(f64, f64)> {
     let t = s.GetTimelineProperties()?;
-    let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let rate = i.PlaybackRate().and_then(|r| r.Value()).ok().filter(|r| r.is_finite() && *r > 0.).unwrap_or(1.);
     let start = t.StartTime()?.Duration;
     let end = elapsed_seconds(start, t.EndTime()?.Duration);
     // The position is as old as its timestamp says.
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
     let age = if playing && stamp > 1e9 { (now - stamp).clamp(0.0, 6.0 * 3600.0) } else { 0.0 };
+    Ok(((elapsed_seconds(start, t.Position()?.Duration) + age * rate).max(0.0), end.max(0.0)))
+}
+
+/// While the local clock matches Windows, a timeline event alone does not
+/// require reading transport controls, source names or the session list.
+/// Still reconcile periodically for players that miss a playback event.
+fn clock_matches(track: &Track, position: f64, duration: f64, at: Instant) -> bool {
+    track.playing && duration > 0. && track.duration == duration && (track.position_at(at) - position.min(duration)).abs() < 1.5
+}
+
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Session], revision: u64) -> Result<Track> {
+    let i = s.GetPlaybackInfo()?;
+    let c = i.Controls()?;
+    let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+    let rate = i.PlaybackRate().and_then(|r| r.Value()).ok().filter(|r| r.is_finite() && *r > 0.).unwrap_or(1.);
+    let (position, end) = timeline(s, playing, rate)?;
     Ok(Track {
         revision,
         app: name(s),
@@ -482,8 +496,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         cover: song.2.clone(),
         playing,
         rate,
-        position: (elapsed_seconds(start, t.Position()?.Duration) + age * rate).max(0.0),
-        duration: end.max(0.0),
+        position,
+        duration: end,
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
@@ -664,11 +678,22 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 last = now.clone();
                 post(now);
             }
-            let sampled = Instant::now();
-            (news, wish) = match rx.recv() {
-                Ok(c) => gather(c, &rx, sampled),
-                Err(_) => break,
-            };
+            let full_read = Instant::now();
+            loop {
+                let sampled = Instant::now();
+                let Ok(c) = rx.recv() else { return };
+                (news, wish) = gather(c, &rx, sampled);
+                if news != News::default() || wish.is_some() || full_read.elapsed() >= Duration::from_secs(5) {
+                    break;
+                }
+                let Some((w, track)) = watch.as_ref().zip(last.as_ref()) else { break };
+                if !track.playing || track.duration <= 0. || (song.2.is_none() && !again) {
+                    break;
+                }
+                if !timeline(&w.session, true, track.rate).is_ok_and(|(p, d)| clock_matches(track, p, d, Instant::now())) {
+                    break;
+                }
+            }
         }
     });
     tx
@@ -777,6 +802,11 @@ mod tests {
         t.playing = true;
         assert!(!paused_clip(&t, false));
         let normal = t.clone();
+        let at = normal.at + Duration::from_secs(2);
+        assert!(clock_matches(&normal, 2., 5., at));
+        assert!(!clock_matches(&normal, 0., 5., at));
+        assert!(!clock_matches(&normal, 2., 0., at));
+        assert!(!clock_matches(&normal, 2., 6., at));
         t.rate = 1.5;
         assert_ne!(t, normal);
         assert_eq!(t.position_at(t.at + Duration::from_secs(2)), 3.);
@@ -824,7 +854,9 @@ mod tests {
         tx.send(Cmd::Seek(2, 3.)).unwrap();
         assert_eq!(gather(Cmd::Timeline, &rx), (News::default(), Some(Cmd::Seek(2, 3.))));
         [Cmd::Players, Cmd::Changed, Cmd::Song, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
-        assert_eq!(gather(Cmd::Changed, &rx), (News { players: true, song: true, sessions: false }, None));
+        assert_eq!(gather(Cmd::Changed, &rx), (News { players: true, song: true, sessions: false, playback: true }, None));
+        tx.send(Cmd::Changed).unwrap();
+        assert!(gather(Cmd::Timeline, &rx).0.playback);
         [Cmd::Toggle, Cmd::Changed].iter().for_each(|c| tx.send(*c).unwrap());
         assert_eq!(gather(Cmd::Sessions, &rx), (News { sessions: true, ..Default::default() }, Some(Cmd::Toggle)));
         assert_eq!(rx.try_recv(), Ok(Cmd::Changed), "what came later is still there");

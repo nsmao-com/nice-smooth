@@ -171,6 +171,20 @@ pub fn draw_player(ui: &mut Ui) {
 }
 fn no_words(ui: &mut Ui, list: Rect) {
     let st = ui.st;
+    if st.music().is_some_and(|t| t.duration <= 0.) {
+        return ui.empty(list, g::TEXT, tr("Waiting for playback time"), tr("Lyrics will sync when the player reports a duration"));
+    }
+    if st.lyrics_failed {
+        let w = 148.0_f32.min(list.w);
+        let fits = list.h >= 120. && w > 0.;
+        let area = if fits { list.offset(0., -20.) } else { list };
+        ui.empty(area, g::TEXT, tr("Could not load lyrics"), tr("Retrying in a minute"));
+        if fits {
+            let r = rect(list.cx() - w * 0.5, list.cy() + 24., w, 32.);
+            ui.button(r, None, tr("Try again"), Kind::Normal, Act::RetryLyrics);
+        }
+        return;
+    }
     // Until there is an answer it only says whose words they are going to be.
     let title = if st.lyrics.is_some() { tr("No lyrics for this song") } else { st.track.as_ref().map_or("", |t| &t.title) };
     ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
@@ -1083,6 +1097,31 @@ mod tests {
         (1..=n).map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false }).collect()
     }
 
+    #[test]
+    fn no_timeline_and_failed_lookups_have_distinct_recovery_paths() {
+        let (mut st, easel) = (crate::ui::tests::state(), crate::ui::tests::Easel::new());
+        st.cfg.pill.lyrics = true;
+        st.cfg.pill.music = true;
+        st.tab = Tab::Lyrics;
+        let mut t = crate::state::tests::track("Player", true);
+        t.duration = 0.;
+        st.track = Some(t);
+        let retry = |st: &State| {
+            let out = easel.draw(st, crate::ui::tests::screen(900.), (420., 500.), draw_player);
+            out.spots.iter().any(|s| matches!(s.act, Act::RetryLyrics))
+        };
+        assert!(st.needs_lyric_time() && !retry(&st));
+        st.tab = Tab::Notes;
+        assert!(!st.needs_lyric_time());
+        st.tab = Tab::Lyrics;
+        st.track.as_mut().unwrap().duration = 180.;
+        assert!(!st.needs_lyric_time() && !retry(&st));
+        st.lyrics_failed = true;
+        assert!(retry(&st));
+        st.lyrics_failed = false;
+        st.lyrics = Some(vec![].into());
+        assert!(!retry(&st));
+    }
     #[test]
     fn wrapped_lyrics_keep_the_full_seek_target_and_stable_scroll_positions() {
         use smooth_core::lyrics::Line;

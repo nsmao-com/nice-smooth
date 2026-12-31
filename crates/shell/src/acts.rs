@@ -654,6 +654,7 @@ impl App {
                 }
             }
             Act::PreviewPage(page) => self.turn_preview(page),
+            Act::RetryLyrics => self.retry_lyrics(),
 
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {

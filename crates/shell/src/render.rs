@@ -721,6 +721,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.begin_preset();
             What::Quick(Quick::Sound)
         }
+        "player-no-time" | "player-lyrics-error" => {
+            st.cfg.pill.lyrics = true;
+            st.tab = Tab::Lyrics;
+            st.lyrics_failed = name == "player-lyrics-error";
+            if !st.lyrics_failed {
+                let t = st.track.as_mut()?;
+                t.duration = 0.;
+                t.can_seek = false;
+            }
+            What::Player
+        }
         "player-lyrics" => {
             sing(st);
             st.tab = Tab::Lyrics;

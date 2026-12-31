@@ -387,6 +387,7 @@ pub enum Act {
     Topmost(isize, u32, bool),
     PreviewPage(usize),
     Media(os::media::Cmd),
+    RetryLyrics,
     Timer(i64),
     Focus,
     TimerPause,
@@ -1190,6 +1191,7 @@ pub struct State {
     pub lyrics: Option<Arc<[Line]>>,
     /// The initial delay or the lookup itself, not the backoff after a failure.
     pub lyrics_pending: bool,
+    pub lyrics_failed: bool,
     /// The brightness, 0–1, after its keys were pressed, and until when the pill shows it.
     pub light: Option<(f32, Instant)>,
     /// A wheel gesture targets its own screen. Hardware keys always refer to the panel.
@@ -1514,6 +1516,7 @@ impl State {
             song_until: None,
             lyrics: None,
             lyrics_pending: false,
+            lyrics_failed: false,
             light: None,
             light_monitor: None,
             hint: None,
@@ -2570,6 +2573,9 @@ impl State {
     /// The music, if the pill is to show it.
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| self.heard(t))
+    }
+    pub fn needs_lyric_time(&self) -> bool {
+        self.cfg.pill.lyrics && self.tab == Tab::Lyrics && self.music().is_some_and(|t| t.playing && t.duration <= 0.)
     }
     pub fn music_width(&self, monitor: isize) -> Option<f32> {
         self.held_music.filter(|&(id, _)| id == monitor).map(|(_, width)| width)
