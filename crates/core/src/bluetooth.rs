@@ -190,6 +190,75 @@ impl LowBatteries {
     }
 }
 
+/// BatteryHub receivers are readings, not paired devices: no connect or unpair action.
+#[derive(Debug, PartialEq)]
+pub struct Receiver {
+    pub name: String,
+    pub via: String,
+    pub kind: DeviceKind,
+    pub percent: u8,
+    pub charging: bool,
+    pub asleep: bool,
+    pub measured_at: Option<i64>,
+}
+
+/// One snapshot from batteryhub-json. Windows already supplies the Bluetooth rows.
+pub fn receivers(bytes: &[u8], now: i64) -> Option<Vec<Receiver>> {
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for row in &rows {
+        let text = |key: &str| row[key].as_str().unwrap_or_default().trim();
+        let (key, name, via) = (text("key"), text("name"), text("via"));
+        if row["connected"] != true || key.is_empty() || name.is_empty() || via.to_ascii_lowercase().contains("bluetooth") {
+            continue;
+        }
+        let Some(percent) = row["percent"].as_u64().filter(|&v| v <= 100) else { continue };
+        let measured_at = row["measuredAt"].as_i64().filter(|&t| t > 0 && t <= now);
+        if !seen.insert(key) {
+            continue;
+        }
+        let kind = match text("kind") {
+            "mouse" => DeviceKind::Mouse,
+            "gamepad" => DeviceKind::Gamepad,
+            "keyboard" => DeviceKind::Keyboard,
+            "headset" => DeviceKind::Headphones,
+            "phone" => DeviceKind::Phone,
+            _ => DeviceKind::Other,
+        };
+        let stale = measured_at.zip(row["graceSec"].as_i64()).is_some_and(|(t, grace)| grace > 0 && now - t > grace);
+        out.push(Receiver {
+            name: name.split_whitespace().collect::<Vec<_>>().join(" "),
+            via: via.into(),
+            kind,
+            percent: percent as u8,
+            charging: row["charging"] == true,
+            asleep: row["asleep"] == true || stale,
+            measured_at,
+        });
+    }
+    Some(out)
+}
+
+pub struct Charge<'a> {
+    pub name: &'a str,
+    pub kind: DeviceKind,
+    pub percent: u8,
+    pub charging: bool,
+}
+
+pub fn combined<'a>(devices: &'a [Bluetooth], receivers: &'a [Receiver]) -> Vec<Charge<'a>> {
+    let mut all: Vec<_> = rings(devices).into_iter().map(|(d, percent)| Charge { name: &d.name, kind: d.kind, percent, charging: false }).collect();
+    for d in receivers.iter().filter(|d| !d.asleep) {
+        all.push(Charge { name: &d.name, kind: d.kind, percent: d.percent, charging: d.charging });
+        if all.len() > 3 {
+            let fullest = all.iter().enumerate().max_by_key(|(_, c)| (c.charging, c.percent)).unwrap().0;
+            all.remove(fullest);
+        }
+    }
+    all
+}
+
 /// Those with a ring on the bar. There is room for three, and what is nearly empty matters most.
 pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
     let mut all: Vec<_> = devices.iter().filter(|d| d.connected).filter_map(|d| Some((d, d.battery?))).collect();
@@ -203,6 +272,30 @@ pub fn rings(devices: &[Bluetooth]) -> Vec<(&Bluetooth, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn battery_hub_keeps_sleeping_receivers_out_of_the_live_rings() {
+        let data = br#"[
+            {"key":"compx:atk10c9","name":"ATK A9 Plus","via":"2.4 GHz receiver","kind":"mouse","connected":true,"percent":70,"measuredAt":100,"graceSec":1800},
+            {"key":"compx:atk10c9","name":"ATK","connected":true,"percent":20},
+            {"key":"pad","name":"8BitDo","kind":"gamepad","connected":true,"percent":5,"measuredAt":null},
+            {"key":"keyboard","name":"Keys","connected":true,"percent":0,"charging":true},
+            {"key":"stored","name":"Headset","connected":true,"percent":1,"asleep":true},
+            {"key":"bt","name":"Bluetooth pad","via":"Bluetooth LE","connected":true,"percent":42},
+            {"key":"gone","name":"Gone","connected":false,"percent":2},
+            {"key":"invalid","name":"Bad","connected":true,"percent":255},
+            {"key":"unknown","name":"Missing","connected":true}
+        ]"#;
+        let hub = receivers(data, 150).unwrap();
+        assert_eq!(hub.len(), 4);
+        assert_eq!(hub[0].kind, DeviceKind::Mouse);
+        assert_eq!(hub[1].kind, DeviceKind::Gamepad);
+        assert_eq!(combined(&[], &hub).iter().map(|r| r.percent).collect::<Vec<_>>(), [70, 5, 0]);
+        let native = [Bluetooth { connected: true, battery: Some(40), ..Default::default() }];
+        assert_eq!(combined(&native, &hub).iter().map(|r| r.percent).collect::<Vec<_>>(), [40, 70, 5]);
+        assert!(receivers(data, 1901).unwrap()[0].asleep);
+        assert!(receivers(b"[]", 100).unwrap().is_empty());
+        assert!(receivers(b"not json", 100).is_none());
+    }
     #[test]
     fn device_warnings_survive_reconnections_until_charged_or_unpaired() {
         let mut low = LowBatteries::default();

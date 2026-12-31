@@ -433,6 +433,7 @@ pub enum Tool {
     Files,
     Settings,
     Search,
+    BatteryHub,
 }
 /// Those programs. Empty is the one of Windows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -444,6 +445,8 @@ pub struct Tools {
     pub search: String,
     /// Gets the address of the page, such as `ms-settings:display`.
     pub settings: String,
+    /// Optional, explicitly selected one-shot peripheral reader. Never searched for on PATH.
+    pub battery_hub: String,
 }
 impl Tools {
     pub fn slot(&mut self, t: Tool) -> &mut String {
@@ -452,6 +455,7 @@ impl Tools {
             Tool::Files => &mut self.file_manager,
             Tool::Search => &mut self.search,
             Tool::Settings => &mut self.settings,
+            Tool::BatteryHub => &mut self.battery_hub,
         }
     }
     /// The path of the program that was chosen. "Copy as path" puts quotes around it.
@@ -461,6 +465,7 @@ impl Tools {
             Tool::Files => &self.file_manager,
             Tool::Search => &self.search,
             Tool::Settings => &self.settings,
+            Tool::BatteryHub => &self.battery_hub,
         };
         Some(p.trim().trim_matches('"').trim()).filter(|p| !p.is_empty())
     }

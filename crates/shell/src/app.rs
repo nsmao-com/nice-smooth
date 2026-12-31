@@ -10,10 +10,10 @@ use crate::views::{self, topic};
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::config::HotAction;
 use smooth_core::config::{
     Agents, AppsAs, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Seat, Shows, StartButton, Symbol, TellOn, Tile,
 };
+use smooth_core::config::{HotAction, Tool};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::lyrics::{self, Song};
@@ -305,6 +305,7 @@ pub enum Tick {
     Night,
     /// Read the batteries of the devices with a ring.
     Devices,
+    BatteryHub,
     Weather,
     Calendars,
     Github,
@@ -1342,6 +1343,11 @@ impl App {
             self.after(Tick::Clock, 0);
         }
         self.look_at_devices();
+        if self.hub_visible() && !self.st.hub.busy {
+            self.at(Tick::BatteryHub, self.st.hub.checked.map_or_else(Instant::now, |t| t + Duration::from_secs(60)));
+        } else {
+            self.cancel(Tick::BatteryHub);
+        }
         let microphones = self.shows(|i| i == Island::Microphone) || matches!(self.panel(), Some(What::Quick(Quick::Main))) && self.st.cfg.quick.tiles.contains(&Tile::Microphones);
         if std::mem::replace(&mut self.microphones, microphones) != microphones {
             let _ = self.to.audio.send(audio::Cmd::WatchMicrophones(microphones));
@@ -1811,6 +1817,11 @@ impl App {
                 self.st.night = os::night::get();
                 self.dirty |= topic::POWER;
             }
+            Tick::BatteryHub => {
+                if self.hub_visible() {
+                    self.refresh_hub();
+                }
+            }
             Tick::Devices => {
                 let _ = self.to.net.send(net::Cmd::Devices);
                 // A headset only tells its battery some time after it has connected.
@@ -2251,6 +2262,24 @@ impl App {
         self.cancel(Tick::Devices);
         self.look_at_devices();
     }
+    fn hub_visible(&self) -> bool {
+        self.st.hub_enabled()
+            && self.visible
+            && !self.game
+            && !self.run.trial
+            && !self.run.hands_off
+            && (self.shows(|i| matches!(i, Island::Status | Island::Batteries)) || matches!(self.panel(), Some(What::Quick(Quick::Bluetooth) | What::Settings(Page::Islands))))
+    }
+    pub fn refresh_hub(&mut self) {
+        if !self.hub_visible() || self.st.hub.busy {
+            return;
+        }
+        if let Some(path) = self.st.cfg.tools.chosen(Tool::BatteryHub) {
+            self.st.hub.busy = true;
+            jobs::battery_hub(&self.link, path.into());
+            self.dirty |= topic::NET;
+        }
+    }
     /// The rings for batteries hear at once who comes and goes. What is left in them is read now and then, while they are seen.
     fn look_at_devices(&mut self) {
         let on = (self.st.cfg.status.devices || self.st.cfg.bar.zone(Island::Batteries).is_some()) && self.visible;
@@ -2622,6 +2651,17 @@ impl App {
                     if !ok {
                         self.say("Bluetooth", tr("Could not remove device"));
                     }
+                }
+            }
+            Msg::BatteryHub(path, result) => {
+                if st.cfg.tools.chosen(Tool::BatteryHub) == Some(path.as_str()) {
+                    st.hub.finish(result);
+                } else {
+                    st.hub.busy = false;
+                }
+                self.dirty |= topic::NET;
+                if matches!(self.panel(), Some(What::Settings(Page::Islands))) {
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::Net(mut n) => {
@@ -3180,6 +3220,7 @@ impl App {
                     c.bar.start_button = StartButton::Picture;
                 }
             }),
+            Msg::ChosenTool(Tool::BatteryHub, path) if !os::agents::battery_reader(&path) => self.say("BatteryHub", tr("Choose batteryhub-json.exe for 2.4 GHz devices")),
             Msg::ChosenTool(t, path) => self.set(move |c| *c.tools.slot(t) = path.clone()),
             Msg::ClipboardExclusion(path) => self.set(move |c| c.feeds.exclude_clipboard_app(&path)),
             Msg::ChosenTimerSound(path) => {
@@ -5693,6 +5734,11 @@ impl App {
         }
         if !now.search.start_on_hover || now.search.windows_start {
             self.leave_start_hover();
+        }
+        if was.tools.battery_hub != now.tools.battery_hub {
+            // The old query can finish, but must not fill the new list or run in parallel.
+            self.st.hub = BatteryHub { busy: self.st.hub.busy, ..Default::default() };
+            self.cancel(Tick::BatteryHub);
         }
         if was.general.run_key && !now.general.run_key {
             self.st.run_history.clear();

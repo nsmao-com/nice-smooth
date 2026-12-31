@@ -4,7 +4,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
-use smooth_core::bluetooth::{rings, DeviceKind};
+use smooth_core::bluetooth::DeviceKind;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, AtRest, Bar, Count, Desks, Detail, DiskShows, Edge, GpuShows, Island, Marks, Meters, Percentage, Several, StartButton, Status, Symbol};
 use smooth_core::date::{countdown, minutes, Date};
@@ -121,7 +121,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         };
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            Island::Ai | Island::Batteries => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::Progress => Some(format!("{} · {}", s.label, s.detail)),
             Island::TaskView | Island::Switcher | Island::ShowDesktop | Island::Microphone | Island::TouchKeyboard => Some(s.label.clone()),
             Island::SearchButton => Some(s.label.clone()),
@@ -252,6 +252,7 @@ pub fn offered(st: &State) -> Option<u64> {
 fn detail(st: &State, i: Island, monitor: isize) -> String {
     let s = &st.stats;
     match i {
+        Island::Batteries => st.battery_rings(true).iter().map(|d| format!("{} {}", d.name, smooth_core::i18n::percent(d.percent))).collect::<Vec<_>>().join(" · "),
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(part(s.mem_used, s.mem_total)), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Gpu => match gpu(st) {
@@ -1212,17 +1213,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.add(w, |ui, r| ui.center(&label, r, 12.5 * k, 600, c.dim));
                     });
                 }
-                let rings = if st.cfg.status.devices && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { rings(&st.net.devices) } else { vec![] };
+                let rings = if (st.cfg.status.devices || st.hub_enabled()) && !st.islands_on(ctx.monitor).any(|i| i == Island::Batteries) { st.battery_rings(false) } else { vec![] };
                 if !rings.is_empty() {
-                    let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
-                    chunk(f, "Bluetooth", words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
-                        for (n, (d, v)) in rings.iter().enumerate() {
+                    let words: Vec<_> = rings.iter().map(|d| format!("{} {}", d.name, smooth_core::i18n::percent(d.percent))).collect();
+                    let label = if st.hub_enabled() { tr("Batteries of devices") } else { "Bluetooth" };
+                    chunk(f, label, words.join(", "), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
+                        for (n, d) in rings.iter().enumerate() {
                             f.gap(if n > 0 { 7.0 } else { 0.0 });
                             f.add(20.0, |ui, r| {
-                                let col = device_ring(*v, &c);
-                                let stroke = if *v <= Status::LOW { 2.4 } else { 2.0 };
-                                ui.p.ring(r.cx(), r.cy(), 9.0, stroke, *v as f32 / 100.0, col, c.track);
-                                ui.p.icon(device_glyph(d.kind), r, 9.0, if *v == 0 { col } else { c.text });
+                                let col = if d.charging { c.good } else { device_ring(d.percent, &c) };
+                                let stroke = if d.percent <= Status::LOW { 2.4 } else { 2.0 };
+                                ui.p.ring(r.cx(), r.cy(), 9.0, stroke, d.percent as f32 / 100.0, col, c.track);
+                                ui.p.icon(device_glyph(d.kind), r, 9.0, if d.percent == 0 { col } else { c.text });
                             });
                         }
                     });
@@ -1423,18 +1425,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::Batteries => {
-            let list = rings(&st.net.devices);
+            let list = st.battery_rings(true);
             if list.is_empty() {
                 f.icon(g::BLUETOOTH, 14.0, c.dim);
             }
-            for (idx, (d, v)) in list.into_iter().enumerate() {
+            for (idx, d) in list.into_iter().enumerate() {
                 if idx > 0 {
                     f.gap(8.0);
                 }
-                let col = device_color(v, &c);
+                let col = if d.charging { c.good } else { device_color(d.percent, &c) };
                 f.icon(device_glyph(d.kind), 14.0, col);
                 f.gap(4.0);
-                f.text(&smooth_core::i18n::percent(v), 12.5, 600, col);
+                f.text(&smooth_core::i18n::percent(d.percent), 12.5, 600, col);
+                if d.charging {
+                    f.gap(2.);
+                    f.icon(g::BOLT, 10., c.good);
+                }
             }
         }
         Island::Memory => filled(f, form, g::MEMORY, st.stats.mem_used, st.stats.mem_total),

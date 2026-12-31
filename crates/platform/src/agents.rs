@@ -1,4 +1,4 @@
-//! T3 Code's threads and limits, and the local Magpie gateway.
+//! T3 Code's threads and limits, the local Magpie gateway and optional BatteryHub reader.
 use crate::sqlite::Db;
 use crate::util::{read as text, reg_text, system, utf16};
 use smooth_core::agents::Row;
@@ -123,21 +123,54 @@ fn ask(args: &[&str]) -> Option<Vec<u8>> {
 }
 
 fn output(c: &mut Command) -> Option<Vec<u8>> {
-    const MOST: u64 = 8 << 20;
+    bounded_output(c, Duration::from_secs(10), 8 << 20)
+}
+
+fn bounded_output(c: &mut Command, timeout: Duration, most: u64) -> Option<Vec<u8>> {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut p = c.creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let deadline = Instant::now() + timeout;
     let out = p.stdout.take()?;
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut b = vec![];
-        let whole = out.take(MOST).read_to_end(&mut b).is_ok_and(|n| (n as u64) < MOST);
+        let whole = out.take(most).read_to_end(&mut b).is_ok_and(|n| (n as u64) < most);
         let _ = tx.send(whole.then_some(b));
     });
-    let b = rx.recv_timeout(Duration::from_secs(10)).ok().flatten();
-    if b.is_none() {
-        let _ = p.kill();
+    if let Some(bytes) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok().flatten() {
+        // A program can close its output pipe before it exits.
+        loop {
+            match p.try_wait() {
+                Ok(Some(status)) => return status.success().then_some(bytes),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                _ => break,
+            }
+        }
     }
-    p.wait().ok()?.success().then_some(b?)
+    let _ = p.kill();
+    let _ = p.wait();
+    None
+}
+
+pub fn battery_reader(path: &str) -> bool {
+    let p = Path::new(path);
+    p.is_absolute() && !path.starts_with(['\\', '/']) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("batteryhub-json.exe"))
+}
+
+pub fn battery_hub(path: &str) -> Result<Vec<smooth_core::bluetooth::Receiver>, &'static str> {
+    if !battery_reader(path) || !Path::new(path).is_file() {
+        return Err("Choose batteryhub-json.exe for 2.4 GHz devices");
+    }
+    let bytes = bounded_output(&mut Command::new(path), Duration::from_secs(5), 256 << 10).ok_or("Could not read device batteries")?;
+    smooth_core::bluetooth::receivers(&bytes, crate::util::now()).ok_or("Could not read device batteries")
+}
+
+#[test]
+fn the_battery_reader_is_an_explicit_local_executable() {
+    assert!(battery_reader(r"C:\Tools with spaces\BatteryHub-JSON.exe"));
+    for p in ["batteryhub-json.exe", r"\batteryhub-json.exe", r"\\server\share\batteryhub-json.exe", r"C:\batteryhub-taskbar.exe", r"C:\batteryhub-json.exe.cmd"] {
+        assert!(!battery_reader(p));
+    }
 }
 
 fn gateway() -> Option<(PathBuf, u16)> {

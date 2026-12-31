@@ -31,6 +31,7 @@ use windows::Win32::System::WinRT::*;
 /// `what out.png [light] [contrast] [12h] [en|pl|ru|…] [scale=1.5] [screen=1366x768] [scroll=300] [set=status.seconds=true] [wall=picture.jpg] [accent=#rrggbb]`
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 /// Use `qr=picture.png` with shot or clips-picture to render a real local scan.
+/// Use `batteryhub=<JSON array>` to render a BatteryHub snapshot without starting the reader.
 /// Use `hover-status` on a bar to include the Quick settings highlight.
 /// Use `kept=60` to set the physical pixels still occupied by Explorer at the bar edge.
 pub fn run(args: &[String]) -> Result<()> {
@@ -60,6 +61,10 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         if let Some(pixels) = val("kept").and_then(|s| s.parse().ok()) {
             st.kept.insert(1, layout::Measured { edge: st.cfg.bar.edge, pixels, scale });
+        }
+        if let Some(data) = val("batteryhub") {
+            st.cfg.tools.battery_hub = "batteryhub-json.exe".into();
+            st.hub.finish(smooth_core::bluetooth::receivers(data.as_bytes(), os::util::now()).ok_or("Could not read device batteries"));
         }
         if st.cfg.ai.gemini {
             let now = os::util::now();

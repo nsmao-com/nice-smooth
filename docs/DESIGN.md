@@ -205,8 +205,15 @@ method writes (あ or A) has to be asked of the other window; that waits 100 ms 
 Windows keeps the battery of a headset, and of anything with the battery service of Bluetooth, as a property of a device that its driver has made.
 Reading it asks nothing of the device itself. `core/bluetooth.rs` finds out which device that belongs to: both carry the same container number, and only
 without one the names decide. It is read when the quick settings open. While there are rings on the bar, Windows also tells when a device comes or
-goes, and the levels are read then and every ten minutes. Without the rings nothing listens. What makers send in their own way, mostly
-to a receiver in a USB port, is not known to Windows and not shown.
+goes, and the levels are read then and every ten minutes. Without the rings nothing listens.
+
+For 2.4 GHz receivers, choose a trusted local `batteryhub-json.exe` under **Settings → Islands → Clock and status → BatteryHub**.
+This is the [one-shot reader](https://github.com/ferloom/Wireless-Device-Battery-Monitor/blob/main/docs/BUILDING.md), built separately
+from BatteryHub's taskbar installer. Smooth never searches PATH or imports a reader from another person's settings. Reset removes it.
+When the status area, device batteries, Bluetooth panel or island settings are visible, Smooth asks at most once a minute, or on
+**Refresh** in the Bluetooth panel. The query runs off the UI thread with a five-second limit. No Bluetooth adapter is required.
+Up to three active readings appear on the bar; click to see all receivers, including sleeping devices. The Bluetooth switch
+only controls the radio, not the USB receivers.
 
 ## Music in the pill
 

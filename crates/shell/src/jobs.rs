@@ -59,6 +59,7 @@ pub enum Msg {
     /// A key has changed the brightness, or could do no more.
     Brightness(u8),
     Net(os::net::Net),
+    BatteryHub(String, Result<Vec<smooth_core::bluetooth::Receiver>, &'static str>),
     Unpaired(u128, bool),
     /// A Bluetooth device has connected or left.
     Device,
@@ -450,6 +451,17 @@ pub fn describe(link: &Link, exe: String) {
         link.send(Msg::Name(exe, name));
     });
 }
+pub fn battery_hub(link: &Link, path: String) {
+    let send = link.clone();
+    let worker = path.clone();
+    if !os::util::try_thread("battery-hub", move || {
+        let result = os::agents::battery_hub(&worker);
+        send.send(Msg::BatteryHub(worker, result));
+    }) {
+        link.send(Msg::BatteryHub(path, Err("Could not read device batteries")));
+    }
+}
+
 /// Ask Windows what is pinned in its Start menu.
 pub fn start_pins(link: &Link) {
     let link = link.clone();

@@ -992,12 +992,21 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let on = st.net.bluetooth.unwrap_or(false);
     head(ui, &mut a, "Bluetooth", st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
     let mut foot = a.cut_bottom(36.0);
-    if on {
-        refresh_button(ui, &mut foot, st.refreshing_devices(), Act::RefreshBluetooth);
+    if on || st.hub_enabled() {
+        refresh_button(ui, &mut foot, on && st.refreshing_devices() || st.hub.busy, Act::RefreshBluetooth);
     }
     ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url(DEVICES.into()));
     a.cut_bottom(10.0);
-    if !on {
+    if st.hub_enabled() {
+        let mut h = st.hub.height();
+        if on {
+            h += 28.0 + st.net.devices.len() as f32 * 48.0;
+            if st.forget_device.is_some() {
+                h += 46.0;
+            }
+        }
+        ui.out.body = Some((a, h));
+    } else if !on {
         ui.empty(a, g::BLUETOOTH, tr("Bluetooth is off"), "");
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
@@ -1195,6 +1204,49 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Bluetooth => {
+            if st.hub_enabled() {
+                let status = if st.hub.busy {
+                    tr("Refreshing…").to_string()
+                } else if let Some(err) = st.hub.error {
+                    tr(err).to_string()
+                } else if st.hub.devices.is_empty() {
+                    tr("No wireless devices").to_string()
+                } else {
+                    st.hub.checked.map_or_else(String::new, |t| super::home::ago(st, super::bar::utc(st) - t.elapsed().as_secs() as i64))
+                };
+                let title = format!("BatteryHub · {status}");
+                let col = if st.hub.error.is_some() { c.warn } else { c.dim };
+                ui.text(&title, a.cut_top(28.).inset(12., 0.), 12.5, 600, col);
+                for d in &st.hub.devices {
+                    let mut parts = Vec::new();
+                    if !d.via.is_empty() {
+                        parts.push(d.via.clone());
+                    }
+                    if d.charging {
+                        parts.push(tr("Charging").to_string());
+                    }
+                    if d.asleep {
+                        parts.push(tr("Sleeping").to_string());
+                    }
+                    if let Some(at) = d.measured_at {
+                        parts.push(super::home::ago(st, at));
+                    }
+                    let sub = parts.join(" · ");
+                    let bat_color = if d.asleep {
+                        c.dim
+                    } else if d.charging {
+                        c.good
+                    } else {
+                        device_color(d.percent, &c)
+                    };
+                    line(ui, a.cut_top(48.), (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (&sub, c.dim), !d.asleep, Some((d.percent, bat_color)), None);
+                }
+                if st.net.bluetooth != Some(true) {
+                    return;
+                }
+                let title = if st.net.devices.is_empty() { tr("No paired devices") } else { "Bluetooth" };
+                ui.text(title, a.cut_top(28.0).inset(12.0, 0.0), 12.5, 600, c.dim);
+            }
             for d in &st.net.devices {
                 let confirming = st.forget_device == Some(d.container);
                 let removing = st.removing_device == Some(d.container);
@@ -1211,7 +1263,8 @@ pub fn body(ui: &mut Ui, q: Quick) {
                     }
                 };
                 let act = if confirming || removing { None } else { device(st, d) };
-                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, d.battery, act);
+                let bat = d.battery.map(|b| (b, device_color(b, &c)));
+                line(ui, r, (Tile::Bluetooth, device_glyph(d.kind)), &d.name, (sub, col), d.connected, bat, act);
                 if confirming {
                     let mut f = a.cut_top(46.0).inset(0.0, 7.0);
                     ui.button(f.cut_right(84.0), None, tr("Cancel"), Kind::Normal, Act::AskUnpair(None));
@@ -1301,7 +1354,7 @@ fn under_way(connect: bool) -> &'static str {
 }
 /// Something that can be connected, and how things stand. Without anything to do it is left alone.
 #[allow(clippy::too_many_arguments)]
-fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<u8>, act: Option<Act>) {
+fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): (&str, smooth_core::color::Color), on: bool, battery: Option<(u8, smooth_core::color::Color)>, act: Option<Act>) {
     let c = ui.c;
     let mut q = r.inset(12.0, 0.0);
     ui.p.icon(glyph, q.cut_left(20.0), 15.0, if on { c.accent } else { c.dim });
@@ -1317,9 +1370,9 @@ fn line(ui: &mut Ui, r: Rect, (t, glyph): (Tile, char), name: &str, (sub, col): 
         Some(_) => ui.p.icon(g::RIGHT, q.cut_right(12.0), 11.0, c.faint),
         None => {}
     }
-    if let Some(b) = battery {
+    if let Some((b, col)) = battery {
         q.cut_right(if act.is_some() { 10.0 } else { 0.0 });
-        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, device_color(b, &c));
+        ui.right(&smooth_core::i18n::percent(b), q.cut_right(44.0), 12.5, 600, col);
     }
     q.cut_right(8.0);
     ui.text(name, rect(q.x, q.y + 4.0, q.w, 20.0), 13.0, 600, c.text);
@@ -1566,6 +1619,35 @@ mod tests {
         assert!(rows(&st).iter().any(|s| matches!(s.act, Act::Disconnect)));
         st.net.wifi = Some(false);
         assert!(panel(&st).body.is_none());
+    }
+
+    #[test]
+    fn battery_hub_works_without_a_bluetooth_radio_and_never_offers_pairing_a_receiver() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        let ctx = screen(640.);
+        st.net.bluetooth = None;
+        st.cfg.tools.battery_hub = r"C:\Tools\batteryhub-json.exe".into();
+        let panel = |st: &State| easel.draw(st, ctx, size(st, ctx, Quick::Bluetooth), |ui| draw(ui, Quick::Bluetooth));
+        let refresh = |st: &State| panel(st).spots.iter().any(|s| matches!(s.act, Act::RefreshBluetooth));
+        st.hub.busy = true;
+        assert!(!refresh(&st));
+        let data = br#"[{"key":"pad","kind":"gamepad","name":"Controller","connected":true,"percent":5}]"#;
+        st.hub.finish(Ok(smooth_core::bluetooth::receivers(data, 0).unwrap()));
+        assert!(refresh(&st));
+        assert_eq!(st.battery_rings(false)[0].percent, 5);
+        let (area, h) = panel(&st).body.unwrap();
+        assert_eq!(h, 76.);
+        let body = easel.draw(&st, ctx, (area.w, h), |ui| body(ui, Quick::Bluetooth));
+        assert!(!body.spots.iter().any(|s| matches!(s.act, Act::Device(..) | Act::AskUnpair(_) | Act::Unpair(_))));
+        st.net.bluetooth = Some(true);
+        st.net.devices = vec![Bluetooth { name: "Keyboard".into(), container: 7, connected: true, battery: Some(50), ..Default::default() }];
+        assert_eq!(panel(&st).body.unwrap().1, h + 28. + 48.);
+        st.hub.finish(Err("Could not read device batteries"));
+        assert!(refresh(&st) && st.battery_rings(false).is_empty());
+        assert_eq!(st.battery_rings(true)[0].percent, 50);
+        let reset = st.cfg.reset(super::super::settings::reset(Page::Islands).1.as_slice());
+        assert!(reset.tools.battery_hub.is_empty());
     }
 
     #[test]

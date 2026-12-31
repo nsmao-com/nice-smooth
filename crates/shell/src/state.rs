@@ -1105,6 +1105,27 @@ impl RunHistory {
     }
 }
 
+#[derive(Default)]
+pub struct BatteryHub {
+    pub devices: Vec<smooth_core::bluetooth::Receiver>,
+    pub busy: bool,
+    pub error: Option<&'static str>,
+    pub checked: Option<Instant>,
+}
+
+impl BatteryHub {
+    pub fn height(&self) -> f32 {
+        28.0 + 48.0 * self.devices.len() as f32
+    }
+
+    pub fn finish(&mut self, result: Result<Vec<smooth_core::bluetooth::Receiver>, &'static str>) {
+        self.busy = false;
+        self.checked = Some(Instant::now());
+        self.error = result.as_ref().err().copied();
+        self.devices = result.unwrap_or_default();
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -1182,6 +1203,7 @@ pub struct State {
     pub preset_error: Option<&'static str>,
     pub mixer: bool,
     pub net: os::net::Net,
+    pub hub: BatteryHub,
     pub device_request: u32,
     pub battery: Option<os::power::Battery>,
     pub battery_news: Option<BatteryNews>,
@@ -1526,6 +1548,7 @@ impl State {
             preset_error: None,
             mixer: false,
             net: Default::default(),
+            hub: Default::default(),
             device_request: 0,
             battery: None,
             battery_news: None,
@@ -2055,6 +2078,14 @@ impl State {
     pub fn same_message(&self, balloon: &os::notify::Note, filed: &os::notify::Note) -> bool {
         let from = self.sender(filed);
         (&balloon.title, &balloon.body) == (&filed.title, &filed.body) && (balloon.at - filed.at).abs() <= 5 && (from == self.sender(balloon) || self.app(&from).is_none())
+    }
+    pub fn hub_enabled(&self) -> bool {
+        self.cfg.tools.chosen(Tool::BatteryHub).is_some()
+    }
+    pub fn battery_rings(&self, standalone: bool) -> Vec<smooth_core::bluetooth::Charge<'_>> {
+        let native = if standalone || self.cfg.status.devices { &self.net.devices[..] } else { &[] };
+        let hub = if self.hub_enabled() { &self.hub.devices[..] } else { &[] };
+        smooth_core::bluetooth::combined(native, hub)
     }
     pub fn refreshing_devices(&self) -> bool {
         self.device_request != self.net.device_refresh

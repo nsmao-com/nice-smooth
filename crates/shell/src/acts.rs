@@ -1006,6 +1006,7 @@ impl App {
             }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::RefreshBluetooth => {
+                self.refresh_hub();
                 if self.st.net.bluetooth == Some(true) && !self.st.refreshing_devices() {
                     let request = self.st.device_request.wrapping_add(1);
                     if self.to.net.send(net::Cmd::RefreshDevices(request)).is_ok() {

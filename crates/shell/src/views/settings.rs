@@ -537,6 +537,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.battery_percent",
             "status.battery_news",
             "status.devices",
+            "tools.battery_hub",
             "status.keyboard",
             "status.compact_language",
             "status.compact_icons",
@@ -1418,6 +1419,15 @@ fn islands(l: &mut List) {
     }
     if st.net.bluetooth.is_some() {
         l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
+    }
+    match cfg.tools.chosen(Tool::BatteryHub) {
+        Some(path) => {
+            l.button("BatteryHub", path, tr("Reset"), Act::Set(Rc::new(|c| c.tools.battery_hub.clear())));
+            if let Some(reason) = st.hub.error {
+                l.note(tr(reason));
+            }
+        }
+        None => l.button("BatteryHub", tr("Choose batteryhub-json.exe for 2.4 GHz devices"), tr("Choose"), Act::ChooseTool(Tool::BatteryHub)),
     }
     if !super::bar::opens_quick(st) {
         l.note(tr("Right-click the bar to open the quick settings."));
