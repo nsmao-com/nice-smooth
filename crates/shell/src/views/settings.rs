@@ -14,7 +14,8 @@ use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const W: f32 = 880.0;
+const GROUP_NAV: f32 = 176.;
+pub const W: f32 = 880.0 + GROUP_NAV;
 pub const H: f32 = 620.0;
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
@@ -60,7 +61,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
         if on {
             ui.out.ring = Some((r, 12.0));
         }
-        ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
+        ui.spot(r, name, 12.0, Act::SettingsPage(x)).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
@@ -70,15 +71,41 @@ pub fn draw(ui: &mut Ui, p: Page) {
         }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
+    let mut title = if finding { tr("Find a setting") } else { page(p).1 };
+    // Measure wrapped notes at the same width as the scrolling body.
+    let wide = !finding && p != Page::About && a.w >= 816.;
+    let measure = |ui: &mut Ui, w| fill(ui, rect(0., 0., w - 52., 1e5), true, p);
+    let (mut left, groups) = measure(ui, if wide { a.w - GROUP_NAV } else { a.w });
+    if wide && groups.len() > 1 {
+        let col = a.cut_left(GROUP_NAV);
+        ui.p.fill(rect(col.right() - 1., col.y + 16., 1., col.h - 32.), 0., c.line);
+        let mut inner = col.inset(12., 16.);
+        ui.text(page(p).1, inner.cut_top(42.).inset(10., 0.), 13., 600, c.dim);
+        inner.cut_top(8.);
+        let step = (inner.h / (groups.len() + 1) as f32).min(40.);
+        for (n, label) in std::iter::once(tr("All")).chain(groups.iter().copied()).enumerate() {
+            let r = inner.cut_top(step).inset(0., 2.);
+            let on = ui.st.settings_group == n;
+            if on {
+                title = label;
+                ui.chosen(r, 10., 0.12);
+                ui.p.fill(rect(r.x + 3., r.cy() - 7., 3., 14.), 1.5, c.accent);
+            }
+            ui.spot(r, label, 10., Act::SettingsGroup(n)).role = Role::Radio(on);
+            let (weight, fg) = if on { (600, c.text) } else { (400, c.dim) };
+            ui.text(label, r.inset(14., 0.), 13., weight, fg);
+        }
+    } else if wide {
+        // A single monitor's overrides don't have subpages.
+        left = measure(ui, a.w).0;
+    }
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
+    ui.text(title, head, 20.0, 600, c.text);
     a.cut_top(8.0);
-    // Measure the page by laying it out without painting.
-    let (left, groups) = fill(ui, rect(0.0, 0.0, a.w, 1e5), true, p);
     let h = 1e5 - left;
-    if groups.len() > 1 {
+    if !wide && groups.len() > 1 {
         let labels = std::iter::once(tr("All")).chain(groups);
         let items: Vec<_> = labels.enumerate().map(|(n, label)| (label.to_string(), ui.st.settings_group == n, Act::SettingsGroup(n))).collect();
         // Keep the tabs outside the scroll clip. Longer translations get another row.
@@ -2360,6 +2387,29 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_categories_keep_their_own_selection_and_fit_both_widths() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        assert_eq!(st.last_group(Page::Islands), 1);
+        st.choose_group(Page::Apps, 0);
+        st.choose_group(Page::Islands, 7);
+        assert_eq!(st.last_group(Page::Apps), 0);
+        assert_eq!(st.last_group(Page::Islands), 7);
+        assert_eq!(st.last_group(Page::About), 0);
+        for (w, h) in [(W, H), (880., 450.)] {
+            let out = easel.draw(&st, screen(900.), (w, h), |ui| draw(ui, Page::Islands));
+            let (area, _) = out.body.unwrap();
+            let groups = out.spots.iter().filter(|s| matches!(s.act, Act::SettingsGroup(_))).collect::<Vec<_>>();
+            assert_eq!(groups.len(), 10);
+            assert!(area.w >= 611.);
+            for s in groups {
+                assert!(s.r.x >= NAV && s.r.right() <= w && s.r.bottom() <= h);
+                assert!(if w == W { s.r.right() <= area.x } else { s.r.bottom() <= area.y });
+            }
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::SettingsPage(Page::Home))));
+        }
+    }
     #[test]
     fn island_shortcuts_go_to_the_named_tab() {
         use crate::ui::tests::{screen, state, Easel};

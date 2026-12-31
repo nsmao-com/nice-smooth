@@ -265,11 +265,16 @@ impl App {
                 self.dirty |= topic::NOTES;
                 self.open(What::Quick(Quick::Bluetooth), Some(at.monitor), None);
             }
+            Act::SettingsPage(page) => {
+                self.st.drafts.remove(&Field::Find);
+                self.open(What::Settings(page), Some(at.monitor), None);
+                self.st.settings_group = self.st.last_group(page);
+            }
             Act::OpenSettingsGroup(page, group) => {
                 self.st.drafts.remove(&Field::Find);
                 self.st.only = None;
                 self.open(What::Settings(page), Some(at.monitor), None);
-                self.st.settings_group = group;
+                self.st.choose_group(page, group);
             }
             Act::Configure(i) => {
                 // A screen override can hide a component, but cannot change its placement.
@@ -665,8 +670,9 @@ impl App {
             }
             Act::SettingsGroup(group) => {
                 self.set_field(None);
-                self.st.settings_island = None;
-                self.st.settings_group = group;
+                if let Some(&What::Settings(page)) = self.panel() {
+                    self.st.choose_group(page, group);
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::Only(key) => {

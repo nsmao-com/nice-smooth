@@ -312,6 +312,7 @@ pub enum Act {
     Open(What),
     Configure(Island),
     OpenSettingsGroup(Page, usize),
+    SettingsPage(Page),
     SettingsGroup(usize),
     Toggle(What),
     Close,
@@ -1328,6 +1329,8 @@ pub struct State {
     pub settings_island: Option<Island>,
     /// Zero shows the entire settings page; the other entries follow the visible navigation.
     pub settings_group: usize,
+    /// Last subpage chosen in each category, just for this session.
+    settings_groups: [usize; Page::ALL.len()],
 }
 
 /// A screen, as the settings list it.
@@ -1607,7 +1610,20 @@ impl State {
             settings_scroll: None,
             settings_island: None,
             settings_group: 0,
+            settings_groups: [1; Page::ALL.len()],
         }
+    }
+    pub fn last_group(&self, page: Page) -> usize {
+        if page == Page::About {
+            0
+        } else {
+            self.settings_groups[page as usize]
+        }
+    }
+    pub fn choose_group(&mut self, page: Page, group: usize) {
+        self.settings_groups[page as usize] = group;
+        self.settings_group = group;
+        self.settings_island = None;
     }
     pub fn usage_totals(&self) -> [(u64, u64); 3] {
         self.usage.totals(self.today(), self.cfg.general.week_starts_monday)
