@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.56
+
+### Nice Smooth
+
+- Settings search now shows the category and tab above each group of results. Click that heading to open the matching tab (#2328).
+- Choose a 1–4 px gap between floating islands and maximised windows under Bar → Display. Turn on Flush to remove it without losing your choice (#2326).
+- Start and the Recycle Bin beside apps now scale more closely with Dock icons. Custom Start artwork keeps its size (#2327).
+- Fit fewer apps per row on narrow screens so names stay legible. Pin dragging, Ctrl+arrow moves and A–Z jumps follow the new rows.
+- Open This PC from the bottom of Start or by typing its name. Hide the shortcut independently of your personal folders (#2327).
+- Right-click the bar and choose Toggle desktop icons to show or hide the icons in Explorer’s desktop view (#2327).
+- Pack Wi-Fi, sound and nearby indicators closer together with Compact status icons under Islands → Clock and status (#2327).
+- Choose Smaller music text under Islands → Music to shrink song titles, artists and lyrics without changing the rest of the bar (#2327).
+- Set a water reminder every 30, 45, 60 or 90 active minutes under Home → Timer and focus. Reminders wait for a free notification slot and respect quiet mode (#2288).
+- Caps Lock, Num Lock and Scroll Lock hints now check the actual toggle state on release, so a remapped key that leaves it unchanged stays silent (#2325).
+
 ## 0.6.55
 
 ### Nice Smooth
