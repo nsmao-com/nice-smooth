@@ -204,37 +204,92 @@ fn parse(b: &[u8]) -> Option<Request> {
 }
 
 /// An icon and its place on screen.
+#[derive(Clone, Copy)]
 struct Located {
     hwnd: isize,
     uid: u32,
-    guid: u128,
+    id: IconId,
     place: RECT,
 }
 impl Located {
     fn new(i: &Icon, place: RECT) -> Self {
-        Self { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place }
+        Self { hwnd: i.hwnd, uid: i.uid, id: i.id(), place }
     }
 }
-/// The one under the pointer, and the one clicked last: its menu stays after the pointer has gone.
-static HOVERED: Mutex<Option<Located>> = Mutex::new(None);
-static CLICKED: Mutex<Option<Located>> = Mutex::new(None);
+
+/// Owners can query before the pointer arrives, or after the grid has closed.
+/// Keep physical rectangles only, never the pictures or the changing list indices.
+#[derive(Default)]
+struct Places {
+    hovered: Option<Located>,
+    clicked: Option<Located>,
+    recent: Vec<Located>,
+}
+
+impl Places {
+    const LIMIT: usize = 256;
+
+    fn remember(&mut self, item: Located) {
+        if let Some(at) = self.recent.iter().position(|old| old.id == item.id) {
+            self.recent.remove(at);
+        } else if self.recent.len() == Self::LIMIT {
+            self.recent.remove(0);
+        }
+        self.recent.push(item);
+    }
+
+    fn forget(&mut self, id: IconId) {
+        self.recent.retain(|i| i.id != id);
+        self.hovered = self.hovered.filter(|i| i.id != id);
+        self.clicked = self.clicked.filter(|i| i.id != id);
+    }
+
+    fn find(&self, guid: u128, hwnd: isize, uid: u32) -> Option<&Located> {
+        let all = || self.hovered.iter().chain(&self.clicked).chain(self.recent.iter().rev());
+        if guid != 0 {
+            return all().find(|i| i.id == IconId::Guid(guid));
+        }
+        // A GUID owner can omit it in a later query. A numbered registration
+        // with the same window and number still takes precedence.
+        all().find(|i| i.id == IconId::Window(hwnd, uid)).or_else(|| all().find(|i| (i.hwnd, i.uid) == (hwnd, uid)))
+    }
+}
+
+static PLACES: Mutex<Places> = Mutex::new(Places { hovered: None, clicked: None, recent: vec![] });
+
+pub fn place_icons<'a>(icons: impl Iterator<Item = (&'a Icon, RECT)>) {
+    let mut places = PLACES.lock().unwrap();
+    for (icon, r) in icons {
+        if r.left < r.right && r.top < r.bottom {
+            places.remember(Located::new(icon, r));
+        }
+    }
+}
+
+pub fn menu_closed() {
+    PLACES.lock().unwrap().clicked = None;
+}
+
+pub fn clear_places() {
+    *PLACES.lock().unwrap() = Places::default();
+}
 
 /// A program asks where its icon is (`Shell_NotifyIconGetRect`), often to put a menu there. It asks
 /// twice, for the corner and for the size. Explorer would name a place on its hidden taskbar.
-/// Questions about icons that nobody touches still go to Explorer.
-fn whereabouts(b: &[u8], icon: &Located) -> Option<isize> {
+/// Questions about icons we have never seen still go to Explorer.
+fn whereabouts(b: &[u8], places: &Places) -> Option<isize> {
     let u = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     if u(0)? != 0x3475_3423 {
         return None;
     }
     let guid = u128::from_le_bytes(b.get(24..40)?.try_into().unwrap());
-    let same = if guid != 0 { guid == icon.guid } else { (u(16)? as i32 as isize, u(20)?) == (icon.hwnd, icon.uid) };
+    let icon = places.find(guid, u(16)? as i32 as isize, u(20)?)?;
     let (x, y) = match u(4)? {
         1 => (icon.place.left, icon.place.top),
         2 => (icon.place.right - icon.place.left, icon.place.bottom - icon.place.top),
         _ => return None,
     };
-    same.then_some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
+    Some(((y as i16 as i32) << 16 | x as u16 as i32) as isize)
 }
 
 const ADD: u32 = 0;
@@ -914,8 +969,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData == 3 && !c.lpData.is_null() {
                     let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
-                    let look = |i: &Mutex<Option<Located>>| i.lock().unwrap().as_ref().and_then(|i| whereabouts(bytes, i));
-                    if let Some(at) = look(&HOVERED).or_else(|| look(&CLICKED)) {
+                    if let Some(at) = whereabouts(bytes, &PLACES.lock().unwrap()) {
                         return LRESULT(at);
                     }
                 }
@@ -936,6 +990,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     let previous_len = host.icons.len();
                     match apply(&mut host.icons, &r, image, |i| {
+                        PLACES.lock().unwrap().forget(i.id());
                         host.restart.remember(&i, window_pid);
                         let pid = window_pid(i.hwnd);
                         host.pictures.remember(i, pid, Instant::now());
@@ -1031,7 +1086,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
-                    host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    host.icons.retain(|i| {
+                        let live = IsWindow(Some(hwnd(i.hwnd))).as_bool();
+                        if !live {
+                            PLACES.lock().unwrap().forget(i.id());
+                        }
+                        live
+                    });
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
                         host.fragments.0.clear();
@@ -1141,6 +1202,7 @@ pub fn start(post: Post<Event>) {
             let _ = DestroyWindow(t);
         }
         let _ = UnregisterClassW(&class, Some(hi.into()));
+        clear_places();
         WINDOW.store(0, Relaxed);
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
     });
@@ -1231,7 +1293,12 @@ impl Hover {
         }
         let Some((_, at, _)) = &mut self.over else { return };
         // Known before the owner hears of the pointer, since it may ask at once.
-        *HOVERED.lock().unwrap() = Some(Located::new(i, place));
+        {
+            let mut places = PLACES.lock().unwrap();
+            let here = Located::new(i, place);
+            places.hovered = Some(here);
+            places.remember(here);
+        }
         if std::mem::replace(at, (x, y)) != (x, y) {
             tell(i, WM_MOUSEMOVE, x, y);
         }
@@ -1248,7 +1315,7 @@ impl Hover {
     }
     pub fn end(&mut self) {
         let Some((i, (x, y), rested)) = self.over.take() else { return };
-        *HOVERED.lock().unwrap() = None;
+        PLACES.lock().unwrap().hovered = None;
         tell(&i, WM_MOUSELEAVE, x, y);
         if rested && i.version >= 4 {
             tell(&i, NIN_POPUPCLOSE, x, y);
@@ -1262,7 +1329,12 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
         if !reachable(i) {
             return;
         }
-        *CLICKED.lock().unwrap() = Some(Located::new(i, place));
+        {
+            let mut places = PLACES.lock().unwrap();
+            let here = Located::new(i, place);
+            places.clicked = Some(here);
+            places.remember(here);
+        }
         let _ = AllowSetForegroundWindow(owner_pid(i));
         let send = |msg| tell(i, msg, x, y);
         send(WM_MOUSEMOVE);
@@ -1693,24 +1765,59 @@ mod tests {
         }
         assert!(restart.removed.is_empty());
     }
+    fn ask(what: u32, window: u32, uid: u32, guid: u128) -> Vec<u8> {
+        let mut b: Vec<u8> = [0x3475_3423, what, 40, 0, window, uid].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+        b.extend(guid.to_le_bytes());
+        b
+    }
     #[test]
     fn a_program_learns_where_its_icon_was_clicked() {
-        let ask = |what: u32, window: u32, uid: u32, guid: u128| {
-            let mut b: Vec<u8> = [0x3475_3423, what, 40, 0, window, uid].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
-            b.extend(guid.to_le_bytes());
-            b
-        };
         // On a screen to the left of the main one.
-        let mut i = Located { hwnd: -256, uid: 7, guid: 0, place: RECT { left: -300, top: 1030, right: -268, bottom: 1062 } };
+        let icon = Icon { hwnd: -256, uid: 7, ..Default::default() };
+        let here = Located::new(&icon, RECT { left: -300, top: 1030, right: -268, bottom: 1062 });
+        let mut i = Places { clicked: Some(here), ..Default::default() };
         let pair = |v: Option<isize>| v.map(|v| (v as i16, (v >> 16) as i16));
         assert_eq!(pair(whereabouts(&ask(1, 0xFFFF_FF00, 7, 0), &i)), Some((-300, 1030)));
         assert_eq!(pair(whereabouts(&ask(2, 0xFFFF_FF00, 7, 0), &i)), Some((32, 32)), "the size and not the other corner");
         assert_eq!(whereabouts(&ask(1, 0xFFFF_FF00, 8, 0), &i), None, "another icon");
         assert_eq!(whereabouts(&ask(1, 0, 0, 5), &i), None);
-        i.guid = 5;
+        i.clicked = Some(Located::new(&Icon { guid: 5, ..icon }, here.place));
         assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
         assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
         assert_eq!(whereabouts(&[], &i), None);
+    }
+    #[test]
+    fn a_grid_icon_can_be_queried_before_and_after_hover() {
+        let mut places = Places::default();
+        let chat = Icon { hwnd: 0x20980, uid: 0, ..Default::default() };
+        let other = Icon { guid: 9, ..chat.clone() };
+        let grid = RECT { left: 1907, top: 1282, right: 1964, bottom: 1339 };
+        let bar = RECT { left: -50, top: 1024, right: -18, bottom: 1056 };
+        let query = ask(1, chat.hwnd as u32, 0, 0);
+        places.remember(Located::new(&chat, grid));
+        places.remember(Located::new(&other, bar));
+        assert_eq!(whereabouts(&query, &places), Some(1282 << 16 | 1907));
+        assert_eq!(whereabouts(&ask(2, chat.hwnd as u32, 0, 0), &places), Some(57 << 16 | 57));
+        places.hovered = Some(Located::new(&chat, bar));
+        places.clicked = Some(Located::new(&chat, grid));
+        assert_eq!(whereabouts(&query, &places).unwrap() as i16, -50);
+        places.hovered = None;
+        places.remember(Located::new(&chat, bar));
+        assert_eq!(whereabouts(&query, &places), Some(1282 << 16 | 1907));
+        places.clicked = None;
+        assert_eq!(whereabouts(&query, &places).unwrap() as i16, -50);
+        assert_eq!(places.recent.len(), 2);
+        places.hovered = Some(Located::new(&other, grid));
+        places.forget(other.id());
+        assert_eq!(whereabouts(&ask(1, 0, 0, 9), &places), None);
+        places.clicked = Some(Located::new(&chat, grid));
+        places.forget(chat.id());
+        assert_eq!(whereabouts(&query, &places), None);
+        for uid in 0..=Places::LIMIT as u32 {
+            places.remember(Located::new(&Icon { uid, ..chat.clone() }, grid));
+        }
+        assert_eq!(places.recent.len(), Places::LIMIT);
+        assert_eq!(whereabouts(&query, &places), None);
     }
     #[test]
     fn a_missing_second_blink_and_a_brief_readd_recover_the_picture_not_the_callback() {
@@ -1789,14 +1896,15 @@ mod tests {
         let mut hover = Hover::default();
         let place = RECT { left: -40, ..Default::default() };
         hover.to(&i, -30, 20, place);
-        assert_eq!(HOVERED.lock().unwrap().as_ref().map(|l| l.place), Some(place));
+        assert_eq!(PLACES.lock().unwrap().hovered.map(|l| l.place), Some(place));
         i.tip = "new".into();
         hover.to(&i, -30, 20, place);
         hover.rest();
         hover.rest();
         hover.end();
         hover.end();
-        assert!(HOVERED.lock().unwrap().is_none());
+        assert!(PLACES.lock().unwrap().hovered.is_none());
+        assert_eq!(PLACES.lock().unwrap().find(0, i.hwnd, i.uid).unwrap().place, place);
         i.version = 0;
         hover.to(&i, 5, 6, place);
         hover.rest();

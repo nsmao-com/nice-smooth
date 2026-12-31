@@ -1219,6 +1219,12 @@ impl App {
                 });
             }
         }
+        if !failed && !self.run.hands_off && !self.st.tray.is_empty() {
+            // The main bar wins among mirrors; an open grid wins over any bar.
+            let bars = self.screens.iter().rev().flat_map(|s| s.tray_places(&self.st, false));
+            let panel = self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor));
+            tray::place_icons(bars.chain(panel.into_iter().flat_map(|s| s.tray_places(&self.st, true))));
+        }
         self.check_focus(preview);
         // A replacement can arrive under a stationary pointer.
         self.transient_hover();
@@ -3354,6 +3360,7 @@ impl App {
         Ok(())
     }
     fn bind_bars(&mut self) {
+        tray::clear_places();
         self.st.kept.clear();
         self.st.filled.clear();
         for s in &self.screens {
@@ -5159,7 +5166,9 @@ impl App {
         self.tray_menu.as_ref().is_some_and(|m| matches!(m.focus, MenuFocus::Waiting) || wins::menu_of(m.pid, |h| self.st.wins.iter().any(|w| w.hwnd == h)))
     }
     fn clear_tray_menu(&mut self) {
-        self.tray_menu = None;
+        if self.tray_menu.take().is_some() {
+            tray::menu_closed();
+        }
         self.cancel(Tick::TrayMenu);
         self.make_way(0);
     }

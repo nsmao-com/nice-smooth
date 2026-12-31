@@ -14,6 +14,7 @@ use smooth_core::config::{Backing, Corner, Edge, Island, LevelAt, StartAt, Switc
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
+use smooth_platform::tray;
 use smooth_platform::util::Monitor;
 use smooth_platform::wins::Landing;
 use std::rc::Rc;
@@ -1495,7 +1496,32 @@ impl Overlay {
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
         }?;
-        Some(f(&cx, surface))
+        let scroll = surface.page.body_scroll();
+        let result = f(&cx, surface);
+        // Wheel, touch, scrollbar and keyboard can move a grid without repainting the bar.
+        if scroll != surface.page.body_scroll() && matches!(surface.what, What::Quick(Quick::Main) | What::Widget(Island::Tray)) {
+            tray::place_icons(self.tray_places(st, true));
+        }
+        Some(result)
+    }
+
+    /// Use the same targets and conversion as hover and click, including a panel
+    /// that expanded out of an island instead of opening as a separate popover.
+    pub fn tray_places<'a>(&'a self, st: &'a State, panel: bool) -> impl Iterator<Item = (&'a tray::Icon, RECT)> {
+        let bars = self.bar.iter().filter(|(island, _)| self.side.shows(*island)).map(|(_, f)| f);
+        let target = move |f: &&Surface| matches!((panel, &f.what), (false, What::Island(Island::Tray)) | (true, What::Quick(Quick::Main) | What::Widget(Island::Tray)));
+        bars.chain(&self.pop).filter(target).flat_map(move |f| {
+            f.page.order().into_iter().filter_map(move |p| {
+                let spot = f.page.spot(p)?;
+                let Act::Tray(index) = spot.act else { return None };
+                let icon = st.tray.get(index)?;
+                let r = f.page.place(p)?;
+                if !f.page.in_view(p, r) || spot.drag.as_deref() != Some(icon.pin_key.as_str()) {
+                    return None;
+                }
+                Some((icon, self.on_desktop((0., 0.), r.offset(f.rect.x, f.rect.y)).2))
+            })
+        })
     }
     /// The islands on one edge. A split bar must not take drops in the space between its two rows.
     fn extent(&self, st: &State, island: Island) -> Option<Rect> {
@@ -3112,6 +3138,12 @@ mod tests {
             let p = tray.page.order().into_iter().find(|&p| matches!(tray.page.spot(p).unwrap().act, Act::Tray(_))).unwrap();
             let r = s.spot(slot, p).unwrap().1;
             assert_eq!(s.hit(&st, r.cx(), r.cy()), Some((slot, Some(p))));
+            let targets: Vec<_> = s.tray_places(&st, true).collect();
+            assert_eq!(targets.len(), 4);
+            let bounds = targets[0].1;
+            assert_eq!(bounds, s.on_desktop((r.cx(), r.cy()), r).2);
+            assert!(bounds.left < 0);
+            assert_eq!((bounds.right - bounds.left, bounds.bottom - bounds.top), (57, 57));
         }
         Ok(())
     }
