@@ -954,6 +954,40 @@ fn compact_disk(f: &mut Flow, st: &State) {
     });
 }
 
+/// Share the overview's display filter. Only percentages have a meaningful warning threshold.
+pub(crate) fn meter_summary(st: &State, monitor: isize) -> (String, f32) {
+    use std::fmt::Write;
+    let mut tip = tr("Meters").to_owned();
+    let mut peak = 0_f32;
+    for m in st.visible_islands(monitor).filter(|m| m.meter()) {
+        let value = detail(st, m, monitor);
+        let reading = if value.is_empty() { tr("Not available") } else { &value };
+        let _ = write!(tip, "\n{}\t{reading}", super::settings::island_name(m));
+        if m != Island::Gpu || gpu(st).1 != GpuShows::Temperature {
+            if let Some(v) = meter_gauge(st, m).1 {
+                peak = peak.max(v);
+            }
+        }
+    }
+    (tip, peak)
+}
+
+fn meter_button(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
+    let c = f.c;
+    f.add(38., |ui, r| {
+        let (tip, peak) = meter_summary(st, ctx.monitor);
+        let mid = if peak > 0.8 { load_color(&c, peak) } else { c.text };
+        let bottom = r.cy() + 8.;
+        for (x, height, color) in [(-7., 8., c.text), (0., 16., mid), (7., 11., c.text)] {
+            ui.p.fill(rect(r.cx() + x - 1.5, bottom - height, 3., height), 1.5, color);
+        }
+        let s = ui.spot(r, tr("Meters"), 12., Act::Toggle(What::Meters));
+        s.alt = Act::Open(What::Menu(Menu::BarIsland(i)));
+        s.detail = tip.lines().skip(1).collect::<Vec<_>>().join(", ");
+        s.tip = Some(tip);
+    });
+}
+
 fn rings_on_bar(f: &mut Flow, st: &State, ctx: Ctx) {
     let mut iter = st.visible_islands(ctx.monitor).filter(|m| m.meter()).peekable();
     let mut first = true;
@@ -1021,8 +1055,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let k = if i == Island::Pill { 1.0 } else { st.cfg.bar.text_scale() };
     f.text_scale = k;
     let c = f.c;
-    if i.meter() && st.cfg.bar.meter_mode() == Some(Meters::Together) {
-        return rings_on_bar(f, st, ctx);
+    if i.meter() {
+        match st.cfg.bar.meter_mode() {
+            Some(Meters::Together) => return rings_on_bar(f, st, ctx),
+            Some(Meters::Single) => return meter_button(f, st, ctx, i),
+            _ => {}
+        }
     }
     if i.meter() && st.cfg.bar.combine {
         f.gap(5.0);

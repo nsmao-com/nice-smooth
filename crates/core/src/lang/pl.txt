@@ -120,6 +120,7 @@ Temperature = Temperatura
 This card does not tell its temperature = Ta karta nie podaje temperatury
 Meters = Wskaźniki
 Ring overview = Przegląd pierścieni
+One icon · hover for readings = Jedna ikona · wartości po wskazaniu
 Keep the pill centred = Wyśrodkuj kapsułkę
 Centre the group instead when space is tight = Gdy brakuje miejsca, wyśrodkuj całą grupę
 Follow the active window = Podążaj za aktywnym oknem

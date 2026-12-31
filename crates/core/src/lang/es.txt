@@ -124,6 +124,7 @@ Temperature = Temperatura
 This card does not tell its temperature = Esta tarjeta no indica su temperatura
 Meters = Medidores
 Ring overview = Resumen con anillos
+One icon · hover for readings = Un icono · valores al pasar el cursor
 Keep the pill centred = Mantener la cápsula centrada
 Centre the group instead when space is tight = Centrar el grupo si falta espacio
 Follow the active window = Seguir la ventana activa

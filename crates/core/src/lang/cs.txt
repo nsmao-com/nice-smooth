@@ -121,6 +121,7 @@ Temperature = Teplota
 This card does not tell its temperature = Tato karta svou teplotu nesděluje
 Meters = Ukazatele
 Ring overview = Kruhový přehled
+One icon · hover for readings = Jedna ikona · hodnoty při najetí
 Keep the pill centred = Ponechat kapsli uprostřed
 Centre the group instead when space is tight = Při nedostatku místa vycentrovat celou skupinu
 Follow the active window = Sledovat aktivní okno

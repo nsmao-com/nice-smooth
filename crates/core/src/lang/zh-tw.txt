@@ -120,6 +120,7 @@ Temperature = 溫度
 This card does not tell its temperature = 這張顯示卡不提供溫度
 Meters = 效能指標
 Ring overview = 圓環總覽
+One icon · hover for readings = 單一圖示 · 停留查看數值
 Keep the pill centred = 保持膠囊置中
 Centre the group instead when space is tight = 空間不足時改為整組置中
 Follow the active window = 跟隨作用中視窗

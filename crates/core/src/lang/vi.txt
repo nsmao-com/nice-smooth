@@ -122,6 +122,7 @@ Temperature = Nhiệt độ
 This card does not tell its temperature = Card này không cho biết nhiệt độ
 Meters = Chỉ số
 Ring overview = Tổng quan dạng vòng
+One icon · hover for readings = Một biểu tượng · rê chuột để xem số liệu
 Keep the pill centred = Giữ viên nang ở giữa
 Centre the group instead when space is tight = Căn giữa cả nhóm khi thiếu chỗ
 Follow the active window = Theo cửa sổ đang hoạt động

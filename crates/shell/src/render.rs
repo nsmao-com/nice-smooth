@@ -803,6 +803,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-date" => What::Menu(Menu::Date),
         "menu-world" => What::Menu(Menu::WorldClock(0)),
+        "tip-meters" => What::Tip(views::bar::meter_summary(st, 1).0),
         "tip-world" => What::Tip(views::bar::clock_tip(st, smooth_core::i18n::long_date(st.day), views::bar::utc(st))),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
         "menu-drive" => What::Menu(Menu::Drive),

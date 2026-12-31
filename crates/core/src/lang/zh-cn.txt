@@ -120,6 +120,7 @@ Temperature = 温度
 This card does not tell its temperature = 此显卡不提供温度
 Meters = 性能指标
 Ring overview = 圆环总览
+One icon · hover for readings = 单图标 · 悬停查看数值
 Keep the pill centred = 保持胶囊居中
 Centre the group instead when space is tight = 空间不足时改为整组居中
 Follow the active window = 跟随活动窗口

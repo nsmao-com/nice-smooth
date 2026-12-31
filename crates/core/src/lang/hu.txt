@@ -119,6 +119,7 @@ Temperature = Hőmérséklet
 This card does not tell its temperature = Ez a kártya nem árulja el a hőmérsékletét
 Meters = Mérők
 Ring overview = Gyűrűs áttekintés
+One icon · hover for readings = Egy ikon · értékek rámutatáskor
 Keep the pill centred = Kapszula középen tartása
 Centre the group instead when space is tight = Kevés hely esetén a teljes csoport kerül középre
 Follow the active window = Aktív ablak követése

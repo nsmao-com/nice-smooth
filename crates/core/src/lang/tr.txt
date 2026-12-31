@@ -122,6 +122,7 @@ Temperature = Sıcaklık
 This card does not tell its temperature = Bu kart sıcaklığını bildirmiyor
 Meters = Göstergeler
 Ring overview = Halka görünümü
+One icon · hover for readings = Tek simge · üzerine gelince değerler
 Keep the pill centred = Kapsülü ortada tut
 Centre the group instead when space is tight = Yer daraldığında grubu ortala
 Follow the active window = Etkin pencereyi takip et

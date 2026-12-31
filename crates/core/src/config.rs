@@ -117,8 +117,8 @@ choice!(
     GpuShows { Load, Memory, Temperature, All }
 );
 choice!(
-    /// Together puts the visible meters on one island with a shared overview.
-    Meters { Full, Tight, Compact, Number, Icons, Together }
+    /// Together shows rings and Single shows one button for the same overview.
+    Meters { Full, Tight, Compact, Number, Icons, Together, Single }
 );
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
@@ -851,7 +851,7 @@ impl Bar {
         (!self.combine).then_some(self.meters)
     }
     pub fn combined(&self) -> bool {
-        self.combine || self.meters == Meters::Together
+        self.combine || matches!(self.meters, Meters::Together | Meters::Single)
     }
     pub fn corner_setting(&self, screen: Option<&str>, n: usize) -> Option<HotAction> {
         match screen {

@@ -121,6 +121,7 @@ Temperature = Temperatura
 This card does not tell its temperature = Questa scheda non comunica la temperatura
 Meters = Indicatori
 Ring overview = Panoramica ad anelli
+One icon · hover for readings = Un’icona · valori al passaggio del mouse
 Keep the pill centred = Mantieni la capsula al centro
 Centre the group instead when space is tight = Se manca spazio, centra il gruppo
 Follow the active window = Segui la finestra attiva

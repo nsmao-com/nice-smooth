@@ -1551,6 +1551,20 @@ mod tests {
         st.cfg.bar.combine = false;
         for ctx in [ctx, Ctx { w: 610., h: 480., ..ctx }, Ctx { monitor: 2, ..ctx }] {
             let visible = if ctx.monitor == 1 { &meters[..] } else { &meters[1..] };
+            st.cfg.bar.meters = Meters::Single;
+            let single = strip(&st, ctx);
+            assert_eq!(single.len(), 1);
+            assert_eq!(single[0].r.w, 38.);
+            assert!(matches!(single[0].act, Act::Toggle(What::Meters)));
+            let tip = single[0].tip.as_ref().unwrap();
+            assert!(crate::views::tabular_tip(tip));
+            assert_eq!(tip.lines().count(), visible.len() + 1);
+            for (row, &meter) in tip.lines().skip(1).zip(visible) {
+                let (name, value) = row.split_once('\t').unwrap();
+                assert_eq!(name, crate::views::settings::island_name(meter));
+                assert!(!value.is_empty());
+            }
+            st.cfg.bar.meters = Meters::Together;
             let spots = strip(&st, ctx);
             assert_eq!(spots.len(), visible.len());
             assert!(spots.iter().all(|s| matches!(s.act, Act::Toggle(What::Meters)) && s.tip.is_some()));

@@ -281,7 +281,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             }
         }
         What::Tip(t) => {
-            if clock_rows(t) {
+            if tabular_tip(t) {
                 let measure = |s: &str| sh.measure(s, 12.5, 600, None).0.ceil();
                 let w = t
                     .lines()
@@ -390,7 +390,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 a.cut_left(9.0);
                 ui.p.fill(a.cut_left(16.0).center(16.0, 16.0), 5.0, c);
             }
-            if clock_rows(t) {
+            if tabular_tip(t) {
                 let mut area = a.inset(11., 7.);
                 let mut lines = t.lines();
                 if let Some(date) = lines.next() {
@@ -417,10 +417,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-fn clock_rows(t: &str) -> bool {
+fn tabular_tip(t: &str) -> bool {
     use smooth_core::i18n::tr;
-    t.contains('\t')
-        && (2..=7).contains(&t.lines().count())
+    if !t.contains('\t') {
+        return false;
+    }
+    if t.lines().next() == Some(tr("Meters")) {
+        return (2..=6).contains(&t.lines().count()) && t.lines().skip(1).all(|line| line.contains('\t'));
+    }
+    (2..=7).contains(&t.lines().count())
         && t.lines()
             .skip(1)
             .all(|s| s.split_once('\t').is_some_and(|(name, value)| value.contains("  UTC") || [tr("Chinese lunar calendar"), tr("Civil Hijri"), tr("Bengali calendar")].contains(&name)))
@@ -561,13 +566,13 @@ mod tests {
         st.cfg = Config::parse("[home]\nlunar=true\nhijri=true\nbangla=true\n[status]\ndate='lunar'");
         assert_eq!(st.bar_date(st.cfg.status.date), "正月初一");
         let tip = bar::clock_tip(&st, "Today".into(), st.now);
-        assert!(clock_rows(&tip) && tip.contains("甲辰年 正月初一") && !tip.contains("八月十五"));
+        assert!(tabular_tip(&tip) && tip.contains("甲辰年 正月初一") && !tip.contains("八月十五"));
         assert!(tip.contains(&st.bar_date(DateShows::Hijri)) && tip.contains(&st.bar_date(DateShows::Bangla)));
         st.cfg.status.world = ["China Standard Time", "UTC", "Tokyo Standard Time"].map(String::from);
         let tip = bar::clock_tip(&st, "Today".into(), st.now);
         assert_eq!(tip.lines().count(), 7);
-        assert!(clock_rows(&tip));
-        assert!(!clock_rows("Title\nUnrelated\ttext"));
+        assert!(tabular_tip(&tip));
+        assert!(!tabular_tip("Title\nUnrelated\ttext"));
     }
 
     #[test]

@@ -349,7 +349,7 @@ pub fn date_name(st: &State, d: DateShows) -> String {
     }
 }
 
-pub fn meter_modes() -> [(Option<Meters>, &'static str); 7] {
+pub fn meter_modes() -> [(Option<Meters>, &'static str); 8] {
     [
         (Some(Meters::Full), tr("Full")),
         (Some(Meters::Tight), tr("Full with tighter spacing")),
@@ -358,6 +358,7 @@ pub fn meter_modes() -> [(Option<Meters>, &'static str); 7] {
         (Some(Meters::Icons), tr("Icons")),
         (None, tr("Combine meters")),
         (Some(Meters::Together), tr("Ring overview")),
+        (Some(Meters::Single), tr("One icon · hover for readings")),
     ]
 }
 
