@@ -661,7 +661,10 @@ pub fn region(input: isize, origin: (i32, i32), boxes: &[(i32, i32, i32, i32, i3
 }
 pub fn visible(h: isize, on: bool) {
     unsafe {
-        let _ = ShowWindow(hwnd(h), if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        // Showing a hidden layer must not implicitly raise it above a snip.
+        // Overlay decides separately whether to change the stacking order.
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
+        let _ = SetWindowPos(hwnd(h), None, 0, 0, 0, 0, flags | if on { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW });
     }
 }
 pub fn raise(h: isize) {
@@ -885,6 +888,25 @@ mod tests {
                 assert_eq!(power_event(&s), Some(ev));
             }
         }
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
+    fn showing_a_hidden_overlay_preserves_the_window_above_it() -> Result<()> {
+        register()?;
+        let (show, input) = pair(-28000, 0, 320, 180)?;
+        visible(show, true);
+        visible(input, true);
+        raise(input);
+        visible(show, false);
+        let hidden = !unsafe { IsWindowVisible(hwnd(show)) }.as_bool();
+        visible(show, true);
+        let shown = unsafe { IsWindowVisible(hwnd(show)) }.as_bool();
+        let above = |w: &HWND| unsafe { GetWindow(*w, GW_HWNDPREV).ok() };
+        let kept = std::iter::successors(Some(hwnd(show)), above).take(128).any(|w| w == hwnd(input));
+        destroy(input);
+        destroy(show);
+        assert!(hidden && shown && kept);
+        Ok(())
     }
     #[test]
     fn pen_hover_tip_barrel_and_cancellation_are_distinct() {

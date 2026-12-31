@@ -1692,7 +1692,7 @@ impl Overlay {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
-                self.lift_up(self.input);
+                self.lift_up([self.input]);
             }
         } else if was == Side::Gone {
             self.wake();
@@ -1703,8 +1703,7 @@ impl Overlay {
         self.hide_at = None;
         self.out = false;
         win::visible(self.show, true);
-        self.lift_up(self.show);
-        self.lift_up(self.input);
+        self.lift_up([self.show, self.input]);
     }
     /// Leave the edge to what is full screen: neither the pointer nor clicks end up with us there.
     /// Returns whether that is news.
@@ -1715,7 +1714,7 @@ impl Overlay {
             // Fullscreen and auto-hide can both be Gone. In that case no
             // side transition wakes the input window after the game leaves.
             if !on && self.side != Side::Here {
-                self.lift_up(self.input);
+                self.lift_up([self.input]);
             }
         }
         news
@@ -1725,7 +1724,7 @@ impl Overlay {
     pub fn cover(&mut self, st: &State, on: bool) {
         if std::mem::replace(&mut self.covers, on) != on {
             if on {
-                self.lift_up(self.input);
+                self.lift_up([self.input]);
             }
             self.mask(st);
         }
@@ -1966,18 +1965,23 @@ impl Overlay {
         next
     }
     pub fn raise(&self) {
-        if !self.out {
-            self.lift_up(self.show);
-        }
-        if self.side != Side::Gone || !self.kept_off {
-            self.lift_up(self.input);
-        }
+        let show = (!self.out).then_some(self.show);
+        let input = (self.side != Side::Gone || !self.kept_off).then_some(self.input);
+        self.lift_up(show.into_iter().chain(input));
     }
-    fn lift_up(&self, h: isize) {
-        if self.guest != 0 && smooth_platform::wins::exists(self.guest) {
-            win::below(h, self.guest);
-        } else {
-            win::raise(h);
+    fn lift_up(&self, layers: impl IntoIterator<Item = isize>) {
+        // A snip can outlive the activation event. Don't let an auto-hide
+        // transition or an input-only raise steal the next selection click.
+        if smooth_platform::wins::capture_above(self.show, &self.m) {
+            return;
+        }
+        let guest = self.guest != 0 && smooth_platform::wins::exists(self.guest);
+        for h in layers {
+            if guest {
+                win::below(h, self.guest);
+            } else {
+                win::raise(h);
+            }
         }
     }
     /// Stay below this window, or go on top again (0).
