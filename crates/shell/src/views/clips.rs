@@ -8,7 +8,7 @@ use smooth_compose::{Align, TextStyle};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::qr::Code;
 use smooth_core::stash::{Sort, StashItem, StashKind};
-use smooth_core::{rect, Rect};
+use smooth_core::{emoji, rect, Rect};
 
 const PAD: f32 = 18.0;
 const TOP: f32 = 44.0;
@@ -33,19 +33,27 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut top = a.cut_top(TOP);
     let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
-    let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
-    ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
+    let clearable = st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned));
+    // Keep space for the history button, optional delete button and search.
+    let max_w = (top.w - 10.0 - (TOP + 10.0) * if clearable { 2.0 } else { 1.0 } - 135.0).max(top.w * 0.55);
+    let w = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 24.0).fold(0.0, f32::max) * sorts.len() as f32;
+    ui.segments(top.cut_right(w.min(max_w)), &sorts);
     top.cut_right(10.0);
     let label = tr("Windows clipboard history");
-    if !st.clips.is_empty() || !st.draft(Field::Clips).trim().is_empty() || !st.cfg.feeds.clipboard {
+    if st.sort == Sort::Emoji || !st.clips.is_empty() || !st.draft(Field::Clips).trim().is_empty() || !st.cfg.feeds.clipboard {
         let b = top.cut_left(TOP);
         top.cut_left(10.);
         ui.plate(b, 14., c.well);
         ui.p.icon(g::STASH, b, 16., c.dim);
         ui.spot(b, label, 14., Act::WindowsClips).tip = Some(label.to_string());
     }
+    if st.sort == Sort::Emoji {
+        ui.field(top, Field::Emoji, tr("Search emoji"), Some(g::SEARCH), 15.0);
+        a.cut_top(12.0);
+        return emoji_page(ui, a);
+    }
     // What is kept for good stays, so there has to be something else to clear.
-    if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
+    if clearable {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
         // The shape of the field it stands next to.
@@ -118,6 +126,7 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::Pictures => tr("Pictures"),
         Sort::Texts => tr("Texts"),
         Sort::Files => tr("Files"),
+        Sort::Emoji => tr("Emoji"),
     }
 }
 /// How many of those in the list are kept for good; they come first.
@@ -125,7 +134,118 @@ fn pins(st: &State) -> usize {
     st.clips.iter().take_while(|id| st.stash.get(**id).is_some_and(|i| i.pinned)).count()
 }
 
+pub const EMOJI_COLS: usize = 10;
+const EMOJI_ROW: f32 = 54.0;
+
+fn emoji_page(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+
+    let bar = a.cut_top(38.0);
+    ui.plate(bar, 10.0, c.well);
+    let cat_cols = bar.inset(3.0, 3.0).columns(emoji::GROUPS.len(), 3.0);
+    for (i, (&(glyph, key), q)) in emoji::GROUPS.iter().zip(cat_cols).enumerate() {
+        let on = st.emoji.group == i;
+        let label = tr(key);
+        if on {
+            ui.plate(q, 7.0, c.accent.alpha(0.14));
+        }
+        ui.p.emoji(glyph, q, 17.0, c.text);
+
+        let s = ui.spot(q, label, 7.0, Act::EmojiGroup(i));
+        s.tip = Some(label.into());
+        s.role = Role::Radio(on);
+    }
+
+    a.cut_top(6.0);
+    let head = a.cut_top(18.0);
+    let cur_key = emoji::GROUPS.get(st.emoji.group).map_or("All", |&(_, key)| key);
+    ui.text(tr(cur_key), head.inset(2.0, 0.0), 12.0, 600, c.dim);
+    a.cut_top(4.0);
+
+    let mut foot = a.cut_bottom(24.0);
+    a.cut_bottom(8.0);
+
+    let esc = if st.draft(Field::Emoji).is_empty() { tr("Close") } else { tr("Back") };
+    let insert = (!st.emoji.results.is_empty()).then(|| ("Enter", tr("Insert")));
+    for (i, (key, action)) in [Some(("Esc", esc)), insert].into_iter().flatten().enumerate() {
+        if i > 0 {
+            foot.cut_right(12.0);
+        }
+        let aw = ui.p.measure(action, 12.0, 400).ceil() + 2.0;
+        let ar = foot.cut_right(aw);
+        ui.right(action, ar, 12.0, 400, c.dim);
+
+        foot.cut_right(5.0);
+        let kw = (ui.p.measure(key, 11.0, 600).ceil() + 12.0).max(28.0);
+        let kr = foot.cut_right(kw).inset(0.0, 2.0);
+        ui.plate(kr, 5.0, c.track);
+        ui.center(key, kr, 11.0, 600, c.dim);
+    }
+    foot.cut_right(10.0);
+
+    if let Some(&id) = st.emoji.results.get(st.selected) {
+        let item = st.emoji.item(id);
+        let preview = foot.cut_left(22.0);
+        ui.p.emoji(item.glyph, preview, 15.0, c.text);
+        foot.cut_left(4.0);
+        ui.text(&item.name, foot, 12.5, 500, c.text);
+    }
+
+    if st.emoji.results.is_empty() {
+        if st.emoji.group == 1 && st.draft(Field::Emoji).is_empty() {
+            ui.empty(a, g::SEARCH, tr("Nothing here yet"), tr("Recent"));
+        } else {
+            ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Emoji));
+        }
+    } else {
+        let content_h = st.emoji.results.len().div_ceil(EMOJI_COLS) as f32 * EMOJI_ROW;
+        ui.out.body = Some((a, content_h));
+    }
+}
+
+fn emoji_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+
+    for (row_idx, chunk) in st.emoji.results.chunks(EMOJI_COLS).enumerate() {
+        let line = a.cut_top(EMOJI_ROW);
+        let cols = line.columns(EMOJI_COLS, 4.0);
+
+        for (col_idx, (&id, cell)) in chunk.iter().zip(cols).enumerate() {
+            let idx = row_idx * EMOJI_COLS + col_idx;
+            let on = st.selected == idx;
+            let q = cell.inset(1.0, 3.0);
+            let item = st.emoji.item(id);
+
+            if on {
+                if ui.p.sees(q) {
+                    ui.plate(q, 12.0, c.accent.alpha(0.14));
+                }
+                ui.out.ring = Some((q, 12.0));
+            }
+
+            if ui.p.sees(q) {
+                if let Some(name) = item.region().filter(|n| ui.p.measure(n, 11.0, 400) <= q.w - 8.0) {
+                    let mut rect = q;
+                    let label = rect.cut_bottom(16.0);
+                    ui.p.emoji(item.glyph, rect, 21.0, c.text);
+                    ui.center(name, label, 11.0, 400, c.dim);
+                } else {
+                    ui.p.emoji(item.glyph, q, 26.0, c.text);
+                }
+            }
+
+            let s = ui.spot(q, &item.name, 12.0, Act::InsertEmoji(id));
+            s.tip = Some(item.name.clone());
+            s.role = Role::Radio(on);
+        }
+    }
+}
+
 pub fn body(ui: &mut Ui) {
+    if ui.st.sort == Sort::Emoji {
+        return emoji_body(ui);
+    }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if grid(st) {

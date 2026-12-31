@@ -36,6 +36,7 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --unicode-license  show the notice for emoji data
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -58,7 +59,7 @@ fn main() {
         }
         return;
     }
-    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
+    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--unicode-license") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
@@ -92,6 +93,7 @@ fn main() {
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        "--unicode-license" => print!("{}", smooth_core::emoji::LICENSE),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");

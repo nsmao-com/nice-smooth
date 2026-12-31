@@ -116,6 +116,11 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if name == "clips-emoji" {
+            st.drafts.insert(Field::Emoji, TextBox::new(val("query").unwrap_or_default()));
+            st.emoji.group = val("group").and_then(|v| v.parse().ok()).filter(|&i| i < smooth_core::emoji::GROUPS.len()).unwrap_or(0);
+            st.find_emoji();
+        }
         if name.starts_with("pill-music") {
             if let Some(v) = val("volume").and_then(|n| n.parse::<u8>().ok()) {
                 st.cfg.pill.player_wheel = true;
@@ -503,6 +508,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => {}
             }
             What::Update
+        }
+        "clips-emoji" => {
+            st.sort = Sort::Emoji;
+            st.field = Some(Field::Emoji);
+            What::Clips
         }
         "clips" | "clips-large" | "clips-picture" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
             copy(st);

@@ -2020,7 +2020,7 @@ impl App {
             What::Start if self.st.start_folder.is_some() => None,
             What::Start if self.st.edit_app.is_some() => Some(Field::AppName),
             What::Start => Some(Field::Search),
-            What::Clips if self.st.qr.is_none() && !self.st.private_previews(self.st.monitor) => Some(Field::Clips),
+            What::Clips if self.st.qr.is_none() && !self.st.private_previews(self.st.monitor) => Some(self.st.clip_field()),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -2198,6 +2198,10 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Emoji => {
+                self.st.emoji.group = 0;
+                self.first_clip();
+            }
             _ => {}
         }
     }
@@ -2363,7 +2367,7 @@ impl App {
             }
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -3538,6 +3542,7 @@ pub(crate) enum PressTarget {
     Program(String, Vec<smooth_core::stats::Instance>),
     Tray(smooth_platform::tray::IconId),
     Notice(u64, String),
+    Emoji(usize),
     Label(String),
 }
 
@@ -3574,6 +3579,7 @@ fn press_target(st: &State, act: &Act, label: &str) -> PressTarget {
     match act {
         Act::Toggle(What::BarFolder(id)) => return PressTarget::App(folders::key(*id), None),
         Act::NoteOpen(id) | Act::NoteDismiss(id) | Act::ReadNote(Some(id)) => return PressTarget::Notice(*id, label.into()),
+        Act::InsertEmoji(id) => return PressTarget::Emoji(*id),
         Act::RemoveSection(id) => return PressTarget::Section(*id, 0),
         Act::ShiftSection(id, by) => return PressTarget::Section(*id, *by),
         // A live ranking can reorder two programs with identical display names mid-click.

@@ -1942,6 +1942,52 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
+    fn emoji_cells_survive_scrolling_and_switching_back_to_clipboard() -> Result<()> {
+        use crate::state::Field;
+        use crate::ui::tests::{state, Easel};
+        use smooth_core::{edit::TextBox, stash::Sort};
+        let (mut st, easel) = (state(), Easel::new());
+        win::register()?;
+        (st.main, st.monitor, st.bars) = (1, 1, vec![1]);
+        st.cfg.bar.floating_panels = true;
+        st.drafts.insert(Field::Clips, TextBox::new("receipt"));
+        let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1680, h: 1050, scale: 1.5, primary: true };
+        let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
+        s.side = Side::Here;
+        let motion = Motion { reduced: true, ..Default::default() };
+        let shown = Shown { panel: Some(Panel { what: What::Clips, monitor: 1, from: rect(480., 630., 160., 40.) }), ..Default::default() };
+        let refresh = |s: &mut Overlay, st: &State| s.refresh(st, motion, &shown, views::topic::ALL);
+        let hit = |s: &Overlay, st: &State, p| {
+            let (_, r) = s.spot(Slot::Pop, p).unwrap();
+            assert_eq!(s.hit(st, r.cx(), r.cy()), Some((Slot::Pop, Some(p))));
+        };
+        refresh(&mut s, &st)?;
+        let tab = s.surface(Slot::Pop).unwrap().page.out.spots.iter().position(|b| matches!(b.act, Act::Sort(Sort::Emoji))).unwrap();
+        hit(&s, &st, Place::Chrome(tab));
+        st.sort = Sort::Emoji;
+        st.field = Some(st.clip_field());
+        st.find_emoji();
+        for index in [0, st.emoji.results.len() - 1] {
+            st.selected = index;
+            refresh(&mut s, &st)?;
+            s.with(&st, motion, Slot::Pop, |cx, panel| panel.page.reveal(cx, &What::Clips)).unwrap()?;
+            hit(&s, &st, Place::Body(index));
+            assert!(matches!(s.spot(Slot::Pop, Place::Body(index)).unwrap().0.act, Act::InsertEmoji(id) if id == st.emoji.results[index]));
+        }
+        st.drafts.insert(Field::Emoji, TextBox::new("点赞"));
+        st.find_emoji();
+        refresh(&mut s, &st)?;
+        hit(&s, &st, Place::Body(0));
+        assert!(matches!(s.spot(Slot::Pop, Place::Body(0)).unwrap().0.act, Act::InsertEmoji(id) if st.emoji.item(id).glyph == "👍"));
+        st.sort = Sort::Texts;
+        st.field = Some(st.clip_field());
+        refresh(&mut s, &st)?;
+        assert_eq!(st.draft(st.clip_field()), "receipt");
+        assert!(s.spot(Slot::Pop, Place::Body(0)).is_none());
+        Ok(())
+    }
+    #[test]
+    #[ignore = "needs the Windows desktop compositor"]
     fn bar_folder_members_and_rename_are_clickable_on_both_edges() -> Result<()> {
         use crate::ui::tests::{state, Easel};
         let (mut st, easel) = (state(), Easel::new());

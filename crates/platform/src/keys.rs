@@ -554,6 +554,21 @@ fn held(keys: &[VIRTUAL_KEY]) -> bool {
 pub(crate) fn ctrl_esc() -> bool {
     unsafe { SendInput(&[press(VK_CONTROL, false), press(VK_ESCAPE, false), press(VK_ESCAPE, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32) == 4 }
 }
+/// Keep UTF-16 surrogate pairs, variation selectors and joiners in order.
+fn unicode_events(glyph: &str) -> Vec<INPUT> {
+    glyph
+        .encode_utf16()
+        .flat_map(|unit| {
+            [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP]
+                .map(|flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: unit, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } } })
+        })
+        .collect()
+}
+/// Insert a selected emoji without putting it on the clipboard.
+pub fn insert_emoji(glyph: &str) -> bool {
+    let events = unicode_events(glyph);
+    !events.is_empty() && unsafe { SendInput(&events, size_of::<INPUT>() as i32) as usize == events.len() }
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {
@@ -873,6 +888,19 @@ mod tests {
         // Win+A is still ours, and must not open it.
         let v = run(&mut Machine::default(), &theirs, &[(LWIN, true), (0x41, true), (0x41, false), (LWIN, false)]);
         assert_eq!((v[1].key, v[3].mask, v[3].key), (Some(Key::Quick), true, None));
+    }
+    #[test]
+    fn emoji_input_preserves_joiners_and_pairs_without_clipboard_shortcuts() {
+        let text = "❤️👩‍💻";
+        let events = unicode_events(text);
+        assert_eq!(events.len(), text.encode_utf16().count() * 2);
+        for (pair, unit) in events.as_chunks::<2>().0.iter().zip(text.encode_utf16()) {
+            for (event, flags) in pair.iter().zip([KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP]) {
+                assert_eq!(event.r#type, INPUT_KEYBOARD);
+                let key = unsafe { event.Anonymous.ki };
+                assert_eq!((key.wVk.0, key.wScan, key.dwFlags, key.dwExtraInfo), (0, unit, flags, OURS));
+            }
+        }
     }
     #[test]
     fn projection_flyout_can_take_just_the_press_of_p() {

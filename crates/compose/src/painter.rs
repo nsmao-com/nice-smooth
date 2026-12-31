@@ -35,7 +35,13 @@ pub struct TextStyle {
     pub wrap: bool,
 }
 
-type Key = (u32, u16, Align, bool, bool);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Face {
+    Text,
+    Icon,
+    Emoji,
+}
+type Key = (u32, u16, Align, bool, Face);
 
 /// One row per installed family. DirectWrite may give it different names in different locales.
 pub struct FontFamily {
@@ -152,19 +158,18 @@ impl Shared {
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
         }
     }
-    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
-        let key = ((size * 100.0) as u32, weight, align, wrap, icon);
+    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, face: Face) -> Result<IDWriteTextFormat> {
+        let key = ((size * 100.0) as u32, weight, align, wrap, face);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
         }
         unsafe {
             let fam = self.family.borrow();
-            let name = if icon {
-                HSTRING::from(if self.old_icons { OLD_ICONS } else { ICONS })
-            } else if size >= 18.0 {
-                fam.1.clone()
-            } else {
-                fam.0.clone()
+            let name = match face {
+                Face::Icon => HSTRING::from(if self.old_icons { OLD_ICONS } else { ICONS }),
+                Face::Emoji => HSTRING::from("Segoe UI Emoji"),
+                Face::Text if size >= 18.0 => fam.1.clone(),
+                Face::Text => fam.0.clone(),
             };
             let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
             f.SetTextAlignment(match align {
@@ -174,7 +179,7 @@ impl Shared {
             })?;
             f.SetParagraphAlignment(if wrap { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
             f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
-            if !icon {
+            if face == Face::Text {
                 let dots = self.dwrite.CreateEllipsisTrimmingSign(&f)?;
                 f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
             }
@@ -184,7 +189,7 @@ impl Shared {
     }
     fn layout(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Result<IDWriteTextLayout> {
         unsafe {
-            let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
+            let f = self.format(size, weight, Align::Left, wrap.is_some(), Face::Text)?;
             let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
@@ -446,7 +451,7 @@ impl<'a> Painter<'a> {
         }
         unsafe {
             let sh = &self.gfx.shared;
-            let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
+            let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, Face::Text) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             if sample {
@@ -517,6 +522,21 @@ impl<'a> Painter<'a> {
     pub fn height(&self, s: &str, size: f32, weight: u16, w: f32) -> f32 {
         self.gfx.shared.measure(s, size, weight, Some(w)).1
     }
+    pub fn emoji(&self, glyph: &str, a: Rect, size: f32, col: Color) {
+        if !self.sees(a) {
+            return;
+        }
+        let Some(b) = self.brush(col) else {
+            return;
+        };
+        let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, Face::Emoji) else {
+            return;
+        };
+        let utf16 = glyph.encode_utf16().collect::<Vec<_>>();
+        unsafe {
+            self.dc.DrawText(&utf16, &f, &r(a), &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
     /// A glyph from the system icon font, centred in `a`.
     pub fn icon(&self, glyph: char, a: Rect, size: f32, col: Color) {
         if !self.sees(a) {
@@ -525,7 +545,7 @@ impl<'a> Painter<'a> {
         let Some(b) = self.brush(col) else { return };
         unsafe {
             let sh = &self.gfx.shared;
-            let Ok(f) = sh.format(size, 400, Align::Center, false, true) else { return };
+            let Ok(f) = sh.format(size, 400, Align::Center, false, Face::Icon) else { return };
             let mut buf = [0u16; 2];
             let mut grow = a.inset(-size, -size);
             let glyph = match glyph {

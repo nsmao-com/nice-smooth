@@ -14,10 +14,27 @@ fn texts(file: &str) -> impl Iterator<Item = (&str, &str)> {
 
 fn main() {
     println!("cargo:rerun-if-changed=src/lang");
+    println!("cargo:rerun-if-changed=src/emoji/catalog.tsv");
     let out = env::var("OUT_DIR").expect("cargo says where to");
     let write = |name: String, what: &[u8]| fs::write(Path::new(&out).join(name), what).expect("the packed languages can be written");
     let mut files: Vec<_> = fs::read_dir("src/lang").expect("src/lang").flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
     files.sort();
+    // Columns of CLDR annotations follow the same order as the glyphs. Pack
+    // them separately so opening the picker only loads the languages in use.
+    let catalog = fs::read_to_string("src/emoji/catalog.tsv").expect("emoji catalog");
+    let mut lines = catalog.lines();
+    let columns: Vec<_> = lines.next().unwrap().split('\t').collect();
+    let mut words = vec![Vec::new(); columns.len()];
+    let mut glyphs = String::new();
+    for row in lines {
+        let cells: Vec<_> = row.split('\t').collect();
+        assert_eq!(cells.len(), columns.len());
+        glyphs.push_str(&format!("{}\t{}\n", cells[0], cells[1]));
+        for i in 2..columns.len() {
+            words[i].push(cells[i]);
+        }
+    }
+    write("glyphs".into(), glyphs.as_bytes());
     let files: Vec<_> = files.iter().map(|p| (p.file_stem().unwrap_or_default().to_string_lossy(), fs::read_to_string(p).expect("a language is UTF-8"))).collect();
 
     let mut keys = vec![];
@@ -27,6 +44,8 @@ fn main() {
     }
     write("keys".into(), &squeeze(&keys));
     for (code, all) in &files {
+        let i = columns.iter().position(|c| *c == code).unwrap_or(2);
+        write(format!("{code}.emoji"), &squeeze(&words[i]));
         let head: Vec<_> = all.lines().take_while(|l| l.starts_with('@')).collect();
         write(format!("{code}.head"), head.join("\n").as_bytes());
         let own: HashMap<_, _> = texts(all).collect();

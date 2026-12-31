@@ -296,13 +296,14 @@ pub struct Locale {
     about: &'static str,
     /// The others, as `build.rs` packed them.
     packed: &'static [u8],
+    pub(crate) emoji: &'static [u8],
     /// Read when they are needed: of most languages that is only the head, to find the one Windows is in.
     head: OnceLock<Head>,
     texts: OnceLock<Texts>,
 }
 impl Locale {
-    const fn new(code: &'static str, about: &'static str, packed: &'static [u8]) -> Locale {
-        Locale { code, about, packed, head: OnceLock::new(), texts: OnceLock::new() }
+    const fn new(code: &'static str, about: &'static str, packed: &'static [u8], emoji: &'static [u8]) -> Locale {
+        Locale { code, about, packed, emoji, head: OnceLock::new(), texts: OnceLock::new() }
     }
     fn head(&self) -> &Head {
         self.head.get_or_init(|| Head::parse(self.about))
@@ -329,6 +330,7 @@ macro_rules! languages {
             $code,
             include_str!(concat!(env!("OUT_DIR"), "/", $code, ".head")),
             include_bytes!(concat!(env!("OUT_DIR"), "/", $code, ".texts")),
+            include_bytes!(concat!(env!("OUT_DIR"), "/", $code, ".emoji")),
         )),*];
     };
 }
@@ -400,8 +402,11 @@ pub fn known(en: &str) -> bool {
 
 /// What to understand: English, the language in use, and those the user has a keyboard for.
 pub fn words() -> Vec<&'static Words> {
+    input_locales().map(|l| l.words()).collect()
+}
+pub(crate) fn input_locales() -> impl Iterator<Item = &'static Locale> {
     let (now, typed) = (LANGUAGE.load(Ordering::Relaxed), TYPED.load(Ordering::Relaxed));
-    LOCALES.iter().enumerate().filter(|(i, _)| *i == SOURCE || *i == now || typed >> i & 1 == 1).map(|(_, l)| l.words()).collect()
+    LOCALES.iter().enumerate().filter(move |(i, _)| *i == SOURCE || *i == now || typed >> i & 1 == 1).map(|(_, l)| l)
 }
 /// `1 file`, `2 files`: the forms of the language are under `one|many` in its file, English is used without them.
 pub fn plural(n: u64, one: &str, many: &str) -> String {

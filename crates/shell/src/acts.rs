@@ -632,6 +632,11 @@ impl App {
                 }
             }
             Act::Sort(s) => self.sort_clips(s),
+            Act::EmojiGroup(group) => {
+                self.st.emoji.group = group;
+                self.first_clip();
+            }
+            Act::InsertEmoji(id) => self.insert_emoji(id),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
@@ -1542,7 +1547,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Font => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Find | Field::Font => {}
             Field::FolderName => self.set_field(None),
             Field::AppName => {
                 if self.composing() {

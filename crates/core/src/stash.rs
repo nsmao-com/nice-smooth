@@ -70,9 +70,10 @@ pub enum Sort {
     Pictures,
     Texts,
     Files,
+    Emoji,
 }
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files];
+    pub const ALL: [Sort; 5] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files, Sort::Emoji];
 }
 
 impl StashItem {
@@ -117,6 +118,7 @@ impl StashItem {
             Sort::Pictures => self.face().is_some(),
             Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }),
             Sort::Files => matches!(self.kind, StashKind::Files(_)),
+            Sort::Emoji => false,
         }
     }
     /// What a search looks through.

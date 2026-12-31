@@ -213,6 +213,7 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    Emoji,
     /// The search in the settings.
     Find,
     /// An independent query in the typeface menu.
@@ -409,6 +410,8 @@ pub enum Act {
     /// Look at what is selected in the list with all the room there is, or go back to the list.
     Peek,
     Sort(Sort),
+    EmojiGroup(usize),
+    InsertEmoji(usize),
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
@@ -1263,6 +1266,7 @@ pub struct State {
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
+    pub emoji: smooth_core::emoji::Picker,
     /// Which of them, in search and in that list.
     pub selected: usize,
     /// What is selected in that list has all the room.
@@ -1556,6 +1560,7 @@ impl State {
             naming: None,
             clips: vec![],
             sort: Sort::All,
+            emoji: Default::default(),
             selected: 0,
             peek: false,
             reads: None,
@@ -1731,6 +1736,18 @@ impl State {
             let hex = Color::parse(value).map(Color::hex).unwrap_or_default();
             self.drafts.insert(field, TextBox::new(&hex));
         }
+    }
+    pub fn clip_field(&self) -> Field {
+        if self.sort == Sort::Emoji {
+            Field::Emoji
+        } else {
+            Field::Clips
+        }
+    }
+    pub fn find_emoji(&mut self) {
+        let query = self.draft(Field::Emoji).to_owned();
+        self.emoji.search(&query);
+        self.selected = 0;
     }
     /// Which of the listed clips to begin with: the one copied last. Those kept for good stand above
     /// it. In a search the best is always the first.

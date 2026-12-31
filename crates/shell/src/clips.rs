@@ -25,12 +25,72 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// On its way to where the user was writing.
 pub struct Pasting {
-    what: Option<StashKind>,
+    what: Delivery,
     to: isize,
     since: Instant,
     /// Since when that window has the keyboard.
     there: Option<Instant>,
 }
+enum Delivery {
+    Clipboard(Option<StashKind>),
+    Emoji { id: usize, pid: u32 },
+}
+
+fn paste_target(to: isize) -> Option<u32> {
+    if to == 0 || !wins::exists(to) {
+        return None;
+    }
+    let pid = wins::pid(util::hwnd(to));
+    (pid != 0 && !wins::is_shell(pid) && (!wins::elevated(pid) || wins::elevated(std::process::id()))).then_some(pid)
+}
+
+fn clip_step(st: &State, k: VIRTUAL_KEY, ctrl: bool) -> Option<usize> {
+    let (n, row) = match st.sort {
+        Sort::Pictures => (st.clips.len(), clips::COLS),
+        Sort::Emoji => (st.emoji.results.len(), clips::EMOJI_COLS),
+        _ => (st.clips.len(), 1),
+    };
+    let last = n.saturating_sub(1);
+    let at = st.selected.min(last);
+    Some(match k {
+        VK_UP if at >= row => at - row,
+        // The last row may be a short one.
+        VK_DOWN if at / row < last / row => (at + row).min(last),
+        VK_UP | VK_DOWN => at,
+        VK_LEFT if row > 1 => at.saturating_sub(1),
+        VK_RIGHT if row > 1 => (at + 1).min(last),
+        VK_PRIOR => at.saturating_sub(row * clips::PAGE),
+        VK_NEXT => (at + row * clips::PAGE).min(last),
+        VK_HOME if ctrl => 0,
+        VK_END if ctrl => last,
+        _ => return None,
+    })
+}
+
+#[test]
+fn emoji_grid_follows_keys_without_replacing_the_clip_query() {
+    let mut st = crate::ui::tests::state();
+    st.drafts.insert(Field::Clips, TextBox::new("invoice"));
+    st.sort = Sort::Emoji;
+    st.find_emoji();
+    for (key, expected) in [(VK_RIGHT, 1), (VK_DOWN, 11), (VK_LEFT, 10), (VK_UP, 0), (VK_NEXT, 60), (VK_PRIOR, 0)] {
+        st.selected = clip_step(&st, key, false).unwrap();
+        assert_eq!(st.selected, expected);
+    }
+    st.selected = 1889;
+    assert_eq!(clip_step(&st, VK_DOWN, false), Some(1897));
+    st.drafts.insert(st.clip_field(), TextBox::new("点赞"));
+    st.find_emoji();
+    assert_eq!(st.emoji.item(st.emoji.results[st.selected]).glyph, "👍");
+    assert_eq!(clip_step(&st, VK_RIGHT, false), Some(0));
+    st.sort = Sort::Files;
+    assert_eq!(st.draft(st.clip_field()), "invoice");
+    assert_eq!(clip_step(&st, VK_RIGHT, false), None);
+    st.sort = Sort::Emoji;
+    assert_eq!(st.draft(st.clip_field()), "点赞");
+    assert_eq!(clip_step(&st, VK_DELETE, false), None);
+}
+
 /// On the pointer, on its way into another program.
 pub struct Taking {
     id: u64,
@@ -192,6 +252,10 @@ impl App {
     /// Look up what the list shows, and stay with what was selected.
     pub fn list_clips(&mut self) {
         let st = &mut self.st;
+        // A clipboard update must not move the selected emoji.
+        if st.sort == Sort::Emoji {
+            return;
+        }
         let on = st.clips.get(st.selected).copied();
         st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
@@ -200,11 +264,13 @@ impl App {
     }
     pub fn open_clips(&mut self) {
         self.st.drafts.insert(Field::Clips, TextBox::default());
+        self.st.drafts.remove(&Field::Emoji);
+        self.st.emoji.group = 0;
         self.st.now = util::local_now();
         self.sort_clips(Sort::All);
-        self.set_field(Some(Field::Clips));
     }
     pub fn sort_clips(&mut self, s: Sort) {
+        self.set_field(Some(if s == Sort::Emoji { Field::Emoji } else { Field::Clips }));
         self.st.sort = s;
         self.first_clip();
     }
@@ -218,8 +284,12 @@ impl App {
     pub fn first_clip(&mut self) {
         self.st.peek = false;
         self.st.clips.clear();
-        self.list_clips();
-        self.st.selected = self.st.newest();
+        if self.st.sort == Sort::Emoji {
+            self.st.find_emoji();
+        } else {
+            self.list_clips();
+            self.st.selected = self.st.newest();
+        }
         self.reveal = true;
         self.dirty |= topic::VIEW;
     }
@@ -229,8 +299,13 @@ impl App {
             return;
         }
         let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
-        let Some(Act::Paste(id)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone()) else { return };
-        if let Some(i) = self.st.clips.iter().position(|c| *c == id).filter(|i| *i != self.st.selected) {
+        let Some((spot, _)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)) else { return };
+        let index = match spot.act {
+            Act::Paste(id) => self.st.clips.iter().position(|c| *c == id),
+            Act::InsertEmoji(id) => self.st.emoji.results.iter().position(|c| *c == id),
+            _ => None,
+        };
+        if let Some(i) = index.filter(|i| *i != self.st.selected) {
             self.st.selected = i;
             self.dirty |= topic::VIEW;
         }
@@ -240,49 +315,40 @@ impl App {
         if self.st.qr.is_some() || self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() || self.st.private_previews(self.st.monitor) {
             return false;
         }
-        let (n, at) = (self.st.clips.len(), self.st.selected);
-        let grid = self.st.sort == Sort::Pictures;
-        let row = if grid { clips::COLS } else { 1 };
-        let last = n.saturating_sub(1);
-        let on = self.st.clips.get(at).copied();
-        let to = match k {
-            VK_UP if at >= row => at - row,
-            // The last row may be a short one.
-            VK_DOWN if at / row < last / row => (at + row).min(last),
-            VK_UP | VK_DOWN => at,
-            VK_LEFT if grid => at.saturating_sub(1),
-            VK_RIGHT if grid => (at + 1).min(last),
-            VK_PRIOR => at.saturating_sub(row * clips::PAGE),
-            VK_NEXT => (at + row * clips::PAGE).min(last),
-            VK_HOME if ctrl => 0,
-            VK_END if ctrl => last,
-            VK_TAB if ctrl => {
-                let i = Sort::ALL.iter().position(|s| *s == self.st.sort).unwrap_or(0);
-                self.sort_clips(Sort::ALL[(i + 1) % Sort::ALL.len()]);
-                return true;
+        if let Some(to) = clip_step(&self.st, k, ctrl) {
+            self.st.selected = to;
+            self.reveal = true;
+            self.dirty |= topic::VIEW;
+            return true;
+        }
+        if k == VK_TAB && ctrl {
+            let i = Sort::ALL.iter().position(|s| *s == self.st.sort).unwrap_or(0);
+            self.sort_clips(Sort::ALL[(i + 1) % Sort::ALL.len()]);
+            return true;
+        }
+        if self.st.sort == Sort::Emoji {
+            if k == VK_RETURN {
+                if let Some(&id) = self.st.emoji.results.get(self.st.selected) {
+                    self.insert_emoji(id);
+                }
             }
-            _ => {
-                let Some(id) = on else { return false };
-                let text = self.st.drafts.get(&Field::Clips);
-                let act = match k {
-                    VK_RETURN if ctrl => Act::StashCopy(id),
-                    VK_RETURN => Act::Paste(id),
-                    VK_P if ctrl => Act::StashPin(id),
-                    VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
-                    // These belong to the text of the search as long as they can do something there.
-                    VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
-                    VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
-                    _ => return false,
-                };
-                // Not also a character for the search.
-                self.key_used = k == VK_SPACE;
-                self.act(act, self.keyboard());
-                return true;
-            }
+            return k == VK_RETURN;
+        }
+        let Some(&id) = self.st.clips.get(self.st.selected) else { return false };
+        let text = self.st.drafts.get(&Field::Clips);
+        let act = match k {
+            VK_RETURN if ctrl => Act::StashCopy(id),
+            VK_RETURN => Act::Paste(id),
+            VK_P if ctrl => Act::StashPin(id),
+            VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
+            // These belong to the text of the search as long as they can do something there.
+            VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
+            VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
+            _ => return false,
         };
-        self.st.selected = to;
-        self.reveal = true;
-        self.dirty |= topic::VIEW;
+        // Not also a character for the search.
+        self.key_used = k == VK_SPACE;
+        self.act(act, self.keyboard());
         true
     }
 
@@ -373,30 +439,50 @@ impl App {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
-        if blocked || self.run.hands_off {
+        if paste_target(to).is_none() || self.run.hands_off {
             return self.copy_item(id);
         }
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { what: Delivery::Clipboard(Some(k)), to, since: Instant::now(), there: None });
+        self.later(Tick::Paste, 0);
+    }
+    pub fn insert_emoji(&mut self, id: usize) {
+        if self.run.hands_off || self.panel() != Some(&What::Clips) || self.st.sort != Sort::Emoji || !self.st.emoji.results.contains(&id) || self.st.private_previews(self.st.monitor) {
+            return;
+        }
+        let to = self.before();
+        let Some(pid) = paste_target(to).filter(|p| *p != std::process::id()) else {
+            return self.say(tr("Emoji"), tr("Select a text field first"));
+        };
+        self.close(false);
+        wins::activate(to);
+        self.pasting = Some(Pasting { what: Delivery::Emoji { id, pid }, to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Some(k) = p.what.take() {
-            if !self.put(&k) {
-                return;
+        if let Delivery::Clipboard(clip) = &mut p.what {
+            if let Some(k) = clip.take() {
+                if !self.put(&k) {
+                    return;
+                }
+                wins::activate(p.to);
             }
-            wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
+            if matches!(p.what, Delivery::Emoji { .. }) {
+                return self.say(tr("Emoji"), tr("Select a text field first"));
+            }
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
+            if matches!(p.what, Delivery::Emoji { .. }) && p.there.is_some() {
+                return;
+            }
             p.there = None;
         } else if keys::pasting_by_hand() {
             // The user was quicker. It is on the clipboard already, so pressing it again would paste it twice.
@@ -404,6 +490,14 @@ impl App {
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
+                if let Delivery::Emoji { id, pid } = p.what {
+                    if paste_target(p.to) == Some(pid) && wins::foreground() == p.to && keys::insert_emoji(self.st.emoji.item(id).glyph) {
+                        self.st.emoji.remember(id);
+                    } else {
+                        self.say(tr("Emoji"), tr("Windows did not allow it"));
+                    }
+                    return;
+                }
                 return keys::paste();
             }
         }
