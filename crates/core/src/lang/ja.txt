@@ -514,6 +514,7 @@ Smart selection = 自動選択
 Balance = 残高
 Preview delay = 表示までの待ち時間
 Preview size = プレビューのサイズ
+List windows by title = ウィンドウをタイトルの一覧で表示
 Close buttons in Alt+Tab = Alt+Tab に閉じるボタンを表示
 Front first = 手前から
 Oldest first = 古い順

@@ -514,6 +514,7 @@ Smart selection = 智慧選擇
 Balance = 餘額
 Preview delay = 預覽延遲
 Preview size = 預覽大小
+List windows by title = 以標題清單取代縮圖
 Close buttons in Alt+Tab = 在 Alt+Tab 中顯示關閉按鈕
 Front first = 前景優先
 Oldest first = 先開啟的在前

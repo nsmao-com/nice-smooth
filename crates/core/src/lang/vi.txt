@@ -516,6 +516,7 @@ Smart selection = Chọn thông minh
 Balance = Số dư
 Preview delay = Độ trễ xem trước
 Preview size = Kích thước xem trước
+List windows by title = Hiện danh sách tiêu đề cửa sổ
 Close buttons in Alt+Tab = Nút đóng trong Alt+Tab
 Front first = Trên cùng
 Oldest first = Cũ trước

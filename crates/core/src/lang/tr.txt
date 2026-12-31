@@ -516,6 +516,7 @@ Smart selection = Akıllı seçim
 Balance = Bakiye
 Preview delay = Önizleme gecikmesi
 Preview size = Önizleme boyutu
+List windows by title = Pencere başlıklarını listele
 Close buttons in Alt+Tab = Alt+Tab içinde kapatma düğmeleri
 Front first = Öndekiler
 Oldest first = Önce eskiler

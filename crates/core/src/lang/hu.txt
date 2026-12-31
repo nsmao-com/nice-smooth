@@ -513,6 +513,7 @@ Smart selection = Intelligens választás
 Balance = Egyenleg
 Preview delay = Késleltetés
 Preview size = Előnézet mérete
+List windows by title = Ablakcímek listája
 Close buttons in Alt+Tab = Bezárógombok az Alt+Tab nézetben
 Front first = Előtérben
 Oldest first = Régebbiek

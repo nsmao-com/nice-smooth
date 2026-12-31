@@ -515,6 +515,7 @@ Smart selection = Chytrý výběr
 Balance = Zůstatek
 Preview delay = Zpoždění náhledu
 Preview size = Velikost náhledu
+List windows by title = Seznam oken podle názvu
 Close buttons in Alt+Tab = Zavírací tlačítka v Alt+Tab
 Front first = Dle popředí
 Oldest first = Od nejstaršího

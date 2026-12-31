@@ -515,6 +515,7 @@ Smart selection = Intelligente Auswahl
 Balance = Guthaben
 Preview delay = Verzögerung
 Preview size = Vorschaugröße
+List windows by title = Fenstertitel als Liste anzeigen
 Close buttons in Alt+Tab = Schließen-Schaltflächen in Alt+Tab
 Front first = Vorn zuerst
 Oldest first = Älteste zuerst

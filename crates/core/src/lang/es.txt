@@ -518,6 +518,7 @@ Smart selection = Selección inteligente
 Balance = Saldo
 Preview delay = Retardo de vista previa
 Preview size = Tamaño de vista previa
+List windows by title = Mostrar una lista de títulos de ventana
 Close buttons in Alt+Tab = Botones de cierre en Alt+Tab
 Front first = Al frente
 Oldest first = Más antiguas

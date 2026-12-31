@@ -1107,7 +1107,7 @@ impl App {
         }
         let (page, _, count) = views::widgets::preview_range_for(&self.st, screen.ctx, id, list.len());
         let mut aspects = HashMap::new();
-        if !self.st.private_previews(monitor) {
+        if !self.st.cfg.bar.preview_list && !self.st.private_previews(monitor) {
             for w in list.into_iter().skip(page * count).take(count) {
                 if let Some(ratio) = wins::preview_aspect(w) {
                     aspects.insert(w.hwnd, ratio);

@@ -692,6 +692,8 @@ pub struct Bar {
     /// Percentage of the theme's normal island shadow.
     pub shadow: u8,
     pub preview_order: PreviewOrder,
+    /// Use one title row per window instead of live thumbnails on the bar.
+    pub preview_list: bool,
     /// Milliseconds before opening previews by pointing, not by clicking or dragging a file.
     pub preview_delay: u16,
     /// Maximum thumbnail card dimensions as a percentage of 230 × 170.
@@ -1980,6 +1982,7 @@ impl Default for Bar {
             backing: Backing::Off,
             shadow: 100,
             preview_order: PreviewOrder::Front,
+            preview_list: false,
             preview_delay: 250,
             preview_size: 100,
             text_size: 100,

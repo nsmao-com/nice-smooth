@@ -597,6 +597,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.native_restore",
             "bar.previews",
             "bar.preview_order",
+            "bar.preview_list",
             "bar.preview_delay",
             "bar.preview_size",
             "bar.peek",
@@ -1630,8 +1631,11 @@ fn apps(l: &mut List) {
     if cfg.bar.previews != Previews::Never {
         l.amount(tr("Preview delay"), &format!("{} ms", cfg.bar.preview_delay), cfg.bar.preview_delay as f32 / Bar::PREVIEW_DELAY_MAX as f32, Slide::PreviewDelay);
     }
-    let (w, h) = super::widgets::preview_size(&cfg.bar);
-    l.amount(tr("Preview size"), &format!("{}% · {w}×{h}", cfg.bar.preview_size), (cfg.bar.preview_size - 50) as f32 / 250., Slide::PreviewSize);
+    l.toggle(tr("List windows by title"), "", cfg.bar.preview_list, |c| c.bar.preview_list ^= true);
+    if !cfg.bar.preview_list {
+        let (w, h) = super::widgets::preview_size(&cfg.bar);
+        l.amount(tr("Preview size"), &format!("{}% · {w}×{h}", cfg.bar.preview_size), (cfg.bar.preview_size - 50) as f32 / 250., Slide::PreviewSize);
+    }
     if cfg.bar.several != Several::Apart {
         let choices = preview_orders(cfg);
         let widest = choices.into_iter().map(|(name, ..)| l.ui.p.measure(name, 13.0, 600)).fold(0.0, f32::max);

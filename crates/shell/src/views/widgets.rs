@@ -23,8 +23,13 @@ const TRANSPORT: f32 = 44.0;
 const PAGER: f32 = 36.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
+const TITLE_ROW: (f32, f32) = (380., 36.);
+const TITLE_ICON: f32 = 28.;
 
 pub(super) fn preview_size(bar: &smooth_core::config::Bar) -> (f32, f32) {
+    if bar.preview_list {
+        return TITLE_ROW;
+    }
     let scale = bar.preview_size as f32 / 100.;
     ((PREVIEW.0 * scale).round(), (PREVIEW.1 * scale).round())
 }
@@ -32,7 +37,7 @@ pub(super) fn preview_size(bar: &smooth_core::config::Bar) -> (f32, f32) {
 pub(crate) fn preview_grid(st: &State, ctx: Ctx, n: usize) -> (usize, f32) {
     let avail = (ctx.w - 48.0).max(120.0);
     let width = preview_size(&st.cfg.bar).0 + 6.0;
-    let cols = n.max(1).min(((avail / width).floor() as usize).clamp(1, 4));
+    let cols = if st.cfg.bar.preview_list { 1 } else { n.max(1).min(((avail / width).floor() as usize).clamp(1, 4)) };
     (cols, width.min(avail / cols as f32))
 }
 
@@ -40,7 +45,7 @@ pub(crate) fn preview_grid(st: &State, ctx: Ctx, n: usize) -> (usize, f32) {
 /// move the navigation buttons, even when the last window is much narrower.
 fn preview_columns(st: &State, ctx: Ctx, list: &[&Win], step: f32, pages: usize) -> Vec<f32> {
     let (cols, max) = preview_grid(st, ctx, list.len());
-    if pages > 1 || list.is_empty() || st.private_previews(ctx.monitor) {
+    if st.cfg.bar.preview_list || pages > 1 || list.is_empty() || st.private_previews(ctx.monitor) {
         return vec![max; cols];
     }
     let mut widths = vec![150.0_f32.min(max); cols];
@@ -1151,7 +1156,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
 }
 
-/// All windows of one app, as live pictures.
+/// All windows of one app, as live pictures or title rows.
 fn app_windows(ui: &mut Ui, id: &str) {
     let st = ui.st;
     let list = st.previews_on(id, ui.ctx.monitor);
@@ -1159,7 +1164,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let player = preview_player(st, id);
     // Media sessions identify an app, not an HWND. A page, screen or separate
     // taskbar button can show just one of several windows owned by that app.
-    let artwork = player.filter(|p| p.playing && st.cover.is_some()).and_then(|p| {
+    let artwork = player.filter(|p| !st.cfg.bar.preview_list && p.playing && st.cover.is_some()).and_then(|p| {
         let track = st.track.as_ref().filter(|t| t.playing && t.app.eq_ignore_ascii_case(&p.app))?;
         let own: Vec<_> = st.wins.iter().filter(|w| st.owner.get(&w.hwnd).is_some_and(|owner| owner == id)).map(|w| (w.hwnd, w.title.as_str())).collect();
         smooth_core::tasks::artwork_window(&track.title, &own)
@@ -1185,7 +1190,8 @@ fn app_windows(ui: &mut Ui, id: &str) {
             ui.chosen(r, 15.0, 0.18);
         }
         // Match the header inset and the buttons actually drawn by preview().
-        let title_width = r.w - 68.0 - if w.minimized { 0.0 } else { 28.0 };
+        let icon = if st.cfg.bar.preview_list && st.owner.contains_key(&w.hwnd) { TITLE_ICON } else { 0. };
+        let title_width = r.w - 68.0 - icon - if w.minimized { 0.0 } else { 28.0 };
         let label = st.window_label(ui.ctx.monitor, w);
         let tip = (!label.is_empty() && (title_width < 28. || ui.p.measure(&label, 12.0, 400) > title_width)).then(|| label.to_string());
         let spot = ui.spot(r, &label, 15.0, Act::Window(w.hwnd));
@@ -1212,6 +1218,12 @@ fn preview_pages(ui: &mut Ui, area: &mut Rect, page: usize, pages: usize) {
 /// The name of a window and what it looks like now. `closes`: with a button for that.
 fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Option<&Player>) {
     let mut h = rect(r.x + 10.0, r.y + 4.0, r.w - 14.0, 28.0);
+    let list = closes && ui.st.cfg.bar.preview_list;
+    if let Some(id) = ui.st.owner.get(&w.hwnd).filter(|_| list) {
+        let icon_slot = h.cut_left(TITLE_ICON - 4.);
+        h.cut_left(4.);
+        ui.picture(&IconRef::App(id.clone()), icon_slot.center(18., 18.));
+    }
     let x = h.cut_right(26.0);
     if closes {
         ui.icon_button(x.center(24.0, 24.0), g::CLOSE, &format!("{} {label}", tr("Close")), Act::CloseWindow(w.hwnd)).tip = None;
@@ -1229,6 +1241,9 @@ fn preview(ui: &mut Ui, w: &Win, label: &str, r: Rect, closes: bool, player: Opt
     }
     if h.w >= 28.0 {
         ui.text(label, h, 12.0, 400, ui.c.text);
+    }
+    if list {
+        return;
     }
     let frame = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     if frame.h < 1.0 || frame.w < 1.0 {
@@ -1912,6 +1927,42 @@ mod tests {
             }
             assert_eq!(seen, (1..=13).collect::<Vec<_>>());
         }
+    }
+    #[test]
+    fn title_list_pages_keep_actions_without_requesting_live_windows() {
+        let (mut st, easel) = (example(), Easel::new());
+        let ctx = Ctx { w: 354., h: 480., monitor: 1, apps: 1 };
+        let what = What::Windows("Player".into());
+        st.cfg.bar.preview_list = true;
+        st.cfg.bar.preview_size = 300;
+        for hwnd in 2..=16 {
+            st.owner.insert(hwnd, "Player".into());
+            st.wins.push(Win { hwnd, title: "Long title ".repeat(16), ..st.wins[0].clone() });
+            st.preview_aspects.insert(hwnd, 0.6);
+        }
+        let (_, pages, count) = preview_range(&st, ctx, "Player");
+        assert_eq!((pages, count), (3, 6));
+        let bounds = size(&st, ctx, &what);
+        assert!(bounds.0 <= ctx.w);
+        let mut seen = Vec::new();
+        for page in 0..pages {
+            st.preview_page = page;
+            assert_eq!(size(&st, ctx, &what), bounds);
+            let out = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what));
+            assert!(out.thumbs.is_empty());
+            let mut bottom = 0.;
+            for spot in &out.spots {
+                let Act::Window(h) = spot.act else { continue };
+                assert!(spot.r.y >= bottom && spot.r.bottom() <= bounds.1 - PAGER - TRANSPORT);
+                bottom = spot.r.bottom();
+                if h > 1 {
+                    assert_eq!(spot.tip.as_deref(), Some(st.wins[h as usize - 1].title.as_str()));
+                }
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::CloseWindow(x) if x == h) && s.r.right() <= spot.r.right()));
+                seen.push(h);
+            }
+        }
+        assert_eq!(seen, (1..=16).collect::<Vec<_>>());
     }
     #[test]
     fn preview_pages_reach_every_window_and_clamp_after_closing() {
