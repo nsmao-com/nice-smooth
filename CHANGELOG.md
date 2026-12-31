@@ -3,15 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## 0.6.62
+## 0.6.63
 
 ### Nice Smooth
 
-- App icons refresh after installed shortcuts change, and dragging a file keeps Smooth over Explorer after the drop hand-off finishes.
-- Window previews keep the foreground app first when sorting by last used, while tray pins survive programs that change their icon id after a restart.
-- Opening tray quick settings retries icons that were unavailable during startup, and screen readers announce apps asking for attention.
-- Lossless Scaling's full-screen output is treated like a covered game so the bar does not float over the scaled picture.
-- Settings mutations no longer retain a separate full configuration copy at every caller.
+- In the font picker, clear the search and click the gear to manage fonts in Windows. Use Refresh to reload installed families.
+- Front first moves only the active window to the front of its preview group. Other windows keep their relative order.
+- App icons refresh after shortcut changes settle, even if the application ID stays the same (#2396).
+- Smooth checks the Windows taskbar again after a file drag ends, even if its original display was disconnected.
+- Tray pins, labels and order follow apps that use temporary window handles as icon numbers (#1654).
+- Opening Quick settings or the tray asks again for missing icons without disturbing the ones already shown (#1612, #2394).
+- Tray balloons without an owner or a valid icon GUID no longer interrupt real messages (#2402).
+- Ordinary messages received while locked wait until you return. A display waking up on the lock screen does not start their countdown (#2401).
+- Smooth checks for delayed Windows banners again on unlock, leaving interactive alerts available (#2401).
+- After a successful wake rebuild, follow-up display checks no longer repeatedly close panels on unchanged monitors.
+- Smooth leaves modified volume keys to other programs, even if you release Ctrl before the volume key (#1681).
+- Lossless Scaling can fill a screen without the bar appearing over the game (#1480).
+- Screen readers announce when an app needs attention, even without a numeric badge.
 
 ## 0.6.61
 
