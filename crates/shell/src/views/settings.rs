@@ -726,6 +726,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "ai.number",
             "ai.count",
             "ai.detail",
+            "ai.order",
             "ai.warn",
             "ai.history",
         ],
@@ -2335,7 +2336,10 @@ fn ai(l: &mut List) {
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(example_limits(st.today())));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
-        for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
+        let accounts: Vec<_> = smooth_core::usage::placed(&cfg.ai, &st.accounts).collect();
+        let count = accounts.len();
+        let ids = Rc::new(accounts.iter().map(|(p, _)| p.id.clone()).collect::<Vec<_>>());
+        for (i, (p, seat)) in accounts.into_iter().enumerate() {
             let used = p.main(cfg.ai.number, utc(st)).map_or_else(|| p.balance.clone(), |w| limit(&cfg.ai, w.used));
             let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
             let to = |s: Seat| -> Change {
@@ -2344,7 +2348,40 @@ fn ai(l: &mut List) {
                     c.ai.accounts.insert(id.clone(), s);
                 })
             };
-            l.pick(&p.name, &sub, &[(tr("On the bar"), Seat::Bar), (tr("In the panel"), Seat::Panel), (tr("Hidden"), Seat::Hidden)].map(|(n, s)| (n, seat == s, to(s))));
+            let items = [(tr("On the bar"), Seat::Bar), (tr("In the panel"), Seat::Panel), (tr("Hidden"), Seat::Hidden)].map(|(n, s)| (n.to_owned(), seat == s, Act::Set(to(s))));
+            let move_to = |up| {
+                let ids = Rc::clone(&ids);
+                Act::Set(Rc::new(move |c| c.ai.move_account(&ids, i, up)))
+            };
+            let w = items.iter().map(|(n, _, _)| l.ui.p.measure(n, 12.5, 600) + 26.).sum::<f32>().min((l.a.w - 2. * ROW_PAD) * 0.60);
+            let arrows_w = if count > 1 { 72. } else { 0. };
+            if st.edit_limit.as_ref() == Some(&p.id) {
+                let fw = (l.a.w - 2. * ROW_PAD) * 0.5;
+                if let Some(q) = l.row(&p.name, &sub, fw + 76.) {
+                    let cancel = rect(q.right() - 32., q.cy() - 16., 32., 32.);
+                    let save = rect(q.right() - 68., q.cy() - 16., 32., 32.);
+                    let field = rect(q.right() - 76. - fw, q.cy() - 16., fw, 32.);
+                    l.ui.field(field, Field::LimitOpen, r"https://… / C:\…\app.exe", None, 13.);
+                    l.ui.icon_button(save, g::CHECK, tr("Save"), Act::Submit(Field::LimitOpen));
+                    l.ui.icon_button(cancel, g::CLOSE, tr("Cancel"), Act::EditLimit(None));
+                }
+            } else if let Some(q) = l.row(&p.name, &sub, w + arrows_w + 36.) {
+                let seg_x = q.right() - w;
+                let from = l.ui.out.spots.len();
+                let link = rect(seg_x - arrows_w - 36., q.cy() - 16., 32., 32.);
+                if cfg.ai.open.contains_key(&p.id) {
+                    l.ui.chosen(link, 10., 0.16);
+                }
+                l.ui.icon_button(link, g::LINK, tr("Open link"), Act::EditLimit(Some(p.id.clone()))).tip = Some(tr("Open link").into());
+                if i > 0 {
+                    l.ui.icon_button(rect(seg_x - 72., q.cy() - 16., 32., 32.), g::UP, tr("Move up"), move_to(true));
+                }
+                if i + 1 < count {
+                    l.ui.icon_button(rect(seg_x - 36., q.cy() - 16., 32., 32.), g::DOWN, tr("Move down"), move_to(false));
+                }
+                l.ui.segments(rect(seg_x, q.cy() - 17., w, 34.), &items);
+                l.ui.out.spots[from..].iter_mut().for_each(|s| s.detail.clone_from(&p.name));
+            }
             if seat != Seat::Hidden && !p.windows.is_empty() && !cfg.ai.warn {
                 let id = p.id.clone();
                 let on = cfg.ai.recover.contains(&id);
@@ -2533,8 +2570,15 @@ fn about(l: &mut List) {
 }
 
 /// Limits from anywhere, in the format of `usage::own`.
-pub(super) fn details() -> [(&'static str, Detail); 5] {
-    [(tr("Only rings"), Detail::Rings), (tr("Numbers"), Detail::Numbers), (tr("Names too"), Detail::Names), (tr("Icons"), Detail::Icons), (tr("Balance"), Detail::Balance)]
+pub(super) fn details() -> [(&'static str, Detail); 6] {
+    [
+        (tr("Only rings"), Detail::Rings),
+        (tr("Numbers"), Detail::Numbers),
+        (tr("Names too"), Detail::Names),
+        (tr("Icons"), Detail::Icons),
+        (tr("Names and icons"), Detail::Both),
+        (tr("Balance"), Detail::Balance),
+    ]
 }
 
 fn example_limits(today: smooth_core::date::Date) -> String {
@@ -3190,6 +3234,32 @@ mod tests {
         assert_eq!(st.cfg.quick.tiles, [Tile::Sound, Tile::BatterySaver, Tile::Quiet]);
     }
     #[test]
+    fn account_buttons_reorder_the_saved_list_without_changing_the_source() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.accounts = smooth_core::usage::own(r#"[{"name":"First","balance":"$5"},{"name":"Second","balance":"$8"}]"#, "file", 1);
+        st.settings_group = 1;
+        let paint = |st: &State| easel.draw(st, screen(900.), (612., 2200.), |ui| body(ui, Page::Ai)).spots;
+        let spots = paint(&st);
+        let up = spots.iter().find(|s| s.detail == "Second" && s.label == tr("Move up")).unwrap();
+        assert!(spots.iter().all(|s| s.detail != "First" || s.label != tr("Move up")));
+        let Act::Set(change) = &up.act else { panic!() };
+        change(&mut st.cfg);
+        st.cfg.ai.detail = Detail::Both;
+        st.cfg = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!(st.cfg.ai.detail, Detail::Both);
+        assert_eq!(st.cfg.ai.order, ["file#Second", "file#First"]);
+        assert_eq!(st.accounts[0].name, "First");
+        assert!(paint(&st).iter().any(|s| s.detail == "First" && s.label == tr("Move up")));
+        assert!(st.cfg.reset(&reset(Page::Ai).1).ai.order.is_empty());
+        assert!(spots.iter().any(|s| matches!(&s.act, Act::EditLimit(Some(id)) if id == "file#Second")));
+        st.edit_limit = Some("file#Second".into());
+        let edit = paint(&st);
+        assert!(edit.iter().any(|s| matches!(s.act, Act::Submit(Field::LimitOpen))));
+        assert!(edit.iter().any(|s| matches!(s.act, Act::EditLimit(None))));
+        assert!(edit.iter().any(|s| matches!(&s.act, Act::EditLimit(Some(id)) if id == "file#First")));
+    }
+    #[test]
     fn calendar_swatches_apply_to_one_source_without_exposing_private_links() {
         use crate::ui::tests::{screen, state, Easel};
         let (mut st, easel) = (state(), Easel::new());
@@ -3290,6 +3360,7 @@ mod tests {
             "feeds.calendar_colours",
             "ai.sources",
             "ai.accounts",
+            "ai.open",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

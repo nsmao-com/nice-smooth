@@ -1214,6 +1214,7 @@ A click always shows everything = Нажатие всегда открывает
 Only rings = Только кольца
 Numbers = Числа
 Names too = С названиями
+Names and icons = Названия и значки
 Show this island = Показывать этот островок
 Tell me about my limits = Уведомлять о лимитах
 When one is nearly used up, and when it is back = Когда лимит почти исчерпан или восстановлен

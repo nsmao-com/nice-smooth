@@ -160,20 +160,35 @@ impl Plan {
     }
 }
 
-/// Where each account is shown. Unless told otherwise, the first account of each of the first three
-/// services is on the bar.
-pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
+/// New accounts keep discovery order behind the saved ones. Decide which
+/// three services appear on the bar after applying the user's order.
+fn positions<'a>(cfg: &'a Ai, plans: &'a [Plan]) -> impl Iterator<Item = (usize, &'a Plan, Seat)> {
+    let mut ordered: Vec<_> = plans.iter().enumerate().collect();
+    if !cfg.order.is_empty() {
+        ordered.sort_by_key(|(_, p)| cfg.order.iter().position(|id| *id == p.id).unwrap_or(usize::MAX));
+    }
     let mut makers: Vec<&str> = vec![];
-    plans
-        .iter()
-        .map(|p| {
-            let first = !makers.contains(&p.maker.as_str());
-            if first {
-                makers.push(&p.maker);
-            }
-            cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel })
-        })
-        .collect()
+    ordered.into_iter().map(move |(i, p)| {
+        let first = !makers.contains(&p.maker.as_str());
+        if first {
+            makers.push(&p.maker);
+        }
+        let seat = cfg.accounts.get(&p.id).copied().unwrap_or(if first && makers.len() <= 3 { Seat::Bar } else { Seat::Panel });
+        (i, p, seat)
+    })
+}
+
+pub fn placed<'a>(cfg: &'a Ai, plans: &'a [Plan]) -> impl Iterator<Item = (&'a Plan, Seat)> {
+    positions(cfg, plans).map(|(_, p, seat)| (p, seat))
+}
+
+/// Seats in input order for callers that iterate the original readings.
+pub fn seats(cfg: &Ai, plans: &[Plan]) -> Vec<Seat> {
+    let mut seats = vec![Seat::Panel; plans.len()];
+    for (i, _, seat) in positions(cfg, plans) {
+        seats[i] = seat;
+    }
+    seats
 }
 
 /// Keep the newest account metadata, but compare independent limits by their own
@@ -928,6 +943,26 @@ mod tests {
         assert_eq!(seats(&cfg, &all), [Seat::Bar, Seat::Panel, Seat::Bar, Seat::Bar, Seat::Panel]);
         cfg.accounts = [("a".to_string(), Seat::Hidden), ("a2".to_string(), Seat::Bar)].into();
         assert_eq!(seats(&cfg, &all)[..2], [Seat::Hidden, Seat::Bar]);
+    }
+    #[test]
+    fn account_order_survives_refresh_and_keeps_offline_and_hidden_choices() {
+        let p = |id: &str, maker: &str| Plan { id: id.into(), maker: maker.into(), ..Default::default() };
+        let plans = [p("a", "A"), p("b", "B"), p("a2", "A"), p("c", "C"), p("d", "D")];
+        let mut cfg = Ai { order: vec!["a".into(), "offline".into(), "a2".into()], ..Default::default() };
+        cfg.accounts.insert("b".into(), Seat::Hidden);
+        let ids = |cfg: &Ai| placed(cfg, &plans).map(|(p, _)| p.id.clone()).collect::<Vec<_>>();
+        cfg.move_account(&ids(&cfg), 1, true);
+        assert_eq!(cfg.order, ["a2", "offline", "a", "b", "c", "d"]);
+        assert_eq!(seats(&cfg, &plans), [Seat::Panel, Seat::Hidden, Seat::Bar, Seat::Bar, Seat::Panel]);
+        let copy: Ai = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(!Ai::default().refresh_needed(&copy));
+        assert!(copy.refresh_needed(&Ai { magpie: true, ..Ai::default() }));
+        assert_eq!(ids(&copy), ["a2", "a", "b", "c", "d"]);
+        cfg.move_account(&ids(&cfg), 0, true);
+        cfg.move_account(&ids(&cfg), 4, false);
+        assert_eq!(cfg, copy);
+        cfg.move_account(&ids(&cfg), 0, false);
+        assert_eq!(ids(&cfg), ["a", "a2", "b", "c", "d"]);
     }
     #[test]
     fn predicts() {

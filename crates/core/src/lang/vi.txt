@@ -1214,6 +1214,7 @@ A click always shows everything = Một cú nhấp chuột luôn hiển thị m�
 Only rings = Chỉ hiện vòng
 Numbers = Số
 Names too = Kèm tên
+Names and icons = Tên và biểu tượng
 Show this island = Hiển thị tiện ích này
 Tell me about my limits = Báo cho tôi về giới hạn
 When one is nearly used up, and when it is back = Khi sắp hết và khi được đặt lại

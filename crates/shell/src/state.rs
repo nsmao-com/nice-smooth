@@ -206,6 +206,7 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    LimitOpen,
     Name,
     /// What the pill says at rest.
     Words,
@@ -545,6 +546,8 @@ pub enum Act {
     RefreshFonts,
     StyleIsland(Island),
     MagpiePanel,
+    EditLimit(Option<String>),
+    OpenLimit(String),
     MagpieRoutes,
     ApplyRoute(String, String),
     Usage,
@@ -606,8 +609,12 @@ pub struct Timer {
     pub paused: Option<Duration>,
     pub focus: bool,
     pub rounds: Option<FocusRounds>,
+    pub single_break: bool,
 }
 impl Timer {
+    pub fn finished_break(&self) -> bool {
+        !self.focus && self.total > 0 && self.rounds.map_or(self.single_break, |r| r.round == r.count)
+    }
     pub fn round_label(&self) -> Option<String> {
         let r = self.rounds?;
         let phase = if self.paused.is_some() {
@@ -629,24 +636,32 @@ impl Timer {
             let (rounds, focus, seconds) = plan.next(self.focus)?;
             return Some(Timer { rounds: Some(rounds), ..Self::new(seconds, focus) });
         }
-        (self.focus && break_minutes > 0).then(|| Self::new(break_minutes * 60, false))
+        (self.focus && break_minutes > 0).then(|| Timer { single_break: true, ..Self::new(break_minutes * 60, false) })
     }
     pub fn new(secs: i64, focus: bool) -> Timer {
-        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, elapsed: Duration::ZERO, focus, rounds: None }
+        Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, elapsed: Duration::ZERO, focus, rounds: None, single_break: false }
     }
     /// A stopwatch that has been going for so long.
     pub fn up(gone: Duration) -> Timer {
-        Timer { total: 0, ends: Instant::now(), elapsed: gone, paused: None, focus: false, rounds: None }
+        Timer { total: 0, ends: Instant::now(), elapsed: gone, paused: None, focus: false, rounds: None, single_break: false }
     }
     pub fn restart(&mut self) {
         let paused = self.paused.is_some();
-        *self = if self.counts_up() { Self::up(Duration::ZERO) } else { Timer { rounds: self.rounds, ..Self::new(self.total, self.focus) } };
+        *self = if self.counts_up() { Self::up(Duration::ZERO) } else { Timer { rounds: self.rounds, single_break: self.single_break, ..Self::new(self.total, self.focus) } };
         if paused {
             self.paused = Some(Duration::from_secs(self.total as u64));
         }
     }
     pub fn snapshot(&self, at: i64, pause: bool) -> smooth_core::store::KeptTimer {
-        smooth_core::store::KeptTimer { total: self.total, left: self.left().as_millis() as i64, at, paused: pause || self.paused.is_some(), focus: self.focus, rounds: self.rounds }
+        smooth_core::store::KeptTimer {
+            total: self.total,
+            left: self.left().as_millis() as i64,
+            at,
+            paused: pause || self.paused.is_some(),
+            focus: self.focus,
+            rounds: self.rounds,
+            single_break: self.single_break,
+        }
     }
     pub fn counts_up(&self) -> bool {
         self.total == 0
@@ -742,6 +757,7 @@ pub enum To {
     Update,
     /// A timer that is over; whether it was one to focus.
     Timer(bool, Option<FocusRounds>),
+    BreakDone,
     /// Something in the calendar, with the address if it is a video call.
     Event(Option<String>),
 }
@@ -1186,6 +1202,7 @@ pub struct State {
     pub now: i64,
     pub pixel_step: u8,
     pub user: String,
+    pub hide_user: bool,
     /// The typefaces there are, as of when the list was opened.
     pub fonts: Vec<smooth_compose::painter::FontFamily>,
     /// The file of the picture of the account.
@@ -1346,6 +1363,7 @@ pub struct State {
     pub session: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
+    pub edit_limit: Option<String>,
     pub limit_history: smooth_core::usage::history::History,
     pub trend: Option<(u64, bool)>,
     pub found: crate::jobs::Found,
@@ -1581,6 +1599,7 @@ impl State {
             now,
             pixel_step: 0,
             user: String::new(),
+            hide_user: false,
             fonts: vec![],
             user_picture: None,
             apps: vec![],
@@ -1698,6 +1717,7 @@ impl State {
             session: Default::default(),
             habits: Default::default(),
             accounts: vec![],
+            edit_limit: None,
             limit_history: Default::default(),
             trend: None,
             found: Default::default(),
@@ -3190,12 +3210,17 @@ impl State {
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
         picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
     }
+    /// A normal zero is often an idle window. Don't let it mask a sibling's
+    /// download or generate a row forever. Paused and failed zeroes matter.
+    fn task_progress(&self, h: &isize) -> Option<os::tray::Progress> {
+        self.progress.get(h).copied().filter(|p| p.percent > 0 || p.pace != os::tray::Pace::Going)
+    }
     /// How far an app is with something; of several windows the one that will take longest.
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
         if !self.cfg.bar.badges || !self.cfg.bar.progress_marks {
             return None;
         }
-        t.windows.iter().filter_map(|w| self.progress.get(w)).min_by_key(|p| p.percent).copied()
+        t.windows.iter().filter_map(|w| self.task_progress(w)).min_by_key(|p| p.percent)
     }
     /// Reports belong to windows, not apps. Follow taskbar order rather than
     /// sorting by percent: a row must not move underneath an incoming click.
@@ -3207,7 +3232,7 @@ impl State {
         let mut rows = Vec::new();
         for task in &self.tasks {
             for h in &task.windows {
-                let Some(&p) = self.progress.get(h) else { continue };
+                let Some(p) = self.task_progress(h) else { continue };
                 if self.away.contains(h) {
                     continue;
                 }
@@ -4483,7 +4508,12 @@ pub mod tests {
     fn focus_rounds_keep_their_plan_and_stop_after_the_last_break() {
         let mut home = Config::default().home;
         home.break_minutes = 5;
-        assert!(Timer::focus(&home).next(5).unwrap().next(5).is_none());
+        let mut single = Timer::focus(&home).next(5).unwrap();
+        single.restart();
+        assert!(single.finished_break() && single.next(5).is_none());
+        let kept = single.snapshot(100, false);
+        assert!(kept.resume(105).unwrap().single_break);
+        assert!(!Timer::new(300, false).finished_break());
         home.focus_rounds = 3;
         let mut t = Timer::focus(&home);
         for round in 1..=3 {
@@ -4493,6 +4523,7 @@ pub mod tests {
             t.go_on();
             let extension = Timer { rounds: t.rounds, ..Timer::new(300, true) };
             let rest = extension.next(0).unwrap();
+            assert_eq!(rest.finished_break(), round == 3);
             assert_eq!((rest.focus, rest.total, rest.rounds.unwrap().round), (false, 300, round));
             if round == 3 {
                 assert!(rest.next(0).is_none());
@@ -5007,12 +5038,17 @@ pub mod tests {
     fn an_app_shows_the_work_that_will_take_longest() {
         let mut st = with(vec![]);
         let at = |percent| os::tray::Progress { percent, pace: os::tray::Pace::Going };
-        st.progress = [(2, at(98)), (3, at(12)), (9, at(5))].into();
+        st.progress = [(1, at(0)), (2, at(98)), (3, at(12)), (9, at(5))].into();
         let mut of = |windows: &[isize], on| {
             st.cfg.bar.badges = on;
             st.progress(&Task { id: "a".into(), windows: windows.to_vec(), pinned: false }).map(|p| p.percent)
         };
         assert_eq!((of(&[1, 2, 3], true), of(&[1, 2], true), of(&[1], true), of(&[2], false)), (Some(12), Some(98), None, None));
+        st.cfg.bar.badges = true;
+        for pace in [os::tray::Pace::Paused, os::tray::Pace::Failed] {
+            st.progress.insert(1, os::tray::Progress { percent: 0, pace });
+            assert_eq!(st.progress(&Task { id: "a".into(), windows: vec![1, 2], pinned: false }).unwrap().pace, pace);
+        }
     }
     #[test]
     fn a_pinned_profile_is_known_without_a_window() {

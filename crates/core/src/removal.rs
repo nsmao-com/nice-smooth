@@ -116,13 +116,18 @@ impl Entries {
             }
             s
         };
-        let mut best: Vec<(usize, &Entry)> = self.0.iter().map(|k| (score(k), &k.entry)).filter(|e| e.0 > 0).collect();
-        best.sort_by_key(|e| std::cmp::Reverse(e.0));
-        match best[..] {
-            [] => None,
-            [a, b, ..] if a.0 == b.0 && a.1.command != b.1.command => None,
-            [a, ..] => Some(a.1),
+        // Several registry keys can repeat the same command. A disagreement
+        // invalidates this score, but not a better match found later.
+        let (mut highest, mut best) = (0, None);
+        for k in &self.0 {
+            let s = score(k);
+            if s > highest {
+                (highest, best) = (s, Some(&k.entry));
+            } else if s == highest && best.is_some_and(|entry| entry.command != k.entry.command) {
+                best = None;
+            }
         }
+        best
     }
 }
 /// What to ask about: the app, or what goes with it if that is known by another name.
@@ -188,6 +193,22 @@ mod tests {
         // The folder of all programs says nothing about any of them.
         assert_eq!(found(&l, "Paint", r"C:\Program Files\Paint\paint.exe"), None);
         assert_eq!(found(&l, "Paint", ""), None);
+    }
+    #[test]
+    fn duplicate_uninstallers_cannot_hide_a_conflict() {
+        let a = e("Mail", "", "", "a.exe");
+        let b = e("Mail", "", "", "b.exe");
+        let exact = e("Mail", "", r"C:\mail.exe", "c.exe");
+        let mut entries = vec![a.clone(), a.clone(), a];
+        assert_eq!(found(&entries, "Mail", ""), Some("Mail"));
+        entries[2] = b;
+        for _ in 0..3 {
+            assert_eq!(found(&entries, "Mail", ""), None);
+            let mut with_exact = entries.clone();
+            with_exact.push(exact.clone());
+            assert_eq!(Entries::new(with_exact).find("Mail", r"C:\mail.exe"), Some(&exact));
+            entries.rotate_right(1);
+        }
     }
     #[test]
     fn the_word_version_in_every_language() {

@@ -1211,6 +1211,7 @@ A click always shows everything = Egy kattintás mindig mindent megmutat
 Only rings = Csak gyűrűk
 Numbers = Számok
 Names too = Nevek is
+Names and icons = Nevek és ikonok
 Show this island = Ennek a szigetnek a megjelenítése
 Tell me about my limits = Szólj a korlátaimról
 When one is nearly used up, and when it is back = Amikor az egyik majdnem elfogy, és amikor visszatér

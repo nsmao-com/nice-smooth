@@ -34,7 +34,7 @@ fn row_metrics(t: &Toast) -> (f32, f32, f32) {
 pub fn whole(t: &Toast) -> (String, Act) {
     let act = match &t.to {
         To::Preview => Act::EndPreview,
-        To::Sender | To::Timer(..) | To::Event(_) => Act::NoteOpen(t.note.id),
+        To::Sender | To::Timer(..) | To::BreakDone | To::Event(_) => Act::NoteOpen(t.note.id),
         To::Thread(id) => Act::Agent(id.clone()),
         To::DeviceBattery => Act::Open(What::Quick(Quick::Bluetooth)),
         To::LocalSession(key) => Act::LocalSession(key.clone()),
@@ -48,6 +48,7 @@ pub fn whole(t: &Toast) -> (String, Act) {
 pub fn extra(sh: &Shared, t: &Toast) -> Option<(String, &'static str, Act, f32)> {
     let (label, name, act) = match &t.to {
         To::Timer(..) => (format!("+5 {}", tr("min")), tr("Five more minutes"), Act::Snooze),
+        To::BreakDone => (tr("Focus").into(), tr("Focus"), Act::Focus),
         To::Event(Some(link)) => (tr("Join").into(), tr("Join"), Act::Join(link.clone())),
         _ => return None,
     };
@@ -332,6 +333,11 @@ fn corner_card_keeps_text_clear_of_actions() {
     let reminder = card(&sh, &t);
     assert!(reminder.title_y + 20. < reminder.height - 42.);
     assert!(matches!(dismiss(&t), Act::NoteDismiss(1)));
+    t.to = To::BreakDone;
+    assert!(matches!(extra(&sh, &t).unwrap().2, Act::Focus));
+    assert!(matches!(whole(&t).1, Act::NoteOpen(1)));
+    t.to = To::Timer(false, None);
+    assert!(matches!(extra(&sh, &t).unwrap().2, Act::Snooze));
     t.to = To::Preview;
     assert!(matches!((whole(&t).1, dismiss(&t)), (Act::EndPreview, Act::EndPreview)));
 }

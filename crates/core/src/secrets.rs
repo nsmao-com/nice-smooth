@@ -53,8 +53,9 @@ fn address_password(word: &str) -> bool {
 
 /// The beginning of a private key, with something behind it.
 fn private_key(t: &str) -> bool {
-    let Some((_, t)) = t.split_once("-----BEGIN ") else { return false };
-    t.split_once("PRIVATE KEY").is_some_and(|(kind, rest)| kind.len() < 24 && rest.chars().filter(char::is_ascii_alphanumeric).nth(63).is_some())
+    // A PEM bundle often starts with certificates or EC parameters. Count
+    // the payload of each block independently of the blocks around it.
+    t.split("-----BEGIN ").skip(1).any(|block| block.split_once("PRIVATE KEY").is_some_and(|(kind, rest)| kind.len() < 24 && rest.chars().filter(char::is_ascii_alphanumeric).nth(63).is_some()))
 }
 
 /// Letters with digits among them, and not the same few over and over, as in an example.
@@ -136,6 +137,16 @@ mod tests {
         ] {
             assert!(looks_secret(&t), "{t}");
         }
+    }
+    #[test]
+    fn a_private_key_anywhere_in_a_pem_bundle_stays_out_of_history() {
+        let block = |name: &str| format!("-----BEGIN {name}-----\r\n{}\r\n-----END {name}-----\r\n", made("", 82));
+        let cert = block("CERTIFICATE");
+        let params = block("EC PARAMETERS");
+        let key = block(&["EC", "PRIVATE", "KEY"].join(" "));
+        assert!(looks_secret(&format!("{cert}{cert}{key}")));
+        assert!(looks_secret(&format!("{params}{key}{cert}")));
+        assert!(!looks_secret(&format!("{cert}{params}{cert}")));
     }
     #[test]
     fn keeps_everything_else() {

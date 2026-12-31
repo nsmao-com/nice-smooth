@@ -15,7 +15,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 use smooth_platform::stats::{Disk, DriveHeat, Gpu};
-use smooth_platform::tray::{Pace, Progress};
+use smooth_platform::tray::Pace;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -445,8 +445,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
 
 /// The AI accounts on the bar, each with the limit that stands for it.
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, Option<smooth_core::usage::Window>)> {
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| {
+    smooth_core::usage::placed(&st.cfg.ai, &st.accounts).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| {
         if st.cfg.ai.detail == Detail::Balance {
             return (!p.balance.is_empty()).then_some((p, None));
         }
@@ -1096,13 +1095,6 @@ pub(super) fn progress_style(c: &Palette, pace: Pace) -> (Color, &'static str) {
     }
 }
 
-/// A running task with an integer value of zero has no meaningful progress
-/// to draw yet. Keep the normal app mark until it reaches one per cent; paused
-/// and failed tasks still need their explicit zero marker.
-fn show_task_progress(p: Progress) -> bool {
-    p.percent > 0 || !matches!(p.pace, Pace::Going)
-}
-
 fn app_menu(f: &mut Flow, st: &State) {
     let c = f.c;
     f.add(32., |ui, r| {
@@ -1614,15 +1606,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.x += (f.h - 24.0) / 2.0;
                 return;
             }
+            let show_icons = matches!(cfg.detail, Detail::Icons | Detail::Both);
+            let show_names = matches!(cfg.detail, Detail::Names | Detail::Both);
             for (p, w) in on_bar(st) {
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                if cfg.detail == Detail::Icons {
+                if show_icons {
                     f.add(17.0, |ui, r| super::widgets::provider_icon(ui, &p.maker, r.center(17.0, 17.0)));
                     f.gap(4.0);
                 }
                 let Some(w) = w else {
-                    if cfg.detail == Detail::Names {
+                    if show_names {
                         f.text(&p.name, 12.5, 400, c.dim);
                         f.gap(5.0);
                     }
@@ -1633,7 +1627,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let shown = cfg.shown(v);
                 f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
                 f.gap(7.0);
-                if cfg.detail == Detail::Names {
+                if show_names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
@@ -2033,7 +2027,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             } else if alert {
                 ui.p.fill(r.center(36.0, 34.0), 11.0, c.warn.alpha(0.22));
             }
-            if let Some(p) = progress.filter(|p| show_task_progress(*p)) {
+            if let Some(p) = progress {
                 // The dot grows along a line below it. It comes first, since each goes beneath the ones before.
                 let col = match p.pace {
                     Pace::Going => c.accent,
@@ -2789,14 +2783,6 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
-    }
-    #[test]
-    fn zero_running_progress_keeps_the_usual_app_mark() {
-        use super::*;
-        assert!(!show_task_progress(Progress { percent: 0, pace: Pace::Going }));
-        assert!(show_task_progress(Progress { percent: 1, pace: Pace::Going }));
-        assert!(show_task_progress(Progress { percent: 0, pace: Pace::Paused }));
-        assert!(show_task_progress(Progress { percent: 0, pace: Pace::Failed }));
     }
     #[test]
     fn output_rule_offers_one_restore_across_screens_and_drops_obsolete_clicks() {
@@ -3599,7 +3585,7 @@ mod tests {
         let mut st = crate::ui::tests::state();
         st.cfg.ai.count = Count::Used;
         st.accounts = smooth_core::usage::own(r#"[{"name":"First","windows":[{"used":0}]}]"#, "file", 1);
-        for detail in [Detail::Numbers, Detail::Names, Detail::Icons, Detail::Rings] {
+        for detail in [Detail::Numbers, Detail::Names, Detail::Icons, Detail::Both, Detail::Rings] {
             st.cfg.ai.detail = detail;
             let [short, long] = [0., 99.9].map(|used| {
                 st.accounts[0].windows[0].used = used;

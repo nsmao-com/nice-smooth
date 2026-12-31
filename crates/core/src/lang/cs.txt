@@ -1213,6 +1213,7 @@ A click always shows everything = Kliknutí vždy zobrazí vše
 Only rings = Pouze kroužky
 Numbers = Čísla
 Names too = I názvy
+Names and icons = Názvy a ikony
 Show this island = Zobrazovat tento ostrůvek
 Tell me about my limits = Upozorňovat na limity
 When one is nearly used up, and when it is back = Když je některý téměř vyčerpán a když se obnoví

@@ -1213,6 +1213,7 @@ A click always shows everything = Ein Klick zeigt immer alles
 Only rings = Nur Ringe
 Numbers = Zahlen
 Names too = Auch Namen
+Names and icons = Namen und Symbole
 Show this island = Diese Insel anzeigen
 Tell me about my limits = Bei Limits benachrichtigen
 When one is nearly used up, and when it is back = Wenn ein Limit fast leer ist oder sich erneuert

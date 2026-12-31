@@ -277,6 +277,8 @@ pub struct KeptTimer {
     pub at: i64,
     pub paused: bool,
     pub focus: bool,
+    /// A single break has no round plan to distinguish it from a countdown.
+    pub single_break: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rounds: Option<FocusRounds>,
 }
@@ -469,7 +471,7 @@ mod tests {
     }
     #[test]
     fn a_timer_goes_on() {
-        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, rounds: None };
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true, ..Default::default() };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);

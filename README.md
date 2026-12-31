@@ -426,6 +426,20 @@ Use **Refresh** to reread enabled sources, including Magpie, and bypass the five
 Point at the graph for a value and its local time. The line stops at the latest reading; the clock marks the next known reset.
 For longer limits, **Last 5h** zooms in on the same limit. It does not switch accounts or fetch more data.
 
+Under *Settings → AI limits → Accounts*, use the arrows to move accounts up or down.
+The panel keeps accounts from the same provider together, ordered by the first account in each group.
+This changes the display order, not the order in which Magpie routes requests.
+Choose *Display → Names and icons* to see both on the bar.
+
+Click the link icon beside an account, enter an HTTPS address or the full path of an
+existing .exe on a local fixed drive, and press Enter. Click the account heading in the
+limits panel to open it. Clicking a usage bar still shows its history. Clear the field
+and save to remove the link. Usage reports cannot set destinations.
+
+The tick on a limit bar marks the time elapsed in the current period. Green means you have used
+less than an even share, yellow means you are on pace, and red means you are spending faster.
+The colours mean the same thing whether you show the amount used or the amount left.
+
 **Gemini:** Turn on *Settings → AI limits → Gemini · Antigravity Tools* to show the active account's
 five-hour and weekly limits. The switch is off by default. Smooth reads the local cache in
 `%USERPROFILE%\.antigravity_tools` (or `ANTIGRAVITY_TOOLS_HOME`), without signing in or calling Google.

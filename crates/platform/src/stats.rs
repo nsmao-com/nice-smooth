@@ -717,7 +717,7 @@ fn redirected(path: &str) -> bool {
         .any(|prefix| path.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix)) && matches!(path.as_bytes().get(prefix.len()), None | Some(b'\\')))
 }
 
-pub(crate) fn fixed_drive(letter: char) -> bool {
+pub fn fixed_drive(letter: char) -> bool {
     drive_type(letter) == FIXED
 }
 

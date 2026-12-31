@@ -2036,6 +2036,10 @@ impl App {
                     self.dirty |= topic::POWER;
                 }
                 let (look, contrast, cleartype) = (util::system_look(), util::contrast(), util::cleartype());
+                let hide_user = util::hide_user_info();
+                if std::mem::replace(&mut self.st.hide_user, hide_user) != hide_user {
+                    self.dirty |= topic::VIEW;
+                }
                 if (look, contrast, cleartype) != (self.st.look, self.st.contrast, self.st.cleartype) {
                     (self.st.look, self.st.contrast, self.st.cleartype) = (look, contrast, cleartype);
                     self.look();
@@ -4004,7 +4008,7 @@ impl App {
         let pins = st.all_pins();
         let mut owner = HashMap::new();
         for (w, _) in &all {
-            let own = smooth_core::tasks::exact_pin(&w.aumid, &pins, st.shortcuts.iter().chain(&st.pin_links))
+            let own = smooth_core::tasks::window_pin(&w.aumid, &w.exe, &pins, st.shortcuts.iter().chain(&st.pin_links))
                 .or_else(|| smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps))
                 .or_else(|| if w.aumid.is_empty() { smooth_core::tasks::updated_pin(&w.exe, &pins, st.shortcuts.iter().chain(&st.pin_links)) } else { None })
                 .map(str::to_string);
@@ -4877,7 +4881,8 @@ impl App {
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
                 self.st.open_folders.clear();
-                if !self.to.picture_pending {
+                self.st.hide_user = util::hide_user_info();
+                if !self.st.hide_user && !self.to.picture_pending {
                     self.to.picture_pending = true;
                     jobs::user_picture(&self.link);
                 }
@@ -4960,6 +4965,8 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) => {
+                self.st.edit_limit = None;
+                self.st.drafts.remove(&Field::LimitOpen);
                 self.st.drafts.remove(&Field::Find);
                 self.st.sync_accent();
                 let c = &self.st.cfg;
@@ -5624,7 +5631,7 @@ impl App {
             let t: KeptTimer = store::load(&kept);
             if let Some(t) = t.resume(util::now()) {
                 let left = Duration::from_millis(t.left as u64);
-                let mut timer = Timer { total: t.total, paused: Some(left), focus: t.focus, rounds: t.rounds, ..Timer::up(Duration::ZERO) };
+                let mut timer = Timer { total: t.total, paused: Some(left), focus: t.focus, rounds: t.rounds, single_break: t.single_break, ..Timer::up(Duration::ZERO) };
                 if !t.paused {
                     timer.go_on();
                 }
@@ -5782,7 +5789,11 @@ impl App {
             body = tr("Meanwhile: {}").replace("{}", &missed);
             self.st.tab = Tab::Notes;
         }
-        self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, To::Timer(t.focus, t.rounds));
+        if t.finished_break() {
+            self.say_long(tr("Time is up"), &format!("{} · {body}", tr("Break")), To::BreakDone);
+        } else {
+            self.say_long(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &body, To::Timer(t.focus, t.rounds));
+        }
         self.timer_changed();
     }
 
@@ -6085,7 +6096,14 @@ impl App {
                 self.after(Tick::Limits, 0);
             }
         }
-        if was.ai != now.ai {
+        if was.ai.history != now.ai.history {
+            if !now.ai.history {
+                self.st.limit_history = Default::default();
+                self.st.trend = None;
+            }
+            self.unsaved.limit_history = true;
+        }
+        if was.ai.refresh_needed(&now.ai) {
             jobs::LIMITS.next();
             if was.ai.sources != now.ai.sources {
                 jobs::forget_limit_pages(&now.ai.sources);
@@ -6093,13 +6111,6 @@ impl App {
                 self.st.accounts.retain(|p| !removed.contains(&p.id));
                 self.used_up.retain(|(id, _, _), _| !removed.contains(id));
                 self.dirty |= topic::LIMITS;
-            }
-            if was.ai.history != now.ai.history {
-                if !now.ai.history {
-                    self.st.limit_history = Default::default();
-                    self.st.trend = None;
-                }
-                self.unsaved.limit_history = true;
             }
             for (disabled, prefix) in [(was.ai.gemini && !now.ai.gemini, "gemini:"), (was.ai.opencode && !now.ai.opencode, "opencode:")] {
                 if disabled {

@@ -1212,6 +1212,7 @@ A click always shows everything = クリックするとすべて表示します
 Only rings = リングのみ
 Numbers = 数字
 Names too = 名前も
+Names and icons = 名前とアイコン
 Show this island = このアイランドを表示
 Tell me about my limits = 利用枠を知らせる
 When one is nearly used up, and when it is back = 残りわずかになったときと、リセットされたときに知らせます

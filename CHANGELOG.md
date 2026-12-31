@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.74
+
+### Nice Smooth
+
+- Ordinary Microsoft Edge profile windows now use the existing pinned browser button. Separately pinned profiles and installed web apps keep their own buttons (#2471).
+- Start no longer picks an uninstaller when equally good matches disagree, even if the first two registry entries are duplicates (upstream PR #2472).
+- With Skip secrets enabled, copying a certificate bundle with a private key after a certificate or EC parameters no longer adds it to clipboard history (upstream PR #2473).
+- In AI limits → Display, show account names and icons together on the bar (upstream PR #2474).
+- Use the arrows in AI limits → Accounts to put your most important accounts first. This does not change routing in Magpie (upstream PR #2476).
+- The tick on each AI limit bar shows your pace: green for slower than budgeted, yellow for on pace and red for faster (upstream PR #2478).
+- Set a link beside an AI account to open an HTTPS page or a local program from the card heading. Click the usage bars to see trends as before (upstream PR #2475).
+- After the last break, click Focus in the alert to start another session. Ordinary countdowns still offer five more minutes (upstream PR #2390).
+- Start respects the Windows setting to hide your account picture and name. The account button still opens your settings (upstream PR #2317).
+- An idle window reporting 0% no longer hides another window’s download on a grouped button or lingers in Progress. Paused and failed jobs still show up at zero (#2366).
+
 ## 0.6.73
 
 ### Nice Smooth

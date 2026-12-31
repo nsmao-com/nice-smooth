@@ -600,6 +600,27 @@ pub fn pinned_as<'a, 's>(app: &'a str, pins: &'a [String], shortcuts: impl IntoI
     exact_pin(app, pins, shortcuts).unwrap_or(app)
 }
 
+/// Prefer an explicit profile pin. Only ordinary stable Edge profiles can
+/// borrow the browser pin: installed sites append their own ID to the suffix.
+pub fn window_pin<'a, 's>(id: &str, exe: &str, pins: &'a [String], shortcuts: impl Iterator<Item = &'s Shortcut> + Clone) -> Option<&'a str> {
+    if let Some(pin) = exact_pin(id, pins, shortcuts.clone()) {
+        return Some(pin);
+    }
+    const PREFIX: &str = "MSEdge.UserData.";
+    if !id.get(..PREFIX.len())?.eq_ignore_ascii_case(PREFIX) || !exe.rsplit(['\\', '/']).next()?.eq_ignore_ascii_case("msedge.exe") {
+        return None;
+    }
+    let suffix = &id[PREFIX.len()..];
+    if !suffix.eq_ignore_ascii_case("Default") {
+        let (profile, number) = suffix.split_at_checked("Profile".len())?;
+        let digits = number.strip_prefix(' ').unwrap_or(number);
+        if !profile.eq_ignore_ascii_case("Profile") || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    exact_pin("MSEdge", pins, shortcuts).or_else(|| pins.iter().find(|p| p.eq_ignore_ascii_case(exe)).map(String::as_str))
+}
+
 /// An explicit window ID can name a dropped profile link that isn't in
 /// Start or Explorer's pins. Check it before falling back to a shared exe.
 pub fn exact_pin<'a, 's>(app: &str, pins: &'a [String], shortcuts: impl IntoIterator<Item = &'s Shortcut>) -> Option<&'a str> {
@@ -973,6 +994,32 @@ mod tests {
         for (id, app) in [("Browser", "Browser"), ("BrowserBeta", "Browser"), ("BrowserBeta.Profile1", "Browser"), ("", "Browser"), ("Browser.Profile1", ""), ("é", "x")] {
             assert!(!is_profile(id, app), "{id} {app}");
         }
+    }
+    #[test]
+    fn ordinary_edge_windows_share_the_saved_browser_button() {
+        let pins = ["MSEdge".to_string()];
+        let exe = r"C:\Edge\msedge.exe";
+        let id = "MSEdge.UserData.Profile1";
+        let resolve = |id: &str| window_pin(id, exe, &pins, std::iter::empty()).unwrap().to_owned();
+        let mut order = vec![];
+        let list = arrange(&mut order, &pins, &[(21, resolve(id)), (18, resolve(id))], &[]);
+        assert_eq!(list, [Task { id: pins[0].clone(), windows: vec![21, 18], pinned: true }]);
+        assert_eq!(arrange(&mut order, &pins, &[], &[]), [Task { id: pins[0].clone(), windows: vec![], pinned: true }]);
+        assert_eq!(resolve("msedge.userdata.profile 2"), pins[0]);
+        assert_eq!(resolve("MSEdge.UserData.Default"), pins[0]);
+        for other in
+            ["MSEdge.UserData.Profile1.site", "MSEdge.UserData.Profile", "MSEdge.UserData.Profile1x", "MSEdge.UserData.Default.site", "MSEdgeBeta.UserData.Profile1", "Chrome.UserData.Profile1"]
+        {
+            assert_eq!(window_pin(other, exe, &pins, std::iter::empty()), None);
+        }
+        assert_eq!(window_pin(id, "msedgewebview2.exe", &pins, std::iter::empty()), None);
+        assert_eq!(window_pin(id, exe, &[], std::iter::empty()), None);
+        assert_eq!(window_pin(id, exe, &[exe.into()], std::iter::empty()), Some(exe));
+        let links = ["MSEdge", id].map(|key| Shortcut { id: key.into(), file: format!("{key}.lnk"), ..Default::default() });
+        let pins = [links[0].file.clone(), links[1].file.clone()];
+        assert_eq!(window_pin(id, exe, &pins, links.iter()), Some(links[1].file.as_str()));
+        assert_eq!(window_pin(id, exe, &pins[..1], links.iter()), Some(links[0].file.as_str()));
+        assert_eq!(window_pin(id, exe, &["MSEdge".into(), id.into()], links.iter()), Some(id));
     }
     #[test]
     fn icons_are_files_with_a_number() {

@@ -212,6 +212,49 @@ fn open_target(tools: &Tools, target: &str) -> bool {
     util::open(target)
 }
 
+/// A card can open one destination, never an argument string. Recheck at
+/// click time in case the settings file changed or a program was removed.
+fn limit_target(target: &str, local_file: impl FnOnce(char, &str) -> bool) -> bool {
+    if target.contains(['"', '<', '>']) || target.contains(char::is_control) {
+        return false;
+    }
+    if target.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) {
+        let authority = target[8..].split(['/', '?', '#']).next().unwrap_or_default();
+        return !target.contains(['\\', ' ']) && !authority.contains('@') && smooth_core::search::as_url(target).is_some();
+    }
+    let [drive, b':', b'\\', ..] = target.as_bytes() else { return false };
+    drive.is_ascii_alphabetic() && !target[3..].contains([':', '/', '*', '?', '|']) && target.to_ascii_lowercase().ends_with(".exe") && local_file(char::from(drive.to_ascii_uppercase()), target)
+}
+
+fn can_open_limit(target: &str) -> bool {
+    limit_target(target, |drive, path| stats::fixed_drive(drive) && std::path::Path::new(path).is_file())
+}
+
+#[test]
+fn limit_cards_accept_only_https_or_one_existing_local_program() {
+    let valid = |s| limit_target(s, |drive, p| drive == 'C' && p == r"C:\Program Files\Client.exe");
+    assert!(valid("https://example.org/billing?view=week") && valid(r"C:\Program Files\Client.exe"));
+    for s in [
+        "http://example.org",
+        "https:///missing",
+        "https://name:pass@example.org",
+        "https://example.org/ --arg",
+        "https://example.org/\"x",
+        "file:///c:/app.exe",
+        "ms-settings:display",
+        r"\\host\share\p.exe",
+        r"\\?\C:\tool.exe",
+        r"C:\tool.exe:stream.exe",
+        r"C:\run.bat",
+        r"C:\tool.exe --arg",
+        "app.exe",
+        "",
+    ] {
+        assert!(!limit_target(s, |_, _| true), "{s}");
+    }
+    assert!(!valid(r"C:\missing.exe"));
+}
+
 /// Whether an entry of a menu is done at once, without a window or a panel that would want the keyboard.
 fn brings_nothing(a: &Act) -> bool {
     matches!(
@@ -929,7 +972,7 @@ impl App {
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
-                let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && matches!(t.to, To::Timer(true, _) | To::Timer(_, Some(_))));
+                let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && matches!(t.to, To::BreakDone | To::Timer(true, _) | To::Timer(_, Some(_))));
                 self.dismiss(id);
                 match note {
                     _ if home => self.open(What::Home, Some(at.monitor), None),
@@ -1403,6 +1446,27 @@ impl App {
                 self.reload_fonts();
                 self.gfx.shared.set_family(&self.st.cfg.look.font);
             }
+            Act::EditLimit(id) => {
+                self.set_field(None);
+                self.show_focus(None);
+                self.st.drafts.remove(&Field::LimitOpen);
+                self.st.edit_limit = id;
+                if let Some(id) = &self.st.edit_limit {
+                    let mut draft = TextBox::new(self.st.cfg.ai.open.get(id).map_or("", String::as_str));
+                    draft.select_all();
+                    self.st.drafts.insert(Field::LimitOpen, draft);
+                    self.set_field(Some(Field::LimitOpen));
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::OpenLimit(id) => {
+                let Some(target) = self.st.cfg.ai.open.get(&id).cloned() else { return };
+                if can_open_limit(&target) {
+                    self.act(Act::Url(target), at);
+                } else {
+                    self.say(tr("That did not work"), tr("Open link"));
+                }
+            }
             Act::MagpiePanel => {
                 if self.st.cfg.ai.magpie {
                     self.close(false);
@@ -1665,7 +1729,7 @@ impl App {
         self.timer(Timer::new(secs, false));
     }
     fn clear_timer_alert(&mut self) {
-        if self.st.toast.take_if(|t| matches!(t.to, To::Timer(..))).is_some() {
+        if self.st.toast.take_if(|t| matches!(t.to, To::Timer(..) | To::BreakDone)).is_some() {
             self.cancel(Tick::StopRing);
             audio::silence_ring();
             self.dirty |= topic::NOTES;
@@ -1698,7 +1762,7 @@ impl App {
         if self.st.reading().is_none() {
             self.st.reading_id = None;
         }
-        if let Some(Toast { to: To::Timer(..), .. }) = self.st.toast.take_if(|t| t.note.id == id) {
+        if let Some(Toast { to: To::Timer(..) | To::BreakDone, .. }) = self.st.toast.take_if(|t| t.note.id == id) {
             self.cancel(Tick::StopRing);
             audio::silence_ring();
         }
@@ -1971,6 +2035,28 @@ impl App {
                 } else if !path.is_empty() {
                     self.say(tr("There is no such file"), "");
                 }
+            }
+            Field::LimitOpen => {
+                let Some(id) = self.st.edit_limit.clone() else { return };
+                if self.composing() || !self.st.accounts.iter().any(|p| p.id == id) {
+                    return;
+                }
+                let target = text.trim_matches('"');
+                if !target.is_empty() && !can_open_limit(target) {
+                    self.say(if target.contains("://") { tr("Only addresses that start with https:// work") } else { tr("There is no such file") }, r"https://… / C:\…\app.exe");
+                    return;
+                }
+                self.set_field(None);
+                self.st.edit_limit = None;
+                self.st.drafts.remove(&f);
+                self.set(|c| {
+                    if target.is_empty() {
+                        c.ai.open.remove(&id);
+                    } else {
+                        c.ai.open.insert(id, target.into());
+                    }
+                });
+                self.dirty |= topic::VIEW;
             }
             Field::Limits => {
                 let from = crate::jobs::limit_source(&text);

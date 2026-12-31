@@ -50,6 +50,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let scroll: f32 = val("scroll").and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         st.settings_group = val("group").and_then(|s| s.parse().ok()).unwrap_or(0);
+        st.hide_user = has("hide-user");
         st.cleartype = val("cleartype").map_or_else(os::util::cleartype, |v| v == "on");
         if has("12h") {
             st.cfg.general.clock = smooth_core::config::Clock::H12;
@@ -59,6 +60,10 @@ pub fn run(args: &[String]) -> Result<()> {
                 Some(c) => st.cfg = c,
                 None => eprintln!("no such setting: {change}"),
             }
+        }
+        if let Some(id) = val("edit-limit") {
+            st.edit_limit = Some(id.into());
+            st.drafts.insert(Field::LimitOpen, TextBox::new(st.cfg.ai.open.get(id).map_or("", String::as_str)));
         }
         for (d, t) in st.stats.disks.iter_mut().zip(args.iter().filter_map(|a| a.strip_prefix("celsius=")?.parse::<i16>().ok())) {
             d.heat = Some(std::sync::Arc::new(os::stats::DriveHeat { celsius: t, warning: None, critical: None, sensors: vec![(0, t)] }));
@@ -959,6 +964,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.toast = Some(t);
                 What::Note
             }
+        }
+        "note-break" => {
+            let mut toast = over(st);
+            toast.to = To::BreakDone;
+            toast.note.body = format!("{} · {}", tr("Break"), smooth_core::i18n::exact(300));
+            st.toast = Some(toast);
+            What::Note
         }
         "note-over" => {
             st.toast = Some(over(st));

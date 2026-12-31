@@ -723,6 +723,10 @@ pub fn idle_seconds() -> u32 {
     unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(input) / 1000
 }
 
+pub fn hide_user_info() -> bool {
+    reg_u32(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Start", "HideUserInformation") == Some(1)
+}
+
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {

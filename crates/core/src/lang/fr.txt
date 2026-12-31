@@ -1210,6 +1210,7 @@ A click always shows everything = Un clic affiche toujours tout
 Only rings = Anneaux seuls
 Numbers = Chiffres
 Names too = Avec noms
+Names and icons = Noms et icônes
 Show this island = Afficher cet îlot
 Tell me about my limits = M'alerter sur mes limites
 When one is nearly used up, and when it is back = Quand une limite approche ou se réinitialise

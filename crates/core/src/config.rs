@@ -113,7 +113,7 @@ choice!(
 );
 choice!(
     /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names, Icons, Balance }
+    Detail { Rings, Numbers, Names, Icons, Balance, Both }
 );
 choice!(
     /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
@@ -1988,6 +1988,10 @@ pub struct Ai {
     pub warn: bool,
     /// By account. For the others see `usage::seats`.
     pub accounts: BTreeMap<String, Seat>,
+    /// Presentation only; never changes the order in which providers are queried.
+    pub order: Vec<String>,
+    /// Only user-configured destinations, never supplied by a usage report.
+    pub open: BTreeMap<String, String>,
 }
 
 impl General {
@@ -2474,10 +2478,43 @@ impl Default for Ai {
             detail: Detail::Rings,
             warn: true,
             accounts: BTreeMap::new(),
+            order: vec![],
+            open: BTreeMap::new(),
         }
     }
 }
 impl Ai {
+    /// Changing how existing samples are displayed must not cancel a provider
+    /// read or start another network request.
+    pub fn refresh_needed(&self, next: &Self) -> bool {
+        self.t3 != next.t3
+            || self.claude != next.claude
+            || self.codex != next.codex
+            || self.gemini != next.gemini
+            || self.opencode != next.opencode
+            || self.magpie != next.magpie
+            || self.live != next.live
+            || self.sources != next.sources
+            || self.warn != next.warn
+            || self.recover != next.recover
+    }
+
+    /// Keep unavailable accounts in their saved slots when a provider is offline.
+    pub fn move_account(&mut self, visible: &[String], i: usize, up: bool) {
+        let Some(j) = i.checked_add_signed(if up { -1 } else { 1 }) else { return };
+        let (Some(a), Some(b)) = (visible.get(i), visible.get(j)) else { return };
+        let mut order = Vec::new();
+        for id in self.order.iter().chain(visible) {
+            if !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        let pos = |id| order.iter().position(|k| k == id).unwrap();
+        let pair = (pos(a), pos(b));
+        order.swap(pair.0, pair.1);
+        self.order = order;
+    }
+
     /// A percentage, not a fraction. Reserve 0 and 100 for actual endpoints.
     pub fn limit_number(&self, used: f32) -> String {
         let used = used.clamp(0.0, 100.0);

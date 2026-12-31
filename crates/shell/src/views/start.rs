@@ -384,17 +384,24 @@ pub fn draw(ui: &mut Ui) {
     let sz = (bw - 4.0).max(0.);
     let me = foot.cut_left((foot.w - bw * n).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
-    let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
-    match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
-        Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
-        None => {
-            ui.p.fill(pic, 15.0, c.accent);
-            let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
-            ui.center(&initial, pic, 13.5, 600, c.on_accent);
+    let hit_w = if st.hide_user {
+        ui.p.fill(pic, 15., c.track);
+        ui.p.icon(g::PERSON, pic, 16., c.text);
+        pic.w.min(me.w)
+    } else {
+        let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
+        match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
+            Some(b) => ui.p.image(&b, pic, 15.0, 1.0),
+            None => {
+                ui.p.fill(pic, 15.0, c.accent);
+                let initial: String = name.chars().next().unwrap_or('S').to_uppercase().collect();
+                ui.center(&initial, pic, 13.5, 600, c.on_accent);
+            }
         }
-    }
-    ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(0.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+        ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
+        (pic.w + 18. + ui.p.measure(name, 13., 600)).min(me.w)
+    };
+    ui.spot(rect(me.x, me.y, hit_w, me.h).inset(0., 1.), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in buttons {
         let b = foot.cut_right(bw);
         ui.icon_button(b.center(sz, sz), gl, l, act);
@@ -1010,6 +1017,21 @@ mod tests {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
 
+    #[test]
+    fn private_start_keeps_only_the_account_button() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        let e = Easel::new();
+        let account = |st: &State| e.draw(st, screen(768.), (640., 540.), draw).spots.into_iter().find(|s| matches!(&s.act, Act::Url(u) if u=="ms-settings:yourinfo")).unwrap();
+        st.user = "Example Person".into();
+        let named = account(&st);
+        assert!(named.r.w > 30. && named.r.w < 260.);
+        st.cfg.general.name = "Nickname".into();
+        st.hide_user = true;
+        let hidden = account(&st);
+        assert_eq!((hidden.r.x, hidden.r.w), (named.r.x, 30.));
+        assert_eq!(hidden.label, tr("Account settings"));
+    }
     #[test]
     fn this_pc_works_independently_of_personal_folders_and_remains_searchable() {
         use crate::ui::tests::{screen, Easel};

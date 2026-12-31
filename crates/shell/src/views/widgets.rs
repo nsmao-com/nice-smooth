@@ -6,7 +6,7 @@ use smooth_core::config::{Count, DiskShows, Island, Seat, Units};
 use smooth_core::date::{Date, DAY};
 use smooth_core::feeds::air_level;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
-use smooth_core::usage::{history, seats, Plan, Window};
+use smooth_core::usage::{history, placed, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::stats::{By, Disk, DriveHeat, Gpu};
@@ -731,7 +731,7 @@ pub fn window_name(w: &Window) -> String {
 }
 /// The accounts of the panel.
 fn plans(st: &State) -> impl Iterator<Item = &Plan> {
-    st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 != Seat::Hidden).map(|x| x.0)
+    placed(&st.cfg.ai, &st.accounts).filter(|x| x.1 != Seat::Hidden).map(|x| x.0)
 }
 const GAP: f32 = 10.0;
 const HEAD: f32 = 30.0;
@@ -895,6 +895,13 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
     let mut q = r.inset(15.0, 13.0);
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
+    if let Some(target) = st.cfg.ai.open.get(&p.id) {
+        let head = h;
+        ui.p.icon(g::LINK, h.cut_right(22.).center(18., 18.), 13., c.accent);
+        let link = ui.spot(head, tr("Open link"), 6., Act::OpenLimit(p.id.clone()));
+        link.detail.clone_from(&p.name);
+        link.tip = Some(target.split(['?', '#']).next().unwrap_or_default().into());
+    }
     provider_icon(ui, &p.maker, h.cut_left(22.0));
     h.cut_left(9.0);
     if now - p.seen > 1800 {
@@ -953,7 +960,12 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan, days: &[(Date, Option<f64>)]) {
         // Where an even pace would be by now.
         if let Some(g) = w.gone(now) {
             let x = bar.x + bar.w * st.cfg.ai.shown(g);
-            ui.p.fill(rect(x.clamp(bar.x + 1.0, bar.right() - 3.0), bar.y - 2.0, 2.0, 11.0), 1.0, c.text.alpha(0.55));
+            let d = v - g;
+            let t = (d.abs() / 0.25).clamp(0., 1.);
+            let color = c.warn.mix(if d <= 0. { c.good } else { c.bad }, t);
+            let m = rect(x.clamp(bar.x + 1., bar.right() - 3.), bar.y - 2., 2., 11.);
+            ui.p.stroke(rect(m.x - 0.5, m.y - 0.5, m.w + 1., m.h + 1.), 1.5, 1., c.solid);
+            ui.p.fill(m, 1., color);
         }
         if open {
             trend(ui, q.cut_top(TREND), &trend_plot(st, key, &w, now, zoom), key, zoom);
@@ -1954,6 +1966,12 @@ mod tests {
         let paint = |st: &State| easel.draw(st, ctx, (340., plans_height(st)), |ui| body(ui, &What::Widget(Island::Ai))).spots;
         let height = plans_height(&st);
         assert_eq!(paint(&st).iter().filter(|s| matches!(s.act, Act::Trend(_, false))).count(), 2);
+        assert!(!paint(&st).iter().any(|s| matches!(s.act, Act::OpenLimit(_))));
+        st.cfg.ai.open.insert("A".into(), "https://example.org/billing?tab=usage".into());
+        let spots = paint(&st);
+        let link = spots.iter().find(|s| matches!(&s.act, Act::OpenLimit(id) if id == "A")).unwrap();
+        assert_eq!(link.tip.as_deref(), Some("https://example.org/billing"));
+        assert!(spots.iter().filter(|s| matches!(s.act, Act::Trend(..))).all(|s| s.r.y >= link.r.bottom()));
         st.trend = Some((key, false));
         assert_eq!(plans_height(&st), height + TREND);
         let open = paint(&st);
@@ -2097,6 +2115,10 @@ mod tests {
         }
         assert_eq!(st.progress_rows(1).len(), 7);
         assert!(shown(&st, &mut ctx, None));
+        assert_eq!(st.progress_rows(2).len(), 1);
+        st.progress.insert(9, Progress { percent: 0, pace: Pace::Going });
+        assert!(st.progress_rows(2).is_empty());
+        st.progress.insert(9, Progress { percent: 1, pace: Pace::Going });
         assert_eq!(st.progress_rows(2).len(), 1);
         let bounds = size(&st, ctx, &what);
         let (area, total) = easel.draw(&st, ctx, bounds, |ui| draw(ui, &what)).body.unwrap();

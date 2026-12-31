@@ -1212,6 +1212,7 @@ A click always shows everything = 按一下一律會顯示全部
 Only rings = 只有圓環
 Numbers = 數字
 Names too = 加上名稱
+Names and icons = 名稱和圖示
 Show this island = 顯示這個區塊
 Tell me about my limits = 額度通知
 When one is nearly used up, and when it is back = 額度即將用完及恢復時通知
