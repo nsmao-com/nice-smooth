@@ -585,6 +585,7 @@ Peek at desktop = Náhled plochy
 Current desktop = Tato plocha
 Click the edge to show the bar = Zobrazit lištu kliknutím na okraj
 Keep the clock visible = Nechat hodiny viditelné
+Kept island background opacity = Krytí pozadí ponechaných ostrůvků
 Categories = Kategorie
 Productivity = Produktivita
 Communication = Komunikace

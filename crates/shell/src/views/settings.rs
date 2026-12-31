@@ -403,6 +403,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.fullscreen_edge",
             "bar.keep_clock",
             "bar.keep_visible",
+            "bar.kept_opacity",
             "bar.line",
             "bar.reserve_space",
             "bar.native_edge",
@@ -979,6 +980,9 @@ fn bar(l: &mut List) {
     if !cfg.bar.split && (cfg.bar.hide != Hide::Never || st.choice().iter().any(|d| cfg.bar.hide_on(&d.key) != Hide::Never)) {
         l.toggle(tr("Click the edge to show the bar"), "", cfg.bar.click_edge, |c| c.bar.click_edge ^= true);
         keep_visible(l, None);
+        if st.pal.edge.is_none() && (cfg.bar.keep_clock || !cfg.bar.keep_visible.is_empty() || cfg.bar.screens.values().any(|s| s.keep_visible.as_ref().is_some_and(|v| !v.is_empty()))) {
+            l.amount(tr("Kept island background opacity"), &percent(cfg.bar.kept_opacity), cfg.bar.kept_opacity as f32 / 100.0, Slide::KeptOpacity);
+        }
         if cfg.status.shows(Symbol::Clock) {
             l.toggle(tr("Keep the clock visible"), tr("Except over full-screen apps"), cfg.bar.keep_clock, |c| c.bar.keep_clock ^= true);
         }

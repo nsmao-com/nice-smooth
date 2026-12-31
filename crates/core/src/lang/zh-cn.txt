@@ -584,6 +584,7 @@ Peek at desktop = 临时预览桌面
 Current desktop = 当前桌面
 Click the edge to show the bar = 点击屏幕边缘才显示任务栏
 Keep the clock visible = 隐藏任务栏时保留时钟
+Kept island background opacity = 保留区域的背景不透明度
 Categories = 分类
 Productivity = 办公效率
 Communication = 沟通协作

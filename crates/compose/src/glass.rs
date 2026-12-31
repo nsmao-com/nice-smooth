@@ -140,7 +140,7 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    bare: Cell<bool>,
+    background_opacity: Cell<f32>,
     shadow_opacity: Cell<f32>,
     lifted: Cell<f32>,
     fade_until: Cell<Option<Instant>>,
@@ -222,7 +222,7 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            bare: Cell::new(false),
+            background_opacity: Cell::new(1.0),
             shadow_opacity: Cell::new(1.0),
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
@@ -414,15 +414,20 @@ impl Glass {
     }
     /// A bare island has no shadow. Otherwise the shadow can fade independently of the glass.
     pub fn bare_with_shadow(&self, on: bool, shadow: f32, time: Duration) -> Result<()> {
-        let target = if on { 0.0 } else { shadow.clamp(0.0, 1.0) };
+        self.background(if on { 0.0 } else { 1.0 }, shadow, time)
+    }
+    /// Leave content and hit targets alone while the glass fades.
+    pub fn background(&self, opacity: f32, shadow: f32, time: Duration) -> Result<()> {
+        let opacity = opacity.clamp(0.0, 1.0);
+        let target = (shadow * opacity).clamp(0.0, 1.0);
         if self.shadow_opacity.replace(target) != target {
             fade(&self.shadow, None, target, time, Duration::ZERO)?;
         }
-        if self.bare.replace(on) == on {
+        if self.background_opacity.replace(opacity) == opacity {
             return Ok(());
         }
         let parts: [Visual; 3] = [self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
-        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+        parts.iter().try_for_each(|v| fade(v, None, opacity, time, Duration::ZERO))
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {

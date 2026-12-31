@@ -235,6 +235,7 @@ pub enum Slide {
     BorderWidth,
     Colour,
     BarShadow,
+    KeptOpacity,
     PreviewDelay,
     PreviewSize,
     HideDelay(Option<String>),

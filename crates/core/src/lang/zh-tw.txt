@@ -584,6 +584,7 @@ Peek at desktop = 暫時預覽桌面
 Current desktop = 目前桌面
 Click the edge to show the bar = 按一下螢幕邊緣才顯示工作列
 Keep the clock visible = 隱藏工作列時保留時鐘
+Kept island background opacity = 保留區域的背景不透明度
 Categories = 分類
 Productivity = 生產力
 Communication = 通訊協作

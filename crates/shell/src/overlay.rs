@@ -184,6 +184,17 @@ impl Side {
             Side::Level { .. } | Side::Panel | Side::Gone => false,
         }
     }
+    fn kept_background(self, st: &State, monitor: isize, i: Island) -> f32 {
+        if !matches!(self, Side::Kept(_) | Side::Clock) || !self.shows(i) || st.pal.edge.is_some() {
+            return 1.;
+        }
+        // Temporary news and controls need a legible background even when
+        // the user normally keeps a transparent pill on this monitor.
+        if i == Island::Pill && !matches!(st.pill(monitor), Pill::Idle | Pill::Media) {
+            return 1.;
+        }
+        st.cfg.bar.kept_opacity as f32 / 100.
+    }
 }
 
 /// A wheel gesture belongs to the icon under the pointer, not the first
@@ -657,7 +668,14 @@ impl Overlay {
                 // A panel, a message that is higher than the strip and what hangs on the pointer have glass of their own.
                 let flat = matches!(s.what, What::Island(_)) && s.rect.h <= views::bar::pill_rest(st) && held != Some(*i);
                 let shadow = if matches!(s.what, What::Island(_)) { st.cfg.bar.shadow as f32 / 100.0 } else { 1.0 };
-                s.glass.bare_with_shadow(whole && flat, shadow, time)?;
+                let opacity = if whole && flat {
+                    0.
+                } else if flat {
+                    self.side.kept_background(st, self.m.id, *i)
+                } else {
+                    1.
+                };
+                s.glass.background(opacity, shadow, time)?;
             }
         }
         Ok(())
@@ -2621,6 +2639,7 @@ mod tests {
         st.bars = vec![1];
         st.monitor = 1;
         st.cfg.bar.toggle_keep(Island::Apps);
+        st.cfg.bar.kept_opacity = 0;
         let m = Monitor { id: 1, name: String::new(), x: -28000, y: 0, w: 1440, h: 900, scale: 1.5, primary: true };
         let mut s = Overlay::new(&easel.gfx, &st, &m, true, true)?;
         let motion = Motion::default();
@@ -2934,6 +2953,13 @@ mod tests {
         let scene = Scene { kept: Side::kept(&st, 1), ..away };
         let side = Side::of(scene);
         assert!(side.shows(Island::Apps) && side.shows(Island::Status) && !side.shows(Island::Pill));
+        st.cfg.bar.kept_opacity = 35;
+        assert_eq!(side.kept_background(&st, 1, Island::Apps), 0.35);
+        assert_eq!(Side::Clock.kept_background(&st, 1, Island::Clock), 0.35);
+        assert_eq!(Side::Here.kept_background(&st, 1, Island::Apps), 1.);
+        assert_eq!(Side::Pill.kept_background(&st, 1, Island::Pill), 1.);
+        st.cfg.bar.kept_opacity = 0;
+        assert_eq!(side.kept_background(&st, 1, Island::Status), 0.);
         assert!(Side::of(Scene { news: true, ..scene }).shows(Island::Pill));
         assert_eq!(Side::of(Scene { used: true, ..scene }), Side::Here);
         st.cfg.bar.split = true;

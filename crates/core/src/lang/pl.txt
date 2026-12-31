@@ -584,6 +584,7 @@ Peek at desktop = Podejrzyj pulpit
 Current desktop = Bieżący
 Click the edge to show the bar = Kliknij krawędź, aby pokazać pasek
 Keep the clock visible = Zostaw zegar na ekranie
+Kept island background opacity = Krycie tła pozostawionych wysp
 Categories = Kategorie
 Productivity = Produktywność
 Communication = Komunikacja

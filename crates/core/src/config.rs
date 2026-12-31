@@ -662,6 +662,8 @@ pub struct Bar {
     pub fullscreen_edge: bool,
     pub keep_clock: bool,
     pub keep_visible: Vec<Island>,
+    /// Background only, while the rest of the bar is hidden.
+    pub kept_opacity: u8,
     /// A thin line stays at the edge while the bar is hidden.
     pub line: bool,
     /// Only while the bar never hides.
@@ -1342,6 +1344,7 @@ impl Bar {
             self.place_after(Island::ShowDesktop, zone, Some(Island::Apps));
         }
         self.shadow = self.shadow.min(100);
+        self.kept_opacity = self.kept_opacity.min(100);
         self.island_gap = self.island_gap.min(Self::ISLAND_GAP_MAX);
         if !matches!(self.edge_glow_seconds, 1 | 2 | 3 | 5) {
             self.edge_glow_seconds = 2;
@@ -1897,6 +1900,7 @@ impl Default for Bar {
             fullscreen_edge: false,
             keep_clock: false,
             keep_visible: Vec::new(),
+            kept_opacity: 100,
             line: false,
             reserve_space: true,
             native_edge: false,
@@ -3139,6 +3143,9 @@ resized = ["hotspot","unknown","hotspot"]"#,
     fn desktop_scope_is_local_to_the_switcher_and_follows_windows_by_default() {
         let original = Config::parse("");
         assert!(!original.bar.click_edge && !original.bar.keep_clock);
+        assert_eq!(original.bar.kept_opacity, 100);
+        assert_eq!(Config::parse("[bar]\nkept_opacity = 125").bar.kept_opacity, 100);
+        assert_eq!(Config::parse("[bar]\nkept_opacity = 0").bar.kept_opacity, 0);
         for system in [true, false] {
             assert_eq!(original.switcher.desktops.includes_other_desktops(system), system);
             assert!(!DeskScope::Current.includes_other_desktops(system));

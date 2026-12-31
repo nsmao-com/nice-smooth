@@ -586,6 +586,7 @@ Peek at desktop = Просмотр рабочего стола
 Current desktop = Текущий
 Click the edge to show the bar = Показывать панель по щелчку у края
 Keep the clock visible = Оставлять часы на экране
+Kept island background opacity = Непрозрачность фона оставленных островков
 Categories = Категории
 Productivity = Работа
 Communication = Общение

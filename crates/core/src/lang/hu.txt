@@ -583,6 +583,7 @@ Peek at desktop = Asztal előnézete
 Current desktop = Jelenlegi
 Click the edge to show the bar = Sáv megjelenítése a szélre kattintva
 Keep the clock visible = Az óra maradjon látható
+Kept island background opacity = Látható szigetek hátterének fedettsége
 Categories = Kategóriák
 Productivity = Hatékonyság
 Communication = Kommunikáció

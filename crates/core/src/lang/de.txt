@@ -585,6 +585,7 @@ Peek at desktop = Desktopvorschau
 Current desktop = Aktuell
 Click the edge to show the bar = Leiste per Klick auf den Rand zeigen
 Keep the clock visible = Uhr sichtbar lassen
+Kept island background opacity = Hintergrunddeckkraft sichtbarer Inseln
 Categories = Kategorien
 Productivity = Produktivität
 Communication = Kommunikation
