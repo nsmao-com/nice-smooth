@@ -677,6 +677,8 @@ pub struct Bar {
     pub native_edge: bool,
     /// Align floating islands to the inner edge of the reserved work area.
     pub flush: bool,
+    /// Space inside a fixed floating bar's reservation, unless flush wins.
+    pub window_gap: u8,
     /// Move the islands a little every few minutes on idle OLED displays.
     pub pixel_shift: bool,
     /// How far the bar is from the edge of the screen, in units of the interface.
@@ -1357,6 +1359,7 @@ impl Bar {
         self.shadow = self.shadow.min(100);
         self.kept_opacity = self.kept_opacity.min(100);
         self.island_gap = self.island_gap.min(Self::ISLAND_GAP_MAX);
+        self.window_gap = self.window_gap.clamp(1, 4);
         if !matches!(self.edge_glow_seconds, 1 | 2 | 3 | 5) {
             self.edge_glow_seconds = 2;
         }
@@ -1702,6 +1705,7 @@ pub struct SearchCfg {
     pub recent_apps: bool,
     /// Buttons for the user's own folders at the bottom of Start.
     pub places: bool,
+    pub this_pc: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
     pub apps_as: AppsAs,
@@ -1918,6 +1922,7 @@ impl Default for Bar {
             reserve_space: true,
             native_edge: false,
             flush: false,
+            window_gap: 4,
             pixel_shift: false,
             distance: 8.0,
             island_gap: 8,
@@ -2118,6 +2123,7 @@ impl Default for SearchCfg {
             recent: true,
             recent_apps: false,
             places: false,
+            this_pc: true,
             all_apps: true,
             apps_as: AppsAs::Grid,
             recent_first: false,
@@ -3260,6 +3266,16 @@ resized = ["hotspot","unknown","hotspot"]"#,
             assert_eq!(Config::parse(&format!("[general]\nsize = {raw}")).general.size, is, "size = {raw}");
         }
         assert_eq!([0.0, 0.374, 0.38, 1.0].map(General::size_at), [70.0, 100.0, 100.0, 150.0]);
+    }
+    #[test]
+    fn window_gap_keeps_the_old_default_and_survives_flush() {
+        assert_eq!(Config::default().bar.window_gap, 4);
+        for (raw, gap) in [(0, 1), (2, 2), (255, 4)] {
+            let c = Config::parse(&format!("[bar]\nwindow_gap = {raw}\nflush = true"));
+            assert!(c.bar.flush);
+            assert_eq!(c.bar.window_gap, gap);
+            assert_eq!(c.reset(&["bar.window_gap"]).bar.window_gap, 4);
+        }
     }
     #[test]
     fn the_background_follows_the_normal_gap_until_adjusted() {

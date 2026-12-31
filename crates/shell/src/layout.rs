@@ -102,9 +102,16 @@ pub fn bar_gap(st: &State, monitor: isize, edge: Edge, whole: bool) -> f32 {
     }
 }
 
-fn flush(st: &State, monitor: isize) -> bool {
+fn inner_gap(st: &State, monitor: isize) -> Option<u8> {
     let bar = &st.cfg.bar;
-    bar.flush && bar.reserve_space && bar.effective_backing() == Backing::Off && st.hide_on(monitor) == smooth_core::config::Hide::Never
+    if !bar.reserve_space || bar.effective_backing() != Backing::Off || st.hide_on(monitor) != smooth_core::config::Hide::Never {
+        return None;
+    }
+    if bar.flush {
+        Some(0)
+    } else {
+        (bar.window_gap < 4).then_some(bar.window_gap)
+    }
 }
 
 /// Round the same edge as the island, not its distance from the screen bottom.
@@ -116,14 +123,15 @@ pub fn reserved_on(st: &State, ctx: Ctx, scale: f32, edge: Edge) -> i32 {
     reserved(st, ctx, scale)
 }
 pub fn reserved(st: &State, ctx: Ctx, scale: f32) -> i32 {
-    if !flush(st, ctx.monitor) {
+    let Some(gap) = inner_gap(st, ctx.monitor) else {
         return (strip(st) * scale).round() as i32;
-    }
+    };
     let inner = st.cfg.bar.distance + bar::pill_rest(st);
-    match st.edge_for(ctx.monitor, Island::Apps) {
+    let boundary = match st.edge_for(ctx.monitor, Island::Apps) {
         Edge::Top => (inner * scale).round() as i32,
         Edge::Bottom => (ctx.h * scale).round() as i32 - ((ctx.h - inner) * scale).round() as i32,
-    }
+    };
+    boundary + (f32::from(gap) * scale).round() as i32
 }
 
 /// Are there apps the bar of a screen has no room for?
@@ -290,10 +298,10 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
     let pill = bar::pill_rest(st);
     let height = bar::pill_height(st, ctx.monitor);
     let base = if owner == Some(Island::Pill) { pill } else { height.min(pill) };
-    let flush = flush(st, ctx.monitor);
+    let inner = inner_gap(st, ctx.monitor);
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { base } else { bar::H };
-        let inset = if flush { gap + pill - rest } else { gap + (pill - rest) / 2.0 };
+        let inset = if inner.is_some() { gap + pill - rest } else { gap + (pill - rest) / 2.0 };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => height,
@@ -308,7 +316,7 @@ fn place_row(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32
         if dx != 0. || toward != 0. {
             // Use only spare space; a full-width bar can still move towards its edge.
             let dx = row.iter().fold(dx, |step, (_, r)| step.clamp(-r.x.max(0.), (ctx.w - r.right()).max(0.)));
-            let dy = if flush || bar.dock() && edge == Edge::Top {
+            let dy = if inner == Some(0) || bar.dock() && edge == Edge::Top {
                 0.
             } else if bottom {
                 toward.min(if bar.dock() { bar.strip_gap() } else { gap })
@@ -862,6 +870,32 @@ mod tests {
         let shown = islands(&st, &sh, &mut ctx, None);
         assert!(shown.len() < st.islands_on(ctx.monitor).count());
         assert!(shown.iter().any(|(i, _)| *i == Island::TouchKeyboard));
+    }
+    #[test]
+    fn compact_window_gap_tracks_the_drawn_edge_at_fractional_scale() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920., 1080.);
+        st.cfg.bar.backing = Backing::Off;
+        st.cfg.bar.hide = smooth_core::config::Hide::Never;
+        st.cfg.bar.distance = 7.;
+        for edge in [Edge::Top, Edge::Bottom] {
+            st.cfg.bar.edge = edge;
+            for gap in 1..=3 {
+                st.cfg.bar.window_gap = gap;
+                let positions = islands(&st, &sh, &mut ctx, None);
+                assert!(!positions.is_empty());
+                for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                    let keep = reserved_on(&st, ctx, scale, edge);
+                    for (_, pos) in &positions {
+                        let r = crate::surface::px(*pos, scale);
+                        let end = if edge == Edge::Top { r.bottom() } else { ctx.h * scale - r.y };
+                        assert_eq!(keep as f32 - end, (f32::from(gap) * scale).round());
+                    }
+                }
+            }
+        }
+        st.cfg.bar.backing = Backing::Filled;
+        assert_eq!(reserved(&st, ctx, 1.), strip(&st) as i32);
     }
     #[test]
     fn flush_islands_meet_the_work_area_at_both_edges() {

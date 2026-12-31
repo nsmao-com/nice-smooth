@@ -454,18 +454,39 @@ pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 
-// Get the running desktop's automation object. Creating Shell.Application ourselves would run it
-// under our own token, which may belong to an administrator rather than the desktop user.
-fn desktop_shell() -> Result<IShellDispatch2> {
+fn desktop_view() -> Result<IShellView> {
     use windows::Win32::System::Variant::VARIANT;
     unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
         let empty = VARIANT::default();
         let desktop = windows.FindWindowSW(&empty, &empty, SWC_DESKTOP, &mut 0, SWFO_NEEDDISPATCH)?;
         let browser: IShellBrowser = desktop.cast::<IServiceProvider>()?.QueryService(&SID_STopLevelBrowser)?;
-        let background: IDispatch = browser.QueryActiveShellView()?.GetItemObject(SVGIO_BACKGROUND)?;
+        browser.QueryActiveShellView()
+    }
+}
+
+// Get the running desktop's automation object. Creating Shell.Application ourselves would run it
+// under our own token, which may belong to an administrator rather than the desktop user.
+fn desktop_shell() -> Result<IShellDispatch2> {
+    unsafe {
+        let background: IDispatch = desktop_view()?.GetItemObject(SVGIO_BACKGROUND)?;
         background.cast::<IShellFolderViewDual>()?.Application()?.cast()
     }
+}
+
+/// Change only the visibility bit in Explorer's desktop view. Do not move
+/// files, update the registry or overwrite the user's arrangement flags.
+pub fn toggle_desktop_icons() -> Result<()> {
+    let view: IFolderView2 = desktop_view()?.cast()?;
+    let mask = FWF_NOICONS.0 as u32;
+    unsafe {
+        let target = !view.GetCurrentFolderFlags()? & mask;
+        view.SetCurrentFolderFlags(mask, target)?;
+        if view.GetCurrentFolderFlags()? & mask != target {
+            return Err(Error::from(E_FAIL));
+        }
+    }
+    Ok(())
 }
 
 fn as_desktop(shell: IShellDispatch2, target: &str, args: &str, dir: &str, verb: &str) -> Result<()> {
@@ -831,6 +852,20 @@ mod tests {
         }
         for target in ["https://example.org/file.exe", "ms-settings:display", r"C:\Temp\image.jpg", "relative.exe", "steam://rungameid/1"] {
             assert!(!super::desktop_program(target), "{target}");
+        }
+    }
+    #[test]
+    #[ignore = "requires an interactive Explorer desktop; only reads flags"]
+    fn explorer_exposes_the_desktop_icon_flag_and_this_pc() {
+        use super::*;
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+            let flags = desktop_view().and_then(|view| view.cast::<IFolderView2>()).and_then(|v| v.GetCurrentFolderFlags());
+            let pc: Result<IShellItem> = SHCreateItemFromParsingName(w!("shell:MyComputerFolder"), None);
+            let pc = pc.map(drop);
+            CoUninitialize();
+            flags.unwrap();
+            pc.unwrap();
         }
     }
     #[test]

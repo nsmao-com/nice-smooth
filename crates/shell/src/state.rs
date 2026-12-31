@@ -370,6 +370,7 @@ pub enum Act {
     EndProgram(os::stats::Process),
     Window(isize),
     ShowDesktop,
+    ToggleDesktopIcons,
     /// Go to that virtual desktop, or look at the windows of all of them when it is on show already.
     Desktop(usize),
     NewDesktop,

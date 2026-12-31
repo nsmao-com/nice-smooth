@@ -8,6 +8,8 @@ use smooth_platform::apps::App;
 use smooth_platform::files::{self, Address};
 use std::collections::HashMap;
 
+pub const THIS_PC: &str = "shell:MyComputerFolder";
+
 /// Pages of Windows settings and tools people look for: the name, what they might type instead, separated by commas, and
 /// what to open. Without a colon in it that is a file in the folder of the system.
 const PAGES: &[(&str, &str, &str, char)] = &[
@@ -331,7 +333,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(h);
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands = [
+        ("This PC", g::SCREEN, Act::Url(THIS_PC.into())),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),

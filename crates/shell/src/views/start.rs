@@ -310,6 +310,9 @@ pub fn draw(ui: &mut Ui) {
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
         vec![(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock)), (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))];
+    if st.cfg.search.this_pc {
+        buttons.push((g::SCREEN, tr("This PC"), Act::Url(crate::search::THIS_PC.into())));
+    }
     if st.cfg.search.places {
         // By the names Windows has for them, wherever they are.
         buttons.extend(
@@ -317,7 +320,10 @@ pub fn draw(ui: &mut Ui) {
                 .map(|(gl, l, at)| (gl, l, Act::Url(at.into()))),
         );
     }
-    let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
+    let n = buttons.len() as f32;
+    let bw = ((foot.w - 40.0).max(0.0) / n).min(40.0);
+    let sz = (bw - 4.0).max(0.);
+    let me = foot.cut_left((foot.w - bw * n).min(260.0));
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
     match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
@@ -329,10 +335,10 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    ui.spot(me.inset(0.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
     for (gl, l, act) in buttons {
-        let b = foot.cut_right(40.0);
-        ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
+        let b = foot.cut_right(bw);
+        ui.icon_button(b.center(sz, sz), gl, l, act);
     }
 }
 fn recent_apps(st: &State, monitor: isize) -> Vec<&smooth_platform::apps::App> {
@@ -917,6 +923,30 @@ mod tests {
         State::new(cfg, smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }
 
+    #[test]
+    fn this_pc_works_independently_of_personal_folders_and_remains_searchable() {
+        use crate::ui::tests::{screen, Easel};
+        let mut st = state(Config::default());
+        let e = Easel::new();
+        let is_pc = |a: &Act| matches!(a, Act::Url(u) if u == crate::search::THIS_PC);
+        assert!(st.cfg.search.this_pc);
+        for enabled in [true, false] {
+            st.cfg.search.this_pc = enabled;
+            for places in [true, false] {
+                st.cfg.search.places = places;
+                for width in [320., 640.] {
+                    let out = e.draw(&st, screen(768.), (width, 540.), draw);
+                    let pc = out.spots.iter().find(|s| is_pc(&s.act));
+                    assert_eq!(pc.is_some(), enabled);
+                    let mut footer: Vec<_> = out.spots.iter().filter(|s| s.label != tr("Search apps, files and the web") && s.r.y > 400.).collect();
+                    assert_eq!(footer.len(), 4 + usize::from(enabled) + 3 * usize::from(places));
+                    footer.sort_by(|a, b| a.r.x.total_cmp(&b.r.x));
+                    assert!(footer.windows(2).all(|w| w[0].r.right() <= w[1].r.x));
+                }
+            }
+        }
+        assert!(is_pc(&crate::search::results(&st, "this pc")[0].act));
+    }
     #[test]
     fn levels_leave_the_query_and_result_targets_in_place() {
         use crate::ui::tests::{screen, Easel};

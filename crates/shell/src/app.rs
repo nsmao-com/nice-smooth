@@ -5443,7 +5443,7 @@ impl App {
             if was.bar.fullscreen_edge != now.bar.fullscreen_edge || self.st.displays.iter().any(|d| was.bar.kept_on(&d.key) != now.bar.kept_on(&d.key)) {
                 self.look_around();
             }
-            if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush || was.bar.native_edge != now.bar.native_edge {
+            if was.pill.equal != now.pill.equal || was.bar.flush != now.bar.flush || was.bar.window_gap != now.bar.window_gap || was.bar.native_edge != now.bar.native_edge {
                 self.reserve();
             }
             if was.pill.changes != now.pill.changes || was.pill.visible != now.pill.visible || was.general.profile_key != now.general.profile_key {

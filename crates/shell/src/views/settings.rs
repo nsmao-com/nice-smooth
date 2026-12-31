@@ -438,6 +438,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.reserve_space",
             "bar.native_edge",
             "bar.flush",
+            "bar.window_gap",
             "bar.pixel_shift",
             "bar.distance",
             "bar.strip_distance",
@@ -598,6 +599,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.recent_apps",
             "search.recent",
             "search.places",
+            "search.this_pc",
             "search.all_apps",
             "search.apps_as",
             "search.recent_first",
@@ -1022,6 +1024,9 @@ fn bar(l: &mut List) {
         }
         if cfg.bar.reserve_space && cfg.bar.effective_backing() == Backing::Off {
             l.toggle(tr("Flush with maximised windows"), tr("Remove the gap between floating islands and windows"), cfg.bar.flush, |c| c.bar.flush ^= true);
+            if !cfg.bar.flush {
+                l.pick(tr("Gap to maximised windows"), "", picks!(cfg.bar.window_gap, bar.window_gap; "1 px" => 1u8, "2 px" => 2u8, "3 px" => 3u8, "4 px" => 4u8));
+            }
         }
     }
     l.toggle(tr("Reveal the bar in full screen"), tr("Pause at the screen edge · Except in games"), cfg.bar.fullscreen_edge, |c| c.bar.fullscreen_edge ^= true);
@@ -1797,6 +1802,7 @@ fn search(l: &mut List) {
     }
     l.toggle(tr("Recently used apps"), "", cfg.search.recent_apps, |c| c.search.recent_apps ^= true);
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+    l.toggle(tr("This PC"), "", cfg.search.this_pc, |c| c.search.this_pc ^= true);
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {

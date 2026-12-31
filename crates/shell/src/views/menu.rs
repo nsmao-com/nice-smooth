@@ -383,6 +383,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 i(g::PICTURE, tr("Wallpaper"), Act::Open(What::Widget(Island::Wallpaper))),
+                i(g::SCREEN, tr("Toggle desktop icons"), Act::ToggleDesktopIcons),
                 i(if st.cfg.bar.focus_layout { g::CHECK } else { NONE }, tr("Focus layout"), Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.select_layout(!c.bar.focus_layout)))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
@@ -1019,6 +1020,7 @@ mod tests {
         let st = crate::ui::tests::state();
         let menu = |m| items(&st, crate::ui::tests::screen(768.), &m).into_iter().flatten().map(|row| row.act).collect::<Vec<_>>();
         assert!(!menu(Menu::Bar).iter().any(|a| matches!(a, Act::Configure(_))));
+        assert!(menu(Menu::Bar).iter().any(|a| matches!(a, Act::ToggleDesktopIcons)));
         assert!(menu(Menu::BarIsland(Island::Clock)).iter().any(|a| matches!(a, Act::OpenSettingsGroup(Page::Islands, _))));
         for island in Island::ALL {
             let actions = menu(Menu::BarIsland(*island));

@@ -525,6 +525,20 @@ impl App {
                 self.close(false);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::ToggleDesktopIcons => {
+                self.close(false);
+                if !self.run.hands_off {
+                    let link = self.link.clone();
+                    let label = tr("Toggle desktop icons");
+                    if !util::try_thread("desktop icons", move || {
+                        if util::toggle_desktop_icons().is_err() {
+                            link.send(jobs::Msg::NotOpened(label.into()));
+                        }
+                    }) {
+                        self.say(tr("That did not work"), label);
+                    }
+                }
+            }
             Act::Desktop(n) if n == self.st.desks.shown => self.at_desks(desks::task_view),
             Act::Desktop(n) => self.next_desk(n as isize - self.st.desks.shown as isize),
             Act::NewDesktop => self.at_desks(desks::add),
