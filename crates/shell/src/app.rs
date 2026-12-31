@@ -4725,7 +4725,7 @@ impl App {
         self.st.cfg.alerts.quiet_shared && os::privacy::shared()
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) || self.shared()
+        self.st.quiet_mode() || self.shared()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -4756,7 +4756,7 @@ impl App {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
-                if self.shared() {
+                if self.quiet() {
                     return;
                 }
                 self.st.end_preview();
@@ -5191,6 +5191,8 @@ impl App {
         self.restore_bar_after_focus();
         if self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none()) {
             self.st.prune_notices(&[]);
+            self.drop_shot();
+            self.dirty |= topic::NOTES | topic::PILL;
         }
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
@@ -5404,7 +5406,7 @@ impl App {
         if let Some(privacy) = &self.to.privacy {
             privacy.set(now.feeds.mic_sessions);
         }
-        if !now.alerts.shots || !now.feeds.clipboard {
+        if !now.alerts.shots || !now.feeds.clipboard || now.alerts.do_not_disturb {
             self.drop_shot();
         }
         if !now.feeds.clipboard || !now.feeds.copy_hint || !now.pill.visible || now.alerts.do_not_disturb {

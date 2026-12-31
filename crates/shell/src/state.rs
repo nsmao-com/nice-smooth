@@ -2938,12 +2938,18 @@ impl State {
         self.notes = incoming;
         self.prune_notices(&[]);
     }
+    pub fn quiet_mode(&self) -> bool {
+        self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+    }
     /// A replacement must pass the arrival filters (including code extraction)
     /// again. Never show the old text or keep its click target alive.
     pub fn prune_notices(&mut self, replaced: &[u64]) {
         let alerts = &self.cfg.alerts;
-        let focus = self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none());
-        let enabled = !self.notes_denied && alerts.in_pill && !alerts.do_not_disturb && !focus;
+        let quiet = self.quiet_mode();
+        if quiet || !alerts.codes {
+            self.code = None;
+        }
+        let enabled = !self.notes_denied && alerts.in_pill && !quiet;
         let keep = |id| enabled && !replaced.contains(&id) && self.notes.iter().any(|n| n.id == id && !self.sender_muted(&n.aumid));
         let pending = self.pending_notes.iter().copied().filter(|(id, _)| keep(*id)).collect();
         if self.toast.as_ref().is_some_and(|t| t.note.windows_id().is_some() && !keep(t.note.id) || t.to == To::Sender && self.sender_muted(&t.note.aumid)) {
@@ -3836,6 +3842,31 @@ pub mod tests {
         st.toast.as_mut().unwrap().to = To::Sender;
         st.toast.as_mut().unwrap().until = Instant::now();
         assert_eq!(st.highlighted_sender(1), None);
+    }
+    #[test]
+    fn quiet_modes_retire_codes_without_replaying_them_on_resume() {
+        let mut st = crate::ui::tests::state();
+        let code = || Some(Code { digits: "482913".into(), from: "Bank".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
+        st.cfg.alerts.codes = true;
+        st.cfg.alerts.in_pill = false;
+        st.code = code();
+        st.prune_notices(&[]);
+        assert!(st.code.is_some());
+        st.cfg.alerts.do_not_disturb = true;
+        st.prune_notices(&[]);
+        assert!(st.code.is_none());
+        st.cfg.alerts.do_not_disturb = false;
+        st.timer = Some(Timer::focus(&st.cfg.home));
+        st.code = code();
+        assert!(st.quiet_mode());
+        st.prune_notices(&[]);
+        st.timer.as_mut().unwrap().paused = Some(Duration::from_secs(90));
+        assert!(!st.quiet_mode());
+        assert!(st.code.is_none());
+        st.cfg.alerts.codes = false;
+        st.code = code();
+        st.prune_notices(&[]);
+        assert!(st.code.is_none());
     }
     #[test]
     fn named_notices_stay_off_other_screens_after_hotplug_and_respect_privacy() {
