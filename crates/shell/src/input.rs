@@ -1309,7 +1309,7 @@ impl App {
             }
             Grab::Slide(s, r) => {
                 // A fast scrub can go straight from down to up, with no move.
-                if button == Button::Left && matches!(s, Slide::Seek(_)) {
+                if button == Button::Left && matches!(s, Slide::Seek(_) | Slide::ScreenSize(_)) {
                     self.slide_to(&s, slider_value(&s, r, x));
                 }
                 self.slide_end(&s);
@@ -1446,6 +1446,11 @@ impl App {
                 self.st.size = Some(General::size_at(v));
                 self.dirty |= topic::VIEW;
             }
+            Slide::ScreenSize(key) => {
+                let size = General::SIZE_MIN + (General::SIZE_MAX - General::SIZE_MIN) * v.clamp(0., 1.);
+                self.st.screen_scale = Some((key.clone(), size.round() as u8));
+                self.dirty |= topic::VIEW;
+            }
             Slide::Tint => self.set(|c| c.look.tint = (10.0 + (85.0 * v).round()) / 100.0),
             Slide::IslandGap => self.set(|c| c.bar.island_gap = (Bar::ISLAND_GAP_MAX as f32 * v).round() as u8),
             Slide::BorderWidth => self.set(|c| c.look.border_width = 1 + (3.0 * v).round() as u8),
@@ -1478,6 +1483,11 @@ impl App {
             }
             // And so are the windows that end above the bar.
             (Slide::Size, _) => self.later(Tick::Settled, 300),
+            (Slide::ScreenSize(key), _) => {
+                if let Some((_, size)) = self.st.screen_scale.take().filter(|(k, _)| k == key) {
+                    self.set(|c| c.bar.on_screen(key, |s| s.size = size));
+                }
+            }
             (Slide::Volume, _) if self.st.cfg.quick.chime => {
                 let _ = self.to.audio.send(audio::Cmd::Chime);
             }
@@ -2694,6 +2704,7 @@ impl App {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
+        let by = if matches!(s, Slide::ScreenSize(_)) { by.signum() / (General::SIZE_MAX - General::SIZE_MIN) } else { by };
         self.slide_to(&s, (v + by).clamp(0.0, 1.0));
         self.slide_end(&s);
         true

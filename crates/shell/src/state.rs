@@ -239,6 +239,7 @@ pub enum Slide {
     KeptOpacity,
     PreviewDelay,
     PreviewSize,
+    ScreenSize(String),
     HideDelay(Option<String>),
     ShowDelay(Option<String>),
     Shadows,
@@ -1319,6 +1320,8 @@ pub struct State {
     pub only: Option<String>,
     /// Where the slider for the size is, until everything is that large.
     pub size: Option<f32>,
+    /// Pending display override, committed on release so the slider doesn't move during a drag.
+    pub screen_scale: Option<(String, u8)>,
     /// The only screen that tells about the newest notification or code; none if all of them do.
     pub told_on: Option<isize>,
     pub claude_ready: bool,
@@ -1607,6 +1610,7 @@ impl State {
             displays: vec![],
             only: None,
             size: None,
+            screen_scale: None,
             told_on: None,
             claude_ready: false,
             autostart: false,
@@ -2227,7 +2231,13 @@ impl State {
         STEPS[self.pixel_step as usize % STEPS.len()]
     }
     pub fn screen_size(&self, monitor: isize) -> f32 {
-        self.cfg.bar.screens.get(self.key(monitor)).map(|s| s.size).filter(|v| (70..=150).contains(v)).map_or(self.cfg.general.size, f32::from)
+        self.scale_override(self.key(monitor)).map_or(self.cfg.general.size, f32::from)
+    }
+    pub fn scale_override(&self, key: &str) -> Option<u8> {
+        self.cfg.bar.screens.get(key).map(|s| s.size).filter(|v| (70..=150).contains(v))
+    }
+    pub fn scale_draft(&self, key: &str) -> Option<u8> {
+        self.screen_scale.as_ref().filter(|(k, _)| k == key).map(|(_, v)| *v).or_else(|| self.scale_override(key))
     }
     pub fn zone_on(&self, monitor: isize, i: Island) -> Option<smooth_core::config::Zone> {
         use smooth_core::config::{ScreenLayout, Zone};

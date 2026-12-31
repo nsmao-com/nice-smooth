@@ -3327,6 +3327,7 @@ impl App {
         self.st.keys = None;
         self.st.held_music = None;
         self.grab = crate::input::Grab::None;
+        self.st.screen_scale = None;
         self.st.pin_drag = None;
         if let Some(drag) = self.st.app_drag.take() {
             self.st.order = drag.order;

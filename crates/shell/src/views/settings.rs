@@ -1021,12 +1021,15 @@ fn bar(l: &mut List) {
                     (n, s.own_apps == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.own_apps = v)) as Change)
                 }),
             );
+            let scale = st.scale_draft(&key);
+            let size = scale.map_or(cfg.general.size, f32::from);
+            l.amount(tr("Scale on this screen"), &format!("{size:.0}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::ScreenSize(key.clone()));
             l.pick(
-                tr("Size"),
+                tr("Presets"),
                 "",
                 &[(tr("Automatic"), 0u8), ("85%", 85), ("100%", 100), ("115%", 115)].map(|(n, v)| {
                     let k = key.clone();
-                    (n, s.size == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.size = v)) as Change)
+                    (n, scale.unwrap_or_default() == v, Rc::new(move |c: &mut Config| c.bar.on_screen(&k, |s| s.size = v)) as Change)
                 }),
             );
             l.pick(
@@ -2560,6 +2563,27 @@ mod tests {
             assert!(rows(&st, page).iter().any(|s| s.label == absent || s.detail == absent));
             st.drafts.clear();
         }
+    }
+    #[test]
+    fn screen_scale_follows_the_selected_display_and_presets_restore_automatic() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (mut st, easel) = (state(), Easel::new());
+        st.displays = [(0, "desk"), (1, "tv")].map(|(monitor, k)| Display { monitor, key: k.into(), name: k.into(), mirrors: vec![] }).into();
+        st.only = Some("tv".into());
+        st.cfg.general.size = 105.;
+        st.cfg.bar.on_screen("tv", |s| s.size = 137);
+        st.cfg = Config::parse(&st.cfg.text().unwrap());
+        assert_eq!((st.screen_size(0), st.screen_size(1)), (105., 137.));
+        st.screen_scale = Some(("tv".into(), 83));
+        let out = easel.draw(&st, screen(900.), (612., 1800.), |ui| body(ui, Page::Bar));
+        let slider = out.spots.iter().find(|s| matches!(&s.act, Act::Slide(Slide::ScreenSize(k)) if k == "tv")).unwrap();
+        assert!((slider.value - 13. / 80.).abs() < 0.001);
+        assert_eq!((st.scale_draft("desk"), st.screen_size(1)), (None, 137.));
+        st.screen_scale = None;
+        let auto = out.spots.iter().find(|s| s.detail == tr("Presets") && s.label == tr("Automatic")).unwrap();
+        let Act::Set(set) = &auto.act else { panic!() };
+        set(&mut st.cfg);
+        assert_eq!((st.screen_size(1), st.scale_draft("tv")), (105., None));
     }
     #[test]
     fn active_window_avoidance_is_a_per_screen_choice() {
