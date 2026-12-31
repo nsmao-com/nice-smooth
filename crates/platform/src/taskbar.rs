@@ -185,8 +185,39 @@ pub fn run_dialog() -> bool {
 fn data(h: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: h, ..Default::default() }
 }
+// ABM_GETSTATE ignores lParam. Mark our own bookkeeping reads so they see
+// Explorer's real setting even when the tray host already has precedence.
+pub(crate) const STATE_QUERY: isize = 0x534D_5354;
 fn state() -> u32 {
-    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) as u32 }
+    let mut d = data(HWND::default());
+    d.lParam = LPARAM(STATE_QUERY);
+    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 }
+}
+
+pub(crate) fn replacing() -> bool {
+    !RETURNED.load(SeqCst)
+}
+
+// A maximised app can have cached the previous edge while Explorer was in
+// front. Only ask for a frame recalculation, never change bounds or focus.
+fn refresh_frames() {
+    let flags = SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+    for h in crate::wins::all() {
+        unsafe {
+            if IsWindowVisible(h).as_bool() && IsZoomed(h).as_bool() && !IsIconic(h).as_bool() {
+                let _ = SetWindowPos(h, None, 0, 0, 0, 0, flags);
+            }
+        }
+    }
+}
+
+pub(crate) fn tray_in_front() {
+    // Queue behind hide even if Explorer did not answer during startup.
+    ask(|| {
+        if replacing() && !NATIVE_EDGE.load(SeqCst) {
+            refresh_frames();
+        }
+    });
 }
 fn set_state(state: u32) {
     if let Some(h) = explorer_bars().first() {
@@ -460,9 +491,13 @@ pub fn restore() {
     };
     show();
     bars.iter().for_each(|h| solid(*h));
-    set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+    let saved = t.trim().parse().unwrap_or(ABS_ALWAYSONTOP);
+    set_state(saved);
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
     let _ = std::fs::remove_file(note());
+    if saved & ABS_AUTOHIDE != 0 {
+        refresh_frames();
+    }
     // Another copy that is still running may have hidden it in the meantime.
     show();
 }

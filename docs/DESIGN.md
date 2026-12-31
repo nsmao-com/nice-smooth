@@ -290,6 +290,10 @@ reserved, so no line of the desktop shows between it and a maximised window. The
 there is no strip, and without the setting it is not even built.
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
+While replacing Explorer, the tray host excludes its invisible taskbars from auto-hide queries and clears only the auto-hide bit
+in the public state reply. Smooth marks its own state reads so it can save, monitor and restore the real setting. After the tray
+host takes precedence, visible maximised windows recalculate their frame without moving or activating. The optional fixed bottom
+edge instead leaves Explorer's original strip occupied and does not require this refresh on takeover.
 
 Windows asks every shell hook where a window goes when it is minimised (`HSHELL_GETMINRECT`) and waits only a moment for the answer. The
 main thread may be waiting for the next frame then, so the hook has a thread of its own (`win::listener`). It knows where the icons on the bar

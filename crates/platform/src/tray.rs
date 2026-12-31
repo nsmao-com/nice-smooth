@@ -660,16 +660,34 @@ fn appbar_needs_remarshal(cb_data: u32, msg: &AppBarMsg) -> bool {
     cb_data as usize == size_of::<AppBarMsg>() && msg.data.size as usize == size_of::<AppBarDataV2>() && msg.shared != 0 && msg.source_pid != 0
 }
 
+// Explorer is transparent while replaced. A window leaving a reveal strip for
+// it would show two pixels of the desktop, even with no reserved work area.
+fn edge_reply(msg: &AppBarMsg, answer: LRESULT, replacing: bool, bars: impl Fn() -> Vec<HWND>) -> LRESULT {
+    if !replacing || answer.0 == 0 || msg.data.size as usize != size_of::<AppBarDataV2>() {
+        return answer;
+    }
+    match msg.message {
+        ABM_GETSTATE if msg.data.param != crate::taskbar::STATE_QUERY as i64 => LRESULT(answer.0 & !(ABS_AUTOHIDE as isize)),
+        // A returned HWND may be truncated to 32 bits. Preserve third-party appbars.
+        ABM_GETAUTOHIDEBAR | ABM_GETAUTOHIDEBAREX if bars().iter().any(|h| id(*h) as u32 == answer.0 as u32) => LRESULT(0),
+        _ => answer,
+    }
+}
+
 /// `SHAppBarMessage` allocates its shared `APPBARDATA` block for whichever process owns the
 /// topmost `Shell_TrayWnd` (us). Re-allocate it for Explorer's process before forwarding so
 /// in-process, elevated, and third-party AppBar calls (`ABM_QUERYPOS`, `ABM_SETPOS`, etc.) all
 /// succeed and receive Explorer's updated rectangle back.
 unsafe fn forward_appbar(w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
-    let raw = || forward(WM_COPYDATA, w, LPARAM(c as *const _ as isize));
     if c.lpData.is_null() || c.cbData as usize != size_of::<AppBarMsg>() {
-        return raw();
+        return forward(WM_COPYDATA, w, LPARAM(c as *const _ as isize));
     }
-    let mut msg = unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) };
+    let msg = unsafe { std::ptr::read_unaligned(c.lpData as *const AppBarMsg) };
+    let reply = unsafe { relay_appbar(w, c, msg) };
+    edge_reply(&msg, reply, crate::taskbar::replacing(), crate::taskbar::explorer_bars)
+}
+unsafe fn relay_appbar(w: WPARAM, c: &COPYDATASTRUCT, mut msg: AppBarMsg) -> LRESULT {
+    let raw = || forward(WM_COPYDATA, w, LPARAM(c as *const _ as isize));
     if !appbar_needs_remarshal(c.cbData, &msg) {
         return raw();
     }
@@ -1005,6 +1023,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     let now = Instant::now();
                     if host.restart.recovered(behind, first == Some(h), now) {
+                        crate::taskbar::tray_in_front();
                         let more = host.asked.refresh(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
@@ -1089,6 +1108,7 @@ pub fn start(post: Post<Event>) {
         });
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
+        crate::taskbar::tray_in_front();
         SetTimer(Some(h), RAISE, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
@@ -1764,5 +1784,22 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+        let flags = LRESULT((ABS_AUTOHIDE | ABS_ALWAYSONTOP) as isize);
+        let state = |m: &AppBarMsg, active| edge_reply(m, flags, active, || panic!("not asking which bar"));
+        msg.message = ABM_GETSTATE;
+        assert_eq!(state(&msg, true), flags);
+        msg.data.size = 40;
+        assert_eq!(state(&msg, false), flags);
+        assert_eq!(state(&msg, true), LRESULT(ABS_ALWAYSONTOP as isize));
+        msg.data.param = crate::taskbar::STATE_QUERY as i64;
+        assert_eq!(state(&msg, true), flags);
+        for name in [ABM_GETAUTOHIDEBAR, ABM_GETAUTOHIDEBAREX] {
+            msg.message = name;
+            let bars = || vec![hwnd(15), hwnd(-123)];
+            assert_eq!(edge_reply(&msg, LRESULT(15), true, bars), LRESULT(0));
+            assert_eq!(edge_reply(&msg, LRESULT(-123i32 as u32 as isize), true, bars), LRESULT(0));
+            assert_eq!(edge_reply(&msg, LRESULT(2), true, bars), LRESULT(2));
+            assert_eq!(edge_reply(&msg, LRESULT(15), false, bars), LRESULT(15));
+        }
     }
 }
