@@ -10,9 +10,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
-use windows::Win32::Foundation::WAIT_OBJECT_0;
-use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -64,15 +61,12 @@ pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
-    /// Something may have been written.
-    Changed,
     /// The end of it. Without this it goes on, even when nobody can ask for anything any more.
     Stop,
 }
 
 /// How long to wait before looking again when there is something to wait for, and when there is not.
 pub(crate) const TURN: Duration = Duration::from_millis(1500);
-const IDLE: Duration = Duration::from_secs(60);
 
 /// Windows counts tenths of a microsecond since 1601.
 pub(crate) const SECOND: i64 = 10_000_000;
@@ -209,35 +203,9 @@ fn arrivals(previous: Option<&[Note]>, now: &[Note]) -> Vec<u64> {
         .collect()
 }
 
-/// Windows tells when something is written to the folder of the list, so nobody has to go and see. If it does not, this
-/// is a clock.
-pub(crate) fn watch(tx: Sender<Cmd>) {
-    crate::util::thread("notifications-watch", move || unsafe {
-        let what = FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME;
-        let mut h = database().and_then(|p| FindFirstChangeNotificationW(&HSTRING::from(p.parent()?.as_os_str()), false, what).ok());
-        loop {
-            let told = h.is_some_and(|h| WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 && FindNextChangeNotification(h).is_ok());
-            if tx.send(Cmd::Changed).is_err() {
-                break;
-            }
-            if !told {
-                if let Some(h) = h.take() {
-                    let _ = FindCloseChangeNotification(h);
-                }
-            }
-            // One notification is dozens of writes within a second.
-            std::thread::sleep(if told { Duration::from_millis(250) } else { TURN });
-        }
-        if let Some(h) = h {
-            let _ = FindCloseChangeNotification(h);
-        }
-    });
-}
-
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let _ = tx.send(Cmd::Look);
-    watch(tx.clone());
     crate::util::thread("notifications", move || {
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
@@ -251,11 +219,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut seen = false;
         // The ones the user removed or cleared, kept out until Windows stops listing them.
         let mut gone: HashSet<u32> = HashSet::new();
-        let (mut looks, mut before) = (Looks::default(), Instant::now());
+        let mut looks = Looks::default();
         loop {
             // The change event only works for packaged apps, so see whether something was written. Now and then look
             // anyway: some run out.
-            match rx.recv_timeout(if looks.quiet() { IDLE.saturating_sub(before.elapsed()) } else { TURN }) {
+            match rx.recv_timeout(TURN) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -270,17 +238,13 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
-                Ok(Cmd::Changed) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {}
                 Ok(Cmd::Stop) | Err(_) => break,
-            }
-            if before.elapsed() >= IDLE {
-                looks.again();
             }
             // Before the look: what is written during it counts for the next one.
             if !looks.due(stamp()) {
                 continue;
             }
-            before = Instant::now();
             let access = l.GetAccessStatus();
             if !allowed(access.clone()) {
                 // It can be taken back at any time. No answer is not a no.
