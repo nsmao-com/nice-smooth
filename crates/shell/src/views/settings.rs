@@ -1314,11 +1314,11 @@ fn islands(l: &mut List) {
                 let top = l.a.y;
                 l.pick(island_name(i), sub, &places);
                 if now.is_some() {
-                    l.toggle(
+                    l.switch(
                         tr("Opposite edge"),
                         tr("Place this island on the other screen edge"),
                         cfg.bar.on_opposite(i),
-                        move |c| c.bar.toggle_opposite(i),
+                        Act::Set(Rc::new(move |c| c.bar.toggle_opposite(i))),
                     );
                 }
                 if !l.hidden && !l.dry && l.find.is_none() && st.settings_island == Some(i) {

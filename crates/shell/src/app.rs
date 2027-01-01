@@ -1988,9 +1988,6 @@ impl App {
                     }
                 }
             }
-            // Not while Explorer still has a screen to go.
-            Tick::Rooms if !taskbar::calm(Duration::from_millis(100)) => self.after(Tick::Rooms, 100),
-            Tick::Rooms => self.rooms.follow(),
             Tick::Drives => self.look_for_drives(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
