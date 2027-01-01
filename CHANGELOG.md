@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.79
+
+### Nice Smooth
+
+- Taskbar islands keep accepting clicks across tiny fractional-scale gaps, while preview cards stay in opening order instead of jumping when another window is activated (#2494, #2457).
+- Preview cards with missing opening metadata stay after known windows, so a late Windows event cannot put an unknown window first.
+- Pinned Start shortcuts and custom app icons keep their real artwork when Windows changes the casing of an app ID; `.lnk` icons are used as a fallback (#2452, #2418).
+- Quick Add normalises timer forms such as `1:60`, `0:90` and `1:00:60` into their actual durations instead of rejecting them (#2489).
+- Notifications with no display name now show a stable sender derived from their AUMID instead of a blank header.
+- The font picker adds a direct “Get more fonts” action for the Microsoft Store alongside local search and Windows font settings.
+
 ## 0.6.78
 
 ### Nice Smooth
