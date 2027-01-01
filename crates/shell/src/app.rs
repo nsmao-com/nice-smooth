@@ -2855,6 +2855,16 @@ impl App {
             }
             Msg::Tray(e) => self.tray(e),
             Msg::TaskbarSpace(bars) => {
+                // Explorer may recreate its native bar while an OLE file drag is
+                // hovering over Smooth.  Do not adopt that transient work area:
+                // immediately cover the bar again and let the post-drop check
+                // settle the real state.  Without this guard, dropping a file on
+                // an app can leave the Windows taskbar visible until restart.
+                if Self::recover_taskbar_after_drag(self.dropping, !self.run.trial && st.replaces_taskbar()) {
+                    taskbar::cover_again();
+                    self.after(Tick::CoverAfterDrop, 250);
+                    return;
+                }
                 if st.replaces_taskbar() && !self.run.trial && st.cfg.bar.effective_backing() != Backing::Off {
                     let kept = bars
                         .into_iter()
@@ -3867,6 +3877,11 @@ impl App {
     }
     pub fn replacing(&self) -> bool {
         !self.run.trial && self.st.replaces_taskbar()
+    }
+    /// A native taskbar reported during an OLE drag is transient and must be
+    /// covered rather than adopted as Smooth's new work area.
+    fn recover_taskbar_after_drag(dropping: bool, replacing: bool) -> bool {
+        dropping && replacing
     }
     /// Explorer can bring its bar forward during an OLE drag without sending
     /// a SHOW event. Keep checking while the pointer rests over a drop target.
@@ -6582,6 +6597,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_taskbar_is_recovered_only_during_a_replacing_file_drag() {
+        assert!(!App::recover_taskbar_after_drag(false, false));
+        assert!(!App::recover_taskbar_after_drag(false, true));
+        assert!(!App::recover_taskbar_after_drag(true, false));
+        assert!(App::recover_taskbar_after_drag(true, true));
+    }
 
     #[test]
     fn sleep_handoff_waits_through_early_display_changes_and_repeated_sleep() {
