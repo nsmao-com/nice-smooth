@@ -1376,3 +1376,5 @@ Choose folder = Klasör seç
 Import wallpaper = Duvar kâğıdını içe aktar
 No wallpapers in this folder = Bu klasörde duvar kâğıdı yok
 Folder unavailable = Klasör kullanılamıyor
+Opposite edge = Karşı kenar
+Place this island on the other screen edge = Bu adayı ekranın karşı kenarına yerleştir

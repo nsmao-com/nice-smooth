@@ -1376,3 +1376,5 @@ Choose folder = Выбрать папку
 Import wallpaper = Импортировать обои
 No wallpapers in this folder = В этой папке нет обоев
 Folder unavailable = Папка недоступна
+Opposite edge = Противоположный край
+Place this island on the other screen edge = Разместить этот элемент на противоположном краю экрана

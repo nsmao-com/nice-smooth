@@ -1373,3 +1373,5 @@ Choose folder = 폴더 선택
 Import wallpaper = 배경 화면 가져오기
 No wallpapers in this folder = 이 폴더에 배경 화면이 없습니다
 Folder unavailable = 폴더를 사용할 수 없습니다
+Opposite edge = 반대쪽 가장자리
+Place this island on the other screen edge = 이 아일랜드를 화면 반대쪽 가장자리에 배치

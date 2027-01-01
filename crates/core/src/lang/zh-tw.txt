@@ -1374,3 +1374,5 @@ Choose folder = 選擇資料夾
 Import wallpaper = 匯入桌布
 No wallpapers in this folder = 此資料夾中沒有桌布
 Folder unavailable = 無法使用資料夾
+Opposite edge = 對側邊緣
+Place this island on the other screen edge = 將此島嶼放到螢幕另一側邊緣

@@ -1374,3 +1374,5 @@ Choose folder = 选择文件夹
 Import wallpaper = 导入壁纸
 No wallpapers in this folder = 此文件夹中没有壁纸
 Folder unavailable = 文件夹不可用
+Opposite edge = 对侧边缘
+Place this island on the other screen edge = 将此岛屿放到屏幕另一侧边缘

@@ -1373,3 +1373,5 @@ Choose folder = Mappa kiválasztása
 Import wallpaper = Háttérkép importálása
 No wallpapers in this folder = Nincsenek háttérképek ebben a mappában
 Folder unavailable = A mappa nem érhető el
+Opposite edge = Szemközti szél
+Place this island on the other screen edge = Elem áthelyezése a képernyő szemközti szélére

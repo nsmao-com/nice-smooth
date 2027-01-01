@@ -1372,3 +1372,5 @@ Choose folder = Choisir un dossier
 Import wallpaper = Importer un fond d’écran
 No wallpapers in this folder = Aucun fond d’écran dans ce dossier
 Folder unavailable = Dossier indisponible
+Opposite edge = Bord opposé
+Place this island on the other screen edge = Placer cet élément sur l’autre bord de l’écran

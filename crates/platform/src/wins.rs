@@ -523,6 +523,26 @@ impl Activation {
         Some(choice)
     }
 
+    /// Select a preview card's exact HWND. Unlike an app-button selection,
+    /// this must not replace a child remote-desktop window with its manager's
+    /// last-active popup (Sunlogin and similar clients use both in one group).
+    pub fn select_exact(window: isize, native_restore: bool) -> Option<Self> {
+        let target = hwnd(window);
+        let name = class(target);
+        if native_switch(&name, native_restore, true, || unsafe { IsIconic(target).as_bool() }) {
+            unsafe { SwitchToThisWindow(target, true) };
+            return None;
+        }
+        if minimized(window) || name == "Credential Dialog Xaml Host" {
+            return Some(Self::choose(window));
+        }
+        let mut choice = Self::observe(window);
+        if let Some(previous) = crate::util::request_foreground(target).filter(|w| unsafe { IsZoomed(*w).as_bool() }) {
+            choice.pending = crate::util::last_input().map(|input| PendingSwitch { previous: id(previous), pid: pid(previous), input, since: Instant::now() });
+        }
+        Some(choice)
+    }
+
     /// Remember an app that took focus on its own, without asking for it a second time.
     pub fn observe(window: isize) -> Self {
         Self { window, process: pid(hwnd(window)), pending: None }

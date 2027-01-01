@@ -1375,3 +1375,5 @@ Choose folder = Scegli cartella
 Import wallpaper = Importa sfondo
 No wallpapers in this folder = Nessuno sfondo in questa cartella
 Folder unavailable = Cartella non disponibile
+Opposite edge = Bordo opposto
+Place this island on the other screen edge = Posiziona questo elemento sull’altro bordo dello schermo

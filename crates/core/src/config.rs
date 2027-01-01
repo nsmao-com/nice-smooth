@@ -676,7 +676,6 @@ pub struct Bar {
     pub classic_split: bool,
     /// Islands that should be rendered on the opposite edge of the bar.
     /// Empty by default so existing layouts keep their position.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub opposite: Vec<Island>,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
@@ -1063,7 +1062,7 @@ impl Bar {
     pub fn toggle_opposite(&mut self, island: Island) {
         if self.on_opposite(island) {
             self.opposite.retain(|i| *i != island);
-        } else if self.islands().any(|i| i == island) {
+        } else if Island::ALL.contains(&island) {
             self.opposite.push(island);
         }
     }
@@ -1102,7 +1101,15 @@ impl Bar {
     }
     /// Keep reservations stable even when islands temporarily disappear.
     pub fn edges_on(&self, screen: &str) -> impl Iterator<Item = Edge> {
-        let islands: Vec<_> = self.islands().filter(|&i| self.is_on(i, screen)).collect();
+        // Keep a selected island's edge reserved even while that island is
+        // temporarily not present in a row (for example the separate clock
+        // while the status island is collapsed). This prevents the bar from
+        // jumping back to one edge when the island returns.
+        let islands: Vec<_> = self
+            .islands()
+            .chain(self.opposite.iter().copied())
+            .filter(|&i| self.is_on(i, screen))
+            .collect();
         let mut edges = vec![self.edge_on(screen, Island::Apps)];
         for island in islands.iter().copied() {
             let edge = self.edge_on(screen, island);
@@ -1513,7 +1520,7 @@ impl Bar {
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
         }
-        self.opposite.retain(|i| seen.contains(i));
+        self.opposite.retain(|i| Island::ALL.contains(i));
         self.opposite.sort_unstable();
         self.opposite.dedup();
         if seen.contains(&Island::RecycleBin) {

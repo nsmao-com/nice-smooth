@@ -137,6 +137,10 @@ fn chat_icon(target: &str, icons: impl Iterator<Item = (usize, String)>) -> Opti
     matches.next().is_none().then_some(index)
 }
 
+fn has_visible_chat_window(mut windows: impl Iterator<Item = (bool, bool)>) -> bool {
+    windows.any(|(snapshot_minimized, live_minimized)| !snapshot_minimized && !live_minimized)
+}
+
 #[test]
 fn chat_uses_only_a_unique_tray_owner_from_the_same_install() {
     let target = r"C:\Tencent\Weixin.exe";
@@ -147,6 +151,14 @@ fn chat_uses_only_a_unique_tray_owner_from_the_same_install() {
     for (path, expected) in [(r"C:\Apps\WeChat.exe", Some(2)), ("WeChat.exe", None), (r"C:\Apps\WeChatAppEx.exe", None), (r"C:\Apps\other.exe", None)] {
         assert_eq!(chat_icon(path, [(2, path.into())].into_iter()), expected);
     }
+}
+
+#[test]
+fn a_hidden_chat_window_does_not_block_its_tray_restore() {
+    assert!(!has_visible_chat_window([(true, true), (true, false)].into_iter()));
+    assert!(!has_visible_chat_window([(true, false)].into_iter()));
+    assert!(has_visible_chat_window([(false, false), (true, true)].into_iter()));
+    assert!(!has_visible_chat_window(std::iter::empty()));
 }
 
 /// Where an action was started.
@@ -677,7 +689,11 @@ impl App {
                 if self.shown.window_preview(&self.st).is_some_and(|(_, m, slot)| m == at.monitor && slot == at.slot) {
                     self.move_clicked(h, at.monitor);
                 }
-                self.activate_choice(h);
+                // A preview click names the exact window the user chose. Some
+                // remote-control apps expose a manager and a desktop window in
+                // one group; do not let activation redirect that choice to the
+                // group's last-active owner.
+                self.activate_preview(h);
                 self.close(false);
             }
             Act::ShowDesktop => self.show_desktop(),
@@ -1612,7 +1628,20 @@ impl App {
         self.launch(id, Launch::Start(at.monitor));
     }
     fn chat_tray(&self, id: &str, target: &str) -> Option<usize> {
-        if self.run.hands_off || self.st.owner.values().any(|o| o == id) {
+        if self.run.hands_off {
+            return None;
+        }
+        // A chat client can leave a hidden shell window in the task list while
+        // its logged-in instance lives behind the tray icon. Treat only a
+        // visible window as a reason to launch/activate the normal app path;
+        // otherwise clicking the bar should restore that existing session.
+        let visible = self
+            .st
+            .wins
+            .iter()
+            .filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|owner| owner == id))
+            .map(|w| (w.minimized, wins::minimized(w.hwnd)));
+        if has_visible_chat_window(visible) {
             return None;
         }
         let icons = self.st.tray.iter().enumerate().filter(|(_, i)| i.available() && tray::reachable(i));
@@ -1629,12 +1658,12 @@ impl App {
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
     fn app(&mut self, id: &str, at: At) {
         let w = self.windows_of(id, at.monitor);
-        if w.is_empty() {
-            if at.slot == Slot::Bar(Island::Apps) {
-                if let Some(index) = chat_target(&self.st, id).and_then(|target| self.chat_tray(id, target)) {
-                    return self.restore_chat(id, at, index);
-                }
+        if at.slot == Slot::Bar(Island::Apps) && (w.is_empty() || w.iter().all(|h| wins::minimized(*h))) {
+            if let Some(index) = chat_target(&self.st, id).and_then(|target| self.chat_tray(id, target)) {
+                return self.restore_chat(id, at, index);
             }
+        }
+        if w.is_empty() {
             return self.launch(id.to_string(), Launch::Bar(at.monitor));
         }
         let button = at.slot == Slot::Bar(Island::Apps) || at.slot == Slot::Pop && matches!(self.panel(), Some(What::BarFolder(_) | What::Widget(Island::Apps)));

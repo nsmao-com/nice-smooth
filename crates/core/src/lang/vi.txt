@@ -1376,3 +1376,5 @@ Choose folder = Chọn thư mục
 Import wallpaper = Nhập hình nền
 No wallpapers in this folder = Không có hình nền trong thư mục này
 Folder unavailable = Thư mục không khả dụng
+Opposite edge = Cạnh đối diện
+Place this island on the other screen edge = Đặt mục này ở cạnh đối diện màn hình

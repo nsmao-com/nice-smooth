@@ -1375,3 +1375,5 @@ Choose folder = Ordner wählen
 Import wallpaper = Hintergrundbild importieren
 No wallpapers in this folder = Keine Hintergrundbilder in diesem Ordner
 Folder unavailable = Ordner nicht verfügbar
+Opposite edge = Gegenüberliegende Kante
+Place this island on the other screen edge = Dieses Element am gegenüberliegenden Bildschirmrand platzieren

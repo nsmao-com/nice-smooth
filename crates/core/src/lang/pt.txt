@@ -1380,3 +1380,5 @@ Choose folder = Escolher pasta
 Import wallpaper = Importar papel de parede
 No wallpapers in this folder = Não há papéis de parede nesta pasta
 Folder unavailable = Pasta indisponível
+Opposite edge = Borda oposta
+Place this island on the other screen edge = Colocar este elemento na outra borda da tela

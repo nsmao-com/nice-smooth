@@ -5083,11 +5083,27 @@ impl App {
     /// Finish Peek first, but hand the keyboard to the chosen window before
     /// hiding our input window. Otherwise Windows briefly reactivates the game.
     pub(crate) fn activate_choice(&mut self, h: isize) {
+        self.activate_window(h, false);
+    }
+
+    /// Activate the exact preview card that was clicked. This differs from an
+    /// app-button choice: the latter may follow a modal child, while a preview
+    /// card must never fall back to the group's manager window.
+    pub(crate) fn activate_preview(&mut self, h: isize) {
+        self.activate_window(h, true);
+    }
+
+    fn activate_window(&mut self, h: isize, exact: bool) {
         self.end_peek();
         if !self.run.hands_off {
             // A quick Alt+Tab may finish before the switcher panel is drawn.
             let native = self.st.cfg.switcher.native_activation && self.st.switch.contains(&h);
-            if let Some(choice) = wins::Activation::select_with(h, self.st.cfg.bar.native_restore, native) {
+            let choice = if exact {
+                wins::Activation::select_exact(h, self.st.cfg.bar.native_restore)
+            } else {
+                wins::Activation::select_with(h, self.st.cfg.bar.native_restore, native)
+            };
+            if let Some(choice) = choice {
                 self.check_choice_later(choice);
             } else {
                 self.choice = None;

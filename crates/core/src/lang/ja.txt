@@ -1374,3 +1374,5 @@ Choose folder = フォルダーを選択
 Import wallpaper = 壁紙をインポート
 No wallpapers in this folder = このフォルダーに壁紙はありません
 Folder unavailable = フォルダーを利用できません
+Opposite edge = 反対側の端
+Place this island on the other screen edge = このアイランドを画面の反対側の端に配置

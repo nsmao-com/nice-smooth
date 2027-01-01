@@ -1374,3 +1374,5 @@ Choose folder = Wybierz folder
 Import wallpaper = Importuj tapetę
 No wallpapers in this folder = W tym folderze nie ma tapet
 Folder unavailable = Folder niedostępny
+Opposite edge = Przeciwległa krawędź
+Place this island on the other screen edge = Umieść ten element na przeciwległej krawędzi ekranu

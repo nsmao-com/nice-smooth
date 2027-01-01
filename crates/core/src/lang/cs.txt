@@ -1375,3 +1375,5 @@ Choose folder = Vybrat složku
 Import wallpaper = Importovat tapetu
 No wallpapers in this folder = V této složce nejsou žádné tapety
 Folder unavailable = Složka není dostupná
+Opposite edge = Opačná hrana
+Place this island on the other screen edge = Umístit tento ostrov na opačnou hranu obrazovky
