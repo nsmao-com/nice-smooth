@@ -205,8 +205,14 @@ fn quick_hover(st: &State, slot: Slot, act: &Act) -> bool {
 /// A panel may be floating or may have replaced the island in its bar slot.
 /// A tooltip inside either presentation is not a request to leave it.
 fn hover_content(panel: &Panel, monitor: isize, content: &What) -> bool {
-    panel.monitor == monitor
-        && (panel.what == *content || matches!((&panel.what, content), (What::Quick(_), What::Quick(_))))
+    panel.monitor == monitor && (panel.what == *content || matches!((&panel.what, content), (What::Quick(_), What::Quick(_))))
+}
+
+/// Keep a hover panel alive while the pointer is over its glass, even when it
+/// is between two controls. The page hit test quite correctly returns no spot
+/// in that gap; it must not be treated as a request to close the panel.
+fn hover_surface_contains(panel: &Panel, monitor: isize, content: &What, bounds: Rect, x: f32, y: f32) -> bool {
+    hover_content(panel, monitor, content) && bounds.contains(x, y)
 }
 
 /// A floating screenshot leaves its trigger in the pill. During the resize
@@ -664,6 +670,14 @@ impl App {
         let win = self.screens[n].input;
         self.drag_pager = self.drag_pager.filter(|(w, r)| self.dropping && *w == win && at.is_some_and(|(x, y)| r.contains(x, y)));
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
+        // A rounded panel can contain small gaps between its controls. Those
+        // gaps have no `Spot`, but they are still inside the panel and should
+        // not turn a hover into a leave event.
+        if self.soft && !self.dropping && hit.is_none() && at.is_some_and(|(x, y)| self.pointer_in_panel_surface(n, x, y)) {
+            self.pointer = at.map(|(x, y)| (win, x, y));
+            self.cancel(Tick::Unhover);
+            return;
+        }
         self.pointer = at.map(|(x, y)| (win, x, y));
         let edge = hit.zip(at).and_then(|((h, s, _), (x, y))| self.screens[n].edge(s, x, y).map(|(list, _)| (h, s, list)));
         if edge != self.edge {
@@ -821,6 +835,20 @@ impl App {
         self.shown.panel.as_ref().is_some_and(|p| screen.surface(slot).is_some_and(|s| hover_content(p, screen.m.id, &s.what)))
     }
 
+    /// The page hit test only returns controls. Use the surface bounds as a
+    /// fallback for the empty gaps between controls so a hover panel remains
+    /// open until the pointer actually leaves its glass.
+    fn pointer_in_panel_surface(&self, n: usize, x: f32, y: f32) -> bool {
+        let Some(panel) = self.shown.panel.as_ref() else { return false };
+        let screen = &self.screens[n];
+        let monitor = screen.m.id;
+        screen.bar.iter().any(|(_, surface)| hover_surface_contains(panel, monitor, &surface.what, surface.bounds(), x, y))
+            || [Slot::Pop, Slot::Sheet, Slot::Settings, Slot::Menu, Slot::Flyout, Slot::Note]
+                .into_iter()
+                .filter_map(|slot| screen.surface(slot))
+                .any(|surface| hover_surface_contains(panel, monitor, &surface.what, surface.bounds(), x, y))
+    }
+
     fn more_button(&self, slot: Slot, monitor: isize) -> bool {
         slot == Slot::Pop && self.is_open(&What::Widget(Island::Apps), monitor)
     }
@@ -851,7 +879,7 @@ impl App {
         let slot = screen.hit(&self.st, x, y).map(|hit| hit.0);
         if !slot.is_some_and(|slot| self.in_hover_panel(n, slot)) {
             if !shot_trigger(panel, screen.m.id, slot, x, y) {
-                return false;
+                return self.pointer_in_panel_surface(n, x, y);
             }
             if slot.is_none() {
                 // No input window here to report a later mouse leave.
@@ -4188,6 +4216,17 @@ mod tests {
         assert!(hover_content(&panel, 1, &What::Quick(Quick::Bluetooth)));
         assert!(!hover_content(&panel, 2, &What::Quick(Quick::Wifi)));
         assert!(!hover_content(&panel, 1, &What::Calendar));
+    }
+
+    #[test]
+    fn hover_panel_surface_keeps_empty_gaps_inside_the_glass() {
+        let panel = Panel { what: What::Quick(Quick::Main), monitor: 1, from: Rect::default() };
+        let bounds = rect(100., 200., 240., 180.);
+        assert!(hover_surface_contains(&panel, 1, &What::Quick(Quick::Wifi), bounds, 101., 201.));
+        assert!(hover_surface_contains(&panel, 1, &What::Quick(Quick::Bluetooth), bounds, 339., 379.));
+        assert!(!hover_surface_contains(&panel, 1, &What::Quick(Quick::Wifi), bounds, 99., 201.));
+        assert!(!hover_surface_contains(&panel, 2, &What::Quick(Quick::Wifi), bounds, 101., 201.));
+        assert!(!hover_surface_contains(&panel, 1, &What::Calendar, bounds, 101., 201.));
     }
 
     #[test]
