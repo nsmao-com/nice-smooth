@@ -467,6 +467,10 @@ pub struct Activation {
     window: isize,
     process: u32,
     pending: Option<PendingSwitch>,
+    /// A restored window may receive activation before its child editor or
+    /// WebView has finished taking keyboard focus. Re-raise it once after the
+    /// activation queue settles so IME composition stays anchored to the caret.
+    restore_focus: bool,
 }
 
 struct PendingSwitch {
@@ -545,11 +549,12 @@ impl Activation {
 
     /// Remember an app that took focus on its own, without asking for it a second time.
     pub fn observe(window: isize) -> Self {
-        Self { window, process: pid(hwnd(window)), pending: None }
+        Self { window, process: pid(hwnd(window)), pending: None, restore_focus: false }
     }
 
     pub fn choose(window: isize) -> Self {
-        let choice = Self::observe(window);
+        let restore_focus = unsafe { IsIconic(hwnd(window)).as_bool() };
+        let choice = Self { restore_focus, ..Self::observe(window) };
         activate(window);
         choice
     }
@@ -591,6 +596,14 @@ impl Activation {
         }
         if !self.still_chosen(foreground(), pid(w)) || !ordinary(style(w)) || !stays(self.window) || minimized(self.window) || activation_target(w) != w {
             return;
+        }
+        if self.restore_focus {
+            // The first foreground request restored the top-level window, but
+            // WebView2/Tauri hosts can hand focus to their child only after the
+            // activation message returns. This second, guarded raise happens
+            // only for the window the user just chose and cannot steal a newer
+            // foreground choice.
+            front(self.window);
         }
         let Some(r) = seen(w) else { return };
         let monitor = monitor_of(self.window);
@@ -1524,11 +1537,11 @@ mod tests {
     }
     #[test]
     fn a_later_choice_and_topmost_windows_are_left_alone() {
-        let chosen = Activation { window: 1, process: 32, pending: None };
+        let chosen = Activation { window: 1, process: 32, pending: None, restore_focus: false };
         assert!(chosen.still_chosen(1, 32));
         assert!(!chosen.still_chosen(2, 32));
         assert!(!chosen.still_chosen(1, 33));
-        assert!(!Activation { window: 1, process: 0, pending: None }.still_chosen(1, 0));
+        assert!(!Activation { window: 1, process: 0, pending: None, restore_focus: false }.still_chosen(1, 0));
         assert!(ordinary(WS_EX_APPWINDOW));
         for style in [WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WS_EX_LAYERED | WS_EX_TRANSPARENT] {
             assert!(!ordinary(style | WS_EX_APPWINDOW));
@@ -1545,7 +1558,7 @@ mod tests {
         assert!(!p.unchanged(14, 23, Some(u32::MAX), now));
         assert!(!p.unchanged(12, 24, Some(u32::MAX), now));
         assert!(!p.unchanged(12, 23, Some(u32::MAX), now + Duration::from_secs(1)));
-        let mut choice = Activation { window: 13, process: 24, pending: Some(p) };
+        let mut choice = Activation { window: 13, process: 24, pending: Some(p), restore_focus: false };
         choice.foreground_changed(12);
         assert!(choice.pending.is_some());
         choice.foreground_changed(13);
