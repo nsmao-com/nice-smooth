@@ -653,6 +653,8 @@ pub struct SavedPlace {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BarProfile {
     rows: [Vec<Island>; 3],
+    #[serde(default)]
+    opposite: Vec<Island>,
     middle_align: Zone,
     center_pill: bool,
     wide: bool,
@@ -672,6 +674,10 @@ pub struct Bar {
     pub split: bool,
     /// Keep the original full-width lower strip instead of a floating dock.
     pub classic_split: bool,
+    /// Islands that should be rendered on the opposite edge of the bar.
+    /// Empty by default so existing layouts keep their position.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opposite: Vec<Island>,
     /// The islands in the middle, and those at the two ends of the screen, each from left to right. None is there twice.
     pub order: Vec<Island>,
     pub left: Vec<Island>,
@@ -1045,27 +1051,69 @@ impl Bar {
     pub fn panels_float(&self) -> bool {
         self.floating_panels || self.dock()
     }
-    pub fn edge_for(&self, island: Island) -> Edge {
-        if !self.split {
-            return self.edge;
+    pub fn opposite_edge(&self) -> Edge {
+        match self.edge {
+            Edge::Bottom => Edge::Top,
+            Edge::Top => Edge::Bottom,
         }
-        match island {
-            Island::Apps | Island::Start | Island::SearchButton | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
-            _ => Edge::Top,
+    }
+    pub fn on_opposite(&self, island: Island) -> bool {
+        self.opposite.contains(&island)
+    }
+    pub fn toggle_opposite(&mut self, island: Island) {
+        if self.on_opposite(island) {
+            self.opposite.retain(|i| *i != island);
+        } else if self.islands().any(|i| i == island) {
+            self.opposite.push(island);
+        }
+    }
+    pub fn edge_for(&self, island: Island) -> Edge {
+        let edge = if !self.split {
+            self.edge
+        } else {
+            match island {
+                Island::Apps | Island::Start | Island::SearchButton | Island::TaskView | Island::Switcher | Island::Desktops | Island::ShowDesktop | Island::RecycleBin => Edge::Bottom,
+                _ => Edge::Top,
+            }
+        };
+        if self.on_opposite(island) {
+            match edge {
+                Edge::Bottom => Edge::Top,
+                Edge::Top => Edge::Bottom,
+            }
+        } else {
+            edge
         }
     }
     pub fn edge_on(&self, screen: &str, island: Island) -> Edge {
-        if self.split {
+        let edge = if self.split {
             self.edge_for(island)
         } else {
             self.screens.get(screen).and_then(|s| s.edge).unwrap_or(self.edge)
+        };
+        if self.split || !self.on_opposite(island) {
+            edge
+        } else {
+            match edge {
+                Edge::Bottom => Edge::Top,
+                Edge::Top => Edge::Bottom,
+            }
         }
     }
     /// Keep reservations stable even when islands temporarily disappear.
-    pub fn edges_on<'a>(&'a self, screen: &'a str) -> impl Iterator<Item = Edge> + 'a {
-        std::iter::once(self.edge_on(screen, Island::Apps))
-            .chain(self.split.then_some(Edge::Top))
-            .filter(move |&edge| !self.split || self.islands().any(|i| self.edge_for(i) == edge && self.is_on(i, screen)))
+    pub fn edges_on(&self, screen: &str) -> impl Iterator<Item = Edge> {
+        let islands: Vec<_> = self.islands().filter(|&i| self.is_on(i, screen)).collect();
+        let mut edges = vec![self.edge_on(screen, Island::Apps)];
+        for island in islands.iter().copied() {
+            let edge = self.edge_on(screen, island);
+            if !edges.contains(&edge) {
+                edges.push(edge);
+            }
+        }
+        if self.split {
+            edges.retain(|edge| islands.iter().any(|&island| self.edge_on(screen, island) == *edge));
+        }
+        edges.into_iter()
     }
     pub fn effective_style(&self) -> BackingStyle {
         if self.split || self.backing == Backing::Off {
@@ -1281,6 +1329,7 @@ impl Bar {
         self.focus_layout = focus;
         let current = BarProfile {
             rows: Self::ZONES.map(|z| self.row(z).clone()),
+            opposite: self.opposite.clone(),
             middle_align: self.middle_align,
             center_pill: self.center_pill,
             wide: self.wide,
@@ -1296,6 +1345,7 @@ impl Bar {
             for (z, row) in Self::ZONES.into_iter().zip(other.rows) {
                 *self.row_mut(z) = row;
             }
+            self.opposite = other.opposite;
             self.middle_align = other.middle_align;
             self.center_pill = other.center_pill;
             self.wide = other.wide;
@@ -1385,6 +1435,7 @@ impl Bar {
         self.middle_align = new.middle_align;
         self.center_pill = new.center_pill;
         self.wide = new.wide;
+        self.opposite.clear();
         self.alternate = None;
         self.taken_off.clear();
         self.desktop_by_apps = false;
@@ -1462,6 +1513,9 @@ impl Bar {
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
             self.row_mut(z).retain(|i| seen.insert(*i));
         }
+        self.opposite.retain(|i| seen.contains(i));
+        self.opposite.sort_unstable();
+        self.opposite.dedup();
         if seen.contains(&Island::RecycleBin) {
             self.recycle_bin = false;
         }
@@ -2100,6 +2154,7 @@ impl Default for Bar {
             edge: Edge::Bottom,
             split: false,
             classic_split: false,
+            opposite: vec![],
             order: vec![Disk, Memory, Cpu, Status, Pill, TaskView, Apps, Ai],
             left: vec![],
             right: vec![],
@@ -3707,6 +3762,24 @@ resized = ["hotspot","unknown","hotspot"]"#,
         assert!(c.bar.screens.is_empty());
         // One value of a newer version does not lose the others.
         assert!(Config::parse("[bar]\nedge = 'top'\n[bar.screens.tv]\nhide = 'later'").bar.edge == Edge::Top);
+    }
+    #[test]
+    fn selected_islands_can_follow_the_opposite_screen_edge() {
+        let mut c = Config::parse("[bar]\nedge = 'bottom'\nopposite = ['clock', 'memory']");
+        assert_eq!(c.bar.edge_for(Island::Clock), Edge::Top);
+        assert_eq!(c.bar.edge_for(Island::Memory), Edge::Top);
+        assert_eq!(c.bar.edge_for(Island::Apps), Edge::Bottom);
+        assert_eq!(c.bar.edges_on("desk").collect::<Vec<_>>(), [Edge::Bottom, Edge::Top]);
+        c.bar.on_screen("tv", |s| s.edge = Some(Edge::Top));
+        assert_eq!(c.bar.edge_on("tv", Island::Apps), Edge::Top);
+        assert_eq!(c.bar.edge_on("tv", Island::Memory), Edge::Bottom);
+        assert_eq!(c.bar.edges_on("tv").collect::<Vec<_>>(), [Edge::Top, Edge::Bottom]);
+        c.bar.toggle_opposite(Island::Clock);
+        assert!(!c.bar.on_opposite(Island::Clock));
+        let mut saved = Config::parse(&c.text().unwrap());
+        assert_eq!(saved.bar.edge_for(Island::Memory), Edge::Top);
+        saved.bar.reset_layout();
+        assert!(saved.bar.opposite.is_empty());
     }
     #[test]
     fn a_size_with_a_name_is_understood() {

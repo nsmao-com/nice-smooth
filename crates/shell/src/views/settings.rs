@@ -505,6 +505,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.order",
             "bar.left",
             "bar.right",
+            "bar.opposite",
             "bar.alternate",
             "bar.desktop_by_apps",
             "bar.desktop_on_hover",
@@ -1312,6 +1313,14 @@ fn islands(l: &mut List) {
                 let sub = l.room(i);
                 let top = l.a.y;
                 l.pick(island_name(i), sub, &places);
+                if now.is_some() {
+                    l.toggle(
+                        tr("Opposite edge"),
+                        tr("Place this island on the other screen edge"),
+                        cfg.bar.on_opposite(i),
+                        move |c| c.bar.toggle_opposite(i),
+                    );
+                }
                 if !l.hidden && !l.dry && l.find.is_none() && st.settings_island == Some(i) {
                     mark_source(l, top);
                 }
