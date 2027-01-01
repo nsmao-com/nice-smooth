@@ -831,10 +831,14 @@ fn length(say: Say, text: &str) -> Option<i64> {
         return (1..=1440).contains(&m).then(|| m * 60);
     }
     if t.contains(':') {
+        // Treat the colon form as a duration, not a clock.  Users commonly
+        // enter `1:60` or `0:90` while extending a timer; normalize the
+        // seconds (and the optional minute field) instead of rejecting an
+        // otherwise unambiguous value.
         let parts = t.split(':').map(|p| p.trim().parse::<i64>().ok()).collect::<Option<Vec<_>>>()?;
         let v = match parts[..] {
-            [m, s @ 0..60] => m.checked_mul(60)?.checked_add(s)?,
-            [h, m @ 0..60, s @ 0..60] => h.checked_mul(3600)?.checked_add(m * 60 + s)?,
+            [m, s] if m >= 0 && s >= 0 => m.checked_mul(60)?.checked_add(s)?,
+            [h, m, s] if h >= 0 && m >= 0 && s >= 0 => h.checked_mul(3600)?.checked_add(m.checked_mul(60)?)?.checked_add(s)?,
             _ => return None,
         };
         return (v > 0 && v <= DAY_MAX).then_some(v);
@@ -1556,7 +1560,7 @@ mod tests {
     }
     #[test]
     fn durations() {
-        for invalid in ["1:60", "1:90", "１：６０", "1:00:60", "1:60:00"] {
+        for invalid in ["1:2:3:4", "99:00:00", "-1:00", "1:-30"] {
             assert_eq!(duration(invalid), None, "{invalid}");
             assert_eq!(timer(&format!("timer {invalid}")), None, "{invalid}");
         }
@@ -1576,8 +1580,11 @@ mod tests {
             ("1:30", 90),
             ("1:30:00", 5400),
             ("0:01:05", 65),
-            ("1:90:00", 0),
-            ("1:2:3:4", 0),
+            ("1:60", 120),
+            ("1:90", 150),
+            ("0:90", 90),
+            ("1:00:60", 3660),
+            ("1:60:00", 7200),
             ("99:00:00", 0),
             ("5 min", 300),
             ("0", 0),

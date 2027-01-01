@@ -14,22 +14,27 @@ pub struct Task {
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
     let mut seen = std::collections::HashSet::new();
-    order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    order.retain(|id| (pins.iter().any(|p| same(p, id)) || windows.iter().any(|w| same(&w.1, id))) && seen.insert(id.to_ascii_lowercase()));
     for p in pins {
-        if !order.contains(p) {
+        if !order.iter().any(|id| same(id, p)) {
             // After the pin before it, so that pins keep their order when nothing was moved.
-            let i = pins.iter().position(|x| x == p).unwrap_or(0);
-            let at = pins[..i].iter().rev().find_map(|q| order.iter().position(|o| o == q)).map_or(0, |x| x + 1);
+            let i = pins.iter().position(|x| same(x, p)).unwrap_or(0);
+            let at = pins[..i].iter().rev().find_map(|q| order.iter().position(|o| same(o, q))).map_or(0, |x| x + 1);
             order.insert(at, p.clone());
         }
     }
     // Older windows are at the back.
     for (_, id) in windows.iter().rev() {
-        if !order.contains(id) {
+        if !order.iter().any(|existing| same(existing, id)) {
             order.push(id.clone());
         }
     }
-    order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+    order
+        .iter()
+        .filter(|id| !hidden.iter().any(|h| same(h, id)))
+        .map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| same(&w.1, id)).map(|w| w.0).collect(), pinned: pins.iter().any(|p| same(p, id)) })
+        .collect()
 }
 
 /// Why a window that could have a place on the taskbar has none.
@@ -591,7 +596,7 @@ pub fn is_profile(id: &str, app: &str) -> bool {
 /// The file in the name of an icon: `C:\Icons\a.ico,0`.
 pub fn icon_file(icon: &str) -> &str {
     let file = icon.rsplit_once(',').filter(|(_, n)| n.trim().parse::<i32>().is_ok()).map_or(icon, |(f, _)| f);
-    file.trim().trim_matches('"')
+    file.trim().trim_matches('"').strip_prefix('@').unwrap_or(file.trim().trim_matches('"'))
 }
 
 /// The pin an app is on the bar as. It can be the file of a shortcut that has the name of the app, and then its windows
@@ -862,6 +867,15 @@ mod tests {
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
     }
     #[test]
+    fn task_ids_are_case_insensitive_but_keep_the_first_display_name() {
+        let mut order = vec!["MSEdge".into()];
+        let windows = [(1, "msedge".into()), (2, "MSEdge".into())];
+        let tasks = arrange(&mut order, &["MSEdge".into()], &windows, &[]);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, "MSEdge");
+        assert_eq!(tasks[0].windows, [1, 2]);
+    }
+    #[test]
     fn a_screen_with_only_its_own_windows() {
         let w = [(1, "x".to_string()), (2, "b".into()), (3, "y".into()), (4, "x".into())];
         let all = arrange(&mut vec![], &s(&["a", "b"]), &w, &[]);
@@ -1040,7 +1054,7 @@ mod tests {
     }
     #[test]
     fn icons_are_files_with_a_number() {
-        let all = [(r"C:\P 3\b.ico,0", r"C:\P 3\b.ico"), (r"C:\b.exe,-12", r"C:\b.exe"), (r"C:\a, b\c.ico", r"C:\a, b\c.ico"), ("", "")];
+        let all = [(r"C:\P 3\b.ico,0", r"C:\P 3\b.ico"), (r"C:\b.exe,-12", r"C:\b.exe"), (r"@C:\b.exe,-12", r"C:\b.exe"), (r"C:\a, b\c.ico", r"C:\a, b\c.ico"), ("", "")];
         assert!(all.iter().all(|(icon, file)| icon_file(icon) == *file));
     }
     #[test]

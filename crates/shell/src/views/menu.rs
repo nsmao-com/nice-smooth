@@ -840,12 +840,15 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         let show_settings = ui.st.draft(Field::Font).trim().is_empty();
         let refresh = top.cut_right(36.0);
         top.cut_right(6.0);
+        let store = top.cut_right(36.0);
+        top.cut_right(6.0);
         let settings = show_settings.then(|| {
             let r = top.cut_right(36.0);
             top.cut_right(6.0);
             r
         });
         ui.field(top, Field::Font, tr("Search fonts"), Some(g::SEARCH), 13.0);
+        ui.icon_button(store, g::DOWNLOAD, tr("Get more fonts"), Act::Url("ms-windows-store://search/?query=fonts".into()));
         if let Some(settings) = settings {
             ui.icon_button(settings, g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:fonts".into()));
         }

@@ -2033,7 +2033,14 @@ impl State {
     }
     /// The picture for an app: the one chosen for it, or its own as long as that one is not there.
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {
-        self.cfg.bar.icons.get(id).and_then(|p| self.icon(p)).or_else(|| self.icon(id))
+        let custom = self.cfg.bar.icons.get(id).or_else(|| self.cfg.bar.icons.iter().find(|(key, _)| key.eq_ignore_ascii_case(id)).map(|(_, path)| path));
+        custom
+            .and_then(|p| self.icon(p))
+            .or_else(|| self.icon(id))
+            // Start can expose a .lnk as the app identity while the icon
+            // cache is keyed by the shortcut file. Prefer that real shell
+            // item before falling back to a generic letter.
+            .or_else(|| self.shortcuts.iter().find(|s| s.id.eq_ignore_ascii_case(id) && !s.file.is_empty()).and_then(|s| self.icon(&s.file)))
     }
 
     /// Only an unambiguous executable can stand in for a tray icon. Names and
@@ -2335,7 +2342,7 @@ impl State {
         for (id, exe) in windows {
             let Some(browser) = browser_id(id, exe) else { continue };
             let only = open.entry(browser).or_insert(Some((id, exe)));
-            if only.is_some_and(|(other, path)| id != other || !exe.eq_ignore_ascii_case(path)) {
+            if only.is_some_and(|(other, path)| !id.eq_ignore_ascii_case(other) || !exe.eq_ignore_ascii_case(path)) {
                 *only = None;
             }
         }
@@ -2853,10 +2860,14 @@ impl State {
             // windows) stay in opening order even when activation changes z-order.
             windows.sort_by_cached_key(|w| {
                 let place = if order == PreviewOrder::Position { position(w) } else { None };
-                (place.is_none(), place, self.opening_order.iter().position(|key| *key == (w.hwnd, w.pid)))
+                (place.is_none(), place, self.opening_order.iter().position(|key| *key == (w.hwnd, w.pid)).unwrap_or(usize::MAX))
             });
             if order == PreviewOrder::Newest {
-                windows.reverse();
+                // Unknown windows have no reliable creation timestamp. Keep
+                // them at the end instead of letting a blanket reverse put
+                // them before every known window.
+                let known = windows.iter().position(|w| !self.opening_order.iter().any(|key| *key == (w.hwnd, w.pid))).unwrap_or(windows.len());
+                windows[..known].reverse();
             }
         }
         windows
@@ -4026,6 +4037,14 @@ pub mod tests {
         }
     }
     #[test]
+    fn custom_app_icons_match_case_insensitive_task_ids() {
+        let mut st = with(vec![]);
+        st.cfg.bar.icons.insert("MSEdge".into(), "edge.png".into());
+        let edge = Bitmap::new(1, 1, vec![255; 4]);
+        st.icons.borrow_mut().insert("edge.png".into(), Some(edge.clone()));
+        assert!(Rc::ptr_eq(&st.app_icon("msedge").unwrap(), &edge));
+    }
+    #[test]
     fn app_rescan_invalidates_stale_catalogue_icons_but_keeps_tray_pictures() {
         let st = with(vec![os::apps::App { id: "editor".into(), ..Default::default() }]);
         st.icons.borrow_mut().insert("editor".into(), Some(Bitmap::new(1, 1, vec![1; 4])));
@@ -4189,6 +4208,8 @@ pub mod tests {
         assert_eq!(previews(&st), [1, 2, 3]);
         st.cfg.bar.preview_order = PreviewOrder::Newest;
         assert_eq!(previews(&st), [3, 2, 1]);
+        st.opening_order.retain(|key| key.0 != 3);
+        assert_eq!(previews(&st), [2, 1, 3], "a window without opening metadata stays after known windows");
         let spatial = |st: &State, point: fn(isize) -> Option<os::wins::PreviewLocation>| st.ordered_by("a", 1, PreviewOrder::Position, |w| point(w.hwnd)).iter().map(|w| w.hwnd).collect::<Vec<_>>();
         assert_eq!(spatial(&st, |h| Some(if h == 3 { (-1920, 0, -100, 0) } else { (0, 0, 0, 0) })), [3, 1, 2]);
         assert_eq!(spatial(&st, |h| (h != 1).then_some((0, 0, 20, -(h as i32)))), [3, 2, 1]);

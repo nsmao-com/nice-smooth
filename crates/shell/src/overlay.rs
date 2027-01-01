@@ -116,6 +116,16 @@ pub fn in_the_middle(w: &What) -> bool {
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
 const REACH: f32 = 40.0;
+/// A few pixels of transparent hit area close the seams between neighbouring
+/// islands without changing what is painted. This keeps edge clicks reliable
+/// at fractional display scales and when the bar is magnified.
+const EDGE_HIT_PAD: f32 = 4.0;
+
+fn edge_hit_rect(r: Rect, width: f32, pad: f32) -> Rect {
+    let left = (r.x - pad).max(0.0);
+    let right = (r.right() + pad).min(width);
+    rect(left, r.y, (right - left).max(0.0), r.h)
+}
 
 /// Tie what is drawn to the edge of the window that stays where it is when its height changes.
 fn pin(desk: &ContainerVisual, edge: Edge, h: i32) -> Result<()> {
@@ -1492,7 +1502,7 @@ impl Overlay {
         let margin = st.cfg.bar.distance + 1.0 + st.pixel_shift(self.m.id).0.abs();
         let left = if r.x < margin { 0.0 } else { r.x };
         let right = if r.right() > self.ctx.w - margin { self.ctx.w } else { r.right() };
-        let r = rect(left, r.y, right - left, r.h);
+        let r = edge_hit_rect(rect(left, r.y, right - left, r.h), self.ctx.w, EDGE_HIT_PAD);
         if layout::from_bottom(st, self.ctx, r.cy()) {
             rect(r.x, r.cy(), r.w, self.ctx.h - r.cy())
         } else {
@@ -2124,6 +2134,16 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn edge_hit_rect_bridges_small_gaps_without_leaving_the_screen() {
+        let r = edge_hit_rect(rect(10., 20., 30., 40.), 36., 4.);
+        assert_eq!(r, rect(6., 20., 30., 40.));
+        let left = edge_hit_rect(rect(1., 0., 10., 5.), 36., 4.);
+        assert_eq!(left.x, 0.);
+        assert_eq!(left.right(), 15.);
+        let right = edge_hit_rect(rect(30., 0., 10., 5.), 36., 4.);
+        assert_eq!(right.right(), 36.);
+    }
     #[test]
     #[ignore = "needs the Windows desktop compositor"]
     fn emoji_cells_survive_scrolling_and_switching_back_to_clipboard() -> Result<()> {

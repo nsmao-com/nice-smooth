@@ -46,7 +46,15 @@ impl Note {
     }
     /// The program, and the website if there is one.
     pub fn whole_sender(&self) -> String {
-        self.source.as_ref().map_or_else(|| self.app.clone(), |s| format!("{} · {s}", self.app))
+        let app = if self.app.trim().is_empty() {
+            // A few unpackaged senders omit their display name. Keep the
+            // reader useful without surfacing one-character XML placeholders
+            // such as `a` or `b` as if they were an application name.
+            self.aumid.split('!').next().filter(|name| name.trim().len() > 1).unwrap_or("Notification")
+        } else {
+            self.app.trim()
+        };
+        self.source.as_ref().map_or_else(|| app.to_owned(), |s| format!("{app} · {s}"))
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -305,6 +313,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sender_text_has_a_stable_fallback_when_windows_omits_the_app_name() {
+        let note =
+            Note { id: 1, app: String::new(), aumid: "Example.App!Toast".into(), title: String::new(), body: String::new(), at: 0, face: None, link: None, source: None, tray: None, asks: false };
+        assert_eq!(note.whole_sender(), "Example.App");
+        let anonymous = Note { aumid: "a".into(), ..note };
+        assert_eq!(anonymous.whole_sender(), "Notification");
+    }
 
     #[test]
     fn phone_conversations_can_replace_an_existing_notification() {

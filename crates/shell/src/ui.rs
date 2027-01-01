@@ -152,7 +152,11 @@ pub struct Spot {
 
 impl Spot {
     pub fn hit(&self, x: f32, y: f32) -> bool {
-        self.r.inset(-self.hit_pad, 0.0).contains(x, y)
+        // A malformed layout value must not make a button disappear from the
+        // hit map. Keep the forgiving horizontal padding, but make its bounds
+        // finite before passing them to the rectangle test.
+        let pad = self.hit_pad.is_finite().then_some(self.hit_pad.max(0.0)).unwrap_or(0.0);
+        self.r.inset(-pad, 0.0).contains(x, y)
     }
 }
 
@@ -717,6 +721,29 @@ pub mod tests {
     use smooth_core::edit::{Preedit, TextBox};
     use windows::System::DispatcherQueueController;
     use windows::Win32::System::WinRT::*;
+
+    #[test]
+    fn spot_hit_ignores_non_finite_padding() {
+        let mut spot = Spot {
+            access_key: None,
+            hit_pad: f32::NAN,
+            r: rect(10., 10., 20., 20.),
+            act: Act::None,
+            alt: Act::None,
+            label: String::new(),
+            detail: String::new(),
+            role: Role::Button,
+            glow: None,
+            value: 0.,
+            tip: None,
+            drag: None,
+            take: None,
+            pic: None,
+        };
+        assert!(!spot.hit(9., 20.));
+        spot.hit_pad = 2.;
+        assert!(spot.hit(9., 20.));
+    }
 
     /// Draws views out of sight, to see what they record.
     pub struct Easel {
