@@ -3,6 +3,19 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.78
+
+### Nice Smooth
+
+- Hover Quick settings and screenshot panels stay open while the pointer crosses the empty gaps between their buttons, so every action remains clickable (#2096).
+- Restoring a minimised WebView2 or Tauri window gives its editor focus again after Windows finishes activation, keeping IME candidates beside the caret (#2086).
+- Selected islands can follow the opposite screen edge without losing their saved position or independent clock.
+- File drags keep Smooth covering the native taskbar until the drop is complete.
+- Tray icons survive a brief remove/re-add and refresh their artwork after Explorer handovers.
+- Quick settings can eject removable drives and refresh their disk list without leaving the panel.
+- Window previews activate the exact card that was clicked, including multi-window remote-control clients.
+- Win key replays and tray recovery are coalesced so Explorer handovers do not duplicate icons or steal the next shortcut.
+
 ## 0.6.77
 
 ### Nice Smooth
