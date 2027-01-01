@@ -253,12 +253,10 @@ impl Sessions {
         self.0.iter().any(|s| s.pending.is_some())
     }
     pub fn next_alert(&mut self, by: Agents, now: i64) -> Option<&Session> {
-        for s in &mut self.0 {
-            if s.pending.take().is_some_and(|t| (0..30).contains(&now.saturating_sub(t))) && s.event.status.wanted(by) {
-                return Some(s);
-            }
-        }
-        None
+        self.0.iter_mut().find_map(|s| {
+            let alert = s.pending.take().is_some_and(|t| (0..30).contains(&now.saturating_sub(t))) && s.event.status.wanted(by);
+            alert.then_some(&*s)
+        })
     }
     pub fn silence(&mut self) {
         for s in &mut self.0 {

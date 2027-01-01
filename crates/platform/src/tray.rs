@@ -1648,7 +1648,7 @@ mod tests {
     fn refresh_requeries_a_registered_owner_without_a_picture() {
         let icons = [Icon { hwnd: 8, image: None, ..Default::default() }];
         let owners = Owners { windows: vec![8], messages: HashSet::new(), shell: None };
-        let pid = |w: isize| (w == 8).then_some(1_000_008).unwrap_or(0);
+        let pid = |w: isize| if w == 8 { 1_000_008 } else { 0 };
         assert_eq!(Asked::default().refresh(owners, &icons, pid), [8]);
     }
     #[test]
