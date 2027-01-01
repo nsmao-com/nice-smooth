@@ -1635,12 +1635,7 @@ impl App {
         // its logged-in instance lives behind the tray icon. Treat only a
         // visible window as a reason to launch/activate the normal app path;
         // otherwise clicking the bar should restore that existing session.
-        let visible = self
-            .st
-            .wins
-            .iter()
-            .filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|owner| owner == id))
-            .map(|w| (w.minimized, wins::minimized(w.hwnd)));
+        let visible = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|owner| owner == id)).map(|w| (w.minimized, wins::minimized(w.hwnd)));
         if has_visible_chat_window(visible) {
             return None;
         }

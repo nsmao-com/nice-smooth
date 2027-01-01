@@ -738,11 +738,7 @@ pub(crate) fn fixed() -> Vec<char> {
 /// the raw removable/fixed classification before it checks the bus.
 pub(crate) fn letters() -> Vec<(char, u32)> {
     let mask = unsafe { GetLogicalDrives() };
-    (0..26u32)
-        .filter(|i| mask & (1 << i) != 0)
-        .map(|i| (b'A' + i as u8) as char)
-        .map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) }))
-        .collect()
+    (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char).map(|l| (l, unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) })).collect()
 }
 fn space(letter: char) -> Option<(u64, u64)> {
     let root = HSTRING::from(format!("{letter}:\\"));
@@ -770,7 +766,9 @@ pub fn disks() -> Vec<Disk> {
 pub(crate) fn disk(letter: char) -> Option<Disk> {
     let root = HSTRING::from(format!("{letter}:\\"));
     let (mut free, mut total) = (0u64, 0u64);
-    unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?; }
+    unsafe {
+        GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
+    }
     let mut b = [0u16; 64];
     let _ = unsafe { GetVolumeInformationW(&root, Some(&mut b), None, None, None, None) };
     (total > 0).then(|| Disk { letter, label: text(&b), free, total, ..Default::default() })

@@ -312,7 +312,13 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         Quick::Main if st.mixer => (PAD * 2. + 48. + 28. + session_height(st).min(6. * 56.) + 12. + foot_height(st)).min(620.),
         Quick::Main => {
             let sliders = if st.screens.is_empty() { 1.0 } else { 2.0 };
-            let base = PAD * 2.0 + tiles_height(tiles(st, true).len(), WIDE) + sliders * 48.0 + small_height(st) + drives_height(st) + foot_height(st) + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
+            let base = PAD * 2.0
+                + tiles_height(tiles(st, true).len(), WIDE)
+                + sliders * 48.0
+                + small_height(st)
+                + drives_height(st)
+                + foot_height(st)
+                + if st.cfg.quick.shortcuts.is_empty() { 0.0 } else { 44.0 };
             if base + PRIVACY_ROW <= ctx.h - 24.0 && st.displays.iter().any(|d| d.monitor == ctx.monitor) {
                 base + PRIVACY_ROW
             } else {

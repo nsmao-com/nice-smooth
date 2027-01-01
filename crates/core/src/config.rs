@@ -1085,11 +1085,7 @@ impl Bar {
         }
     }
     pub fn edge_on(&self, screen: &str, island: Island) -> Edge {
-        let edge = if self.split {
-            self.edge_for(island)
-        } else {
-            self.screens.get(screen).and_then(|s| s.edge).unwrap_or(self.edge)
-        };
+        let edge = if self.split { self.edge_for(island) } else { self.screens.get(screen).and_then(|s| s.edge).unwrap_or(self.edge) };
         if self.split || !self.on_opposite(island) {
             edge
         } else {
@@ -1105,11 +1101,7 @@ impl Bar {
         // temporarily not present in a row (for example the separate clock
         // while the status island is collapsed). This prevents the bar from
         // jumping back to one edge when the island returns.
-        let islands: Vec<_> = self
-            .islands()
-            .chain(self.opposite.iter().copied())
-            .filter(|&i| self.is_on(i, screen))
-            .collect();
+        let islands: Vec<_> = self.islands().chain(self.opposite.iter().copied()).filter(|&i| self.is_on(i, screen)).collect();
         let mut edges = vec![self.edge_on(screen, Island::Apps)];
         for island in islands.iter().copied() {
             let edge = self.edge_on(screen, island);

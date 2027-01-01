@@ -5098,11 +5098,7 @@ impl App {
         if !self.run.hands_off {
             // A quick Alt+Tab may finish before the switcher panel is drawn.
             let native = self.st.cfg.switcher.native_activation && self.st.switch.contains(&h);
-            let choice = if exact {
-                wins::Activation::select_exact(h, self.st.cfg.bar.native_restore)
-            } else {
-                wins::Activation::select_with(h, self.st.cfg.bar.native_restore, native)
-            };
+            let choice = if exact { wins::Activation::select_exact(h, self.st.cfg.bar.native_restore) } else { wins::Activation::select_with(h, self.st.cfg.bar.native_restore, native) };
             if let Some(choice) = choice {
                 self.check_choice_later(choice);
             } else {
